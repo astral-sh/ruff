@@ -100,7 +100,6 @@ error[B019]: Use of `functools.lru_cache` or `functools.cache` on methods can le
 56 |     @functools.cache  # snapshot: cached-instance-method
    |     ^^^^^^^^^^^^^^^^
 
-
 error[B019]: Use of `functools.lru_cache` or `functools.cache` on methods can lead to memory leaks
   --> src/mdtest_snippet.py:65:5
    |
@@ -129,7 +128,6 @@ error[B019]: Use of `functools.lru_cache` or `functools.cache` on methods can le
    |
 71 |     @lru_cache  # snapshot: cached-instance-method
    |     ^^^^^^^^^^
-
 
 error[B019]: Use of `functools.lru_cache` or `functools.cache` on methods can lead to memory leaks
   --> src/mdtest_snippet.py:74:5

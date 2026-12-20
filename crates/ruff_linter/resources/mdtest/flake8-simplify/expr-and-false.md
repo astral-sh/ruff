@@ -34,7 +34,6 @@ help: Replace with `False`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM223]: Use `False` instead of `... and False`
  --> src/mdtest_snippet.py:4:4
   |
@@ -48,7 +47,6 @@ help: Replace with `False`
 5 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM223]: Use `False` instead of `... and False`
  --> src/mdtest_snippet.py:7:10
@@ -709,7 +707,6 @@ help: Replace with `False`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM223]: Use `False` instead of `... and False and ...`
   --> src/mdtest_snippet.py:61:36
    |
@@ -1080,7 +1077,6 @@ help: Replace with `False`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM223]: Use `False` instead of `False and ...`
  --> src/mdtest_snippet.py:9:4
   |
@@ -1094,7 +1090,6 @@ help: Replace with `False`
 10 |     pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM223]: Use `False` instead of `... and False and ...`
   --> src/mdtest_snippet.py:13:4

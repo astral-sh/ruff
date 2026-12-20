@@ -157,7 +157,6 @@ error[ASYNC210]: Async functions should not call blocking HTTP methods
 32 |     print(requests.get(requests.get()))  # ASYNC210
    |           ^^^^^^^^^^^^
 
-
 error[ASYNC210]: Async functions should not call blocking HTTP methods
   --> src/mdtest_snippet.py:32:24
    |

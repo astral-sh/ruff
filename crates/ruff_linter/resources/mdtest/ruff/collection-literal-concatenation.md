@@ -132,7 +132,6 @@ help: Replace with `[1, 2, 3, *foo]`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF005]: Consider `(7, 8, 9, *zoob)` instead of concatenation
   --> src/mdtest_snippet.py:38:8
    |
@@ -172,7 +171,6 @@ help: Replace with `(*quux, 10, 11, 12)`
 41 | spom = list(spam)
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF005]: Consider `[*spom, 13, 14, 15]` instead of concatenation
   --> src/mdtest_snippet.py:43:8
@@ -215,7 +213,6 @@ help: Replace with `("we all say", *yay())`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF005]: Consider `("we all think", *Fun().yay())` instead of concatenation
   --> src/mdtest_snippet.py:47:14
    |
@@ -229,7 +226,6 @@ help: Replace with `("we all think", *Fun().yay())`
 48 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF005]: Consider `("we all feel", *Fun.words)` instead of concatenation
   --> src/mdtest_snippet.py:49:16
@@ -268,7 +264,6 @@ help: Replace with iterable unpacking
 53 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF005]: Consider `("yes", "no", "pants", *zoob)` instead of concatenation
   --> src/mdtest_snippet.py:52:39
@@ -313,7 +308,6 @@ help: Replace with `(*zoob,)`
 56 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF005]: Consider `[*foo]` instead of concatenation
   --> src/mdtest_snippet.py:58:1
@@ -360,7 +354,6 @@ help: Replace with `[sys.executable, "-m", "pylint", *args, path]`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF005]: Consider iterable unpacking instead of concatenation
   --> src/mdtest_snippet.py:63:21
    |
@@ -374,7 +367,6 @@ help: Replace with iterable unpacking
 64 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF005]: Consider `[*a, 2, 3, 4]` instead of concatenation
   --> src/mdtest_snippet.py:65:5
@@ -451,7 +443,6 @@ help: Replace with `[*foo[:1], 7, 8, 9]`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF005]: Consider `[7, 8, 9, *bar[1:]]` instead of concatenation
   --> src/mdtest_snippet.py:74:12
    |
@@ -465,7 +456,6 @@ help: Replace with `[7, 8, 9, *bar[1:]]`
 75 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF005]: Consider `[*foo[:1], 7, 8, 9, *bar[1:]]` instead of concatenation
   --> src/mdtest_snippet.py:76:12

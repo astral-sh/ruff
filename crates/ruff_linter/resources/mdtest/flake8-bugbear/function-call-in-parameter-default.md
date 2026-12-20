@@ -137,13 +137,11 @@ error[B008]: Do not perform function call `Depends` in parameter defaults; inste
 21 | def error_due_to_missing_import(data: List[str] = Depends(None)): ...
    |                                                   ^^^^^^^^^^^^^
 
-
 error[B008]: Do not perform function call `OtherClass` in parameter defaults; instead, perform the call within the function, or read the default from a module-level singleton variable
   --> src/B008_extended.py:32:15
    |
 32 | def error(obj=OtherClass()): ...
    |               ^^^^^^^^^^^^
-
 
 error[B008]: Do not perform function call `L` in parameter defaults; instead, perform the call within the function, or read the default from a module-level singleton variable
   --> src/B008_extended.py:45:15

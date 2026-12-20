@@ -84,7 +84,6 @@ error[S202]: Uses of `tarfile.extractall()`
 26 |     tarfile.extractall(path=tempfile.mkdtemp(), members=tar)
    |     ^^^^^^^^^^^^^^^^^^
 
-
 error[S202]: Uses of `tarfile.extractall()`
   --> src/mdtest_snippet.py:39:5
    |

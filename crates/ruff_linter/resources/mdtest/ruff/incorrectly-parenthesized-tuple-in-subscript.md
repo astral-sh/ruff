@@ -58,7 +58,6 @@ help: Parenthesize tuple
 11 | ]
    |
 
-
 error[RUF031]: Use parentheses for tuples in subscripts
   --> src/mdtest_snippet.py:18:3
    |

@@ -111,7 +111,6 @@ error[unsupported-operator]: Unsupported `<` operation
   |             Has type `tuple[Literal[1], Literal[2]]`
 info: Operation fails because operator `<` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
 
-
 error[unsupported-operator]: Unsupported `<=` operation
   --> src/mdtest_snippet.py:11:13
    |
@@ -122,7 +121,6 @@ error[unsupported-operator]: Unsupported `<=` operation
    |             Has type `tuple[Literal[1], Literal[2]]`
 info: Operation fails because operator `<=` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
 
-
 error[unsupported-operator]: Unsupported `>` operation
   --> src/mdtest_snippet.py:13:13
    |
@@ -132,7 +130,6 @@ error[unsupported-operator]: Unsupported `>` operation
    |             |   Has type `tuple[Literal[1], Literal["hello"]]`
    |             Has type `tuple[Literal[1], Literal[2]]`
 info: Operation fails because operator `>` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
-
 
 error[unsupported-operator]: Unsupported `>=` operation
   --> src/mdtest_snippet.py:15:13
@@ -160,7 +157,6 @@ error[unsupported-operator]: Unsupported `<` operation
    |             |
    |             Both operands have type `tuple[object]`
 info: Operation fails because operator `<` is not supported between the tuple elements at index 1 (both of type `object`)
-
 
 error[unsupported-operator]: Unsupported `<` operation
   --> src/mdtest_snippet.py:18:27
@@ -541,7 +537,6 @@ error[unsupported-operator]: Unsupported `<` operation
    |     Has type `tuple[int, ...]`
 info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
 
-
 error[unsupported-operator]: Unsupported `<` operation
   --> src/mdtest_snippet.py:14:5
    |
@@ -552,7 +547,6 @@ error[unsupported-operator]: Unsupported `<` operation
    |     Has type `tuple[str, ...]`
 info: Operation fails because operator `<` is not supported between objects of type `str` and `int`
 
-
 error[unsupported-operator]: Unsupported `<` operation
   --> src/mdtest_snippet.py:16:5
    |
@@ -562,7 +556,6 @@ error[unsupported-operator]: Unsupported `<` operation
    |     |   Has type `tuple[str]`
    |     Has type `tuple[int, ...]`
 info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
-
 
 error[unsupported-operator]: Unsupported `<` operation
   --> src/mdtest_snippet.py:18:5
@@ -613,7 +606,6 @@ error[unsupported-operator]: Unsupported `<` operation
    |     Has type `tuple[int, str]`
 info: Operation fails because operator `<` is not supported between objects of type `str` and `int`
 
-
 error[unsupported-operator]: Unsupported `<` operation
   --> src/mdtest_snippet.py:34:5
    |
@@ -623,7 +615,6 @@ error[unsupported-operator]: Unsupported `<` operation
    |     |         Has type `tuple[int, str]`
    |     Has type `tuple[int, ...]`
 info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
-
 
 error[unsupported-operator]: Unsupported `<` operation
   --> src/mdtest_snippet.py:39:5
@@ -849,7 +840,6 @@ help:             return False
 help:         return <logic to compare two `A` instances>
 help: 
 
-
 error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
   --> src/mdtest_snippet.py:10:13
    |
@@ -857,14 +847,12 @@ error[unsupported-bool-conversion]: Boolean conversion is not supported for type
    |             ^^^^^^^^^^^^^^^^
 info: `__bool__` on `NotBoolable` must be callable
 
-
 error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
   --> src/mdtest_snippet.py:12:13
    |
 12 | reveal_type((A(), "x") == (A(), "y"))  # revealed: Literal[False]
    |             ^^^^^^^^^^^^^^^^^^^^^^^^
 info: `__bool__` on `NotBoolable` must be callable
-
 
 error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
   --> src/mdtest_snippet.py:14:13

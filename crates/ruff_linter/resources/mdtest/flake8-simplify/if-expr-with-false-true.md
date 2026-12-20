@@ -34,7 +34,6 @@ help: Replace with `not ...`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM211]: Use `not ...` instead of `False if ... else True`
  --> src/mdtest_snippet.py:3:5
   |
@@ -48,7 +47,6 @@ help: Replace with `not ...`
 4 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM211]: Use `not ...` instead of `False if ... else True`
  --> src/mdtest_snippet.py:5:5

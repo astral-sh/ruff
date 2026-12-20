@@ -1164,7 +1164,6 @@ error[invalid-named-tuple]: NamedTuple field without default value cannot follow
 6 |     latitude: float
   |     ^^^^^^^^^^^^^^^ Field `latitude` defined here without a default value
 
-
 error[invalid-named-tuple]: NamedTuple field without default value cannot follow field(s) with default value(s)
  --> src/mdtest_snippet.py:8:5
   |
@@ -1196,7 +1195,6 @@ error[invalid-named-tuple]: NamedTuple field without default value cannot follow
 14 |     latitude: float  # snapshot: invalid-named-tuple
    |     ^^^^^^^^^^^^^^^ Field `latitude` defined here without a default value
 
-
 error[invalid-named-tuple]: NamedTuple field without default value cannot follow field(s) with default value(s)
   --> src/mdtest_snippet.py:15:5
    |
@@ -1222,7 +1220,6 @@ error[invalid-named-tuple]: NamedTuple field without default value cannot follow
 18 |     latitude: float  # snapshot: invalid-named-tuple
    |     ^^^^^^^^^^^^^^^ Field `latitude` defined here without a default value
 info: Earlier field `altitude` was defined with a default value
-
 
 error[invalid-named-tuple]: NamedTuple field without default value cannot follow field(s) with default value(s)
   --> src/mdtest_snippet.py:19:5
@@ -1263,13 +1260,11 @@ error[invalid-named-tuple]: NamedTuple class `C` cannot use multiple inheritance
 4 | class C(NamedTuple, object):
   |                     ^^^^^^
 
-
 error[invalid-named-tuple]: NamedTuple class `D` cannot use multiple inheritance except with `Generic[]`
   --> src/mdtest_snippet.py:10:5
    |
 10 |     int,  # snapshot: invalid-named-tuple
    |     ^^^
-
 
 error[invalid-named-tuple]: NamedTuple class `E` cannot use multiple inheritance except with `Generic[]`
   --> src/mdtest_snippet.py:17:21
@@ -2472,14 +2467,12 @@ error[invalid-named-tuple]: NamedTuple field name cannot start with an underscor
 8 |         _asdict: bool  # snapshot: invalid-named-tuple
   |         ^^^^^^^^^^^^^ Class definition will raise `TypeError` at runtime due to this field
 
-
 error[invalid-named-tuple]: Cannot overwrite NamedTuple attribute `_asdict`
   --> src/mdtest_snippet.py:14:9
    |
 14 |         _asdict = True
    |         ^^^^^^^
 info: This will cause the class creation to fail at runtime
-
 
 error[invalid-named-tuple]: Cannot overwrite NamedTuple attribute `_asdict`
   --> src/mdtest_snippet.py:14:9

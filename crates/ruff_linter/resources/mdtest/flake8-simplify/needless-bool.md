@@ -48,7 +48,6 @@ help: Replace with `return bool(a)`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM103]: Return the condition `a == b` directly
   --> src/mdtest_snippet.py:11:5
    |
@@ -114,7 +113,6 @@ help: Replace with `return bool(b)`
 20 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM103]: Return the condition `bool(b)` directly
   --> src/mdtest_snippet.py:30:9
@@ -304,7 +302,6 @@ help: Replace with `return bool(a)`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM103]: Return the condition `not a` directly
   --> src/mdtest_snippet.py:10:5
    |
@@ -375,7 +372,6 @@ help: Replace with `return 10 < a`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM103]: Return the condition `not 10 < a` directly
   --> src/mdtest_snippet.py:22:5
    |
@@ -394,7 +390,6 @@ help: Replace with `return not 10 < a`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM103]: Return the condition `10 not in a` directly
   --> src/mdtest_snippet.py:29:5
    |
@@ -412,7 +407,6 @@ help: Replace with `return 10 not in a`
 30 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM103]: Return the condition `10 in a` directly
   --> src/mdtest_snippet.py:36:5
@@ -483,7 +477,6 @@ help: Replace with `return a is not 10`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM103]: Return the condition `a is 10` directly
   --> src/mdtest_snippet.py:48:5
    |
@@ -502,7 +495,6 @@ help: Replace with `return a is 10`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM103]: Return the condition `a != 10` directly
   --> src/mdtest_snippet.py:55:5
    |
@@ -520,7 +512,6 @@ help: Replace with `return a != 10`
 56 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM103]: Return the condition `a == 10` directly
   --> src/mdtest_snippet.py:62:5

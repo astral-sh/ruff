@@ -1430,7 +1430,6 @@ info: Parameter declared here
 13 |     def __init_subclass__(cls, arg: int): ...
    |                                ^^^^^^^^
 
-
 error[unknown-argument]: Argument `not_arg` does not match any known parameter of function `RequiresArg.__init_subclass__`
   --> src/mdtest_snippet.py:24:33
    |

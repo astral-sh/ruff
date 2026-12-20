@@ -53,7 +53,6 @@ error[PLE0307]: `__str__` does not return `str`
 8 |         return 1
   |                ^
 
-
 error[PLE0307]: `__str__` does not return `str`
   --> src/mdtest_snippet.py:20:16
    |

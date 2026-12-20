@@ -149,7 +149,6 @@ error[invalid-explicit-override]: Method `___reprrr__` is decorated with `@overr
    |         ^^^^^^^^^^^
 info: No `___reprrr__` definitions were found on any superclasses of `Invalid`
 
-
 error[invalid-explicit-override]: Method `foo` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:101:9
     |
@@ -160,7 +159,6 @@ error[invalid-explicit-override]: Method `foo` is decorated with `@override` but
     |         ^^^
 info: No `foo` definitions were found on any superclasses of `Invalid`
 
-
 error[invalid-explicit-override]: Method `bar` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:104:9
     |
@@ -170,7 +168,6 @@ error[invalid-explicit-override]: Method `bar` is decorated with `@override` but
     |         ^^^
 info: No `bar` definitions were found on any superclasses of `Invalid`
 
-
 error[invalid-explicit-override]: Method `baz` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:107:9
     |
@@ -179,7 +176,6 @@ error[invalid-explicit-override]: Method `baz` is decorated with `@override` but
 107 |     def baz(): ...  # snapshot: invalid-explicit-override
     |         ^^^
 info: No `baz` definitions were found on any superclasses of `Invalid`
-
 
 error[invalid-explicit-override]: Method `eggs` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:110:9
@@ -191,7 +187,6 @@ error[invalid-explicit-override]: Method `eggs` is decorated with `@override` bu
     |         ^^^^
 info: No `eggs` definitions were found on any superclasses of `Invalid`
 
-
 error[invalid-explicit-override]: Method `bad_property1` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:113:9
     |
@@ -200,7 +195,6 @@ error[invalid-explicit-override]: Method `bad_property1` is decorated with `@ove
 113 |     def bad_property1(self) -> int: ...  # snapshot: invalid-explicit-override
     |         ^^^^^^^^^^^^^
 info: No `bad_property1` definitions were found on any superclasses of `Invalid`
-
 
 error[invalid-explicit-override]: Method `bad_property2` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:116:9
@@ -212,7 +206,6 @@ error[invalid-explicit-override]: Method `bad_property2` is decorated with `@ove
     |         ^^^^^^^^^^^^^
 info: No `bad_property2` definitions were found on any superclasses of `Invalid`
 
-
 error[invalid-explicit-override]: Method `bad_settable_property` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:119:9
     |
@@ -222,7 +215,6 @@ error[invalid-explicit-override]: Method `bad_settable_property` is decorated wi
     |         ^^^^^^^^^^^^^^^^^^^^^
 info: No `bad_settable_property` definitions were found on any superclasses of `Invalid`
 
-
 error[invalid-explicit-override]: Method `lossy` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:124:9
     |
@@ -231,7 +223,6 @@ error[invalid-explicit-override]: Method `lossy` is decorated with `@override` b
 124 |     def lossy(self): ...  # snapshot: invalid-explicit-override
     |         ^^^^^
 info: No `lossy` definitions were found on any superclasses of `Invalid`
-
 
 error[invalid-explicit-override]: Method `lossy2` is decorated with `@override` but does not override anything
    --> src/mdtest_snippet.pyi:127:9
@@ -276,7 +267,6 @@ error[incompatible-property-override]: Invalid override of attribute `foo`
  11 |     def foo(self): ...
     |         --- `Parent.foo` declared here
 
-
 error[incompatible-property-override]: Invalid override of attribute `my_property1`
    --> src/mdtest_snippet.pyi:135:9
     |
@@ -287,7 +277,6 @@ error[incompatible-property-override]: Invalid override of attribute `my_propert
     |
  13 |     def my_property1(self) -> int: ...
     |         ------------ `Parent.my_property1` declared here
-
 
 error[incompatible-method-override]: Invalid override of method `class_method1`
    --> src/mdtest_snippet.pyi:141:9
@@ -303,7 +292,6 @@ info: `LiskovViolatingButNotOverrideViolating.class_method1` is a staticmethod b
 info: unexpected extra parameter `x`
 help: Parameter `x` must have a default value
 info: This violates the Liskov Substitution Principle
-
 
 error[incompatible-method-override]: Invalid override of method `static_method1`
    --> src/mdtest_snippet.pyi:144:9

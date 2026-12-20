@@ -223,7 +223,6 @@ help: Rewrite `x` as a `def`
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[E731]: Do not assign a `lambda` expression, use a `def`
   --> src/mdtest_snippet.py:10:9
    |
@@ -468,7 +467,6 @@ help: Rewrite `f1` as a `def`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[E731]: Do not assign a `lambda` expression, use a `def`
   --> src/mdtest_snippet.py:53:5
    |
@@ -515,7 +513,6 @@ help: Rewrite `CELSIUS` as a `def`
 5 |     # snapshot: lambda-assignment
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[E731]: Do not assign a `lambda` expression, use a `def`
  --> src/mdtest_snippet.py:5:5

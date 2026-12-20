@@ -40,13 +40,11 @@ error[PT013]: Incorrect import of `pytest`; use `import pytest` instead
 12 | import pytest as other_name
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PT013]: Incorrect import of `pytest`; use `import pytest` instead
   --> src/PT013.py:15:1
    |
 15 | from pytest import fixture
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[PT013]: Incorrect import of `pytest`; use `import pytest` instead
   --> src/PT013.py:18:1

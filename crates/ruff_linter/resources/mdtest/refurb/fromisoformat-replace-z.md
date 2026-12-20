@@ -44,7 +44,6 @@ help: Remove `.replace()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB162]: Unnecessary timezone replacement with zero offset
  --> src/mdtest_snippet.py:7:24
   |
@@ -94,7 +93,6 @@ help: Remove `.replace()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB162]: Unnecessary timezone replacement with zero offset
   --> src/mdtest_snippet.py:12:24
    |
@@ -108,7 +106,6 @@ help: Remove `.replace()` call
 13 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB162]: Unnecessary timezone replacement with zero offset
   --> src/mdtest_snippet.py:15:24
@@ -191,7 +188,6 @@ help: Remove `.replace()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB162]: Unnecessary timezone replacement with zero offset
   --> src/mdtest_snippet.py:28:5
    |
@@ -216,7 +212,6 @@ help: Remove `.replace()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB162]: Unnecessary timezone replacement with zero offset
   --> src/mdtest_snippet.py:39:5
    |
@@ -232,7 +227,6 @@ help: Remove `.replace()` call
 42 | )
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB162]: Unnecessary timezone replacement with zero offset
   --> src/mdtest_snippet.py:46:5

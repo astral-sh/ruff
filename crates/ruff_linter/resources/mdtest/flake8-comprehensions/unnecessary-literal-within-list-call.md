@@ -36,7 +36,6 @@ help: Remove outer `list()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C410]: Unnecessary tuple literal passed to `list()` (rewrite as a single list literal)
  --> src/mdtest_snippet.py:4:6
   |
@@ -51,7 +50,6 @@ help: Rewrite as a single list literal
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C410]: Unnecessary list literal passed to `list()` (remove the outer call to `list()`)
  --> src/mdtest_snippet.py:6:6
   |
@@ -65,7 +63,6 @@ help: Remove outer `list()` call
 7 | # snapshot: unnecessary-literal-within-list-call
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C410]: Unnecessary tuple literal passed to `list()` (rewrite as a single list literal)
  --> src/mdtest_snippet.py:8:6

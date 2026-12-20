@@ -27,7 +27,6 @@ error[N814]: Camelcase `Camel` imported as constant `CAMEL`
 2 | import mod.Camel as CAMEL
   |        ^^^^^^^^^^^^^^^^^^
 
-
 error[N814]: Camelcase `CamelCase` imported as constant `CAMELCASE`
  --> src/mdtest_snippet.py:5:17
   |

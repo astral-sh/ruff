@@ -36,7 +36,6 @@ help: Delete empty type-checking block
 3 |
   |
 
-
 error[TC005]: Found empty type-checking block
  --> src/mdtest_snippet.py:9:9
   |

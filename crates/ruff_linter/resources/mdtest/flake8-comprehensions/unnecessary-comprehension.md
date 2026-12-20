@@ -46,7 +46,6 @@ help: Rewrite using `list()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C416]: Unnecessary set comprehension (rewrite using `set()`)
  --> src/mdtest_snippet.py:9:1
   |
@@ -60,7 +59,6 @@ help: Rewrite using `set()`
 10 | # snapshot: unnecessary-comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C416]: Unnecessary dict comprehension (rewrite using `dict()`)
   --> src/mdtest_snippet.py:11:1
@@ -76,7 +74,6 @@ help: Rewrite using `dict()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C416]: Unnecessary dict comprehension (rewrite using `dict()`)
   --> src/mdtest_snippet.py:13:1
    |
@@ -91,7 +88,6 @@ help: Rewrite using `dict()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C416]: Unnecessary list comprehension (rewrite using `list()`)
   --> src/mdtest_snippet.py:15:1
    |
@@ -105,7 +101,6 @@ help: Rewrite using `list()`
 16 | # snapshot: unnecessary-comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C416]: Unnecessary list comprehension (rewrite using `list()`)
   --> src/mdtest_snippet.py:17:1

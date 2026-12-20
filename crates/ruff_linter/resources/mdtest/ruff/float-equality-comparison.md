@@ -48,13 +48,11 @@ error[RUF069]: Unreliable floating point equality comparison `x == 0.0`
 14 | assert x == 0.0
    |        ^^^^^^^^
 
-
 error[RUF069]: Unreliable floating point equality comparison `3.14 != a`
   --> src/mdtest_snippet.py:16:7
    |
 16 | print(3.14 != a)
    |       ^^^^^^^^^
-
 
 error[RUF069]: Unreliable floating point equality comparison `x == 0.42`
   --> src/mdtest_snippet.py:20:4
@@ -98,7 +96,6 @@ error[RUF069]: Unreliable floating point equality comparison `x == 3.0`
 26 | print(x == 3.0 == 3.0)
    |       ^^^^^^^^
 
-
 error[RUF069]: Unreliable floating point equality comparison `3.0 == 3.0`
   --> src/mdtest_snippet.py:26:12
    |
@@ -132,20 +129,17 @@ error[RUF069]: Unreliable floating point equality comparison `x == float(1)`
 30 | assert x == float(1)
    |        ^^^^^^^^^^^^^
 
-
 error[RUF069]: Unreliable floating point equality comparison `a + b == 1.0`
   --> src/mdtest_snippet.py:32:9
    |
 32 | assert (a + b) == 1.0
    |         ^^^^^^^^^^^^^
 
-
 error[RUF069]: Unreliable floating point equality comparison `-x == -1.0`
   --> src/mdtest_snippet.py:36:8
    |
 36 | assert -x == -1.0
    |        ^^^^^^^^^^
-
 
 error[RUF069]: Unreliable floating point equality comparison `y := x + 1.0 == 2.0`
   --> src/mdtest_snippet.py:42:9
@@ -206,7 +200,6 @@ error[RUF069]: Unreliable floating point equality comparison `complex(0.3, 0.2) 
    |
 57 | assert complex(0.3, 0.2) == complex(0.1 + 0.2, 0.1 + 0.1)
    |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[RUF069]: Unreliable floating point equality comparison `0.3 if x > 0 else 1 == 0.1 + 0.2`
   --> src/mdtest_snippet.py:62:9

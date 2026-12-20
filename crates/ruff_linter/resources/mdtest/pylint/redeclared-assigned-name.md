@@ -44,7 +44,6 @@ error[PLW0128]: Redeclared variable `FIRST` in assignment
 7 | FIRST, (FIRST, SECOND, (THIRD, FIRST)) = (1, (1, 2))
   |                                ^^^^^
 
-
 error[PLW0128]: Redeclared variable `SECOND` in assignment
   --> src/mdtest_snippet.py:10:30
    |

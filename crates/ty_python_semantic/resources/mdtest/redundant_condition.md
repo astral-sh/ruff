@@ -161,20 +161,17 @@ warning[redundant-condition]: A 2-element tuple is always truthy
 30 |         if self.two_element_tuple:  # snapshot: redundant-condition
    |            ^^^^^^^^^^^^^^^^^^^^^^ Inferred type `tuple[int, int]` is always truthy
 
-
 warning[redundant-condition]: A tuple with >=1 element is always truthy
   --> src/mdtest_snippet.py:32:12
    |
 32 |         if self.at_least_one_element:  # snapshot: redundant-condition
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^ Inferred type `tuple[int, *tuple[int, ...]]` is always truthy
 
-
 warning[redundant-condition]: A tuple with >=2 elements is always truthy
   --> src/mdtest_snippet.py:34:12
    |
 34 |         if self.at_least_two_elements:  # snapshot: redundant-condition
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^ Inferred type `tuple[int, int, *tuple[int, ...]]` is always truthy
-
 
 warning[redundant-condition]: An empty tuple is always falsy
   --> src/mdtest_snippet.py:36:12
@@ -216,7 +213,6 @@ warning[redundant-condition]: A 1-element tuple is always truthy
    |                                    |
    |                                    Inferred as a 1-element tuple due to this annotation
    |                                    Did you mean `tuple[int, ...]`?
-
 
 warning[redundant-condition]: A 1-element tuple is always truthy
   --> src/mdtest_snippet.py:54:12
@@ -300,7 +296,6 @@ warning[redundant-condition]: A nonempty string is always truthy
 66 | if x:  # snapshot: redundant-condition
    |    ^ Inferred type `Literal["foo"]` is always truthy
 
-
 warning[redundant-condition]: An empty string is always falsy
   --> src/mdtest_snippet.py:69:4
    |
@@ -381,7 +376,6 @@ warning[redundant-condition]: A TypedDict with 2 required fields is always truth
     |       ---------- `NeverEmpty` defined here
  88 |     x: int
     |     ------ First required field defined here
-
 
 warning[redundant-condition]: A TypedDict with 1 required field is always truthy
    --> src/mdtest_snippet.py:109:8
@@ -601,7 +595,6 @@ warning[redundant-condition]: A 1-element tuple is always truthy
  3 | class Record(NamedTuple):
    |       ------ `Record` defined here
 
-
 warning[redundant-condition]: A 1-element tuple is always truthy
   --> src/mdtest_snippet.py:12:8
    |
@@ -661,7 +654,6 @@ warning[redundant-condition]: A 1-element tuple is always truthy
    |                             -------- Inferred as a 1-element tuple due to this annotation
 20 |     if value:  # snapshot: redundant-condition
    |        ^^^^^ Inferred type `tuple[T@check_generic]` is always truthy
-
 
 warning[redundant-condition]: A 1-element tuple is always truthy
   --> src/mdtest_snippet.py:24:8
@@ -822,7 +814,6 @@ warning[redundant-condition]: An empty tuple is always falsy
 48 |             pass
 49 |             print(
    |             ------ This statement is unreachable
-
 
 warning[redundant-condition]: Function `func` is always truthy
   --> src/mdtest_snippet.py:52:23
@@ -1151,7 +1142,6 @@ help: Replace with `func()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[redundant-condition]: Function `func` is always truthy
   --> src/mdtest_snippet.py:19:33
    |
@@ -1165,7 +1155,6 @@ help: Replace with `func()`
 20 |     filtered = [value for value in range(1) if flag and func]  # error: [redundant-condition]
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Function `func` is always truthy
   --> src/mdtest_snippet.py:24:21
@@ -1413,7 +1402,6 @@ help: Replace with `always_truthy()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[redundant-condition]: Function `always_truthy_coro` is always truthy
   --> src/mdtest_snippet.py:14:8
    |
@@ -1461,7 +1449,6 @@ help: Replace with `wut(...)`
 4 |     pass
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 warning[redundant-condition]: Function `wuttt` is always truthy
  --> src/mdtest_snippet.py:8:8
@@ -1595,7 +1582,6 @@ help: Replace with `unannotated()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[redundant-condition]: Function `dynamic` is always truthy
   --> src/mdtest_snippet.py:20:8
    |
@@ -1610,7 +1596,6 @@ help: Replace with `dynamic()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[redundant-condition]: Function `terminate` is always truthy
   --> src/mdtest_snippet.py:22:8
    |
@@ -1624,7 +1609,6 @@ help: Replace with `terminate()`
 23 |         pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Function `terminate_via_alias` is always truthy
   --> src/mdtest_snippet.py:24:8
@@ -1707,7 +1691,6 @@ warning[redundant-condition]: Condition is always truthy
 3 |     if coroutine():  # snapshot: redundant-condition
   |        ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:7:28
   |
@@ -1743,7 +1726,6 @@ help: Did you mean to `await` this expression?
 4 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:6:44
@@ -1821,7 +1803,6 @@ help: Did you mean to `await` this expression?
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:12:8
    |
@@ -1867,7 +1848,6 @@ help: Did you mean to `await` this expression?
 5 |         if flag
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:6:14
@@ -1990,13 +1970,11 @@ warning[redundant-condition]: Condition is always truthy
 8 |     type Alias = Annotated[int, 1 if coroutine() else 0]  # snapshot: redundant-condition
   |                                      ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:10:42
    |
 10 |     class Generic[T: Annotated[int, 1 if coroutine() else 0]]:  # snapshot: redundant-condition
    |                                          ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:13:40
@@ -2004,13 +1982,11 @@ warning[redundant-condition]: Condition is always truthy
 13 |     def generic[T: Annotated[int, 1 if coroutine() else 0]]():  # snapshot: redundant-condition
    |                                        ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:16:46
    |
 16 |     type GenericAlias[T: Annotated[int, 1 if coroutine() else 0]] = list[T]  # snapshot: redundant-condition
    |                                              ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:18:34
@@ -2018,13 +1994,11 @@ warning[redundant-condition]: Condition is always truthy
 18 |     class GenericBase[T](Base if coroutine() else Base):  # snapshot: redundant-condition
    |                                  ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:21:43
    |
 21 |     def nested(value: Annotated[int, 1 if coroutine() else 0]):  # snapshot: redundant-condition
    |                                           ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:24:43
@@ -2032,13 +2006,11 @@ warning[redundant-condition]: Condition is always truthy
 24 |     def returned() -> Annotated[int, 1 if coroutine() else 0]:  # snapshot: redundant-condition
    |                                           ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:27:35
    |
 27 |     variable: Annotated[int, 1 if coroutine() else 0]  # snapshot: redundant-condition
    |                                   ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:28:64
@@ -2046,13 +2018,11 @@ warning[redundant-condition]: Condition is always truthy
 28 |     first_iterable: Annotated[int, [value for value in ([1] if coroutine() else [])]]  # snapshot: redundant-condition
    |                                                                ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:30:72
    |
 30 |     list_comprehension: Annotated[int, [value for value in range(1) if coroutine()]]  # snapshot: redundant-condition
    |                                                                        ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:31:71
@@ -2060,13 +2030,11 @@ warning[redundant-condition]: Condition is always truthy
 31 |     set_comprehension: Annotated[int, {value for value in range(1) if coroutine()}]  # snapshot: redundant-condition
    |                                                                       ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:32:79
    |
 32 |     dict_comprehension: Annotated[int, {value: value for value in range(1) if coroutine()}]  # snapshot: redundant-condition
    |                                                                               ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:35:61
@@ -2074,13 +2042,11 @@ warning[redundant-condition]: Condition is always truthy
 35 |         value: Annotated[int, [item for item in range(1) if coroutine()]],  # snapshot: redundant-condition
    |                                                             ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:40:57
    |
 40 |         value: Annotated[int, [item for item in ([1] if coroutine() else [])]],  # snapshot: redundant-condition
    |                                                         ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:45:46
@@ -2088,13 +2054,11 @@ warning[redundant-condition]: Condition is always truthy
 45 |         int, [value for value in range(1) if coroutine()]  # snapshot: redundant-condition
    |                                              ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:50:42
    |
 50 |         int, (value for value in ([1] if coroutine() else []))  # snapshot: redundant-condition
    |                                          ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, Unknown]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:56:41
@@ -2132,7 +2096,6 @@ help: Did you mean to `await` this expression?
 6 |     nested: Annotated[int, ([value for value in ([1] if coroutine() else [])] for _ in range(1))]  # snapshot: redundant-condition
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:6:57
@@ -2181,7 +2144,6 @@ help: Did you mean to `await` this expression?
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:9:46
   |
@@ -2225,7 +2187,6 @@ help: Did you mean to `await` this expression?
 6 |     value: int = 1 if coroutine() else 0  # snapshot: redundant-condition
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:6:23
@@ -2324,20 +2285,17 @@ warning[redundant-condition]: Condition is always truthy
 5 |     lists = ([item for item in [1] if predicate()] for _ in [1])  # snapshot: redundant-condition
   |                                       ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, bool]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:6:38
   |
 6 |     sets = ({item for item in [1] if predicate()} for _ in [1])  # snapshot: redundant-condition
   |                                      ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, bool]` is always truthy
 
-
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:7:45
   |
 7 |     dicts = ({item: item for item in [1] if predicate()} for _ in [1])  # snapshot: redundant-condition
   |                                             ^^^^^^^^^^^ Inferred type `CoroutineType[Any, Any, bool]` is always truthy
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:10:38
@@ -2371,7 +2329,6 @@ help: Did you mean to `await` this expression?
 13 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Condition is always truthy
   --> src/mdtest_snippet.py:15:37
@@ -2426,7 +2383,6 @@ help: Did you mean to `await` this expression?
 6 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Condition is always truthy
  --> src/mdtest_snippet.py:8:38
@@ -2513,7 +2469,6 @@ error[redundant-condition-strict]: Condition is always truthy
   |
 7 |     if x:  # snapshot: redundant-condition-strict
   |        ^ Inferred type `Literal[1, 2]` is always truthy
-
 
 error[redundant-condition-strict]: Condition is always false
   --> src/mdtest_snippet.py:13:10
@@ -2624,7 +2579,6 @@ error[redundant-condition-strict]: Condition is always true
    |        |
    |        Has type `None`
 
-
 error[redundant-condition-strict]: Condition is always false
   --> src/mdtest_snippet.py:34:8
    |
@@ -2633,7 +2587,6 @@ error[redundant-condition-strict]: Condition is always false
    |        |
    |        Has type `None`
 
-
 error[redundant-condition-strict]: Condition is always false
   --> src/mdtest_snippet.py:37:8
    |
@@ -2641,7 +2594,6 @@ error[redundant-condition-strict]: Condition is always false
    |        -^^^^^^
    |        |
    |        Has type `None`
-
 
 error[redundant-condition-strict]: Condition is always false
   --> src/mdtest_snippet.py:40:8
@@ -3366,7 +3318,6 @@ warning[redundant-condition]: A 2-element tuple is always truthy
 19 |     if nonempty and empty:
    |        ^^^^^^^^ Inferred type `tuple[str, str]` is always truthy
 
-
 warning[redundant-condition]: An empty tuple is always falsy
   --> src/mdtest_snippet.py:19:21
    |
@@ -3394,7 +3345,6 @@ warning[redundant-condition]: An empty tuple is always falsy
    |
 24 |     if empty or nonempty:
    |        ^^^^^ Inferred type `tuple[()]` is always falsy
-
 
 warning[redundant-condition]: A 2-element tuple is always truthy
   --> src/mdtest_snippet.py:24:17
@@ -3426,7 +3376,6 @@ warning[redundant-condition]: A 2-element tuple is always truthy
    |
 31 |     if first and second:
    |        ^^^^^ Inferred type `tuple[str, str]` is always truthy
-
 
 warning[redundant-condition]: A 2-element tuple is always truthy
   --> src/mdtest_snippet.py:31:18
@@ -3504,7 +3453,6 @@ help: Replace with `func()`
 29 | def enclosing_scope_after_lambda():
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[redundant-condition]: Function `func` is always truthy
   --> src/mdtest_snippet.py:28:42

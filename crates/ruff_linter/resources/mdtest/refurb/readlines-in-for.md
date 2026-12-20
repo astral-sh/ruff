@@ -40,7 +40,6 @@ help: Remove `readlines()`
 8 |         pass
   |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:10:35
    |
@@ -54,7 +53,6 @@ help: Remove `readlines()`
 11 |     # snapshot: readlines-in-for
    |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:12:35
    |
@@ -67,7 +65,6 @@ help: Remove `readlines()`
 12 +     b = {line.upper() for line in f}
 13 |     # snapshot: readlines-in-for
    |
-
 
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:14:49
@@ -122,7 +119,6 @@ help: Remove `readlines()`
 18 |         pass
    |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:21:14
    |
@@ -136,7 +132,6 @@ help: Remove `readlines()`
 22 |     pass
    |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:25:14
    |
@@ -149,7 +144,6 @@ help: Remove `readlines()`
 25 + for _line in Path("FURB129.py").open():
 26 |     pass
    |
-
 
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:32:18
@@ -197,7 +191,6 @@ help: Remove `readlines()`
 38 |         pass
    |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:44:22
    |
@@ -244,7 +237,6 @@ help: Remove `readlines()`
 52 +     for line in f:
 53 |         pass
    |
-
 
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:60:17
@@ -339,7 +331,6 @@ help: Remove `readlines()`
 95 |         pass
    |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
   --> src/mdtest_snippet.py:99:23
    |
@@ -352,7 +343,6 @@ help: Remove `readlines()`
 99  +     [line for line in (f)]
 100 |
     |
-
 
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
    --> src/mdtest_snippet.py:104:17
@@ -367,7 +357,6 @@ help: Remove `readlines()`
 105 |         pass
     |
 
-
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
    --> src/mdtest_snippet.py:107:16
     |
@@ -380,7 +369,6 @@ help: Remove `readlines()`
 107 +     for line in(f):
 108 |         pass
     |
-
 
 error[FURB129]: Instead of calling `readlines()`, iterate over file object directly
    --> src/mdtest_snippet.py:111:29

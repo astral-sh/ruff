@@ -138,20 +138,17 @@ error[PLR1704]: Redefining parameter with the local name `a`
 55 |     with context() as (a, b, c):
    |                        ^
 
-
 error[PLR1704]: Redefining parameter with the local name `b`
   --> src/mdtest_snippet.py:55:27
    |
 55 |     with context() as (a, b, c):
    |                           ^
 
-
 error[PLR1704]: Redefining parameter with the local name `a`
   --> src/mdtest_snippet.py:62:24
    |
 62 |     with context() as [a, b, c]:
    |                        ^
-
 
 error[PLR1704]: Redefining parameter with the local name `b`
   --> src/mdtest_snippet.py:62:27

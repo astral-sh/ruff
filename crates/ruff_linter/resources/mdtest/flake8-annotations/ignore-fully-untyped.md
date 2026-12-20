@@ -62,7 +62,6 @@ help: Add return type annotation: `None`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[ANN001]: Missing type annotation for function parameter `b`
   --> src/mdtest_snippet.py:23:37
    |

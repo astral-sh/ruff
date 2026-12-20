@@ -44,7 +44,6 @@ error[PT002]: Configuration for fixture `my_fixture` specified via positional ar
 13 | @pytest.fixture("module")
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PT002]: Configuration for fixture `my_fixture` specified via positional args, use kwargs
   --> src/mdtest_snippet.py:19:1
    |

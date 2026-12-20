@@ -39,7 +39,6 @@ help: Replace with `!=` operator
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM201]: Use `a != b + c` instead of `not a == b + c`
  --> src/mdtest_snippet.py:6:4
   |
@@ -53,7 +52,6 @@ help: Replace with `!=` operator
 7 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM201]: Use `a + b != c` instead of `not a + b == c`
   --> src/mdtest_snippet.py:10:4

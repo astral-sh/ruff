@@ -52,7 +52,6 @@ help: Replace with `list`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[unresolved-reference]: Name `Type` used when not defined
  --> src/mdtest_snippet.py:2:6
   |
@@ -105,7 +104,6 @@ error[unresolved-reference]: Name `List` used when not defined
   |
 1 | foo: List[int]  # snapshot: unresolved-reference
   |      ^^^^
-
 
 error[unresolved-reference]: Name `Type` used when not defined
  --> src/mdtest_snippet.py:2:6

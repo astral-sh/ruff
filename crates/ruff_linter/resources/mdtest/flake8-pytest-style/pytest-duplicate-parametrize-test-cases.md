@@ -104,7 +104,6 @@ help: Remove duplicate test case
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT014]: Duplicate of test case at index 2 in `pytest.mark.parametrize`
   --> src/mdtest_snippet.py:11:44
    |
@@ -171,7 +170,6 @@ help: Remove duplicate test case
 26 | def test_error_parentheses(x):
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT014]: Duplicate of test case at index 0 in `pytest.mark.parametrize`
   --> src/mdtest_snippet.py:25:48

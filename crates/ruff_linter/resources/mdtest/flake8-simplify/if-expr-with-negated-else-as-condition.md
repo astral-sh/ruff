@@ -34,7 +34,6 @@ help: Replace with `a if a else b`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM212]: Use `a if a else b + c` instead of `b + c if not a else a`
  --> src/mdtest_snippet.py:3:5
   |

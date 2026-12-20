@@ -35,7 +35,6 @@ error[RUF049]: An enum class should not be decorated with `@dataclass`
   | ^^^^^^^^^^
 help: Remove either `@dataclass` or `Enum`
 
-
 error[RUF049]: An enum class should not be decorated with `@dataclass`
   --> src/mdtest_snippet.py:14:1
    |
@@ -64,7 +63,6 @@ error[RUF049]: An enum class should not be decorated with `@dataclass`
 17 | @dataclass()
    | ^^^^^^^^^^^^
 help: Remove either `@dataclass` or `Enum`
-
 
 error[RUF049]: An enum class should not be decorated with `@dataclass`
   --> src/mdtest_snippet.py:22:1
@@ -113,7 +111,6 @@ error[RUF049]: An enum class should not be decorated with `@dataclass`
    | |_^
 help: Remove either `@dataclass` or `Enum`
 
-
 error[RUF049]: An enum class should not be decorated with `@dataclass`
   --> src/mdtest_snippet.py:33:1
    |
@@ -122,7 +119,6 @@ error[RUF049]: An enum class should not be decorated with `@dataclass`
 35 | | )
    | |_^
 help: Remove either `@dataclass` or `Enum`
-
 
 error[RUF049]: An enum class should not be decorated with `@dataclass`
   --> src/mdtest_snippet.py:40:1

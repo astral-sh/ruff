@@ -403,7 +403,6 @@ help: Rewrite using `set()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C401]: Unnecessary generator (rewrite using `set()`)
   --> src/mdtest_snippet.py:13:34
    |
@@ -440,7 +439,6 @@ help: Rewrite using `set()`
 16 + print(f"{ set('abc') - set(a for a in 'ab') }")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C401]: Unnecessary generator (rewrite using `set()`)
   --> src/mdtest_snippet.py:16:35
@@ -576,7 +574,6 @@ help: Rewrite using `set()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C401]: Unnecessary generator (rewrite using `set()`)
   --> src/mdtest_snippet.py:13:34
    |
@@ -613,7 +610,6 @@ help: Rewrite using `set()`
 16 + print(t"{ set('abc') - set(a for a in 'ab') }")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C401]: Unnecessary generator (rewrite using `set()`)
   --> src/mdtest_snippet.py:16:35

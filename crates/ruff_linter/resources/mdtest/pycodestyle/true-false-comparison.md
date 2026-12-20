@@ -168,7 +168,6 @@ help: Replace with `cond`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[E712]: Avoid equality comparisons to `False`; use `not cond:` for false checks
   --> src/mdtest_snippet.py:21:36
    |

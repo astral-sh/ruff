@@ -116,7 +116,6 @@ help: Replace with `exception`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TRY400]: Use `logging.exception` instead of `logging.error`
   --> src/mdtest_snippet.py:43:9
    |

@@ -262,7 +262,6 @@ help: De-duplicate exceptions
 7 |     pass
   |
 
-
 error[B014]: Exception handler with duplicate exception: `ValueError`
   --> src/mdtest_snippet.py:12:8
    |

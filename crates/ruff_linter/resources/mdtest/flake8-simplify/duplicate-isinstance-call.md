@@ -37,7 +37,6 @@ help: Merge `isinstance` calls for `a`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM101]: Multiple `isinstance` calls for `a`, merge into a single call
  --> src/mdtest_snippet.py:5:4
   |
@@ -51,7 +50,6 @@ help: Merge `isinstance` calls for `a`
 6 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM101]: Multiple `isinstance` calls for `a`, merge into a single call
  --> src/mdtest_snippet.py:9:4
@@ -108,7 +106,6 @@ help: Merge `isinstance` calls for `a`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM101]: Multiple `isinstance` calls for `a`, merge into a single call
   --> src/mdtest_snippet.py:19:5
    |
@@ -123,7 +120,6 @@ help: Merge `isinstance` calls for `a`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM101]: Multiple `isinstance` calls for expression, merge into a single call
   --> src/mdtest_snippet.py:23:4
    |
@@ -137,7 +133,6 @@ help: Merge `isinstance` calls
 24 |     pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM101]: Multiple `isinstance` calls for expression, merge into a single call
   --> src/mdtest_snippet.py:27:4
@@ -203,7 +198,6 @@ help: Merge `isinstance` calls for `a`
 3 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM101]: Multiple `isinstance` calls for `a`, merge into a single call
  --> src/mdtest_snippet.py:6:4
@@ -288,7 +282,6 @@ help: Merge `isinstance` calls for `x`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM101]: Multiple `isinstance` calls for `x`, merge into a single call
  --> src/mdtest_snippet.py:5:1
   |
@@ -302,7 +295,6 @@ help: Merge `isinstance` calls for `x`
 6 | # snapshot: duplicate-isinstance-call
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM101]: Multiple `isinstance` calls for `x`, merge into a single call
  --> src/mdtest_snippet.py:7:1
@@ -318,7 +310,6 @@ help: Merge `isinstance` calls for `x`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM101]: Multiple `isinstance` calls for `x`, merge into a single call
  --> src/mdtest_snippet.py:9:1
   |
@@ -333,7 +324,6 @@ help: Merge `isinstance` calls for `x`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM101]: Multiple `isinstance` calls for `x`, merge into a single call
   --> src/mdtest_snippet.py:11:2
    |
@@ -347,7 +337,6 @@ help: Merge `isinstance` calls for `x`
 12 | # snapshot: duplicate-isinstance-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM101]: Multiple `isinstance` calls for `x`, merge into a single call
   --> src/mdtest_snippet.py:13:1
@@ -389,7 +378,6 @@ help: Merge `isinstance` calls
 3 | # snapshot: duplicate-isinstance-call
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM101]: Multiple `isinstance` calls for expression, merge into a single call
  --> src/mdtest_snippet.py:4:1

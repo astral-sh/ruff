@@ -59,7 +59,6 @@ help: Remove explicit positional indices
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
  --> src/mdtest_snippet.py:5:1
   |
@@ -78,7 +77,6 @@ help: Remove explicit positional indices
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:10:1
    |
@@ -92,7 +90,6 @@ help: Remove explicit positional indices
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:13:1
@@ -108,7 +105,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:16:5
    |
@@ -123,7 +119,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:19:1
    |
@@ -137,7 +132,6 @@ help: Remove explicit positional indices
 20 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:22:5
@@ -157,7 +151,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:26:1
    |
@@ -171,7 +164,6 @@ help: Remove explicit positional indices
 27 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:29:1
@@ -230,7 +222,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:39:5
    |
@@ -247,7 +238,6 @@ help: Remove explicit positional indices
 41 | )
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:44:1
@@ -323,7 +313,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:53:1
    |
@@ -337,7 +326,6 @@ help: Remove explicit positional indices
 54 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:56:1
@@ -353,7 +341,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:59:1
    |
@@ -367,7 +354,6 @@ help: Remove explicit positional indices
 60 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:62:1
@@ -383,7 +369,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:65:1
    |
@@ -397,7 +382,6 @@ help: Remove explicit positional indices
 66 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:68:1
@@ -413,7 +397,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:71:1
    |
@@ -427,7 +410,6 @@ help: Remove explicit positional indices
 72 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:74:1
@@ -443,7 +425,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:77:1
    |
@@ -457,7 +438,6 @@ help: Remove explicit positional indices
 78 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:80:1
@@ -473,7 +453,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:83:1
    |
@@ -488,7 +467,6 @@ help: Remove explicit positional indices
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:86:1
    |
@@ -502,7 +480,6 @@ help: Remove explicit positional indices
 87 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:89:1

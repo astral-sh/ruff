@@ -41,7 +41,6 @@ help: Remove this comment
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF028]: This suppression comment is invalid because it cannot be on its own line
   --> src/mdtest_snippet.py:14:5
    |
@@ -124,7 +123,6 @@ help: Remove this comment
 3 | @fmt_off_between_lists
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF028]: This suppression comment is invalid because it cannot be directly above an alternate body
   --> src/mdtest_snippet.py:20:5

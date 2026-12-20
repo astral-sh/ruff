@@ -65,14 +65,12 @@ error[AIR301]: `airflow.PY36` is removed in Airflow 3.0
    | ^^^^
 help: Use `sys.version_info` instead
 
-
 error[AIR301]: `airflow.PY37` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:44:7
    |
 44 | PY36, PY37, PY38, PY39, PY310, PY311, PY312
    |       ^^^^
 help: Use `sys.version_info` instead
-
 
 error[AIR301]: `airflow.PY38` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:44:13
@@ -81,14 +79,12 @@ error[AIR301]: `airflow.PY38` is removed in Airflow 3.0
    |             ^^^^
 help: Use `sys.version_info` instead
 
-
 error[AIR301]: `airflow.PY39` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:44:19
    |
 44 | PY36, PY37, PY38, PY39, PY310, PY311, PY312
    |                   ^^^^
 help: Use `sys.version_info` instead
-
 
 error[AIR301]: `airflow.PY310` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:44:25
@@ -97,14 +93,12 @@ error[AIR301]: `airflow.PY310` is removed in Airflow 3.0
    |                         ^^^^^
 help: Use `sys.version_info` instead
 
-
 error[AIR301]: `airflow.PY311` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:44:32
    |
 44 | PY36, PY37, PY38, PY39, PY310, PY311, PY312
    |                                ^^^^^
 help: Use `sys.version_info` instead
-
 
 error[AIR301]: `airflow.PY312` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:44:39
@@ -133,7 +127,6 @@ error[AIR301]: `airflow.api_connexion.security.requires_access` is removed in Ai
 47 | requires_access
    | ^^^^^^^^^^^^^^^
 help: Use `airflow.api_fastapi.core_api.security.requires_access_*` instead
-
 
 error[AIR301]: `airflow.contrib.aws_athena_hook.AWSAthenaHook` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:50:1
@@ -170,7 +163,6 @@ error[AIR301]: `airflow.datasets.DatasetAliasEvent` is removed in Airflow 3.0
 54 | DatasetAliasEvent()
    | ^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `airflow.datasets.DatasetEvent` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:56:1
    |
@@ -178,14 +170,12 @@ error[AIR301]: `airflow.datasets.DatasetEvent` is removed in Airflow 3.0
    | ^^^^^^^^^^^^
 help: `DatasetEvent` has been made private in Airflow 3. Use `dict[str, Any]` for the time being. An `AssetEvent` type will be added to the apache-airflow-task-sdk in a future version.
 
-
 error[AIR301]: `airflow.operators.subdag.SubDagOperator` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:60:1
    |
 60 | SubDagOperator()
    | ^^^^^^^^^^^^^^
 help: The whole `airflow.subdag` module has been removed.
-
 
 error[AIR301]: `airflow.operators.postgres_operator.Mapping` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:63:1
@@ -227,13 +217,11 @@ error[AIR301]: `airflow.triggers.external_task.TaskStateTrigger` is removed in A
 69 | TaskStateTrigger()
    | ^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `airflow.utils.dates.date_range` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:72:1
    |
 72 | dates.date_range
    | ^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `airflow.utils.dates.days_ago` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:74:1
@@ -242,13 +230,11 @@ error[AIR301]: `airflow.utils.dates.days_ago` is removed in Airflow 3.0
    | ^^^^^^^^^^^^^^
 help: Use `pendulum.today('UTC').add(days=-N, ...)` instead
 
-
 error[AIR301]: `airflow.utils.dates.date_range` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:77:1
    |
 77 | date_range
    | ^^^^^^^^^^
-
 
 error[AIR301]: `airflow.utils.dates.days_ago` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:79:1
@@ -257,13 +243,11 @@ error[AIR301]: `airflow.utils.dates.days_ago` is removed in Airflow 3.0
    | ^^^^^^^^
 help: Use `pendulum.today('UTC').add(days=-N, ...)` instead
 
-
 error[AIR301]: `airflow.utils.dates.infer_time_unit` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:81:1
    |
 81 | infer_time_unit
    | ^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `airflow.utils.dates.parse_execution_date` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:83:1
@@ -271,13 +255,11 @@ error[AIR301]: `airflow.utils.dates.parse_execution_date` is removed in Airflow 
 83 | parse_execution_date
    | ^^^^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `airflow.utils.dates.round_time` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:85:1
    |
 85 | round_time
    | ^^^^^^^^^^
-
 
 error[AIR301]: `airflow.utils.dates.scale_time_units` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:87:1
@@ -323,13 +305,11 @@ error[AIR301]: `airflow.utils.dag_cycle_tester.test_cycle` is removed in Airflow
 93 | test_cycle
    | ^^^^^^^^^^
 
-
 error[AIR301]: `airflow.utils.db.create_session` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:97:1
    |
 97 | create_session
    | ^^^^^^^^^^^^^^
-
 
 error[AIR301]: `airflow.utils.file.mkdirs` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:101:1
@@ -338,13 +318,11 @@ error[AIR301]: `airflow.utils.file.mkdirs` is removed in Airflow 3.0
     | ^^^^^^
 help: Use `pathlib.Path({path}).mkdir` instead
 
-
 error[AIR301]: `airflow.utils.state.SHUTDOWN` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:105:1
     |
 105 | SHUTDOWN
     | ^^^^^^^^
-
 
 error[AIR301]: `airflow.utils.state.terminating_states` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:107:1
@@ -379,13 +357,11 @@ error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.DUMMY` is removed in Airf
 110 | TriggerRule.DUMMY
     | ^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `airflow.www.auth.has_access` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:114:1
     |
 114 | has_access
     | ^^^^^^^^^^
-
 
 error[AIR301]: `airflow.www.auth.has_access_dataset` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:116:1
@@ -393,13 +369,11 @@ error[AIR301]: `airflow.www.auth.has_access_dataset` is removed in Airflow 3.0
 116 | has_access_dataset
     | ^^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `airflow.www.utils.get_sensitive_variables_fields` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:119:1
     |
 119 | get_sensitive_variables_fields
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `airflow.www.utils.should_hide_value_for_key` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:121:1
@@ -454,7 +428,6 @@ help: Use `requires_access_asset` from `airflow.api_fastapi.core_api.security` i
 20 |
    |
 
-
 error[AIR301]: `airflow.auth.managers.models.resource_details.DatasetDetails` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:21:1
    |
@@ -506,7 +479,6 @@ help: Use `AssetManager` from `airflow.assets.manager` instead.
 26 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `airflow.datasets.manager.dataset_manager` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:26:1
    |
@@ -524,7 +496,6 @@ help: Use `asset_manager` from `airflow.assets.manager` instead.
 28 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `airflow.datasets.manager.resolve_dataset_manager` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:28:1
    |
@@ -541,7 +512,6 @@ help: Use `resolve_asset_manager` from `airflow.assets.manager` instead.
 29 + resolve_asset_manager()
 30 |
    |
-
 
 error[AIR301]: `airflow.lineage.hook.DatasetLineageInfo` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:31:1
@@ -598,7 +568,6 @@ help: Use `PatternAllowListValidator` from `airflow.metrics.validators` instead.
 35 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `airflow.metrics.validators.BlockListValidator` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:36:1
    |
@@ -617,7 +586,6 @@ help: Use `PatternBlockListValidator` from `airflow.metrics.validators` instead.
 37 |
    |
 
-
 error[AIR301]: `airflow.secrets.local_filesystem.load_connections` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:39:1
    |
@@ -635,7 +603,6 @@ help: Use `load_connections_dict` from `airflow.secrets.local_filesystem` instea
 39 + load_connections_dict()
 40 |
    |
-
 
 error[AIR301]: `airflow.security.permissions.RESOURCE_DATASET` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:42:1
@@ -689,7 +656,6 @@ help: Use `on_asset_created` from `airflow.listeners.spec.asset` instead.
 52 + on_asset_created()
 53 | # snapshot: airflow3-removal
    |
-
 
 error[AIR301]: `airflow.listeners.spec.dataset.on_dataset_changed` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:53:1
@@ -745,7 +711,6 @@ help: Use `sanitize_uri` from `airflow.providers.mysql.assets.mysql` instead.
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR301]: `airflow.providers.postgres.datasets.postgres.sanitize_uri` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:65:1
    |
@@ -759,7 +724,6 @@ help: Use `sanitize_uri` from `airflow.providers.postgres.assets.postgres` inste
 63 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR301]: `airflow.providers.trino.datasets.trino.sanitize_uri` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:70:1
@@ -806,7 +770,6 @@ help: `BaseNotifier` has been moved to `airflow.sdk.bases.notifier` since Airflo
 73 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR301]: `airflow.auth.managers.base_auth_manager.BaseAuthManager` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:80:1
@@ -866,7 +829,6 @@ help: Use `conf.get` from `airflow.configuration` instead.
 104 | from airflow.hooks.base_hook import BaseHook
     |
 
-
 error[AIR301]: `airflow.configuration.getboolean` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:6
     |
@@ -883,7 +845,6 @@ help: Use `conf.getboolean` from `airflow.configuration` instead.
 103 + get, conf, getfloat, getint, has_option, remove_option, as_dict, set
 104 | from airflow.hooks.base_hook import BaseHook
     |
-
 
 error[AIR301]: `airflow.configuration.getfloat` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:18
@@ -902,7 +863,6 @@ help: Use `conf.getfloat` from `airflow.configuration` instead.
 104 | from airflow.hooks.base_hook import BaseHook
     |
 
-
 error[AIR301]: `airflow.configuration.getint` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:28
     |
@@ -919,7 +879,6 @@ help: Use `conf.getint` from `airflow.configuration` instead.
 103 + get, getboolean, getfloat, conf, has_option, remove_option, as_dict, set
 104 | from airflow.hooks.base_hook import BaseHook
     |
-
 
 error[AIR301]: `airflow.configuration.has_option` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:36
@@ -938,7 +897,6 @@ help: Use `conf.has_option` from `airflow.configuration` instead.
 104 | from airflow.hooks.base_hook import BaseHook
     |
 
-
 error[AIR301]: `airflow.configuration.remove_option` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:48
     |
@@ -956,7 +914,6 @@ help: Use `conf.remove_option` from `airflow.configuration` instead.
 104 | from airflow.hooks.base_hook import BaseHook
     |
 
-
 error[AIR301]: `airflow.configuration.as_dict` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:63
     |
@@ -973,7 +930,6 @@ help: Use `conf.as_dict` from `airflow.configuration` instead.
 103 + get, getboolean, getfloat, getint, has_option, remove_option, conf, set
 104 | from airflow.hooks.base_hook import BaseHook
     |
-
 
 error[AIR301]: `airflow.configuration.set` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:102:72
@@ -1025,7 +981,6 @@ help: `BaseHook` has been moved to `airflow.hooks.base` since Airflow 3.0. Impor
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR301]: `airflow.sensors.base_sensor_operator.BaseSensorOperator` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:111:1
     |
@@ -1070,7 +1025,6 @@ help: `chain` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-air
 120 + chain
 121 | # snapshot: airflow3-removal
     |
-
 
 error[AIR301]: `airflow.utils.helpers.cross_downstream` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:121:1
@@ -1120,7 +1074,6 @@ help: Use `TemporaryDirectory` from `tempfile` instead.
 124 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR301]: `airflow.utils.log.secrets_masker` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:131:1
@@ -1188,7 +1141,6 @@ help: Use `iter_assets` instead
 28 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `iter_dataset_aliases` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:29:19
    |
@@ -1240,7 +1192,6 @@ help: Use `iter_assets` instead
 34 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `iter_dataset_aliases` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:35:29
    |
@@ -1253,7 +1204,6 @@ help: Use `iter_asset_aliases` instead
 35 + dataset_to_test_method_call.iter_asset_aliases()
 36 |
    |
-
 
 error[AIR301]: `iter_datasets` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:39:27
@@ -1268,7 +1218,6 @@ help: Use `iter_assets` instead
 40 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `iter_dataset_aliases` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:41:27
    |
@@ -1282,7 +1231,6 @@ help: Use `iter_asset_aliases` instead
 42 |
    |
 
-
 error[AIR301]: `iter_datasets` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:45:25
    |
@@ -1295,7 +1243,6 @@ help: Use `iter_assets` instead
 45 + any_to_test_method_call.iter_assets()
 46 | # snapshot: airflow3-removal
    |
-
 
 error[AIR301]: `iter_dataset_aliases` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:47:25
@@ -1347,7 +1294,6 @@ help: Use `AssetManager` from `airflow.assets.manager` instead.
 52 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `register_dataset_change` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:52:4
    |
@@ -1360,7 +1306,6 @@ help: Use `register_asset_change` instead
 52 + dm.register_asset_change()
 53 | # snapshot: airflow3-removal
    |
-
 
 error[AIR301]: `create_datasets` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:54:4
@@ -1375,7 +1320,6 @@ help: Use `create_assets` instead
 55 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `notify_dataset_created` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:56:4
    |
@@ -1389,7 +1333,6 @@ help: Use `notify_asset_created` instead
 57 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `notify_dataset_changed` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:58:4
    |
@@ -1402,7 +1345,6 @@ help: Use `notify_asset_changed` instead
 58 + dm.notify_asset_changed()
 59 | # snapshot: airflow3-removal
    |
-
 
 error[AIR301]: `notify_dataset_alias_created` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:60:4
@@ -1457,7 +1399,6 @@ help: Use `AssetLineageInfo` from `airflow.lineage.hook` instead.
 64 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:65:9
    |
@@ -1470,7 +1411,6 @@ help: Use `asset` instead
 65 + dl_info.asset
 66 |
    |
-
 
 error[AIR301]: `create_dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:69:5
@@ -1485,7 +1425,6 @@ help: Use `create_asset` instead
 70 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `add_input_dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:71:5
    |
@@ -1499,7 +1438,6 @@ help: Use `add_input_asset` instead
 72 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `add_output_dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:73:5
    |
@@ -1512,7 +1450,6 @@ help: Use `add_output_asset` instead
 73 + hlc.add_output_asset()
 74 | # snapshot: airflow3-removal
    |
-
 
 error[AIR301]: `collected_datasets` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:75:5
@@ -1547,7 +1484,6 @@ error[AIR301]: `create_dagrun` is removed in Airflow 3.0
    |
 79 | test_dag.create_dagrun()
    |          ^^^^^^^^^^^^^
-
 
 error[AIR301]: `is_authorized_dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:83:5
@@ -1608,7 +1544,6 @@ help: Use `get_conn_value` instead
 94 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `get_connections` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:95:13
    |
@@ -1622,7 +1557,6 @@ help: Use `get_connection` instead
 96 |
    |
 
-
 error[AIR301]: `get_conn_uri` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:99:15
    |
@@ -1635,7 +1569,6 @@ help: Use `get_conn_value` instead
 99  + vault_backend.get_conn_value()
 100 | # snapshot: airflow3-removal
     |
-
 
 error[AIR301]: `get_connections` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:101:15
@@ -1680,7 +1613,6 @@ help: Use `initialize_providers_asset_uri_resources` instead
 109 | # snapshot: airflow3-removal
     |
 
-
 error[AIR301]: `dataset_factories` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:110:4
     |
@@ -1694,7 +1626,6 @@ help: Use `asset_factories` instead
 111 | # snapshot: airflow3-removal
     |
 
-
 error[AIR301]: `dataset_uri_handlers` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:112:4
     |
@@ -1707,7 +1638,6 @@ help: Use `asset_uri_handlers` instead
 112 + pm.asset_uri_handlers
 113 | # snapshot: airflow3-removal
     |
-
 
 error[AIR301]: `dataset_to_openlineage_converters` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:114:4
@@ -1752,7 +1682,6 @@ help: Use `get_conn_value` instead
 119 | # snapshot: airflow3-removal
     |
 
-
 error[AIR301]: `get_connections` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:120:21
     |
@@ -1765,7 +1694,6 @@ help: Use `get_connection` instead
 120 + base_secret_backend.get_connection()
 121 |
     |
-
 
 error[AIR301]: `get_connections` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:124:5
@@ -1804,7 +1732,6 @@ error[AIR301]: `create_dagrun` is removed in Airflow 3.0
     |
 130 | test_dag.create_dagrun()
     |          ^^^^^^^^^^^^^
-
 
 error[AIR301]: `create_dagrun` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:136:10
@@ -1876,7 +1803,6 @@ help: Use `schedule` instead
 23 |
    |
 
-
 error[AIR301]: `timetable` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:25:31
    |
@@ -1889,7 +1815,6 @@ help: Use `schedule` instead
 25 + DAG(dag_id="class_timetable", schedule=NullTimetable())
 26 |
    |
-
 
 error[AIR301]: `concurrency` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:28:33
@@ -1904,7 +1829,6 @@ help: Use `max_active_tasks` instead
 29 |
    |
 
-
 error[AIR301]: `fail_stop` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:31:31
    |
@@ -1918,13 +1842,11 @@ help: Use `fail_fast` instead
 32 |
    |
 
-
 error[AIR301]: `default_view` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:34:34
    |
 34 | DAG(dag_id="class_default_view", default_view="dag_default_view")
    |                                  ^^^^^^^^^^^^
-
 
 error[AIR301]: `orientation` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:37:33
@@ -1968,7 +1890,6 @@ help: Use `schedule` instead
 49 + @dag(schedule="0 * * * *")
 50 | def decorator_schedule_interval():
    |
-
 
 error[AIR301]: `timetable` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:55:6
@@ -2063,7 +1984,6 @@ help: Use `logical_date` instead
 65 |     )
    |
 
-
 error[AIR301]: `execution_date` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:68:62
    |
@@ -2076,7 +1996,6 @@ help: Use `logical_date` instead
 68 +         task_id="trigger_dagrun_op2", trigger_dag_id="test", logical_date="2024-12-04"
 69 |     )
    |
-
 
 error[AIR301]: `use_task_execution_day` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:74:33
@@ -2091,7 +2010,6 @@ help: Use `use_task_logical_date` instead
 75 |     )
    |
 
-
 error[AIR301]: `task_concurrency` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:74:62
    |
@@ -2105,7 +2023,6 @@ help: Use `max_active_tis_per_dag` instead
 75 |     )
    |
 
-
 error[AIR301]: `use_task_execution_day` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:79:9
    |
@@ -2118,7 +2035,6 @@ help: Use `use_task_logical_date` instead
 79 +         use_task_logical_date=True,
 80 |         sla=timedelta(seconds=10),
    |
-
 
 error[AIR301]: `use_task_execution_day` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:107:9
@@ -2159,13 +2075,11 @@ error[AIR301]: `filename_template` is removed in Airflow 3.0
 117 | S3TaskHandler(filename_template="/tmp/test")
     |               ^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `filename_template` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:119:17
     |
 119 | HdfsTaskHandler(filename_template="/tmp/test")
     |                 ^^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `filename_template` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:121:26
@@ -2173,13 +2087,11 @@ error[AIR301]: `filename_template` is removed in Airflow 3.0
 121 | ElasticsearchTaskHandler(filename_template="/tmp/test")
     |                          ^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `filename_template` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:123:16
     |
 123 | GCSTaskHandler(filename_template="/tmp/test")
     |                ^^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `appbuilder` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:126:15
@@ -2220,7 +2132,6 @@ help: Use `default` instead
 132 + Variable.get("key", default="deprecated")
 133 | # snapshot: airflow3-removal
     |
-
 
 error[AIR301]: `default_var` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:134:25
@@ -2299,7 +2210,6 @@ error[AIR301]: `provide_context` is removed in Airflow 3.0
     |
 156 | PythonOperator(task_id="task", python_callable=lambda: None, provide_context=True)
     |                                                              ^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `provide_context` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:167:5
@@ -2402,7 +2312,6 @@ error[AIR301]: `provide_context` is removed in Airflow 3.0
 233 | PythonOperator(task_id="task", python_callable=lambda: None, provide_context=True)
     |                                                              ^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `provide_context` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:244:5
     |
@@ -2497,7 +2406,6 @@ help: Use `none_failed_min_one_success` instead
 306 | def invalid_trigger_rule_task():
     |
 
-
 error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.NONE_FAILED_OR_SKIPPED` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:310:20
     |
@@ -2511,7 +2419,6 @@ help: Use `NONE_FAILED_MIN_ONE_SUCCESS` instead
 311 | def invalid_trigger_rule_task():
     |
 
-
 error[AIR301]: `none_failed_or_skipped` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:322:18
     |
@@ -2524,7 +2431,6 @@ help: Use `none_failed_min_one_success` instead
 322 +     trigger_rule="none_failed_min_one_success",
 323 | )
     |
-
 
 error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.NONE_FAILED_OR_SKIPPED` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:329:18
@@ -2592,7 +2498,6 @@ help: Use `none_failed_min_one_success` instead
 339 | def invalid_trigger_rule_task():
     |
 
-
 error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.NONE_FAILED_OR_SKIPPED` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:343:20
     |
@@ -2606,7 +2511,6 @@ help: Use `NONE_FAILED_MIN_ONE_SUCCESS` instead
 344 | def invalid_trigger_rule_task():
     |
 
-
 error[AIR301]: `none_failed_or_skipped` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:355:18
     |
@@ -2619,7 +2523,6 @@ help: Use `none_failed_min_one_success` instead
 355 +     trigger_rule="none_failed_min_one_success",
 356 | )
     |
-
 
 error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.NONE_FAILED_OR_SKIPPED` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:362:18
@@ -2673,7 +2576,6 @@ help: Use `none_failed_min_one_success` instead
 375 +     trigger_rule="none_failed_min_one_success",
 376 | )
     |
-
 
 error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.NONE_FAILED_OR_SKIPPED` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:384:18
@@ -2729,7 +2631,6 @@ help: Use `none_failed_min_one_success` instead
 396 +     trigger_rule="none_failed_min_one_success",
 397 | )
     |
-
 
 error[AIR301]: `airflow.utils.trigger_rule.TriggerRule.NONE_FAILED_OR_SKIPPED` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:406:18
@@ -2802,13 +2703,11 @@ error[AIR301]: `conf` is removed in Airflow 3.0
 23 |     print("access invalid key", context["conf"])
    |                                         ^^^^^^
 
-
 error[AIR301]: `conf` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:25:45
    |
 25 |     print("access invalid key", context.get("conf"))
    |                                             ^^^^^^
-
 
 error[AIR301]: `execution_date` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:32:5
@@ -2816,13 +2715,11 @@ error[AIR301]: `execution_date` is removed in Airflow 3.0
 32 |     execution_date, tomorrow_ds, logical_date, **context
    |     ^^^^^^^^^^^^^^
 
-
 error[AIR301]: `tomorrow_ds` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:32:21
    |
 32 |     execution_date, tomorrow_ds, logical_date, **context
    |                     ^^^^^^^^^^^
-
 
 error[AIR301]: `conf` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:36:45
@@ -2875,13 +2772,11 @@ error[AIR301]: `execution_date` is removed in Airflow 3.0
 46 |     execution_date = context["execution_date"]
    |                              ^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `next_ds` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:48:23
    |
 48 |     next_ds = context["next_ds"]
    |                       ^^^^^^^^^
-
 
 error[AIR301]: `next_ds_nodash` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:50:30
@@ -2889,13 +2784,11 @@ error[AIR301]: `next_ds_nodash` is removed in Airflow 3.0
 50 |     next_ds_nodash = context["next_ds_nodash"]
    |                              ^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `next_execution_date` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:52:35
    |
 52 |     next_execution_date = context["next_execution_date"]
    |                                   ^^^^^^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `prev_ds` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:54:23
@@ -2903,13 +2796,11 @@ error[AIR301]: `prev_ds` is removed in Airflow 3.0
 54 |     prev_ds = context["prev_ds"]
    |                       ^^^^^^^^^
 
-
 error[AIR301]: `prev_ds_nodash` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:56:30
    |
 56 |     prev_ds_nodash = context["prev_ds_nodash"]
    |                              ^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `prev_execution_date` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:58:35
@@ -2917,13 +2808,11 @@ error[AIR301]: `prev_execution_date` is removed in Airflow 3.0
 58 |     prev_execution_date = context["prev_execution_date"]
    |                                   ^^^^^^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `prev_execution_date_success` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:60:43
    |
 60 |     prev_execution_date_success = context["prev_execution_date_success"]
    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `tomorrow_ds` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:62:27
@@ -2931,20 +2820,17 @@ error[AIR301]: `tomorrow_ds` is removed in Airflow 3.0
 62 |     tomorrow_ds = context["tomorrow_ds"]
    |                           ^^^^^^^^^^^^^
 
-
 error[AIR301]: `yesterday_ds` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:64:28
    |
 64 |     yesterday_ds = context["yesterday_ds"]
    |                            ^^^^^^^^^^^^^^
 
-
 error[AIR301]: `yesterday_ds_nodash` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:66:35
    |
 66 |     yesterday_ds_nodash = context["yesterday_ds_nodash"]
    |                                   ^^^^^^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `triggering_dataset_events` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:68:22
@@ -3025,7 +2911,6 @@ error[AIR301]: `tomorrow_ds` is removed in Airflow 3.0
 105 |     print(kwargs.get("tomorrow_ds"))
     |                      ^^^^^^^^^^^^^
 
-
 error[AIR301]: `execution_date` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:108:11
     |
@@ -3077,7 +2962,6 @@ error[AIR301]: `conf` is removed in Airflow 3.0
     |
 121 |         print("access invalid key", context.get("conf"))
     |                                                 ^^^^^^
-
 
 error[AIR301]: `execution_date` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:125:42
@@ -3213,14 +3097,12 @@ error[AIR301]: `external_trigger` is removed in Airflow 3.0
     |                   ^^^^^^^^^^^^^^^^
 help: `external_trigger` is removed; it cannot be accessed from `context["dag_run"]`
 
-
 error[AIR301]: `external_trigger` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:205:19
     |
 205 |     print(dag_run.external_trigger)
     |                   ^^^^^^^^^^^^^^^^
 help: `external_trigger` is removed; it cannot be accessed from `context["dag_run"]`
-
 
 error[AIR301]: `external_trigger` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:210:30
@@ -3229,14 +3111,12 @@ error[AIR301]: `external_trigger` is removed in Airflow 3.0
     |                              ^^^^^^^^^^^^^^^^
 help: `external_trigger` is removed; it cannot be accessed from `context["dag_run"]`
 
-
 error[AIR301]: `external_trigger` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:215:34
     |
 215 |     print(context.get("dag_run").external_trigger)
     |                                  ^^^^^^^^^^^^^^^^
 help: `external_trigger` is removed; it cannot be accessed from `context["dag_run"]`
-
 
 error[AIR301]: `external_trigger` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:222:19
@@ -3289,14 +3169,12 @@ error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
     |                                   ^^^^^^^^^^^^^^^
 help: Accessing `inlet_events` via a string key is deprecated; use `context["inlet_events"][Asset(uri="this://is-url")]` instead of `context["inlet_events"]["this://is-url"]`.
 
-
 error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:229:39
     |
 229 |     print(context.get("inlet_events")["this://is-url"])
     |                                       ^^^^^^^^^^^^^^^
 help: Accessing `inlet_events` via a string key is deprecated; use `context["inlet_events"][Asset(uri="this://is-url")]` instead of `context["inlet_events"]["this://is-url"]`.
-
 
 error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:231:39
@@ -3305,7 +3183,6 @@ error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
     |                                       ^^^^^^^^^^^^^^^
 help: Accessing `inlet_events` via a string key is deprecated; use `context["inlet_events"][Asset(uri="this://is-url")]` instead of `context["inlet_events"]["this://is-url"]`.
 
-
 error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:233:43
     |
@@ -3313,14 +3190,12 @@ error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
     |                                           ^^^^^^^^^^^^^^^
 help: Accessing `inlet_events` via a string key is deprecated; use `context["inlet_events"][Asset(uri="this://is-url")]` instead of `context["inlet_events"]["this://is-url"]`.
 
-
 error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:240:24
     |
 240 |     print(inlet_events["this://is-url"])
     |                        ^^^^^^^^^^^^^^^
 help: Accessing `inlet_events` via a string key is deprecated; use `context["inlet_events"][Asset(uri="this://is-url")]` instead of `context["inlet_events"]["this://is-url"]`.
-
 
 error[AIR301]: `inlet_events["<uri>"]` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:242:28
@@ -3357,7 +3232,6 @@ error[AIR301]: `execution_date` is removed in Airflow 3.0
     |
 260 |     execution_date = context["execution_date"]
     |                              ^^^^^^^^^^^^^^^^
-
 
 error[AIR301]: `next_ds` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:262:23
@@ -3398,13 +3272,11 @@ error[AIR301]: `execution_date` is removed in Airflow 3.0
 273 |     execution_date = context["execution_date"]
     |                              ^^^^^^^^^^^^^^^^
 
-
 error[AIR301]: `next_ds` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:280:23
     |
 280 |     next_ds = context["next_ds"]
     |                       ^^^^^^^^^
-
 
 error[AIR301]: `tomorrow_ds` is removed in Airflow 3.0
    --> src/mdtest_snippet.py:287:27
@@ -3570,7 +3442,6 @@ help: Use `AssetInfo` from `airflow.providers.openlineage.utils.utils` instead.
 16 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `airflow.providers.openlineage.utils.utils.translate_airflow_dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:16:1
    |
@@ -3617,7 +3488,6 @@ help: Use `load_connections_dict` from `airflow.secrets.local_filesystem` instea
 18 + load_connections_dict()
 19 |
    |
-
 
 error[AIR301]: `airflow.security.permissions.RESOURCE_DATASET` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:21:1
@@ -3677,7 +3547,6 @@ help: Use `create_asset` from `airflow.providers.amazon.aws.assets.s3` instead.
 30 | # snapshot: airflow3-removal
    |
 
-
 error[AIR301]: `airflow.providers.amazon.aws.datasets.s3.convert_dataset_to_openlineage` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:30:1
    |
@@ -3736,7 +3605,6 @@ help: Use `create_asset` from `airflow.providers.google.assets.bigquery` instead
 46 |
    |
 
-
 error[AIR301]: `airflow.providers.google.datasets.gcs.create_dataset` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:52:1
    |
@@ -3752,7 +3620,6 @@ help: Use `create_asset` from `airflow.providers.google.assets.gcs` instead.
 53 + create_asset()
 54 | # snapshot: airflow3-removal
    |
-
 
 error[AIR301]: `airflow.providers.google.datasets.gcs.convert_dataset_to_openlineage` is removed in Airflow 3.0
   --> src/mdtest_snippet.py:54:1

@@ -101,14 +101,12 @@ error[ASYNC100]: A `with anyio.move_on_after(...):` context does not contain any
 38 | |         ...
    | |___________^
 
-
 error[ASYNC100]: A `with anyio.fail_after(...):` context does not contain any `await` statements. This makes it pointless, as the timeout can only be triggered by a checkpoint.
   --> src/mdtest_snippet.py:42:5
    |
 42 | /     with anyio.fail_after():
 43 | |         ...
    | |___________^
-
 
 error[ASYNC100]: A `with anyio.CancelScope(...):` context does not contain any `await` statements. This makes it pointless, as the timeout can only be triggered by a checkpoint.
   --> src/mdtest_snippet.py:47:5
@@ -163,7 +161,6 @@ error[ASYNC100]: A `with asyncio.timeout(...):` context does not contain any `aw
 60 | /     async with asyncio.timeout(delay=0.2):
 61 | |         ...
    | |___________^
-
 
 error[ASYNC100]: A `with asyncio.timeout_at(...):` context does not contain any `await` statements. This makes it pointless, as the timeout can only be triggered by a checkpoint.
   --> src/mdtest_snippet.py:65:5

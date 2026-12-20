@@ -36,7 +36,6 @@ help: Parenthesize the `and` subexpression
 5 | # snapshot: unclear-boolean-precedence
   |
 
-
 error[RUF021]: Parenthesize `a and b` expressions when chaining `and` and `or` together, to make the precedence clear
  --> src/mdtest_snippet.py:6:10
   |
@@ -151,7 +150,6 @@ help: Parenthesize the `and` subexpression
 25 |     pass
    |
 
-
 error[RUF021]: Parenthesize `a and b` expressions when chaining `and` and `or` together, to make the precedence clear
   --> src/mdtest_snippet.py:24:18
    |
@@ -216,7 +214,6 @@ help: Parenthesize the `and` subexpression
 31 + assert (not a and b) or c or d  # RUF021: => `(not a and b) or c or d`
 32 |
    |
-
 
 error[RUF021]: Parenthesize `a and b` expressions when chaining `and` and `or` together, to make the precedence clear
   --> src/mdtest_snippet.py:34:4
@@ -347,7 +344,6 @@ help: Parenthesize the `and` subexpression
 5 +     and some_third_reasonably_long_condition)
 6 |     # snapshot: unclear-boolean-precedence
   |
-
 
 error[RUF021]: Parenthesize `a and b` expressions when chaining `and` and `or` together, to make the precedence clear
   --> src/mdtest_snippet.py:7:8

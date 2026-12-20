@@ -67,7 +67,6 @@ help: Replace `assertEqual` with `assertEquals`
 10 |
    |
 
-
 error[UP005]: `failUnlessAlmostEqual` is deprecated, use `assertAlmostEqual`
   --> src/mdtest_snippet.py:13:9
    |
@@ -80,7 +79,6 @@ help: Replace `assertAlmostEqual` with `failUnlessAlmostEqual`
 13 +         self.assertAlmostEqual(1, 1.1)
 14 |
    |
-
 
 error[UP005]: `assertNotRegexpMatches` is deprecated, use `assertNotRegex`
   --> src/mdtest_snippet.py:16:9

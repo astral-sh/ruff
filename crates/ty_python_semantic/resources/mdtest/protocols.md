@@ -405,7 +405,6 @@ help: Remove the type parameters from the `Protocol` base
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and subscripted `Generic`
   --> src/mdtest_snippet.py:10:11
    |
@@ -424,7 +423,6 @@ help: Remove the type parameters from the `Protocol` base
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and subscripted `Generic`
   --> src/mdtest_snippet.py:16:3
@@ -447,7 +445,6 @@ help: Remove the type parameters from the `Protocol` base
 17 |   # and a newline...
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and use PEP 695 type variables
   --> src/mdtest_snippet.py:32:14
@@ -680,7 +677,6 @@ error[not-callable]: Object of type `<special-form 'typing.Protocol'>` is not ca
 4 | reveal_type(Protocol())  # revealed: Unknown
   |             ^^^^^^^^^^
 
-
 error[abstract-class-instantiation]: Cannot instantiate class `MyProtocol`
   --> src/mdtest_snippet.py:10:13
    |
@@ -691,7 +687,6 @@ info: Protocol classes cannot be instantiated
   |
 6 | class MyProtocol(Protocol):
   |       ^^^^^^^^^^^^^^^^^^^^ `MyProtocol` declared as a protocol here
-
 
 error[abstract-class-instantiation]: Cannot instantiate class `GenericProtocol`
   --> src/mdtest_snippet.py:16:13
@@ -937,7 +932,6 @@ info: `NotAProtocol` is declared here, but it is not a protocol class:
   |       ^^^^^^^^^^^^
 info: A class is only a protocol class if it directly inherits from `typing.Protocol` or `typing_extensions.Protocol`
 info: See https://typing.python.org/en/latest/spec/protocol.html#
-
 
 error[invalid-argument-type]: Invalid argument to `get_protocol_members`
  --> src/mdtest_snippet.py:9:1
@@ -1895,7 +1889,6 @@ info: Assigning to an undeclared variable in a protocol class leads to an ambigu
   |       ^^^^^^^^^^^ `A` declared as a protocol here
 info: No declarations found for `a` in the body of `A` or any of its superclasses
 
-
 warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
   --> src/a.py:14:5
    |
@@ -1908,7 +1901,6 @@ info: Assigning to an undeclared variable in a protocol class leads to an ambigu
   |       ^^^^^^^^^^^ `A` declared as a protocol here
 info: No declarations found for `b` in the body of `A` or any of its superclasses
 
-
 warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
   --> src/a.py:17:9
    |
@@ -1920,7 +1912,6 @@ info: Assigning to an undeclared variable in a protocol class leads to an ambigu
 6 | class A(Protocol):
   |       ^^^^^^^^^^^ `A` declared as a protocol here
 info: No declarations found for `c` in the body of `A` or any of its superclasses
-
 
 warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
   --> src/a.py:22:9
@@ -7446,7 +7437,6 @@ info: `HasX` is declared as a protocol class, but it is not declared as runtime-
 info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
 info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 
-
 error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:12:8
    |
@@ -7534,7 +7524,6 @@ info: A protocol class cannot be used in `issubclass` checks if it has non-metho
 20 |     x: int
    |     ^ Non-method member `x` declared here
 
-
 error[isinstance-against-protocol]: Class `MultipleNonMethodMembers` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:48:8
    |
@@ -7577,7 +7566,6 @@ info: `HasX` is declared as a protocol class, but it is not declared as runtime-
 info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
 info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 
-
 error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `isinstance`
   --> src/mdtest_snippet.py:64:5
    |
@@ -7590,7 +7578,6 @@ info: `HasX` is declared as a protocol class, but it is not declared as runtime-
   |       ^^^^^^^^^^^^^^ `HasX` declared here
 info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
 info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
-
 
 error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:68:5
@@ -7605,7 +7592,6 @@ info: `HasX` is declared as a protocol class, but it is not declared as runtime-
 info: A protocol class can only be used in `issubclass` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
 info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 
-
 error[isinstance-against-protocol]: Class `RuntimeCheckableHasX` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:68:5
    |
@@ -7616,7 +7602,6 @@ info: A protocol class cannot be used in `issubclass` checks if it has non-metho
    |
 20 |     x: int
    |     ^ Non-method member `x` declared here
-
 
 error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:70:5
@@ -7657,7 +7642,6 @@ info: `HasX` is declared as a protocol class, but it is not declared as runtime-
 info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
 info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 
-
 error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:76:5
    |
@@ -7670,7 +7654,6 @@ info: `HasX` is declared as a protocol class, but it is not declared as runtime-
   |       ^^^^^^^^^^^^^^ `HasX` declared here
 info: A protocol class can only be used in `issubclass` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
 info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
-
 
 error[isinstance-against-protocol]: Class `RuntimeCheckableHasX` cannot be used as the second argument to `issubclass`
   --> src/mdtest_snippet.py:76:5

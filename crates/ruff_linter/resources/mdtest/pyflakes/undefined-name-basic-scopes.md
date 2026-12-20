@@ -179,13 +179,11 @@ error[F821]: Undefined name `B`
 82 | A = f'{B}'
    |        ^
 
-
 error[F821]: Undefined name `B`
   --> src/mdtest_snippet.py:89:11
    |
 89 | C = f'{A:{B}}'
    |           ^
-
 
 error[F821]: Undefined name `B`
   --> src/mdtest_snippet.py:91:14
@@ -242,13 +240,11 @@ error[F821]: Undefined name `PEP593Test123`
 113 |         "PEP593Test123",
     |          ^^^^^^^^^^^^^
 
-
 error[F821]: Undefined name `foo`
    --> src/mdtest_snippet.py:123:15
     |
 123 |         dict["foo", "bar"],  # Expected to fail as undefined.
     |               ^^^
-
 
 error[F821]: Undefined name `bar`
    --> src/mdtest_snippet.py:123:22
@@ -309,7 +305,6 @@ error[F821]: Undefined name `key`
   |
 8 | x: dict["key", "value"]
   |          ^^^
-
 
 error[F821]: Undefined name `value`
  --> src/mdtest_snippet.py:8:17
@@ -536,7 +531,6 @@ error[F821]: Undefined name `x`
 9 |     print(x)
   |           ^
 
-
 error[F821]: Undefined name `x`
   --> src/mdtest_snippet.py:17:16
    |
@@ -609,7 +603,6 @@ error[F821]: Undefined name `EarlyDel`
    |
 21 | def f2(cls: EarlyDel) -> None: ...
    |             ^^^^^^^^
-
 
 error[F821]: Undefined name `Undefined`
   --> src/mdtest_snippet.pyi:24:10

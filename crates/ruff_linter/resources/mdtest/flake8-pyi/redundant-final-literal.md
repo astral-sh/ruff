@@ -33,7 +33,6 @@ help: Replace with `Final`
 5 | # snapshot: redundant-final-literal
   |
 
-
 error[PYI064]: `Final[Literal[None]]` can be replaced with a bare `Final`
  --> src/mdtest_snippet.pyi:6:1
   |
@@ -98,7 +97,6 @@ help: Replace with `Final`
 11 | # snapshot: redundant-final-literal
    |
 
-
 error[PYI064]: `Final[Literal[123]]` can be replaced with a bare `Final`
   --> src/mdtest_snippet.pyi:12:1
    |
@@ -146,7 +144,6 @@ help: Replace with `Final`
 4 + x: Final = True  # PYI064
 5 | # snapshot: redundant-final-literal
   |
-
 
 error[PYI064]: `Final[Literal[None]]` can be replaced with a bare `Final`
  --> src/mdtest_snippet.py:6:1
@@ -223,7 +220,6 @@ help: Replace with `Final`
 13 + w1: Final = 123  # PYI064
 14 |
    |
-
 
 error[PYI064]: `Final[Literal[123]]` can be replaced with a bare `Final`
   --> src/mdtest_snippet.py:17:1

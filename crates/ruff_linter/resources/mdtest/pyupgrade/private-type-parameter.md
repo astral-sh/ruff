@@ -91,7 +91,6 @@ help: Rename type parameter to remove leading underscores
 14 |     # snapshot: private-type-parameter
    |
 
-
 error[UP049]: Generic function uses private type parameters
   --> src/mdtest_snippet.py:15:5
    |
@@ -297,7 +296,6 @@ help: Rename type parameter to remove leading underscores
 27 |         return None
    |
 
-
 error[UP049]: Generic class uses private type parameters
   --> src/mdtest_snippet.py:24:22
    |
@@ -313,7 +311,6 @@ help: Rename type parameter to remove leading underscores
 26 +     def transform(t: _T, u: U, v: _V) -> tuple[*_W] | Callable[_X, _T] | None:
 27 |         return None
    |
-
 
 error[UP049]: Generic class uses private type parameters
   --> src/mdtest_snippet.py:24:31
@@ -331,7 +328,6 @@ help: Rename type parameter to remove leading underscores
 27 |         return None
    |
 
-
 error[UP049]: Generic class uses private type parameters
   --> src/mdtest_snippet.py:24:50
    |
@@ -347,7 +343,6 @@ help: Rename type parameter to remove leading underscores
 26 +     def transform(t: _T, u: _U, v: _V) -> tuple[*W] | Callable[_X, _T] | None:
 27 |         return None
    |
-
 
 error[UP049]: Generic class uses private type parameters
   --> src/mdtest_snippet.py:24:56
@@ -453,7 +448,6 @@ error[UP049]: Generic class uses private type parameters
   |            ^^
 help: Rename type parameter to remove leading underscores
 
-
 error[UP049]: Generic class uses private type parameters
   --> src/mdtest_snippet.py:11:9
    |
@@ -546,7 +540,6 @@ error[UP049]: Generic class uses private type parameters
 25 | class C[_T]:
    |         ^^
 help: Rename type parameter to remove leading underscores
-
 
 error[UP049]: Generic class uses private type parameters
   --> src/mdtest_snippet.py:33:9

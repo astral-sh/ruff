@@ -34,7 +34,6 @@ help: Replace with `True`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM222]: Use `True` instead of `... or True`
  --> src/mdtest_snippet.py:4:4
   |
@@ -48,7 +47,6 @@ help: Replace with `True`
 5 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM222]: Use `True` instead of `... or True`
  --> src/mdtest_snippet.py:7:10
@@ -716,7 +714,6 @@ help: Replace with `True`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM222]: Use `True` instead of `... or True or ...`
   --> src/mdtest_snippet.py:63:35
    |
@@ -1316,7 +1313,6 @@ help: Replace with `True`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM222]: Use `True` instead of `True or ...`
  --> src/mdtest_snippet.py:9:4
   |
@@ -1330,7 +1326,6 @@ help: Replace with `True`
 10 |     pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM222]: Use `True` instead of `... or True or ...`
   --> src/mdtest_snippet.py:13:4

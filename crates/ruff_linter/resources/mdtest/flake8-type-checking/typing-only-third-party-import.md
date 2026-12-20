@@ -302,7 +302,6 @@ help: Convert to a lazy import (or move into a type-checking block)
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC002]: Make third-party import `pyproj` lazy
  --> src/flake8_type_checking/runtime_evaluated_base_classes_2.py:5:8
   |

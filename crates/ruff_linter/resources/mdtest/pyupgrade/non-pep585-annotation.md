@@ -210,7 +210,6 @@ help: Replace with `list`
 35 | # snapshot: non-pep585-annotation
    |
 
-
 error[UP006]: Use `list` instead of `List` for type annotation
   --> src/mdtest_snippet.py:34:17
    |
@@ -244,7 +243,6 @@ help: Replace with `list`
 37 + def f(x: "list['Li' 'st[str]']") -> None: ...
 38 | # snapshot: non-pep585-annotation
    |
-
 
 error[UP006]: Use `list` instead of `List` for type annotation
   --> src/mdtest_snippet.py:37:16

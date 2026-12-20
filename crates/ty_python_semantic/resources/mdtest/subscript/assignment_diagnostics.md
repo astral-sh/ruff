@@ -53,7 +53,6 @@ error[invalid-assignment]: Invalid subscript assignment with key of type `Litera
 4 | numbers[0]: str = "three"
   | ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[invalid-type-form]: Type annotations are not allowed on subscripted expressions
  --> src/mdtest_snippet.py:4:13
   |
@@ -264,7 +263,6 @@ error[invalid-typed-dict-key]: Unknown key "nane" for TypedDict `Animal`
    |     |
    |     TypedDict `Animal` in union type `Person | Animal`
 
-
 error[invalid-typed-dict-key]: Unknown key "nane" for TypedDict `Person`
   --> src/mdtest_snippet.py:14:11
    |
@@ -310,7 +308,6 @@ error[invalid-assignment]: Invalid subscript assignment with key of type `Litera
   |                         |
   |                         Expected value of type `int`, got `float*`
 info: The full type of the subscripted object is `dict[str, int] | dict[str, str]`
-
 
 error[invalid-assignment]: Invalid subscript assignment with key of type `Literal["retries"]` and value of type `float*` on object of type `dict[str, str]`
  --> src/mdtest_snippet.py:4:5

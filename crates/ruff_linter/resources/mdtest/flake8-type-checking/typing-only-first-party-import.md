@@ -180,7 +180,6 @@ help: Convert to a lazy import (or move into a type-checking block)
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC002]: Make third-party import `elsewhere.third_party` lazy
  --> src/mdtest_snippet.py:5:23
   |
@@ -194,7 +193,6 @@ help: Convert to a lazy import (or move into a type-checking block)
 6 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[TC001]: Make application import `.first_party` lazy
  --> src/mdtest_snippet.py:8:15

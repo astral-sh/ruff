@@ -72,7 +72,6 @@ error[RUF008]: Do not use mutable default values for dataclass attributes
 27 |     mutable_default: "list[int]" = []
    |                                    ^^
 
-
 error[RUF008]: Do not use mutable default values for dataclass attributes
   --> src/mdtest_snippet.py:34:52
    |
@@ -159,13 +158,11 @@ error[RUF008]: Do not use mutable default values for dataclass attributes
 8 |     mutable_default: list[int] = field(default=[])  # RUF008
   |                                                ^^
 
-
 error[RUF008]: Do not use mutable default values for dataclass attributes
   --> src/mdtest_snippet.py:12:48
    |
 12 |     mutable_default3: set[int] = field(default=set())  # RUF008
    |                                                ^^^^^
-
 
 error[RUF008]: Do not use mutable default values for dataclass attributes
   --> src/mdtest_snippet.py:14:54
@@ -290,7 +287,6 @@ error[RUF008]: Do not use mutable default values for dataclass attributes
    |
 11 |     mutable_default: list[int] = attrs.field(default=[])  # RUF008
    |                                                      ^^
-
 
 error[RUF008]: Do not use mutable default values for dataclass attributes
   --> src/mdtest_snippet.py:15:54

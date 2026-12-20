@@ -31,7 +31,6 @@ error[PLC0105]: `TypeVar` name "T" does not reflect its covariance; consider ren
 5 | T = TypeVar("T", covariant=True)
   |     ^^^^^^^
 
-
 error[PLC0105]: `TypeVar` name "T" does not reflect its contravariance; consider renaming it to "T_contra"
  --> src/mdtest_snippet.py:9:5
   |
@@ -58,7 +57,6 @@ error[PLC0105]: `ParamSpec` name "P" does not reflect its covariance; consider r
    |
 13 | P = ParamSpec("P", covariant=True)
    |     ^^^^^^^^^
-
 
 error[PLC0105]: `ParamSpec` name "P" does not reflect its contravariance; consider renaming it to "P_contra"
   --> src/mdtest_snippet.py:17:5
@@ -91,7 +89,6 @@ error[PLC0105]: `TypeVar` name "T_co" does not reflect its invariance; consider 
 21 | T_co = TypeVar("T_co")
    |        ^^^^^^^
 
-
 error[PLC0105]: `TypeVar` name "T_co" does not reflect its contravariance; consider renaming it to "T_contra"
   --> src/mdtest_snippet.py:29:8
    |
@@ -122,7 +119,6 @@ error[PLC0105]: `ParamSpec` name "P_co" does not reflect its invariance; conside
    |
 33 | P_co = ParamSpec("P_co")
    |        ^^^^^^^^^
-
 
 error[PLC0105]: `ParamSpec` name "P_co" does not reflect its contravariance; consider renaming it to "P_contra"
   --> src/mdtest_snippet.py:41:8
@@ -155,7 +151,6 @@ error[PLC0105]: `TypeVar` name "T_contra" does not reflect its invariance; consi
 45 | T_contra = TypeVar("T_contra")
    |            ^^^^^^^
 
-
 error[PLC0105]: `TypeVar` name "T_contra" does not reflect its covariance; consider renaming it to "T_co"
   --> src/mdtest_snippet.py:53:12
    |
@@ -186,7 +181,6 @@ error[PLC0105]: `ParamSpec` name "P_contra" does not reflect its invariance; con
    |
 57 | P_contra = ParamSpec("P_contra")
    |            ^^^^^^^^^
-
 
 error[PLC0105]: `ParamSpec` name "P_contra" does not reflect its covariance; consider renaming it to "P_co"
   --> src/mdtest_snippet.py:65:12

@@ -28,7 +28,6 @@ error[PLC2403]: Module alias `łos` contains a non-ASCII character
   |                             ^^^
 help: Use an ASCII-only alias
 
-
 error[PLC2403]: Module alias `łos` contains a non-ASCII character
  --> src/mdtest_snippet.py:6:24
   |
@@ -56,7 +55,6 @@ error[PLC2403]: Module name `os.path.łos` contains a non-ASCII character
 9 | import os.path.łos  # Error (recommend an ASCII alias)
   |        ^^^^^^^^^^^
 help: Use an ASCII-only alias
-
 
 error[PLC2403]: Module name `łos` contains a non-ASCII character
   --> src/mdtest_snippet.py:13:21

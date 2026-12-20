@@ -63,7 +63,6 @@ help: Remove definition of `__repr__`
 13 |     # snapshot: str-or-repr-defined-in-stub
    |
 
-
 error[PYI029]: Defining `__str__` in a stub is almost always redundant
   --> src/mdtest_snippet.pyi:15:9
    |

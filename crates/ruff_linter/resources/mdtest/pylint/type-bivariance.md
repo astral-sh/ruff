@@ -27,7 +27,6 @@ error[PLC0131]: `TypeVar` "T" cannot be both covariant and contravariant
 5 | T = TypeVar("T", covariant=True, contravariant=True)
   |     ^^^^^^^
 
-
 error[PLC0131]: `TypeVar` "T" cannot be both covariant and contravariant
  --> src/mdtest_snippet.py:7:5
   |
@@ -50,7 +49,6 @@ error[PLC0131]: `ParamSpec` "T" cannot be both covariant and contravariant
   |
 9 | T = ParamSpec("T", covariant=True, contravariant=True)
   |     ^^^^^^^^^
-
 
 error[PLC0131]: `ParamSpec` "T" cannot be both covariant and contravariant
   --> src/mdtest_snippet.py:11:5

@@ -2756,7 +2756,6 @@ error[missing-argument]: No argument provided for required parameter `y`
 13 | C(3, "")
    | ^^^^^^^^
 
-
 error[too-many-positional-arguments]: Too many positional arguments: expected 2, got 3
   --> src/mdtest_snippet.py:13:6
    |

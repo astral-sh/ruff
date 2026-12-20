@@ -22,7 +22,6 @@ error[YTT302]: `sys.version` compared to string (python10), use `sys.version_inf
 4 | version < "3"  # snapshot: sys-version-cmp-str10
   | ^^^^^^^
 
-
 error[YTT302]: `sys.version` compared to string (python10), use `sys.version_info`
  --> src/mdtest_snippet.py:5:1
   |

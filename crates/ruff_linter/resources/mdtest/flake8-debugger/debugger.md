@@ -37,7 +37,6 @@ error[T100]: Import for `pdb` found
 2 | import pdb  # snapshot: debugger
   | ^^^^^^^^^^
 
-
 error[T100]: Import for `builtins.breakpoint` found
  --> src/mdtest_snippet.py:4:1
   |
@@ -63,20 +62,17 @@ error[T100]: Import for `pdb.set_trace` found
 5 | from pdb import set_trace as st  # snapshot: debugger
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[T100]: Trace found: `pdb.set_trace` used
  --> src/mdtest_snippet.py:6:1
   |
 6 | st()  # snapshot: debugger
   | ^^^^
 
-
 error[T100]: Import for `celery.contrib.rdb.set_trace` found
  --> src/mdtest_snippet.py:7:1
   |
 7 | from celery.contrib.rdb import set_trace  # snapshot: debugger
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[T100]: Import for `celery.contrib.rdb` found
  --> src/mdtest_snippet.py:9:1
@@ -146,7 +142,6 @@ error[T100]: Import for `sys.breakpointhook` found
   |
 4 |     from sys import breakpointhook  # snapshot: debugger
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[T100]: Trace found: `sys.breakpointhook` used
  --> src/mdtest_snippet.py:6:5

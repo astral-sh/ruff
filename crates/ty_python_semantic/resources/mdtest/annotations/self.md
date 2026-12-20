@@ -1124,7 +1124,6 @@ error[invalid-type-form]: `Self` requires `self: Self` or `cls: type[Self]` for 
 12 |     def method(self: object, other: Union[Self, Self]) -> None: ...
    |                                           ^^^^
 
-
 error[invalid-type-form]: `Self` requires `self: Self` or `cls: type[Self]` for annotated receivers
   --> src/mdtest_snippet.py:12:49
    |

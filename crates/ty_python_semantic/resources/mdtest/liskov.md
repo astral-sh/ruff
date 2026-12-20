@@ -1635,7 +1635,6 @@ error[incompatible-method-override]: Invalid override of method `method`
 info: parameter `x` has an incompatible type: `int` is not assignable to `str`
 info: This violates the Liskov Substitution Principle
 
-
 error[incompatible-method-override]: Invalid override of method `method`
   --> src/stub.pyi:17:9
    |
@@ -1648,7 +1647,6 @@ error[incompatible-method-override]: Invalid override of method `method`
    |         ---------------------------- `Parent.method` defined here
 info: parameter `x` has an incompatible type: `str` is not assignable to `int`
 info: This violates the Liskov Substitution Principle
-
 
 error[incompatible-method-override]: Invalid override of method `method`
   --> src/stub.pyi:22:9
@@ -1663,7 +1661,6 @@ error[incompatible-method-override]: Invalid override of method `method`
 info: parameter `x` has an incompatible type: `str` is not assignable to `bytes`
 info: This violates the Liskov Substitution Principle
 
-
 error[incompatible-method-override]: Invalid override of method `method`
   --> src/stub.pyi:28:9
    |
@@ -1675,7 +1672,6 @@ error[incompatible-method-override]: Invalid override of method `method`
    |         ^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `GrandparentWithReturnType.method`
 info: incompatible return types: `str` is not assignable to `int`
 info: This violates the Liskov Substitution Principle
-
 
 error[incompatible-method-override]: Invalid override of method `method`
   --> src/stub.pyi:33:9
@@ -1690,7 +1686,6 @@ error[incompatible-method-override]: Invalid override of method `method`
    |         ^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `ParentWithReturnType.method`
 info: incompatible return types: `int` is not assignable to `str`
 info: This violates the Liskov Substitution Principle
-
 
 error[incompatible-method-override]: Invalid override of method `method`
   --> src/stub.pyi:42:9
@@ -2457,7 +2452,6 @@ error[incompatible-method-override]: Invalid override of method `x`
   |     --------------- Signature of `B.x`
 info: parameter `y` has an incompatible type: `int` is not assignable to `str`
 info: This violates the Liskov Substitution Principle
-
 
 error[incompatible-method-override]: Invalid override of method `x`
   --> src/bar.pyi:13:9

@@ -90,7 +90,6 @@ error[RUF009]: Do not perform function call `A` in dataclass defaults
 46 |     another_dataclass: A = A()
    |                            ^^^
 
-
 error[RUF009]: Do not perform function call `ImmutableType` in dataclass defaults
   --> src/mdtest_snippet.py:48:34
    |
@@ -164,13 +163,11 @@ error[RUF009]: Do not perform function call `ListOfStrings` in dataclass default
 89 |     a: ListOfStrings = ListOfStrings([])
    |                        ^^^^^^^^^^^^^^^^^
 
-
 error[RUF009]: Do not perform function call `StringsToInts` in dataclass defaults
   --> src/mdtest_snippet.py:91:24
    |
 91 |     b: StringsToInts = StringsToInts()
    |                        ^^^^^^^^^^^^^^^
-
 
 error[RUF009]: Do not perform function call `Invalid1` in dataclass defaults
   --> src/mdtest_snippet.py:93:19
@@ -178,13 +175,11 @@ error[RUF009]: Do not perform function call `Invalid1` in dataclass defaults
 93 |     c: Invalid1 = Invalid1()
    |                   ^^^^^^^^^^
 
-
 error[RUF009]: Do not perform function call `Invalid2` in dataclass defaults
   --> src/mdtest_snippet.py:95:19
    |
 95 |     d: Invalid2 = Invalid2()
    |                   ^^^^^^^^^^
-
 
 error[RUF009]: Do not perform function call `Invalid3` in dataclass defaults
   --> src/mdtest_snippet.py:97:19
@@ -401,7 +396,6 @@ error[RUF009]: Do not perform function call `F` in dataclass defaults
     |
 102 |     f: F = F()
     |            ^^^
-
 
 error[RUF009]: Do not perform function call `G` in dataclass defaults
    --> src/mdtest_snippet.py:104:12

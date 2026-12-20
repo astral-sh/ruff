@@ -34,7 +34,6 @@ help: Replace rule code with `unused-import`
 4 |     'F402',  # snapshot: rule-codes-in-selectors
   |
 
-
 error[RUF201]: Rule code used instead of name in `lint.select`
  --> src/ruff.toml:4:6
   |
@@ -48,7 +47,6 @@ help: Replace rule code with `import-shadowed-by-loop-var`
 5 |     """F403""",  # snapshot: rule-codes-in-selectors
   |
 
-
 error[RUF201]: Rule code used instead of name in `lint.select`
  --> src/ruff.toml:5:8
   |
@@ -61,7 +59,6 @@ help: Replace rule code with `star-import`
 5 +     """star-import""",  # snapshot: rule-codes-in-selectors
 6 |     '''F404''',  # snapshot: rule-codes-in-selectors
   |
-
 
 error[RUF201]: Rule code used instead of name in `lint.select`
  --> src/ruff.toml:6:8

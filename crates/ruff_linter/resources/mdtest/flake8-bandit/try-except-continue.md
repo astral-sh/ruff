@@ -55,7 +55,6 @@ error[S112]: `try`-`except`-`continue` detected, consider logging the exception
 6 | |         continue
   | |________________^
 
-
 error[S112]: `try`-`except`-`continue` detected, consider logging the exception
   --> src/mdtest_snippet.py:11:5
    |
@@ -63,14 +62,12 @@ error[S112]: `try`-`except`-`continue` detected, consider logging the exception
 12 | |         continue
    | |________________^
 
-
 error[S112]: `try`-`except`-`continue` detected, consider logging the exception
   --> src/mdtest_snippet.py:17:5
    |
 17 | /     except (Exception,):
 18 | |         continue
    | |________________^
-
 
 error[S112]: `try`-`except`-`continue` detected, consider logging the exception
   --> src/mdtest_snippet.py:23:5

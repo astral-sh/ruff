@@ -56,7 +56,6 @@ error[PLE1310]: String `strip` call contains duplicate characters
 4 | "Hello World".strip(u"Hello")
   |                     ^^^^^^^^
 
-
 error[PLE1310]: String `strip` call contains duplicate characters
  --> src/mdtest_snippet.py:7:21
   |
@@ -217,13 +216,11 @@ error[PLE1310]: String `strip` call contains duplicate characters
 54 | u''.strip('http://')
    |           ^^^^^^^^^
 
-
 error[PLE1310]: String `lstrip` call contains duplicate characters (did you mean `removeprefix`?)
   --> src/mdtest_snippet.py:57:12
    |
 57 | u''.lstrip('http://')
    |            ^^^^^^^^^
-
 
 error[PLE1310]: String `rstrip` call contains duplicate characters (did you mean `removesuffix`?)
   --> src/mdtest_snippet.py:60:12
@@ -284,13 +281,11 @@ error[PLE1310]: String `strip` call contains duplicate characters
 76 | b.strip(b"//")
    |         ^^^^^
 
-
 error[PLE1310]: String `rstrip` call contains duplicate characters (did you mean `removesuffix`?)
   --> src/mdtest_snippet.py:81:12
    |
 81 | foo.rstrip("//")
    |            ^^^^
-
 
 error[PLE1310]: String `lstrip` call contains duplicate characters (did you mean `removeprefix`?)
   --> src/mdtest_snippet.py:83:12

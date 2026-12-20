@@ -389,7 +389,6 @@ help: Add period
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[D209]: Multi-line docstring closing quotes should be on a separate line
  --> src/mdtest_snippet.py:4:5
   |

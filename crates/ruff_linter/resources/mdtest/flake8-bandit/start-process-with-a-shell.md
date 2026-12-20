@@ -55,20 +55,17 @@ error[S605]: Starting a process with a shell: seems safe, but may be changed in 
 9 | os.system("true")
   | ^^^^^^^^^
 
-
 error[S605]: Starting a process with a shell: seems safe, but may be changed in the future; consider rewriting without `shell`
   --> src/mdtest_snippet.py:19:1
    |
 19 | popen2.popen2("true")
    | ^^^^^^^^^^^^^
 
-
 error[S605]: Starting a process with a shell: seems safe, but may be changed in the future; consider rewriting without `shell`
   --> src/mdtest_snippet.py:29:1
    |
 29 | commands.getoutput("true")
    | ^^^^^^^^^^^^^^^^^^
-
 
 error[S605]: Starting a process with a shell: seems safe, but may be changed in the future; consider rewriting without `shell`
   --> src/mdtest_snippet.py:33:1

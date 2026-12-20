@@ -347,7 +347,6 @@ error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a
   |              |                 Later unpacked variadic tuple
   |              First unpacked variadic tuple
 
-
 error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
  --> src/mdtest_snippet.py:9:9
   |
@@ -357,7 +356,6 @@ error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a
   |               |                        Later unpacked variadic tuple
   |               First unpacked variadic tuple
 
-
 error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
   --> src/mdtest_snippet.py:10:8
    |
@@ -366,7 +364,6 @@ error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a
    |              |                           |
    |              |                           Later unpacked variadic tuple
    |              First unpacked variadic tuple
-
 
 error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
   --> src/mdtest_snippet.py:11:9
@@ -395,7 +392,6 @@ error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a
    |                 |         |
    |                 |         Later unpacked variadic tuple
    |                 First unpacked variadic tuple
-
 
 error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
   --> src/mdtest_snippet.py:26:9
@@ -460,7 +456,6 @@ error[invalid-type-form]: Invalid `tuple` specialization
    |
 27 | X = tuple[int, ..., ...]
    |                ^^^ `...` can only be used as the second element in a two-element `tuple` specialization
-
 
 error[invalid-type-form]: Invalid `tuple` specialization
   --> src/mdtest_snippet.py:27:21
@@ -654,7 +649,6 @@ help: Replace with `list[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: List literals are not allowed in this context in a return type annotation
  --> src/mdtest_snippet.py:3:6
   |
@@ -689,7 +683,6 @@ error[invalid-type-form]: List literals are not allowed in this context in a par
   |        ^^^^^^^^^^
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
-
 
 error[invalid-type-form]: List literals are not allowed in this context in a return type annotation
  --> src/mdtest_snippet.py:7:6
@@ -727,7 +720,6 @@ help: Replace with `tuple[...]`
 3 | ) -> ():  # snapshot: invalid-type-form
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-type-form]: Tuple literals are not allowed in this context in a return type annotation
  --> src/mdtest_snippet.py:3:6
@@ -772,7 +764,6 @@ help: Replace with `tuple[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a return type annotation
  --> src/mdtest_snippet.py:7:6
   |
@@ -816,7 +807,6 @@ help: Replace with `tuple[...]`
 11 | ) -> (int, str):  # snapshot: invalid-type-form
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-type-form]: Tuple literals are not allowed in this context in a return type annotation
   --> src/mdtest_snippet.py:11:6
@@ -863,7 +853,6 @@ help: Replace with `dict[...]`
 3 |     y: {str},  # snapshot: invalid-type-form
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-type-form]: Set literals are not allowed in parameter annotations
  --> src/mdtest_snippet.py:3:8
@@ -912,7 +901,6 @@ help: Replace with `tuple[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a type expression
  --> src/mdtest_snippet.py:3:7
   |
@@ -929,7 +917,6 @@ help: Replace with `tuple[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a type expression
  --> src/mdtest_snippet.py:4:9
   |
@@ -945,7 +932,6 @@ help: Replace with `tuple[...]`
 5 | outer: (((int), (str)))  # snapshot: invalid-type-form
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-type-form]: Tuple literals are not allowed in this context in a type expression
  --> src/mdtest_snippet.py:5:9
@@ -991,7 +977,6 @@ help: Replace with `dict[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Dict literals are not allowed in type expressions
  --> src/mdtest_snippet.py:8:8
   |
@@ -1008,7 +993,6 @@ help: Replace with `dict[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Set literals are not allowed in type expressions
  --> src/mdtest_snippet.py:9:8
   |
@@ -1024,7 +1008,6 @@ help: Replace with `set[...]`
 10 | values: [((int))]  # snapshot: invalid-type-form
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-type-form]: List literals are not allowed in this context in a type expression
   --> src/mdtest_snippet.py:10:9
@@ -1071,7 +1054,6 @@ help: Replace with `dict[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Dict literals are not allowed in type expressions
  --> src/mdtest_snippet.py:3:20
   |
@@ -1087,7 +1069,6 @@ help: Replace with `dict[...]`
 4 |     yielded_element: {(yield int)}  # snapshot: invalid-type-form
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-type-form]: Set literals are not allowed in type expressions
  --> src/mdtest_snippet.py:4:22
@@ -1131,7 +1112,6 @@ error[invalid-type-form]: List literals are not allowed in this context in a typ
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a type expression
  --> src/mdtest_snippet.py:2:11
   |
@@ -1140,7 +1120,6 @@ error[invalid-type-form]: Tuple literals are not allowed in this context in a ty
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Dict literals are not allowed in type expressions
  --> src/mdtest_snippet.py:3:10
   |
@@ -1148,7 +1127,6 @@ error[invalid-type-form]: Dict literals are not allowed in type expressions
   |          ^^^^^^^^^^ Did you mean `dict[str, int]`?
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
-
 
 error[invalid-type-form]: Set literals are not allowed in type expressions
  --> src/mdtest_snippet.py:4:9
@@ -1186,7 +1164,6 @@ error[invalid-type-form]: List literals are not allowed in this context in a typ
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a type expression
  --> src/mdtest_snippet.py:4:11
   |
@@ -1194,7 +1171,6 @@ error[invalid-type-form]: Tuple literals are not allowed in this context in a ty
   |           ^^^^^^^^^ Did you mean `tuple[tuple[Unknown, ...]]`?
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
-
 
 error[invalid-type-form]: Set literals are not allowed in type expressions
  --> src/mdtest_snippet.py:5:9
@@ -1390,7 +1366,6 @@ error[invalid-type-form]: List literals are not allowed in this context in a typ
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Set literals are not allowed in type expressions
  --> src/mdtest_snippet.py:2:11
   |
@@ -1434,7 +1409,6 @@ error[invalid-type-form]: List literals are not allowed in this context in a typ
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a type expression
  --> src/mdtest_snippet.py:2:16
   |
@@ -1443,7 +1417,6 @@ error[invalid-type-form]: Tuple literals are not allowed in this context in a ty
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Dict literals are not allowed in type expressions
  --> src/mdtest_snippet.py:3:15
   |
@@ -1451,7 +1424,6 @@ error[invalid-type-form]: Dict literals are not allowed in type expressions
   |               ^^^^^^^^^^ Did you mean `dict[int, str]`?
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
-
 
 error[invalid-type-form]: Set literals are not allowed in type expressions
  --> src/mdtest_snippet.py:4:14
@@ -1487,7 +1459,6 @@ error[invalid-type-form]: List literals are not allowed in this context in a par
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Tuple literals are not allowed in this context in a parameter annotation
  --> src/mdtest_snippet.py:5:12
   |
@@ -1496,7 +1467,6 @@ error[invalid-type-form]: Tuple literals are not allowed in this context in a pa
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 
-
 error[invalid-type-form]: Dict literals are not allowed in parameter annotations
  --> src/mdtest_snippet.py:6:15
   |
@@ -1504,7 +1474,6 @@ error[invalid-type-form]: Dict literals are not allowed in parameter annotations
   |               ^^^^^^^^^^^ Did you mean `dict[str, Tree]`?
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
-
 
 error[invalid-type-form]: Set literals are not allowed in parameter annotations
  --> src/mdtest_snippet.py:7:13
@@ -1555,7 +1524,6 @@ error[invalid-type-form]: Function `callable` is not valid in a parameter annota
   |
 3 | def decorator(fn: callable) -> callable:
   |                   ^^^^^^^^ Did you mean `collections.abc.Callable`?
-
 
 error[invalid-type-form]: Function `callable` is not valid in a return type annotation
  --> src/mdtest_snippet.py:3:32
@@ -1612,7 +1580,6 @@ help: Wrap in `Literal[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Bytes literals are not allowed in this context in a parameter annotation
  --> src/mdtest_snippet.py:5:8
   |
@@ -1633,7 +1600,6 @@ help: Wrap in `Literal[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Boolean literals are not allowed in this context in a parameter annotation
  --> src/mdtest_snippet.py:7:8
   |
@@ -1652,7 +1618,6 @@ help: Wrap in `Literal[...]`
 9 |     # snapshot: invalid-syntax-in-forward-annotation
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
  --> src/mdtest_snippet.py:9:17
@@ -1712,7 +1677,6 @@ help: Wrap in `Literal[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Bytes literals are not allowed in this context in a parameter annotation
  --> src/mdtest_snippet.py:5:11
   |
@@ -1733,7 +1697,6 @@ help: Wrap in `Literal[...]`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-type-form]: Boolean literals are not allowed in this context in a parameter annotation
  --> src/mdtest_snippet.py:7:14
   |
@@ -1752,7 +1715,6 @@ help: Wrap in `Literal[...]`
 9 |     # snapshot: invalid-syntax-in-forward-annotation
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
  --> src/mdtest_snippet.py:9:19

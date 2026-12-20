@@ -33,7 +33,6 @@ help: Inline function call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
  --> src/mdtest_snippet.py:4:5
   |
@@ -78,7 +77,6 @@ help: Inline function call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
  --> src/mdtest_snippet.py:8:5
   |
@@ -93,7 +91,6 @@ help: Inline function call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
   --> src/mdtest_snippet.py:10:5
    |
@@ -107,7 +104,6 @@ help: Inline function call
 11 | # snapshot: unnecessary-lambda
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
   --> src/mdtest_snippet.py:12:5
@@ -225,7 +221,6 @@ help: Inline function call
 49 | # snapshot: unnecessary-lambda
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
   --> src/mdtest_snippet.py:50:5

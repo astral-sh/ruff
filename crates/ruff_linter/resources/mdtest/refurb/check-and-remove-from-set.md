@@ -52,7 +52,6 @@ help: Replace with `s.discard("x")`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB132]: Use `s3.discard("x")` instead of check and `remove`
   --> src/mdtest_snippet.py:20:1
    |
@@ -100,7 +99,6 @@ help: Replace with `s.discard(var)`
 25 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB132]: Use `s.discard(f"{var}:{var}")` instead of check and `remove`
   --> src/mdtest_snippet.py:29:1

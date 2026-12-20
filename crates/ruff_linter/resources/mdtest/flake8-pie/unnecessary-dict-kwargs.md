@@ -31,7 +31,6 @@ help: Remove unnecessary kwargs
 3 | Foo.objects.create(**{"bar": True})  # error: 20 [unnecessary-dict-kwargs] "Unnecessary `dict` kwargs"
   |
 
-
 error[PIE804]: Unnecessary `dict` kwargs
  --> src/mdtest_snippet.py:4:20
   |
@@ -139,7 +138,6 @@ error[PIE804]: Unnecessary `dict` kwargs
    |     ^^^^^^^^^^
 help: Remove unnecessary kwargs
 
-
 error[PIE804]: Unnecessary `dict` kwargs
   --> src/mdtest_snippet.py:19:17
    |
@@ -147,14 +145,12 @@ error[PIE804]: Unnecessary `dict` kwargs
    |                 ^^^^^^^^^^
 help: Remove unnecessary kwargs
 
-
 error[PIE804]: Unnecessary `dict` kwargs
   --> src/mdtest_snippet.py:22:10
    |
 22 | abc(a=1, **{'a': c}, **{'b': c})  # preserved comment
    |          ^^^^^^^^^^
 help: Remove unnecessary kwargs
-
 
 error[PIE804]: Unnecessary `dict` kwargs
   --> src/mdtest_snippet.py:22:22
@@ -191,7 +187,6 @@ help: Remove unnecessary kwargs
 24 +     abc(foo=1, bar=(bar := 1))  # snapshot: unnecessary-dict-kwargs
 25 |     abc(foo=1, **{'bar': (yield 1)})  # snapshot: unnecessary-dict-kwargs
    |
-
 
 error[PIE804]: Unnecessary `dict` kwargs
   --> src/mdtest_snippet.py:25:16

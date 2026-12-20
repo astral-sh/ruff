@@ -32,7 +32,6 @@ help: Convert to `set`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6201]: Use a set literal when testing for membership
  --> src/mdtest_snippet.py:4:6
   |

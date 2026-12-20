@@ -63,7 +63,6 @@ help: Remove default value
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[PT028]: Test function parameter `a` has a default value
  --> src/PT028.py:6:18
   |
@@ -77,7 +76,6 @@ help: Remove default value
 7 | # snapshot: pytest-parameter-with-default-value
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[PT028]: Test function parameter `a` has a default value
  --> src/PT028.py:8:19
@@ -93,7 +91,6 @@ help: Remove default value
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[PT028]: Test function parameter `a` has a default value
   --> src/PT028.py:10:21
    |
@@ -107,7 +104,6 @@ help: Remove default value
 11 | # snapshot: pytest-parameter-with-default-value
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[PT028]: Test function parameter `a` has a default value
   --> src/PT028.py:12:23
@@ -123,7 +119,6 @@ help: Remove default value
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[PT028]: Test function parameter `a` has a default value
   --> src/PT028.py:14:25
    |
@@ -137,7 +132,6 @@ help: Remove default value
 15 | # snapshot: pytest-parameter-with-default-value
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[PT028]: Test function parameter `a` has a default value
   --> src/PT028.py:16:24
@@ -153,7 +147,6 @@ help: Remove default value
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[PT028]: Test function parameter `a` has a default value
   --> src/PT028.py:18:26
    |
@@ -167,7 +160,6 @@ help: Remove default value
 19 | # snapshot: pytest-parameter-with-default-value
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[PT028]: Test function parameter `a` has a default value
   --> src/PT028.py:22:16
@@ -183,7 +175,6 @@ help: Remove default value
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[PT028]: Test function parameter `b` has a default value
   --> src/PT028.py:22:24
    |
@@ -197,7 +188,6 @@ help: Remove default value
 23 |
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[PT028]: Test function parameter `c` has a default value
   --> src/PT028.py:22:32
@@ -265,7 +255,6 @@ help: Remove default value
 5 | # error: [pytest-parameter-with-default-value] "Test function parameter `a` has a default value"
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[PT028]: Test function parameter `a` has a default value
   --> src/is_pytest_test.py:11:41

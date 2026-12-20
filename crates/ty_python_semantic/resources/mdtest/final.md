@@ -117,7 +117,6 @@ help: Remove the override of `foo`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[override-of-final-method]: Cannot override `Parent.my_property1`
   --> src/mdtest_snippet.pyi:41:9
    |
@@ -133,7 +132,6 @@ info: `Parent.my_property1` is decorated with `@final`, forbidding overrides
    |         ------------ `Parent.my_property1` defined here
 help: Remove the override of `my_property1`
 
-
 error[override-of-final-method]: Cannot override `Parent.my_property2`
   --> src/mdtest_snippet.pyi:43:9
    |
@@ -148,7 +146,6 @@ info: `Parent.my_property2` is decorated with `@final`, forbidding overrides
    |         ------------ `Parent.my_property2` defined here
 help: Remove the getter and setter for `my_property2`
 
-
 error[override-of-final-method]: Cannot override `Parent.my_property3`
   --> src/mdtest_snippet.pyi:47:9
    |
@@ -162,7 +159,6 @@ info: `Parent.my_property3` is decorated with `@final`, forbidding overrides
 17 |     def my_property3(self) -> int: ...
    |         ------------ `Parent.my_property3` defined here
 help: Remove the override of `my_property3`
-
 
 error[override-of-final-method]: Cannot override `Parent.class_method1`
   --> src/mdtest_snippet.pyi:51:9
@@ -187,7 +183,6 @@ help: Remove the override of `class_method1`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[override-of-final-method]: Cannot override `Parent.static_method1`
   --> src/mdtest_snippet.pyi:53:9
    |
@@ -211,7 +206,6 @@ help: Remove the override of `static_method1`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[override-of-final-method]: Cannot override `Parent.class_method2`
   --> src/mdtest_snippet.pyi:55:9
    |
@@ -233,7 +227,6 @@ help: Remove the override of `class_method2`
 55 |     @staticmethod
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[override-of-final-method]: Cannot override `Parent.static_method2`
   --> src/mdtest_snippet.pyi:57:9
@@ -300,7 +293,6 @@ help: Remove the override of `foo`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[incompatible-property-override]: Invalid override of attribute `my_property1`
   --> src/mdtest_snippet.pyi:72:9
    |
@@ -311,7 +303,6 @@ error[incompatible-property-override]: Invalid override of attribute `my_propert
    |
 11 |     def my_property1(self) -> int: ...
    |         ------------ `Parent.my_property1` declared here
-
 
 error[override-of-final-method]: Cannot override `Parent.my_property1`
   --> src/mdtest_snippet.pyi:72:9
@@ -327,7 +318,6 @@ info: `Parent.my_property1` is decorated with `@final`, forbidding overrides
 11 |     def my_property1(self) -> int: ...
    |         ------------ `Parent.my_property1` defined here
 help: Remove the override of `my_property1`
-
 
 error[override-of-final-method]: Cannot override `Parent.class_method1`
   --> src/mdtest_snippet.pyi:75:5
@@ -545,7 +535,6 @@ help: Remove all overloads for `bar`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[override-of-final-method]: Cannot override `Good.baz`
   --> src/stub.pyi:23:9
    |
@@ -572,7 +561,6 @@ help: Remove all overloads for `baz`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
   --> src/stub.pyi:31:9
    |
@@ -586,7 +574,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 31 |       def bar(self, x: int) -> int: ...
    |           ^^^
 
-
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
   --> src/stub.pyi:37:9
    |
@@ -599,7 +586,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 36 |       # snapshot: misplaced-overload-decorator
 37 |       def baz(self, x: int) -> int: ...
    |           ^^^
-
 
 error[override-of-final-method]: Cannot override `Bad.bar`
   --> src/stub.pyi:43:9
@@ -623,7 +609,6 @@ help: Remove all overloads for `bar`
 42 |     @overload
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[override-of-final-method]: Cannot override `Bad.baz`
   --> src/stub.pyi:47:9
@@ -744,7 +729,6 @@ help: Remove all overloads and the implementation for `f`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
   --> src/main.py:25:9
    |
@@ -758,7 +742,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 27 |     def f(self, x: int) -> int: ...
 28 |     def f(self, x: int | str) -> int | str:
    |         - Implementation defined here
-
 
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
   --> src/main.py:33:9
@@ -774,7 +757,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 36 |     def g(self, x: int | str) -> int | str:
    |         - Implementation defined here
 
-
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
   --> src/main.py:43:9
    |
@@ -786,7 +768,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
    |         ^
 44 |     def h(self, x: int | str) -> int | str:
    |         - Implementation defined here
-
 
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
   --> src/main.py:51:9
@@ -800,7 +781,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 52 |     def i(self, x: int | str) -> int | str:
    |         - Implementation defined here
 
-
 error[override-of-final-method]: Cannot override `Bad.f`
   --> src/main.py:57:5
    |
@@ -812,7 +792,6 @@ info: `Bad.f` is decorated with `@final`, forbidding overrides
 28 |     def f(self, x: int | str) -> int | str:
    |         - `Bad.f` defined here
 help: Remove the override of `f`
-
 
 error[override-of-final-method]: Cannot override `Bad.g`
   --> src/main.py:58:5
@@ -826,7 +805,6 @@ info: `Bad.g` is decorated with `@final`, forbidding overrides
    |         - `Bad.g` defined here
 help: Remove the override of `g`
 
-
 error[override-of-final-method]: Cannot override `Bad.h`
   --> src/main.py:59:5
    |
@@ -838,7 +816,6 @@ info: `Bad.h` is decorated with `@final`, forbidding overrides
 44 |     def h(self, x: int | str) -> int | str:
    |         - `Bad.h` defined here
 help: Remove the override of `h`
-
 
 error[override-of-final-method]: Cannot override `Bad.i`
   --> src/main.py:60:5
@@ -1038,7 +1015,6 @@ help: Remove the override of `f`
 9 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[override-of-final-method]: Cannot override `B.f`
   --> src/mdtest_snippet.py:14:9
@@ -1270,7 +1246,6 @@ help: Remove the override of `method1`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[override-of-final-method]: Cannot override `A.method2`
   --> src/mdtest_snippet.py:41:9
    |
@@ -1292,7 +1267,6 @@ help: Remove the override of `method2`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[override-of-final-method]: Cannot override `A.method3`
   --> src/mdtest_snippet.py:42:9
    |
@@ -1313,7 +1287,6 @@ help: Remove the override of `method3`
 43 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[override-of-final-method]: Cannot override `A.method4`
   --> src/mdtest_snippet.py:49:5
@@ -1370,7 +1343,6 @@ info: `A.method1` is decorated with `@final`, forbidding overrides
   |             ------- `A.method1` defined here
 help: Remove the override of `method1`
 
-
 error[override-of-final-method]: Cannot override `A.method2`
   --> src/mdtest_snippet.py:60:13
    |
@@ -1385,7 +1357,6 @@ info: `A.method2` is decorated with `@final`, forbidding overrides
    |             ------- `A.method2` defined here
 help: Remove the override of `method2`
 
-
 error[override-of-final-method]: Cannot override `A.method3`
   --> src/mdtest_snippet.py:66:13
    |
@@ -1399,7 +1370,6 @@ info: `A.method3` is decorated with `@final`, forbidding overrides
 23 |         def method3(self) -> None: ...
    |             ------- `A.method3` defined here
 help: Remove the override of `method3`
-
 
 error[override-of-final-method]: Cannot override `A.method4`
   --> src/mdtest_snippet.py:70:9
@@ -1623,7 +1593,6 @@ error[abstract-method-in-final-class]: Final class `MissingAll` has unimplemente
  5 | /     @abstractmethod
  6 | |     def foo(self) -> int: ...
    | |_____________________________- `foo` declared as abstract on superclass `Base`
-
 
 error[abstract-method-in-final-class]: Final class `PartiallyImplemented` has unimplemented abstract methods
   --> src/mdtest_snippet.py:17:7
@@ -1950,7 +1919,6 @@ info: `HasAbstract.a` is implicitly abstract because `HasAbstract` is a `Protoco
 64 | class HasAbstract(Protocol):
    |       --------------------- `HasAbstract` declared here
 
-
 error[abstract-method-in-final-class]: Final class `HasAbstract2Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:119:7
     |
@@ -1969,7 +1937,6 @@ info: `HasAbstract2.a` is implicitly abstract because `HasAbstract2` is a `Proto
    |
 67 | class HasAbstract2(Protocol):
    |       ---------------------- `HasAbstract2` declared here
-
 
 error[abstract-method-in-final-class]: Final class `HasAbstract3Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:122:7
@@ -2020,7 +1987,6 @@ info: `HasAbstract4.a` is implicitly abstract because `HasAbstract4` is a `Proto
 75 | class HasAbstract4(Protocol):
    |       ---------------------- `HasAbstract4` declared here
 
-
 error[abstract-method-in-final-class]: Final class `HasAbstract5Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:127:7
     |
@@ -2038,7 +2004,6 @@ info: `HasAbstract5.a` is implicitly abstract because `HasAbstract5` is a `Proto
    |
 80 | class HasAbstract5(Protocol):
    |       ---------------------- `HasAbstract5` declared here
-
 
 error[abstract-method-in-final-class]: Final class `HasAbstract6Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:130:7
@@ -2093,7 +2058,6 @@ info: `HasAbstract7.a` is implicitly abstract because `HasAbstract7` is a `Proto
 97 | class HasAbstract7(Protocol):
    |       ---------------------- `HasAbstract7` declared here
 
-
 error[abstract-method-in-final-class]: Final class `HasAbstract8Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:135:7
     |
@@ -2113,7 +2077,6 @@ info: `HasAbstract8.a` is implicitly abstract because `HasAbstract8` is a `Proto
 101 | class HasAbstract8(Protocol):
     |       ---------------------- `HasAbstract8` declared here
 
-
 error[abstract-method-in-final-class]: Final class `HasAbstract9Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:138:7
     |
@@ -2131,7 +2094,6 @@ info: `HasAbstract9.a` is implicitly abstract because `HasAbstract9` is a `Proto
     |
 105 | class HasAbstract9(Protocol):
     |       ---------------------- `HasAbstract9` declared here
-
 
 error[abstract-method-in-final-class]: Final class `HasAbstract10Sub` has unimplemented abstract methods
    --> src/mdtest_snippet.py:141:7

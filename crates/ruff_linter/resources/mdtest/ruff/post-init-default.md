@@ -43,7 +43,6 @@ error[RUF033]: `__post_init__` method with argument defaults
    |                                 ^^
 help: Use `dataclasses.InitVar` instead
 
-
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:17:41
    |
@@ -82,7 +81,6 @@ help: Use `dataclasses.InitVar` instead
 24 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:22:45
@@ -146,7 +144,6 @@ help: Use `dataclasses.InitVar` instead
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:37:78
    |
@@ -197,7 +194,6 @@ help: Use `dataclasses.InitVar` instead
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:49:55
    |
@@ -234,7 +230,6 @@ error[RUF033]: `__post_init__` method with argument defaults
 56 |     def __post_init__(self, bar: str = "ahhh", baz: str = "hmm") -> None: ...
    |                                        ^^^^^^
 help: Use `dataclasses.InitVar` instead
-
 
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:56:59
@@ -316,7 +311,6 @@ help: Use `dataclasses.InitVar` instead
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:70:21
    |
@@ -335,7 +329,6 @@ help: Use `dataclasses.InitVar` instead
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:72:16
    |
@@ -353,7 +346,6 @@ help: Use `dataclasses.InitVar` instead
 74 |         ,
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:75:16
@@ -409,7 +401,6 @@ help: Use `dataclasses.InitVar` instead
 87 |         # snapshot: post-init-default
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:87:20
@@ -473,7 +464,6 @@ help: Use `dataclasses.InitVar` instead
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF033]: `__post_init__` method with argument defaults
   --> src/mdtest_snippet.py:98:23
    |
@@ -491,7 +481,6 @@ help: Use `dataclasses.InitVar` instead
 100 |         ,
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF033]: `__post_init__` method with argument defaults
    --> src/mdtest_snippet.py:101:21
@@ -663,7 +652,6 @@ error[RUF033]: `__post_init__` method with argument defaults
 144 |         a: T | None = None,
     |                       ^^^^
 help: Use `dataclasses.InitVar` instead
-
 
 error[RUF033]: `__post_init__` method with argument defaults
    --> src/mdtest_snippet.py:146:23

@@ -82,14 +82,12 @@ error[DTZ005]: `datetime.datetime.now()` called without a `tz` argument
    | ^^^^^^^^^^^^^^
 help: Pass a `datetime.timezone` object to the `tz` parameter
 
-
 error[DTZ005]: `datetime.datetime.now()` called without a `tz` argument
   --> src/mdtest_snippet.py:13:1
    |
 13 | datetime.now().replace[0].astimezone()  # snapshot: call-datetime-now-without-tzinfo
    | ^^^^^^^^^^^^^^
 help: Pass a `datetime.timezone` object to the `tz` parameter
-
 
 error[DTZ005]: `datetime.datetime.now()` called without a `tz` argument
   --> src/mdtest_snippet.py:14:1
@@ -114,7 +112,6 @@ error[DTZ005]: `datetime.datetime.now()` called without a `tz` argument
 15 | datetime.now().replace(datetime.now()).astimezone()  # snapshot: call-datetime-now-without-tzinfo
    |                        ^^^^^^^^^^^^^^
 help: Pass a `datetime.timezone` object to the `tz` parameter
-
 
 error[DTZ005]: `datetime.datetime.now()` called without a `tz` argument
   --> src/mdtest_snippet.py:16:13

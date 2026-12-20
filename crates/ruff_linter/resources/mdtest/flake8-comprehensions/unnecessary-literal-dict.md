@@ -31,7 +31,6 @@ help: Rewrite as a dict literal
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C406]: Unnecessary tuple literal (rewrite as a dict literal)
  --> src/mdtest_snippet.py:4:6
   |
@@ -72,7 +71,6 @@ help: Rewrite as a dict literal
 7 | # snapshot: unnecessary-literal-dict
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C406]: Unnecessary tuple literal (rewrite as a dict literal)
  --> src/mdtest_snippet.py:8:6

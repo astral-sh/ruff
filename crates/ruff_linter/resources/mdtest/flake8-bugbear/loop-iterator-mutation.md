@@ -63,7 +63,6 @@ error[B909]: Mutation to loop iterable `some_list` during iteration
 6 |     some_list.remove(0)
   |     ^^^^^^^^^^^^^^^^
 
-
 error[B909]: Mutation to loop iterable `some_list` during iteration
  --> src/mdtest_snippet.py:8:5
   |
@@ -183,7 +182,6 @@ error[B909]: Mutation to loop iterable `foo` during iteration
 5 |     foo *= 2
   |     ^^^^^^^^
 
-
 error[B909]: Mutation to loop iterable `foo` during iteration
  --> src/mdtest_snippet.py:9:5
   |
@@ -292,7 +290,6 @@ error[B909]: Mutation to loop iterable `some_list` during iteration
   |
 4 |     if some_list.pop() == 2:
   |        ^^^^^^^^^^^^^
-
 
 error[B909]: Mutation to loop iterable `some_list` during iteration
   --> src/mdtest_snippet.py:36:5

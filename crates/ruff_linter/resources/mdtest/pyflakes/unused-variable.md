@@ -39,7 +39,6 @@ help: Remove assignment to unused variable `x`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `y` is assigned to but never used
  --> src/mdtest_snippet.py:6:8
   |
@@ -92,7 +91,6 @@ help: Remove assignment to unused variable `coords`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `coords` is assigned to but never used
   --> src/mdtest_snippet.py:20:5
    |
@@ -133,7 +131,6 @@ help: Remove assignment to unused variable `a`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `b` is assigned to but never used
   --> src/mdtest_snippet.py:26:9
    |
@@ -147,7 +144,6 @@ help: Remove assignment to unused variable `b`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:26:15
    |
@@ -160,7 +156,6 @@ help: Remove assignment to unused variable `x`
 26 +     (a, b) = (_x, y) = 1, 2  # this triggers F841 on everything
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `y` is assigned to but never used
   --> src/mdtest_snippet.py:26:18
@@ -394,7 +389,6 @@ help: Remove assignment to unused variable `x`
 8 |         pass
   |
 
-
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:10:27
    |
@@ -448,7 +442,6 @@ help: Remove assignment to unused variable `x`
 8 +     except ValueError:
 9 |         pass
   |
-
 
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:15:30
@@ -615,7 +608,6 @@ help: Remove assignment to unused variable `x1`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `x3` is assigned to but never used
   --> src/mdtest_snippet.py:12:20
    |
@@ -630,7 +622,6 @@ help: Remove assignment to unused variable `x3`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `y3` is assigned to but never used
   --> src/mdtest_snippet.py:12:33
    |
@@ -644,7 +635,6 @@ help: Remove assignment to unused variable `y3`
 13 |         pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `z3` is assigned to but never used
   --> src/mdtest_snippet.py:12:46
@@ -707,7 +697,6 @@ help: Remove assignment to unused variable `cm`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `cm` is assigned to but never used
   --> src/mdtest_snippet.py:23:25
    |
@@ -721,7 +710,6 @@ help: Remove assignment to unused variable `cm`
 24 |         pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `cm` is assigned to but never used
   --> src/mdtest_snippet.py:34:26
@@ -775,7 +763,6 @@ help: Remove assignment to unused variable `x1`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `y1` is assigned to but never used
  --> src/mdtest_snippet.py:4:10
   |
@@ -790,7 +777,6 @@ help: Remove assignment to unused variable `y1`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `coords2` is assigned to but never used
  --> src/mdtest_snippet.py:6:16
   |
@@ -804,7 +790,6 @@ help: Remove assignment to unused variable `coords2`
 7 |     # snapshot: unused-variable
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `coords3` is assigned to but never used
  --> src/mdtest_snippet.py:8:5
@@ -859,7 +844,6 @@ help: Remove assignment to unused variable `toplevel`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `tt` is assigned to but never used
   --> src/mdtest_snippet.py:12:16
    |
@@ -873,7 +857,6 @@ help: Remove assignment to unused variable `tt`
 13 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `toplevel` is assigned to but never used
   --> src/mdtest_snippet.py:17:5
@@ -889,7 +872,6 @@ help: Remove assignment to unused variable `toplevel`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `toplevel` is assigned to but never used
   --> src/mdtest_snippet.py:22:14
    |
@@ -904,7 +886,6 @@ help: Remove assignment to unused variable `toplevel`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `toplevel` is assigned to but never used
   --> src/mdtest_snippet.py:28:5
    |
@@ -918,7 +899,6 @@ help: Remove assignment to unused variable `toplevel`
 29 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `tt` is assigned to but never used
   --> src/mdtest_snippet.py:28:16
@@ -1001,7 +981,6 @@ help: Remove assignment to unused variable `x1`
 5 +     except ValueError:
 6 |         pass
   |
-
 
 error[F841]: Local variable `x2` is assigned to but never used
   --> src/mdtest_snippet.py:11:47
@@ -1100,14 +1079,12 @@ error[F841]: Local variable `x` is assigned to but never used
   |                   ^
 help: Remove assignment to unused variable `x`
 
-
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:11:14
    |
 11 |         case x:
    |              ^
 help: Remove assignment to unused variable `x`
-
 
 error[F841]: Local variable `bar` is assigned to but never used
   --> src/mdtest_snippet.py:19:18
@@ -1116,7 +1093,6 @@ error[F841]: Local variable `bar` is assigned to but never used
    |                  ^^^
 help: Remove assignment to unused variable `bar`
 
-
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:19:26
    |
@@ -1124,14 +1100,12 @@ error[F841]: Local variable `x` is assigned to but never used
    |                          ^
 help: Remove assignment to unused variable `x`
 
-
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:26:27
    |
 26 |         case {"foo": 0, **x}:
    |                           ^
 help: Remove assignment to unused variable `x`
-
 
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:33:17
@@ -1282,7 +1256,6 @@ help: Remove assignment to unused variable `y`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `y` is assigned to but never used
   --> src/mdtest_snippet.py:32:5
    |
@@ -1359,7 +1332,6 @@ help: Remove assignment to unused variable `x`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F841]: Local variable `y` is assigned to but never used
   --> src/mdtest_snippet.py:13:5
    |
@@ -1374,7 +1346,6 @@ help: Remove assignment to unused variable `y`
 14 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `x` is assigned to but never used
   --> src/mdtest_snippet.py:19:5
@@ -1392,7 +1363,6 @@ help: Remove assignment to unused variable `x`
 19 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F841]: Local variable `y` is assigned to but never used
   --> src/mdtest_snippet.py:26:5

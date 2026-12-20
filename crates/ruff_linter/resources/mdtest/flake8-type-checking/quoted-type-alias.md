@@ -215,7 +215,6 @@ help: Remove quotes
 40 | # snapshot: quoted-type-alias
    |
 
-
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:41:10
    |
@@ -228,7 +227,6 @@ help: Remove quotes
 41 + type D = Foo[str]  # TC008
 42 | # snapshot: quoted-type-alias
    |
-
 
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:43:10
@@ -271,7 +269,6 @@ help: Remove quotes
 48 | # error: 10 [quoted-type-alias]
    |
 
-
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:51:10
    |
@@ -284,7 +281,6 @@ help: Remove quotes
 51 + type K = K | None  # TC008
 52 | # snapshot: quoted-type-alias
    |
-
 
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:53:10
@@ -417,7 +413,6 @@ help: Remove quotes
 73 | # snapshot: quoted-type-alias
    |
 
-
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:74:10
    |
@@ -468,7 +463,6 @@ help: Remove quotes
 80 + | None)
 81 | # snapshot: quoted-type-alias
    |
-
 
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:82:11
@@ -610,7 +604,6 @@ help: Remove quotes
 17 |     # error: 20 [quoted-type-alias]
    |
 
-
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:30:24
    |
@@ -623,7 +616,6 @@ help: Remove quotes
 30 +     i: TypeAlias = Foo[str]   # TC008
 31 |     j: TypeAlias = 'Baz'   # OK (this would be treated as use before define)
    |
-
 
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:39:21
@@ -685,7 +677,6 @@ help: Remove quotes
 11 +     d: TypeAlias = Annotated[int, 1 | 2]  # TC008
 12 |     # snapshot: quoted-type-alias
    |
-
 
 error[TC008]: Remove quotes from type alias
   --> src/mdtest_snippet.py:13:20

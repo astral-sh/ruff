@@ -30,7 +30,6 @@ help: Replace with `TC002`
 2 |
   |
 
-
 error[RUF202]: Rule selector `TCH` redirects to `TC` in `lint.select`
  --> src/ruff.toml:4:12
   |

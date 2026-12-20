@@ -53,7 +53,6 @@ error[PGH003]: Use specific rule codes when ignoring type issues
 6 | x = 1  # type: ignore[attr-defined]  # type: ignore
   |                                      ^^^^^^^^^^^^^^
 
-
 error[PGH003]: Use specific rule codes when ignoring type issues
  --> src/mdtest_snippet.py:8:25
   |
@@ -106,7 +105,6 @@ error[PGH003]: Use specific rule codes when ignoring type issues
   |
 2 | x = 1  # pyright: ignore
   |        ^^^^^^^^^^^^^^^^^
-
 
 error[PGH003]: Use specific rule codes when ignoring type issues
  --> src/mdtest_snippet.py:4:8

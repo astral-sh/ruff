@@ -100,7 +100,6 @@ error[invalid-assignment]: Object of type `None` is not assignable to `str`
   |                    |
   |                    Declared type
 
-
 error[invalid-assignment]: Object of type `None` is not assignable to `str`
  --> src/mdtest_snippet.py:8:32
   |

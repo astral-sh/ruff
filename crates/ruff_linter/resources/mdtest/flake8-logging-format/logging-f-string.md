@@ -61,7 +61,6 @@ help: Convert to lazy `%` formatting
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:17
   |
@@ -105,7 +104,6 @@ help: Convert to lazy `%` formatting
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:17
   |
@@ -148,7 +146,6 @@ help: Convert to lazy `%` formatting
 6 | logging.warning(f"'{value}'")  # snapshot: logging-f-string
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:17
@@ -198,7 +195,6 @@ help: Convert to lazy `%` formatting
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:19
   |
@@ -235,14 +231,12 @@ error[G004]: Logging statement uses f-string
   |              ^^^^^^^^^^^
 help: Convert to lazy `%` formatting
 
-
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:14
   |
 6 | logging.info(f"{value = }")  # snapshot: logging-f-string
   |              ^^^^^^^^^^^^^
 help: Convert to lazy `%` formatting
-
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:7:14
@@ -275,7 +269,6 @@ error[G004]: Logging statement uses f-string
 5 | logging.warning(msg=f"{value}")  # snapshot: logging-f-string
   |                     ^^^^^^^^^^
 help: Convert to lazy `%` formatting
-
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:22

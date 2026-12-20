@@ -64,7 +64,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF059]: Unpacked variable `x` is never used
   --> src/mdtest_snippet.py:26:6
    |
@@ -184,7 +183,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 64 |         print("hello")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF059]: Unpacked variable `this` is never used
   --> src/mdtest_snippet.py:72:23
@@ -426,7 +424,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 20 |     # snapshot: unused-unpacked-variable
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF059]: Unpacked variable `x3` is never used
   --> src/mdtest_snippet.py:22:16

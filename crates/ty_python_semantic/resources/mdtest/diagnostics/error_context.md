@@ -1918,7 +1918,6 @@ info: `set` is invariant in its type parameter
 info: Consider using the covariant supertype `collections.abc.Set`
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `dict[str, bool]` is not assignable to `dict[str, int]`
   --> src/mdtest_snippet.py:10:30
    |
@@ -1930,7 +1929,6 @@ info: `dict` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `dict[bool, str]` is not assignable to `dict[int, str]`
   --> src/mdtest_snippet.py:13:30
    |
@@ -1941,7 +1939,6 @@ error[invalid-assignment]: Object of type `dict[bool, str]` is not assignable to
 info: `dict` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `dict[bool, bool]` is not assignable to `dict[int, int]`
   --> src/mdtest_snippet.py:16:30
    |
@@ -1951,7 +1948,6 @@ error[invalid-assignment]: Object of type `dict[bool, bool]` is not assignable t
    |             Declared type
 info: `dict` is invariant in its first and second type parameters
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `defaultdict[str, bool]` is not assignable to `defaultdict[str, int]`
   --> src/mdtest_snippet.py:19:37
@@ -1964,7 +1960,6 @@ info: `defaultdict` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `defaultdict[bool, str]` is not assignable to `defaultdict[int, str]`
   --> src/mdtest_snippet.py:22:37
    |
@@ -1974,7 +1969,6 @@ error[invalid-assignment]: Object of type `defaultdict[bool, str]` is not assign
    |             Declared type
 info: `defaultdict` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `OrderedDict[str, bool]` is not assignable to `OrderedDict[str, int]`
   --> src/mdtest_snippet.py:25:37
@@ -1987,7 +1981,6 @@ info: `OrderedDict` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `OrderedDict[bool, str]` is not assignable to `OrderedDict[int, str]`
   --> src/mdtest_snippet.py:28:37
    |
@@ -1997,7 +1990,6 @@ error[invalid-assignment]: Object of type `OrderedDict[bool, str]` is not assign
    |             Declared type
 info: `OrderedDict` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `ChainMap[str, bool]` is not assignable to `ChainMap[str, int]`
   --> src/mdtest_snippet.py:31:34
@@ -2010,7 +2002,6 @@ info: `ChainMap` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `ChainMap[bool, str]` is not assignable to `ChainMap[int, str]`
   --> src/mdtest_snippet.py:34:34
    |
@@ -2020,7 +2011,6 @@ error[invalid-assignment]: Object of type `ChainMap[bool, str]` is not assignabl
    |             Declared type
 info: `ChainMap` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `deque[bool]` is not assignable to `deque[int]`
   --> src/mdtest_snippet.py:37:26
@@ -2033,7 +2023,6 @@ info: `deque` is invariant in its type parameter
 info: Consider using the covariant supertype `collections.abc.Sequence`
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `Counter[bool]` is not assignable to `Counter[int]`
   --> src/mdtest_snippet.py:40:28
    |
@@ -2043,7 +2032,6 @@ error[invalid-assignment]: Object of type `Counter[bool]` is not assignable to `
    |             Declared type
 info: `Counter` is invariant in its type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `MutableSequence[bool]` is not assignable to `MutableSequence[int]`
   --> src/mdtest_snippet.py:43:36

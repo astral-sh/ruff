@@ -158,7 +158,6 @@ error[PLW0127]: Self-assignment of variable `foo`
 62 | foo = foo = bar
    | ^^^
 
-
 error[PLW0127]: Self-assignment of variable `foo`
   --> src/mdtest_snippet.py:65:2
    |

@@ -65,20 +65,17 @@ error[PT008]: Use `return_value=` instead of patching with `lambda`
 31 | mocker.patch("module.name", lambda: None)
    | ^^^^^^^^^^^^
 
-
 error[PT008]: Use `return_value=` instead of patching with `lambda`
   --> src/mdtest_snippet.py:33:1
    |
 33 | module_mocker.patch("module.name", lambda: None)
    | ^^^^^^^^^^^^^^^^^^^
 
-
 error[PT008]: Use `return_value=` instead of patching with `lambda`
   --> src/mdtest_snippet.py:35:1
    |
 35 | mocker.patch.object(obj, "attr", lambda: None)
    | ^^^^^^^^^^^^^^^^^^^
-
 
 error[PT008]: Use `return_value=` instead of patching with `lambda`
   --> src/mdtest_snippet.py:37:1

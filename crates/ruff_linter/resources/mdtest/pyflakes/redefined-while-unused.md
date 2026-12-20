@@ -724,7 +724,6 @@ error[F811]: Redefinition of unused `bar` from line 7
   |         ^^^ `bar` redefined here
 help: Remove definition: `bar`
 
-
 error[F811]: Redefinition of unused `bar` from line 3
   --> src/mdtest_snippet.py:12:5
    |
@@ -817,7 +816,6 @@ error[F811]: Redefinition of unused `bar` from line 4
 5 | bar: int = 2  # snapshot: redefined-while-unused
   | ^^^ `bar` redefined here
 help: Remove definition: `bar`
-
 
 error[F811]: Redefinition of unused `x` from line 7
  --> src/mdtest_snippet.py:8:1

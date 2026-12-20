@@ -47,7 +47,6 @@ help: Use existing variable
 7 |     # snapshot: unnecessary-dict-index-lookup
   |
 
-
 error[PLR1733]: Unnecessary lookup of dictionary value by key
  --> src/mdtest_snippet.py:8:6
   |
@@ -60,7 +59,6 @@ help: Use existing variable
 8 +     {fruit_count for fruit_name, fruit_count in FRUITS.items()}  # PLR1733
 9 |     {
   |
-
 
 error[PLR1733]: Unnecessary lookup of dictionary value by key
   --> src/mdtest_snippet.py:11:21
@@ -75,7 +73,6 @@ help: Use existing variable
 12 |         for fruit_name, fruit_count in FRUITS.items()
    |
 
-
 error[PLR1733]: Unnecessary lookup of dictionary value by key
   --> src/mdtest_snippet.py:17:15
    |
@@ -89,7 +86,6 @@ help: Use existing variable
 18 |         # snapshot: unnecessary-dict-index-lookup
    |
 
-
 error[PLR1733]: Unnecessary lookup of dictionary value by key
   --> src/mdtest_snippet.py:19:16
    |
@@ -102,7 +98,6 @@ help: Use existing variable
 19 +         blah = fruit_count  # PLR1733
 20 |         # snapshot: unnecessary-dict-index-lookup
    |
-
 
 error[PLR1733]: Unnecessary lookup of dictionary value by key
   --> src/mdtest_snippet.py:21:16
@@ -184,7 +179,6 @@ help: Use existing variable
 57 +                 mapped_arrays[mapped_label][i] += array[i]  # PLR1733
 58 |         else:
    |
-
 
 error[PLR1733]: Unnecessary lookup of dictionary value by key
   --> src/mdtest_snippet.py:61:17

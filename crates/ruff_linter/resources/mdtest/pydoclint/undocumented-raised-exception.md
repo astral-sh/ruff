@@ -188,7 +188,6 @@ error[DOC501]: Raised exception `FasterThanLightError` missing from docstring
    | |_______^
 help: Add `FasterThanLightError` to the docstring
 
-
 error[DOC501]: Raised exception `ValueError` missing from docstring
   --> src/mdtest_snippet.py:52:5
    |

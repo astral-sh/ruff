@@ -43,7 +43,6 @@ help: Remove unnecessary `__future__` import
 2 |
   |
 
-
 error[UP010]: Unnecessary `__future__` import `generator_stop` for target Python version
   --> src/mdtest_snippet.py:11:1
    |
@@ -55,7 +54,6 @@ help: Remove unnecessary `__future__` import
    - from __future__ import generator_stop
 11 |
    |
-
 
 error[UP010]: Unnecessary `__future__` import `generators` for target Python version
   --> src/mdtest_snippet.py:17:1
@@ -117,7 +115,6 @@ help: Remove unnecessary `__future__` import
 6 |
   |
 
-
 error[UP010]: Unnecessary `__future__` import `absolute_import` for target Python version
  --> src/mdtest_snippet.py:8:1
   |
@@ -130,7 +127,6 @@ help: Remove unnecessary `__future__` import
 8 + from __future__ import division
 9 |
   |
-
 
 error[UP010]: Unnecessary `__future__` import `nested_scopes` for target Python version
   --> src/mdtest_snippet.py:14:1

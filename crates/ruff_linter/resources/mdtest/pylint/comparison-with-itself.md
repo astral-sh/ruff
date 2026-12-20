@@ -37,7 +37,6 @@ error[PLR0124]: Name compared with itself, consider replacing `foo == foo`
 2 | foo == foo
   | ^^^
 
-
 error[PLR0124]: Name compared with itself, consider replacing `foo >= foo`
   --> src/mdtest_snippet.py:11:1
    |
@@ -68,7 +67,6 @@ error[PLR0124]: Name compared with itself, consider replacing `foo is not foo`
 22 | foo is not foo
    | ^^^
 
-
 error[PLR0124]: Name compared with itself, consider replacing `foo not in foo`
   --> src/mdtest_snippet.py:28:1
    |
@@ -92,7 +90,6 @@ error[PLR0124]: Name compared with itself, consider replacing `id(foo) == id(foo
    |
 30 | id(foo) == id(foo)
    | ^^^^^^^
-
 
 error[PLR0124]: Name compared with itself, consider replacing `len(foo) == len(foo)`
   --> src/mdtest_snippet.py:33:1

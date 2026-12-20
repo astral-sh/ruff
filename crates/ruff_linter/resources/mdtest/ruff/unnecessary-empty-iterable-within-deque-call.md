@@ -39,7 +39,6 @@ help: Replace with `deque()`
 8 |
   |
 
-
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:12:13
    |
@@ -92,7 +91,6 @@ help: Replace with `deque()`
 16 |
    |
 
-
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:20:13
    |
@@ -105,7 +103,6 @@ help: Replace with `deque()`
 20 +     queue = deque()  # RUF037
 21 |
    |
-
 
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:30:13
@@ -206,7 +203,6 @@ error[RUF037]: Unnecessary empty iterable within a deque call
    |     ^^^^^^^^^^^^^^^^
 help: Replace with `deque()`
 
-
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:63:5
    |
@@ -220,7 +216,6 @@ help: Replace with `deque()`
 64 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:65:5
@@ -372,7 +367,6 @@ help: Replace with `deque()`
 86 | # snapshot: unnecessary-empty-iterable-within-deque-call
    |
 
-
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:87:1
    |
@@ -385,7 +379,6 @@ help: Replace with `deque()`
 87 + deque()
 88 | # snapshot: unnecessary-empty-iterable-within-deque-call
    |
-
 
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:89:1
@@ -400,7 +393,6 @@ help: Replace with `deque()`
 90 | # snapshot: unnecessary-empty-iterable-within-deque-call
    |
 
-
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:91:1
    |
@@ -413,7 +405,6 @@ help: Replace with `deque()`
 91 + deque()
 92 | # snapshot: unnecessary-empty-iterable-within-deque-call
    |
-
 
 error[RUF037]: Unnecessary empty iterable within a deque call
   --> src/mdtest_snippet.py:93:1
@@ -458,7 +449,6 @@ help: Replace with `deque()`
 100 + deque()
 101 | # snapshot: unnecessary-empty-iterable-within-deque-call
     |
-
 
 error[RUF037]: Unnecessary empty iterable within a deque call
    --> src/mdtest_snippet.py:102:1

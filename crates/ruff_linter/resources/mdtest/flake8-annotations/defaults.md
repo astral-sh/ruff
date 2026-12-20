@@ -95,7 +95,6 @@ error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `*ar
 10 | def foo(a: int, *args: Any, **kwargs: Any) -> int:
    |                        ^^^
 
-
 error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `**kwargs`
   --> src/mdtest_snippet.py:10:39
    |
@@ -226,13 +225,11 @@ error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `a`
 11 | def f(a: Any | int) -> None: ...
    |          ^^^^^^^^^
 
-
 error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `a`
   --> src/mdtest_snippet.py:15:10
    |
 15 | def f(a: Union[str, bytes, Any]) -> None: ...
    |          ^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `a`
   --> src/mdtest_snippet.py:21:10

@@ -125,7 +125,6 @@ help: Remove unnecessary semicolon
 4 | x;
   |
 
-
 error[E703]: Statement ends with an unnecessary semicolon
  --> src/semicolons.ipynb:cell 4:4:6
   |

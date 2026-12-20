@@ -837,7 +837,6 @@ help: Replace with `"nan"`
 5 | # snapshot: verbose-decimal-constructor
   |
 
-
 error[FURB157]: Verbose expression in `Decimal` constructor
  --> src/mdtest_snippet.py:6:9
   |
@@ -850,7 +849,6 @@ help: Replace with `"nan"`
 6 + Decimal("nan")
 7 | # snapshot: verbose-decimal-constructor
   |
-
 
 error[FURB157]: Verbose expression in `Decimal` constructor
  --> src/mdtest_snippet.py:8:9
@@ -865,7 +863,6 @@ help: Replace with `"nan"`
 9 | # snapshot: verbose-decimal-constructor
   |
 
-
 error[FURB157]: Verbose expression in `Decimal` constructor
   --> src/mdtest_snippet.py:10:9
    |
@@ -878,7 +875,6 @@ help: Replace with `"nan"`
 10 + Decimal("nan")
 11 | # snapshot: verbose-decimal-constructor
    |
-
 
 error[FURB157]: Verbose expression in `Decimal` constructor
   --> src/mdtest_snippet.py:12:9

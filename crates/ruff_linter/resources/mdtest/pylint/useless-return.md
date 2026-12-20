@@ -173,7 +173,6 @@ help: Remove useless `return` statement
 52 |
    |
 
-
 error[PLR1711]: Useless `return` statement at end of function
   --> src/mdtest_snippet.py:58:9
    |
@@ -219,7 +218,6 @@ help: Remove useless `return` statement
 62 +     # comment after a semicolon is preserved
 63 |
    |
-
 
 error[PLR1711]: Useless `return` statement at end of function
   --> src/mdtest_snippet.py:67:25

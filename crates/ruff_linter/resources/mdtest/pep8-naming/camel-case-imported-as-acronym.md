@@ -30,7 +30,6 @@ error[N817]: CamelCase `StillBad` imported as acronym `SB`
 4 | import mod.StillBad as SB
   |        ^^^^^^^^^^^^^^^^^^
 
-
 error[N817]: CamelCase `StillBad` imported as acronym `SB`
  --> src/mdtest_snippet.py:9:17
   |

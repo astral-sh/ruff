@@ -53,7 +53,6 @@ error[B027]: `AbstractClass.empty_1` is an empty method in an abstract base clas
 13 | |         ...
    | |___________^
 
-
 error[B027]: `AbstractClass.empty_4` is an empty method in an abstract base class, but has no abstract decorator
   --> src/mdtest_snippet.py:22:5
    |

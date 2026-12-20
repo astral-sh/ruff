@@ -44,7 +44,6 @@ help: Remove unnecessary `int` call
 8 | # snapshot: unnecessary-cast-to-int
   |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
  --> src/mdtest_snippet.py:9:1
   |
@@ -58,7 +57,6 @@ help: Remove unnecessary `int` call
 10 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:11:1
    |
@@ -71,7 +69,6 @@ help: Remove unnecessary `int` call
 11 + ord(foo)
 12 | # snapshot: unnecessary-cast-to-int
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:13:1
@@ -144,7 +141,6 @@ help: Remove unnecessary `int` call
 18 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:19:1
    |
@@ -157,7 +153,6 @@ help: Remove unnecessary `int` call
 19 + math.factorial()
 20 | # snapshot: unnecessary-cast-to-int
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:21:1
@@ -172,7 +167,6 @@ help: Remove unnecessary `int` call
 22 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:23:1
    |
@@ -186,7 +180,6 @@ help: Remove unnecessary `int` call
 24 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:25:1
    |
@@ -199,7 +192,6 @@ help: Remove unnecessary `int` call
 25 + math.isqrt()
 26 | # snapshot: unnecessary-cast-to-int
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:27:1
@@ -250,7 +242,6 @@ help: Remove unnecessary `int` call
 30 | # error: 1 [unnecessary-cast-to-int] "Value being cast to `int` is already an integer"
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:34:1
    |
@@ -263,7 +254,6 @@ help: Remove unnecessary `int` call
 34 + round(1)
 35 | # snapshot: unnecessary-cast-to-int
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:36:1
@@ -278,7 +268,6 @@ help: Remove unnecessary `int` call
 37 |
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:39:1
    |
@@ -291,7 +280,6 @@ help: Remove unnecessary `int` call
 39 + round(1.)
 40 | # snapshot: unnecessary-cast-to-int
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:41:1
@@ -339,7 +327,6 @@ help: Remove unnecessary `int` call
 44 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:45:1
    |
@@ -353,7 +340,6 @@ help: Remove unnecessary `int` call
 46 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:47:1
    |
@@ -366,7 +352,6 @@ help: Remove unnecessary `int` call
 47 + ~1
 48 | # snapshot: unnecessary-cast-to-int
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:49:1
@@ -463,7 +448,6 @@ help: Remove unnecessary `int` call
 64 | # error: 1 [unnecessary-cast-to-int] "Value being cast to `int` is already an integer"
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:67:1
    |
@@ -476,7 +460,6 @@ help: Remove unnecessary `int` call
 67 + 1 | 1
 68 | # error: 1 [unnecessary-cast-to-int] "Value being cast to `int` is already an integer"
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:73:1
@@ -524,7 +507,6 @@ help: Remove unnecessary `int` call
 76 |
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:78:1
    |
@@ -538,7 +520,6 @@ help: Remove unnecessary `int` call
 79 | # snapshot: unnecessary-cast-to-int
    |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:80:1
    |
@@ -551,7 +532,6 @@ help: Remove unnecessary `int` call
 80 + 0 or -1
 81 |
    |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:84:4
@@ -594,7 +574,6 @@ help: Remove unnecessary `int` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:89:1
    |
@@ -608,7 +587,6 @@ help: Remove unnecessary `int` call
 90 | # snapshot: unnecessary-cast-to-int
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:91:1
@@ -665,7 +643,6 @@ help: Remove unnecessary `int` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF046]: Value being cast to `int` is already an integer
   --> src/mdtest_snippet.py:98:1
    |
@@ -679,7 +656,6 @@ help: Remove unnecessary `int` call
 99 | # snapshot: unnecessary-cast-to-int
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:100:1
@@ -695,7 +671,6 @@ help: Remove unnecessary `int` call
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:103:1
     |
@@ -709,7 +684,6 @@ help: Remove unnecessary `int` call
 104 | # snapshot: unnecessary-cast-to-int
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:105:1
@@ -725,7 +699,6 @@ help: Remove unnecessary `int` call
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:108:1
     |
@@ -739,7 +712,6 @@ help: Remove unnecessary `int` call
 109 | # snapshot: unnecessary-cast-to-int
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:110:1
@@ -882,7 +854,6 @@ help: Remove unnecessary `int` call
 187 + (1 +
 188 |     1)
     |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:191:1
@@ -1029,7 +1000,6 @@ help: Remove unnecessary `int` call
 210 |
     |
 
-
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:212:1
     |
@@ -1086,7 +1056,6 @@ help: Remove unnecessary `int` call
 218 + (42))
 219 |
     |
-
 
 error[RUF046]: Value being cast to `int` is already an integer
    --> src/mdtest_snippet.py:222:1

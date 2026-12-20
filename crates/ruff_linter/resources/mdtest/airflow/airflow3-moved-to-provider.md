@@ -48,7 +48,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `S3Hook` from `ai
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.hooks.S3_hook.provide_bucket_name` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:17:1
    |
@@ -103,7 +102,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `GCSToS3Operator`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.google_api_to_s3_transfer.GoogleApiToS3Operator` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:22:1
    |
@@ -122,7 +120,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `GoogleApiToS3Ope
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.redshift_to_s3_operator.RedshiftToS3Operator` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:24:1
    |
@@ -140,7 +137,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `RedshiftToS3Oper
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.s3_file_transform_operator.S3FileTransformOperator` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:26:1
    |
@@ -157,7 +153,6 @@ help: Install `apache-airflow-providers-amazon>=3.0.0` and use `S3FileTransformO
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.s3_to_redshift_operator.S3ToRedshiftOperator` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:28:1
    |
@@ -172,7 +167,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `S3ToRedshiftOper
 13 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.s3_key_sensor.S3KeySensor` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:30:1
@@ -223,7 +217,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `GoogleApiToS3Ope
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.redshift_to_s3_operator.RedshiftToS3Transfer` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:40:1
    |
@@ -236,7 +229,6 @@ help: Install `apache-airflow-providers-amazon>=1.0.0` and use `RedshiftToS3Oper
 39 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.s3_to_redshift_operator.S3ToRedshiftTransfer` is moved into `amazon` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:45:1
@@ -294,7 +286,6 @@ help: Install `apache-airflow-providers-celery>=3.3.0` and use `DEFAULT_CELERY_C
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.executors.celery_executor.app` is moved into `celery` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:13:1
    |
@@ -309,7 +300,6 @@ help: Install `apache-airflow-providers-celery>=3.3.0` and use `app` from `airfl
 8 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.executors.celery_executor.CeleryExecutor` is moved into `celery` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:15:1
@@ -363,7 +353,6 @@ help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `ConnectorPro
 7 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.hooks.dbapi.DbApiHook` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:11:1
@@ -432,7 +421,6 @@ help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `DbApiHook` f
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.check_operator.SQLCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:19:1
    |
@@ -446,7 +434,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLCheckOper
 15 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.sql.SQLCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:26:1
@@ -462,7 +449,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLCheckOper
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.check_operator.CheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:28:1
    |
@@ -476,7 +462,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLCheckOper
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.druid_check_operator.CheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:34:1
    |
@@ -489,7 +474,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLCheckOper
 33 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.presto_check_operator.CheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:40:1
@@ -555,7 +539,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLCheckOper
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.presto_check_operator.PrestoCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:53:1
    |
@@ -568,7 +551,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLCheckOper
 50 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.check_operator.IntervalCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:55:1
@@ -587,7 +569,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLIntervalC
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.check_operator.SQLIntervalCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:57:1
    |
@@ -605,7 +586,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLIntervalC
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.presto_check_operator.IntervalCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:67:1
    |
@@ -618,7 +598,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLIntervalC
 66 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.sql.SQLIntervalCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:69:1
@@ -633,7 +612,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLIntervalC
 65 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.presto_check_operator.PrestoIntervalCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:71:1
@@ -688,7 +666,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLThreshold
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.check_operator.ThresholdCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:82:1
    |
@@ -704,7 +681,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLThreshold
 78 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.sql.SQLThresholdCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:88:1
@@ -768,7 +744,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLValueChec
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.check_operator.ValueCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:99:1
    |
@@ -785,7 +760,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLValueChec
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.sql.SQLValueCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:109:1
     |
@@ -800,7 +774,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLValueChec
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.presto_check_operator.ValueCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:111:1
     |
@@ -813,7 +786,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLValueChec
 108 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.presto_check_operator.PrestoValueCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:113:1
@@ -875,7 +847,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `BaseSQLOpera
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.sql.BranchSQLOperator` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:128:1
     |
@@ -893,7 +864,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `BranchSQLOpe
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.sql.SQLTableCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:130:1
     |
@@ -910,7 +880,6 @@ help: Install `apache-airflow-providers-common-sql>=1.1.0` and use `SQLTableChec
 124 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.sql.SQLColumnCheckOperator` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:132:1
@@ -930,7 +899,6 @@ help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `SQLColumnChe
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.sql._convert_to_float_if_possible` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:134:1
     |
@@ -946,7 +914,6 @@ help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `_convert_to_
 124 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.sql.parse_boolean` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:136:1
@@ -995,7 +962,6 @@ help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `SqlSensor` f
 140 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.sql_sensor.SqlSensor` is moved into `common-sql` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:148:1
@@ -1102,7 +1068,6 @@ help: Install `apache-airflow-providers-apache-druid>=1.0.0` and use `DruidDbApi
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.hooks.druid_hook.DruidHook` is moved into `apache-druid` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:15:1
    |
@@ -1120,7 +1085,6 @@ help: Install `apache-airflow-providers-apache-druid>=1.0.0` and use `DruidHook`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.hive_to_druid.HiveToDruidOperator` is moved into `apache-druid` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:18:1
    |
@@ -1136,7 +1100,6 @@ help: Install `apache-airflow-providers-apache-druid>=1.0.0` and use `HiveToDrui
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.hive_to_druid.HiveToDruidTransfer` is moved into `apache-druid` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:20:1
@@ -1199,7 +1162,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `CLIENT_AUTH` from `
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.api.auth.backend.basic_auth.init_app` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:13:1
    |
@@ -1215,7 +1177,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `init_app` from `air
 9 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.api.auth.backend.basic_auth.auth_current_user` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:15:1
@@ -1233,7 +1194,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `auth_current_user` 
 9 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.api.auth.backend.basic_auth.requires_authentication` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:17:1
@@ -1292,7 +1252,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `log` from `airflow.
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.api.auth.backend.kerberos_auth.CLIENT_AUTH` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:30:1
    |
@@ -1309,7 +1268,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `CLIENT_AUTH` from `
 26 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.api.auth.backend.kerberos_auth.find_user` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:32:1
@@ -1329,7 +1287,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `find_user` from `ai
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.api.auth.backend.kerberos_auth.init_app` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:34:1
    |
@@ -1346,7 +1303,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `init_app` from `air
 26 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.api.auth.backend.kerberos_auth.requires_authentication` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:36:1
@@ -1405,7 +1361,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `log` from `airflow.
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.auth.managers.fab.api.auth.backend.kerberos_auth.CLIENT_AUTH` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:49:1
    |
@@ -1422,7 +1377,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `CLIENT_AUTH` from `
 45 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.auth.managers.fab.api.auth.backend.kerberos_auth.find_user` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:51:1
@@ -1442,7 +1396,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `find_user` from `ai
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.auth.managers.fab.api.auth.backend.kerberos_auth.init_app` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:53:1
    |
@@ -1459,7 +1412,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `init_app` from `air
 45 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.auth.managers.fab.api.auth.backend.kerberos_auth.requires_authentication` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:55:1
@@ -1519,7 +1471,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `FabAuthManager` fro
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.auth.managers.fab.security_manager.override.MAX_NUM_DATABASE_USER_SESSIONS` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:66:1
    |
@@ -1536,7 +1487,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `MAX_NUM_DATABASE_US
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.auth.managers.fab.security_manager.override.FabAirflowSecurityManagerOverride` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:68:1
    |
@@ -1551,7 +1501,6 @@ help: Install `apache-airflow-providers-fab>=1.0.0` and use `FabAirflowSecurityM
 62 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.www.security.FabAirflowSecurityManagerOverride` is moved into `fab` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:73:1
@@ -1600,7 +1549,6 @@ help: Install `apache-airflow-providers-apache-hdfs>=1.0.0` and use `WebHDFSHook
 5 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.web_hdfs_sensor.WebHdfsSensor` is moved into `apache-hdfs` provider in Airflow 3.0;
  --> src/mdtest_snippet.py:9:1
@@ -1668,7 +1616,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HIVE_QUEUE_
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.hooks.hive_hooks.HiveCliHook` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:21:1
    |
@@ -1686,7 +1633,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HiveCliHook
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.hooks.hive_hooks.HiveMetastoreHook` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:23:1
    |
@@ -1703,7 +1649,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HiveMetasto
 17 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.hooks.hive_hooks.HiveServer2Hook` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:25:1
@@ -1761,7 +1706,6 @@ help: Install `apache-airflow-providers-apache-hive>=5.1.0` and use `closest_ds_
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.macros.hive.max_partition` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:30:1
    |
@@ -1778,7 +1722,6 @@ help: Install `apache-airflow-providers-apache-hive>=5.1.0` and use `max_partiti
 17 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.hive_operator.HiveOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:33:1
@@ -1797,7 +1740,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HiveOperato
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.hive_stats_operator.HiveStatsCollectionOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:35:1
    |
@@ -1814,7 +1756,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HiveStatsCo
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.hive_to_mysql.HiveToMySqlOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:37:1
    |
@@ -1829,7 +1770,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HiveToMySql
 17 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.hive_to_samba_operator.HiveToSambaOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:39:1
@@ -1900,7 +1840,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HiveToMySql
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.mysql_to_hive.MySqlToHiveOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:50:1
    |
@@ -1915,7 +1854,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `MySqlToHive
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.mysql_to_hive.MySqlToHiveTransfer` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:55:1
    |
@@ -1928,7 +1866,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `MySqlToHive
 54 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.mssql_to_hive.MsSqlToHiveOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:60:1
@@ -1944,7 +1881,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `MsSqlToHive
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.mssql_to_hive.MsSqlToHiveTransfer` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:65:1
    |
@@ -1957,7 +1893,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `MsSqlToHive
 64 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.s3_to_hive_operator.S3ToHiveOperator` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:70:1
@@ -1972,7 +1907,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `S3ToHiveOpe
 68 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.s3_to_hive_operator.S3ToHiveTransfer` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:75:1
@@ -2023,7 +1957,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HivePartiti
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.sensors.metastore_partition_sensor.MetastorePartitionSensor` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:85:1
    |
@@ -2037,7 +1970,6 @@ help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `MetastorePa
 83 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.named_hive_partition_sensor.NamedHivePartitionSensor` is moved into `apache-hive` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:90:1
@@ -2092,7 +2024,6 @@ help: Install `apache-airflow-providers-http>=1.0.0` and use `HttpHook` from `ai
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.http_operator.SimpleHttpOperator` is moved into `http` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:10:1
    |
@@ -2110,7 +2041,6 @@ help: Install `apache-airflow-providers-http>=5.0.0` and use `HttpOperator` from
 11 + HttpOperator()
 12 | # snapshot: airflow3-moved-to-provider
    |
-
 
 error[AIR302]: `airflow.sensors.http_sensor.HttpSensor` is moved into `http` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:12:1
@@ -2162,7 +2092,6 @@ help: Install `apache-airflow-providers-jdbc>=1.0.0` and use `JdbcHook` from `ai
 7 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.hooks.jdbc_hook.jaydebeapi` is moved into `jdbc` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:11:1
@@ -2231,7 +2160,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `ALL_NAM
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.executors.kubernetes_executor_types.POD_EXECUTOR_DONE_KEY` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:25:1
    |
@@ -2293,7 +2221,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `K8SMode
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.k8s_model.append_to_pod` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:30:1
    |
@@ -2310,7 +2237,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `append_
 21 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.kube_client._disable_verify_ssl` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:33:1
@@ -2329,7 +2255,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `_disabl
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.kube_client._enable_tcp_keepalive` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:35:1
    |
@@ -2346,7 +2271,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `_enable
 21 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.kube_client.get_kube_client` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:37:1
@@ -2365,7 +2289,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `get_kub
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.kubernetes_helper_functions.add_pod_suffix` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:40:1
    |
@@ -2383,7 +2306,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=10.0.0` and use `add_un
 42 | # snapshot: airflow3-moved-to-provider
    |
 
-
 error[AIR302]: `airflow.kubernetes.kubernetes_helper_functions.annotations_for_logging_task_metadata` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:42:1
    |
@@ -2399,7 +2321,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `annotat
 21 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.kubernetes_helper_functions.create_pod_id` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:44:1
@@ -2473,7 +2394,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `PodDefa
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_generator.PodGenerator` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:62:1
    |
@@ -2490,7 +2410,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `PodGene
 58 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.pod_generator.add_pod_suffix` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:64:1
@@ -2509,7 +2428,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=10.0.0` and use `add_un
 66 | # snapshot: airflow3-moved-to-provider
    |
 
-
 error[AIR302]: `airflow.kubernetes.pod_generator.datetime_to_label_safe_datestring` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:66:1
    |
@@ -2527,7 +2445,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `datetim
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_generator.extend_object_field` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:68:1
    |
@@ -2544,7 +2461,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `extend_
 58 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.pod_generator.label_safe_datestring_to_datetime` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:70:1
@@ -2564,7 +2480,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `label_s
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_generator.make_safe_label_value` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:72:1
    |
@@ -2582,7 +2497,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `make_sa
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_generator.merge_objects` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:74:1
    |
@@ -2598,7 +2512,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `merge_o
 58 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.pod_generator.rand_str` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:76:1
@@ -2661,7 +2574,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `PodDefa
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_generator_deprecated.PodGenerator` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:91:1
    |
@@ -2678,7 +2590,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `PodGene
 87 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.pod_generator_deprecated.make_safe_label_value` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:93:1
@@ -2697,7 +2608,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `make_sa
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_launcher.PodLauncher` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:96:1
    |
@@ -2714,7 +2624,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=3.0.0` and use `PodMana
 97 + PodManager()
 98 | # snapshot: airflow3-moved-to-provider
    |
-
 
 error[AIR302]: `airflow.kubernetes.pod_launcher.PodStatus` is moved into `cncf-kubernetes` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:98:1
@@ -2791,7 +2700,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `PodDefa
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_launcher_deprecated.PodLauncher` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:117:1
     |
@@ -2810,7 +2718,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=3.0.0` and use `PodMana
 119 | # snapshot: airflow3-moved-to-provider
     |
 
-
 error[AIR302]: `airflow.kubernetes.pod_launcher_deprecated.PodStatus` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:119:1
     |
@@ -2827,7 +2734,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=3.0.0` and use `PodPhas
 120 + PodPhase()
 121 | # snapshot: airflow3-moved-to-provider
     |
-
 
 error[AIR302]: `airflow.kubernetes.pod_launcher_deprecated.get_kube_client` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:121:1
@@ -2846,7 +2752,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `get_kub
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.pod_runtime_info_env.PodRuntimeInfoEnv` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:124:1
     |
@@ -2863,7 +2768,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `V1EnvVa
 125 + V1EnvVar()
 126 | # snapshot: airflow3-moved-to-provider
     |
-
 
 error[AIR302]: `airflow.kubernetes.secret.K8SModel` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:126:1
@@ -2883,7 +2787,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `K8SMode
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.secret.Secret` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:128:1
     |
@@ -2901,7 +2804,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `Secret`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.volume.Volume` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:130:1
     |
@@ -2918,7 +2820,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `V1Volum
 131 + V1Volume()
 132 | # snapshot: airflow3-moved-to-provider
     |
-
 
 error[AIR302]: `airflow.kubernetes.volume_mount.VolumeMount` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:132:1
@@ -2979,7 +2880,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `annotat
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.kubernetes_helper_functions.get_logs_task_metadata` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:143:1
     |
@@ -2996,7 +2896,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `get_log
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.kubernetes.kubernetes_helper_functions.rand_str` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:145:1
     |
@@ -3011,7 +2910,6 @@ help: Install `apache-airflow-providers-cncf-kubernetes>=7.4.0` and use `rand_st
 139 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.kubernetes.pod_generator.PodGeneratorDeprecated` is moved into `cncf-kubernetes` provider in Airflow 3.0;
    --> src/mdtest_snippet.py:150:1
@@ -3068,7 +2966,6 @@ help: Install `apache-airflow-providers-mysql>=1.0.0` and use `MySqlHook` from `
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.presto_to_mysql.PrestoToMySqlOperator` is moved into `mysql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:12:1
    |
@@ -3084,7 +2981,6 @@ help: Install `apache-airflow-providers-mysql>=1.0.0` and use `PrestoToMySqlOper
 8 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.presto_to_mysql.PrestoToMySqlTransfer` is moved into `mysql` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:14:1
@@ -3195,7 +3091,6 @@ help: Install `apache-airflow-providers-apache-pig>=1.0.0` and use `PigCliHook` 
 5 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.pig_operator.PigOperator` is moved into `apache-pig` provider in Airflow 3.0;
  --> src/mdtest_snippet.py:9:1
@@ -3340,7 +3235,6 @@ help: Install `apache-airflow-providers-slack>=1.0.0` and use `SlackHook` from `
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.slack_operator.SlackAPIOperator` is moved into `slack` provider in Airflow 3.0;
  --> src/mdtest_snippet.py:9:1
   |
@@ -3355,7 +3249,6 @@ help: Install `apache-airflow-providers-slack>=1.0.0` and use `SlackAPIOperator`
 6 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.slack_operator.SlackAPIPostOperator` is moved into `slack` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:11:1
@@ -3406,7 +3299,6 @@ help: Install `apache-airflow-providers-smtp>=1.0.0` and use `EmailOperator` fro
 4 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.email.EmailOperator` is moved into `smtp` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:11:1
@@ -3508,7 +3400,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `BashOperator` 
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.dagrun_operator.TriggerDagRunLink` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:24:1
    |
@@ -3526,7 +3417,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `TriggerDagRunL
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.dagrun_operator.TriggerDagRunOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:26:1
    |
@@ -3543,7 +3433,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `TriggerDagRunO
 19 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.latest_only_operator.LatestOnlyOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:29:1
@@ -3601,7 +3490,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `BranchPythonOp
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.python_operator.PythonOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:34:1
    |
@@ -3618,7 +3506,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `PythonOperator
 19 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.python_operator.PythonVirtualenvOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:36:1
@@ -3637,7 +3524,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `PythonVirtuale
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.python_operator.ShortCircuitOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:38:1
    |
@@ -3655,7 +3541,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `ShortCircuitOp
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.sensors.external_task_sensor.ExternalTaskMarker` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:41:1
    |
@@ -3671,7 +3556,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `ExternalTaskMa
 19 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.external_task_sensor.ExternalTaskSensor` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:43:1
@@ -3739,7 +3623,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `SubprocessResu
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.hooks.subprocess.working_directory` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:54:1
    |
@@ -3753,7 +3636,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `working_direct
 52 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.datetime.target_times_as_dates` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:59:1
@@ -3769,7 +3651,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `target_times_a
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.trigger_dagrun.TriggerDagRunLink` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:64:1
    |
@@ -3783,7 +3664,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `TriggerDagRunL
 62 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.external_task.ExternalTaskSensorLink` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:69:1
@@ -3800,7 +3680,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `ExternalDagLin
 70 + ExternalDagLink()
 71 |
    |
-
 
 error[AIR302]: `airflow.sensors.time_delta.WaitSensor` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:74:1
@@ -3864,7 +3743,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `EmptyOperator`
 81 |
    |
 
-
 error[AIR302]: `airflow.operators.dummy.EmptyOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:84:1
    |
@@ -3879,7 +3757,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `EmptyOperator`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR302]: `airflow.operators.dummy_operator.DummyOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:89:1
    |
@@ -3892,7 +3769,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `EmptyOperator`
 88 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.operators.dummy_operator.EmptyOperator` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:94:1
@@ -3907,7 +3783,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `EmptyOperator`
 92 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR302]: `airflow.sensors.external_task_sensor.ExternalTaskSensorLink` is moved into `standard` provider in Airflow 3.0;
   --> src/mdtest_snippet.py:99:1

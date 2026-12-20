@@ -41,7 +41,6 @@ help: Remove commented-out code
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[ERA001]: Found commented-out code
   --> src/mdtest_snippet.py:13:1
    |
@@ -53,7 +52,6 @@ help: Remove commented-out code
    - #import os  # noqa: E501
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:13:13
@@ -100,7 +98,6 @@ help: Remove unused `noqa` directive
 4 +     return data  # fmt: skip
 5 |
   |
-
 
 error[RUF100]: Unused `noqa` directive (non-enabled: `RET504`)
   --> src/mdtest_snippet.py:10:18
@@ -286,7 +283,6 @@ help: Remove unused import
 66 +     pass  # noqa: F501
    |
 
-
 error[RUF100]: Unused `noqa` directive (non-enabled: `F501`)
   --> src/mdtest_snippet.py:66:55
    |
@@ -359,7 +355,6 @@ help: Remove unused `noqa` directive
 3 | # snapshot: unused-suppression-comment
   |
 
-
 error[RUF100]: Unused blanket `noqa` directive
  --> src/mdtest_snippet.py:4:10
   |
@@ -373,7 +368,6 @@ help: Remove unused `noqa` directive
 5 | # snapshot: unused-suppression-comment
   |
 
-
 error[RUF100]: Unused blanket `noqa` directive
  --> src/mdtest_snippet.py:6:10
   |
@@ -386,7 +380,6 @@ help: Remove unused `noqa` directive
 6 + print()  # comment
 7 | # snapshot: unused-suppression-comment
   |
-
 
 error[RUF100]: Unused blanket `noqa` directive
  --> src/mdtest_snippet.py:8:10
@@ -435,7 +428,6 @@ help: Remove unused `noqa` directive
 17 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`, `F821`)
   --> src/mdtest_snippet.py:19:1
    |
@@ -448,7 +440,6 @@ help: Remove unused `noqa` directive
 19 + # comment
 20 | # snapshot: unused-suppression-comment
    |
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`, `F821`)
   --> src/mdtest_snippet.py:21:10
@@ -463,7 +454,6 @@ help: Remove unused `noqa` directive
 22 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`, `F821`)
   --> src/mdtest_snippet.py:23:10
    |
@@ -477,7 +467,6 @@ help: Remove unused `noqa` directive
 24 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`, `F821`)
   --> src/mdtest_snippet.py:25:10
    |
@@ -490,7 +479,6 @@ help: Remove unused `noqa` directive
 25 + print()  # comment
 26 | # snapshot: unused-suppression-comment
    |
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`, `F821`)
   --> src/mdtest_snippet.py:27:10
@@ -541,7 +529,6 @@ help: Remove unused `noqa` directive
 32 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:33:11
    |
@@ -554,7 +541,6 @@ help: Remove unused `noqa` directive
 33 + print(a)  # noqa: F821 # comment
 34 | # snapshot: unused-suppression-comment
    |
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:35:11
@@ -569,7 +555,6 @@ help: Remove unused `noqa` directive
 36 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:37:11
    |
@@ -582,7 +567,6 @@ help: Remove unused `noqa` directive
 37 + print(a)  # noqa: F821 comment
 38 | # snapshot: unused-suppression-comment
    |
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:39:11
@@ -597,7 +581,6 @@ help: Remove unused `noqa` directive
 40 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:41:11
    |
@@ -611,7 +594,6 @@ help: Remove unused `noqa` directive
 42 | # snapshot: unused-suppression-comment
    |
 
-
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:43:11
    |
@@ -624,7 +606,6 @@ help: Remove unused `noqa` directive
 43 + print(a)  # noqa: F821  comment
 44 | # snapshot: unused-suppression-comment
    |
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:45:11
@@ -663,7 +644,6 @@ help: Remove unused `noqa` directive
 48 + print(a)  # comment with unicode µ
 49 | # snapshot: unused-suppression-comment
    |
-
 
 error[RUF100]: Unused `noqa` directive (unused: `E501`)
   --> src/mdtest_snippet.py:50:39

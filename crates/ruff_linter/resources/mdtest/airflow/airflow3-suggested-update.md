@@ -43,7 +43,6 @@ help: `DAG` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-airfl
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `sla_miss_callback` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:13:34
    |
@@ -173,7 +172,6 @@ help: `Asset` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-air
 25 | # snapshot: airflow3-suggested-update
    |
 
-
 error[AIR311]: `airflow.datasets.DatasetAlias` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:25:1
    |
@@ -190,7 +188,6 @@ help: `AssetAlias` has been moved to `airflow.sdk` since Airflow 3.0 (with apach
 26 + AssetAlias()
 27 | # snapshot: airflow3-suggested-update
    |
-
 
 error[AIR311]: `airflow.datasets.DatasetAll` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:27:1
@@ -209,7 +206,6 @@ help: `AssetAll` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-
 29 | # snapshot: airflow3-suggested-update
    |
 
-
 error[AIR311]: `airflow.datasets.DatasetAny` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:29:1
    |
@@ -227,7 +223,6 @@ help: `AssetAny` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-
 31 | # snapshot: airflow3-suggested-update
    |
 
-
 error[AIR311]: `airflow.datasets.metadata.Metadata` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:31:1
    |
@@ -244,7 +239,6 @@ help: `Metadata` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-
 18 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.datasets.expand_alias_to_datasets` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:33:1
@@ -296,7 +290,6 @@ help: `dag` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-airfl
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.decorators.task` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:38:1
    |
@@ -313,7 +306,6 @@ help: `task` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-airf
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.decorators.task_group` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:40:1
    |
@@ -328,7 +320,6 @@ help: `task_group` has been moved to `airflow.sdk` since Airflow 3.0 (with apach
 18 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.decorators.setup` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:42:1
@@ -414,7 +405,6 @@ help: `ObjectStoragePath` has been moved to `airflow.sdk` since Airflow 3.0 (wit
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.io.store.attach` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:60:1
    |
@@ -464,7 +454,6 @@ help: `Connection` has been moved to `airflow.sdk` since Airflow 3.0 (with apach
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.models.DAG` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:65:1
    |
@@ -481,7 +470,6 @@ help: `DAG` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-airfl
 66 + DAG()
 67 | # snapshot: airflow3-suggested-update
    |
-
 
 error[AIR311]: `airflow.models.Variable` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:67:1
@@ -530,7 +518,6 @@ help: `chain` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-air
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.models.baseoperator.chain_linear` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:72:1
    |
@@ -546,7 +533,6 @@ help: `chain_linear` has been moved to `airflow.sdk` since Airflow 3.0 (with apa
 54 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.models.baseoperator.cross_downstream` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:74:1
@@ -622,7 +608,6 @@ help: Use `AssetOrTimeSchedule` from `airflow.timetables.assets` instead.
 86 |
    |
 
-
 error[AIR311]: `datasets` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:84:23
    |
@@ -635,7 +620,6 @@ help: Use `assets` instead
 84 + DatasetOrTimeSchedule(assets=[])
 85 |
    |
-
 
 error[AIR311]: `airflow.utils.dag_parsing_context.get_parsing_context` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:87:1
@@ -695,7 +679,6 @@ help: `DecoratedMappedOperator` has been moved to `airflow.sdk.bases.decorator` 
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.decorators.base.DecoratedOperator` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:100:1
     |
@@ -714,7 +697,6 @@ help: `DecoratedOperator` has been moved to `airflow.sdk.bases.decorator` since 
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.decorators.base.TaskDecorator` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:102:1
     |
@@ -732,7 +714,6 @@ help: `TaskDecorator` has been moved to `airflow.sdk.bases.decorator` since Airf
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.decorators.base.get_unique_task_id` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:104:1
     |
@@ -748,7 +729,6 @@ help: `get_unique_task_id` has been moved to `airflow.sdk.bases.decorator` since
 96 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.decorators.base.task_decorator_factory` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:106:1
@@ -797,7 +777,6 @@ help: `Param` has been moved to `airflow.sdk.definitions.param` since Airflow 3.
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.models.DagParam` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:114:1
     |
@@ -812,7 +791,6 @@ help: `DagParam` has been moved to `airflow.sdk.definitions.param` since Airflow
 111 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.models.ParamsDict` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:116:1
@@ -861,7 +839,6 @@ help: `Param` has been moved to `airflow.sdk.definitions.param` since Airflow 3.
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.models.param.DagParam` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:124:1
     |
@@ -876,7 +853,6 @@ help: `DagParam` has been moved to `airflow.sdk.definitions.param` since Airflow
 121 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.models.param.ParamsDict` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:126:1
@@ -930,7 +906,6 @@ help: `BaseSensorOperator` has been moved to `airflow.sdk` since Airflow 3.0 (wi
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR311]: `airflow.sensors.base.PokeReturnValue` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:138:1
     |
@@ -946,7 +921,6 @@ help: `PokeReturnValue` has been moved to `airflow.sdk` since Airflow 3.0 (with 
 134 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR311]: `airflow.sensors.base.poke_mode_only` is removed in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:140:1

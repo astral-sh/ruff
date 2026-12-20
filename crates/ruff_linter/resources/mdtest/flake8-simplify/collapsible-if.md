@@ -95,7 +95,6 @@ error[SIM102]: Use a single `if` statement instead of nested `if` statements
    | |_________^
 help: Combine `if` statements using `and`
 
-
 error[SIM102]: Use a single `if` statement instead of nested `if` statements
   --> src/mdtest_snippet.py:18:1
    |
@@ -199,7 +198,6 @@ help: Combine `if` statements using `and`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM102]: Use a single `if` statement instead of nested `if` statements
   --> src/mdtest_snippet.py:10:1
    |
@@ -223,7 +221,6 @@ help: Combine `if` statements using `and`
 14 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM102]: Use a single `if` statement instead of nested `if` statements
   --> src/mdtest_snippet.py:17:1
@@ -406,7 +403,6 @@ help: Combine `if` statements using `and`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM102]: Use a single `if` statement instead of nested `if` statements
   --> src/mdtest_snippet.py:15:5
    |
@@ -500,7 +496,6 @@ help: Combine `if` statements using `and`
 14 | "this for some reason")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM102]: Use a single `if` statement instead of nested `if` statements
   --> src/mdtest_snippet.py:19:1

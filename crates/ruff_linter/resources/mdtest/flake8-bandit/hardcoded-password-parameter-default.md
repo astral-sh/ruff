@@ -71,7 +71,6 @@ error[S107]: Possible hardcoded password assigned to function default: "secret"
 28 | def default_all(first, /, pos, secret="posonly", *, password="kwonly"):
    |                                       ^^^^^^^^^
 
-
 error[S107]: Possible hardcoded password assigned to function default: "password"
   --> src/mdtest_snippet.py:28:62
    |

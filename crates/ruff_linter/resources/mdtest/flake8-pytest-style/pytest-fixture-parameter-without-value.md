@@ -37,7 +37,6 @@ error[PT019]: Fixture `_fixture` without value is injected as parameter, use `@p
 10 | def test_xxx(_fixture):  # Error arg
    |              ^^^^^^^^
 
-
 error[PT019]: Fixture `_fixture` without value is injected as parameter, use `@pytest.mark.usefixtures` instead
   --> src/mdtest_snippet.py:15:17
    |

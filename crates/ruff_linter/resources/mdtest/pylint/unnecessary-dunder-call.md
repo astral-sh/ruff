@@ -63,7 +63,6 @@ help: Use `+` operator
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
  --> src/mdtest_snippet.py:7:7
   |
@@ -77,7 +76,6 @@ help: Use `-` operator
 8 | # snapshot: unnecessary-dunder-call
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__mul__`. Use `*` operator.
  --> src/mdtest_snippet.py:9:7
@@ -93,7 +91,6 @@ help: Use `*` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__truediv__`. Use `/` operator.
   --> src/mdtest_snippet.py:11:7
    |
@@ -107,7 +104,6 @@ help: Use `/` operator
 12 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__floordiv__`. Use `//` operator.
   --> src/mdtest_snippet.py:13:7
@@ -123,7 +119,6 @@ help: Use `//` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__mod__`. Use `%` operator.
   --> src/mdtest_snippet.py:15:7
    |
@@ -137,7 +132,6 @@ help: Use `%` operator
 16 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__eq__`. Use `==` operator.
   --> src/mdtest_snippet.py:17:7
@@ -153,7 +147,6 @@ help: Use `==` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__ne__`. Use `!=` operator.
   --> src/mdtest_snippet.py:19:7
    |
@@ -167,7 +160,6 @@ help: Use `!=` operator
 20 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__lt__`. Use `<` operator.
   --> src/mdtest_snippet.py:21:7
@@ -183,7 +175,6 @@ help: Use `<` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__le__`. Use `<=` operator.
   --> src/mdtest_snippet.py:23:7
    |
@@ -197,7 +188,6 @@ help: Use `<=` operator
 24 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__gt__`. Use `>` operator.
   --> src/mdtest_snippet.py:25:7
@@ -213,7 +203,6 @@ help: Use `>` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__ge__`. Use `>=` operator.
   --> src/mdtest_snippet.py:27:7
    |
@@ -227,7 +216,6 @@ help: Use `>=` operator
 28 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__str__`. Use `str()` builtin.
   --> src/mdtest_snippet.py:29:7
@@ -243,7 +231,6 @@ help: Use `str()` builtin
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__repr__`. Use `repr()` builtin.
   --> src/mdtest_snippet.py:31:7
    |
@@ -258,7 +245,6 @@ help: Use `repr()` builtin
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__len__`. Use `len()` builtin.
   --> src/mdtest_snippet.py:33:7
    |
@@ -272,7 +258,6 @@ help: Use `len()` builtin
 34 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__neg__`. Multiply by -1 instead.
   --> src/mdtest_snippet.py:35:7
@@ -318,7 +303,6 @@ help: Use `-` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:39:8
    |
@@ -332,7 +316,6 @@ help: Use `-` operator
 40 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:41:10
@@ -348,7 +331,6 @@ help: Use `-` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:43:7
    |
@@ -362,7 +344,6 @@ help: Use `-` operator
 44 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:45:8
@@ -378,7 +359,6 @@ help: Use `-` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:47:8
    |
@@ -393,7 +373,6 @@ help: Use `-` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:49:13
    |
@@ -407,7 +386,6 @@ help: Use `-` operator
 50 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__rsub__`. Use `-` operator.
   --> src/mdtest_snippet.py:51:7
@@ -449,7 +427,6 @@ help: Use `-` operator
 54 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
   --> src/mdtest_snippet.py:55:7
@@ -512,7 +489,6 @@ help: Use `-` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__rsub__`. Use `-` operator.
   --> src/mdtest_snippet.py:63:7
    |
@@ -574,7 +550,6 @@ help: Use `+` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
   --> src/mdtest_snippet.py:71:9
    |
@@ -588,7 +563,6 @@ help: Use `+` operator
 72 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
   --> src/mdtest_snippet.py:73:10
@@ -604,7 +578,6 @@ help: Use `+` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
   --> src/mdtest_snippet.py:77:6
    |
@@ -619,7 +592,6 @@ help: Use `+` operator
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
   --> src/mdtest_snippet.py:79:5
    |
@@ -633,7 +605,6 @@ help: Use `+` operator
 80 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
   --> src/mdtest_snippet.py:81:6
@@ -681,7 +652,6 @@ error[PLC2801]: Unnecessary dunder call to `__call__`
    |
 84 | print(a.__call__())  # PLC2801 (no fix, intentional)
    |       ^^^^^^^^^^^^
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:101:1
@@ -751,7 +721,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:109:7
     |
@@ -765,7 +734,6 @@ help: Use `+` operator
 110 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
    --> src/mdtest_snippet.py:109:34
@@ -781,7 +749,6 @@ help: Use `-` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:113:13
     |
@@ -795,7 +762,6 @@ help: Use `+` operator
 114 | # snapshot: unnecessary-dunder-call
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:115:8
@@ -811,7 +777,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:119:8
     |
@@ -825,7 +790,6 @@ help: Use `+` operator
 120 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:123:11
@@ -841,7 +805,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:125:8
     |
@@ -856,7 +819,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:127:8
     |
@@ -870,7 +832,6 @@ help: Use `+` operator
 128 | # error: 8 [unnecessary-dunder-call] "`__add__`"
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:133:8
@@ -932,7 +893,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:140:7
     |
@@ -946,7 +906,6 @@ help: Use `+` operator
 141 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:144:9
@@ -962,7 +921,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:149:9
     |
@@ -976,7 +934,6 @@ help: Use `+` operator
 150 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:154:8
@@ -992,7 +949,6 @@ help: Use `+` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__sub__`. Use `-` operator.
    --> src/mdtest_snippet.py:154:22
     |
@@ -1006,7 +962,6 @@ help: Use `-` operator
 155 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__add__`. Use `+` operator.
    --> src/mdtest_snippet.py:159:7
@@ -1060,7 +1015,6 @@ error[PLC2801]: Unnecessary dunder call to `__getattribute__`. Access attribute 
     |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Access attribute directly or use getattr built-in function
 
-
 error[PLC2801]: Unnecessary dunder call to `__contains__`. Use `in` operator.
    --> src/mdtest_snippet.py:183:1
     |
@@ -1104,7 +1058,6 @@ help: Use `str()` builtin
 187 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__str__`. Use `str()` builtin.
    --> src/mdtest_snippet.py:190:20
@@ -1151,14 +1104,12 @@ error[PLC2801]: Unnecessary dunder call to `__floor__`. Use `math.floor()` funct
     |       ^^^^^^^^^^^^^^^^^
 help: Use `math.floor()` function
 
-
 error[PLC2801]: Unnecessary dunder call to `__ceil__`. Use `math.ceil()` function.
    --> src/mdtest_snippet.py:195:7
     |
 195 | print((3.0).__ceil__())  # PLC2801
     |       ^^^^^^^^^^^^^^^^
 help: Use `math.ceil()` function
-
 
 error[PLC2801]: Unnecessary dunder call to `__trunc__`. Use `math.trunc()` function.
    --> src/mdtest_snippet.py:197:7
@@ -1167,14 +1118,12 @@ error[PLC2801]: Unnecessary dunder call to `__trunc__`. Use `math.trunc()` funct
     |       ^^^^^^^^^^^^^^^^^
 help: Use `math.trunc()` function
 
-
 error[PLC2801]: Unnecessary dunder call to `__length_hint__`. Use `operator.length_hint()` function.
    --> src/mdtest_snippet.py:199:1
     |
 199 | Foo().__length_hint__()  # PLC2801
     | ^^^^^^^^^^^^^^^^^^^^^^^
 help: Use `operator.length_hint()` function
-
 
 error[PLC2801]: Unnecessary dunder call to `__matmul__`. Use `@` operator.
    --> src/mdtest_snippet.py:201:1
@@ -1190,7 +1139,6 @@ help: Use `@` operator
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC2801]: Unnecessary dunder call to `__rmatmul__`. Use `@` operator.
    --> src/mdtest_snippet.py:203:1
     |
@@ -1204,7 +1152,6 @@ help: Use `@` operator
 204 | # snapshot: unnecessary-dunder-call
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC2801]: Unnecessary dunder call to `__imatmul__`. Use `@=` operator.
    --> src/mdtest_snippet.py:205:1

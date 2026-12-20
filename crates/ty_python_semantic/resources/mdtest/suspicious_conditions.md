@@ -143,7 +143,6 @@ help: Replace with `predicate1(...)`
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 warning[truthiness-test-of-callable]: Suspicious boolean test of a `Callable`
   --> src/mdtest_snippet.py:19:8
    |
@@ -412,7 +411,6 @@ help: Test the length of the iterable instead of its truthiness
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 warning[truthiness-test-of-iterable]: Suspicious boolean test of an `Iterable`
   --> src/mdtest_snippet.py:21:8
    |
@@ -463,7 +461,6 @@ help: Test the length of the iterable instead of its truthiness
 28 |         pass
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 warning[truthiness-test-of-iterable]: Suspicious boolean test of an `Iterable`
   --> src/mdtest_snippet.py:29:8
@@ -939,7 +936,6 @@ help: Alternatively, test the length of the iterable instead of its truthiness
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[truthiness-test-of-iterable]: Suspicious boolean test of an `Iterable`
   --> src/mdtest_snippet.py:13:8
    |
@@ -1123,7 +1119,6 @@ help: Replace with `predicate()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[truthiness-test-of-iterable]: Suspicious boolean test of an `Iterable`
  --> src/mdtest_snippet.py:6:17
   |
@@ -1182,7 +1177,6 @@ help: Replace with `first()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 warning[truthiness-test-of-callable]: Suspicious boolean test of a `Callable`
   --> src/mdtest_snippet.py:11:17
    |
@@ -1226,7 +1220,6 @@ help: Replace with `predicate()`
 23 |         pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 warning[truthiness-test-of-iterable]: Suspicious boolean test of an `Iterable`
   --> src/mdtest_snippet.py:22:22
@@ -1289,7 +1282,6 @@ error[redundant-condition-strict]: Condition is always false
   |        ^^^^^^^^^^^^^^^^^^^ Inferred type is `((() -> bool) & ~AlwaysTruthy) | Literal[False]`
 7 |         print("unreachable")
   |         -------------------- This statement is unreachable
-
 
 warning[truthiness-test-of-callable]: Suspicious boolean test of a `Callable`
  --> src/mdtest_snippet.py:6:8

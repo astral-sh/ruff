@@ -37,7 +37,6 @@ help: Remove `print`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
  --> src/mdtest_snippet.py:7:14
   |
@@ -83,7 +82,6 @@ help: Remove `print`
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
   --> src/mdtest_snippet.py:13:14
@@ -131,7 +129,6 @@ help: Remove `print`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
   --> src/mdtest_snippet.py:19:14
    |
@@ -173,7 +170,6 @@ help: Remove `print`
 22 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
   --> src/mdtest_snippet.py:24:14
@@ -262,7 +258,6 @@ help: Remove `print`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
   --> src/mdtest_snippet.py:33:14
    |
@@ -302,7 +297,6 @@ help: Remove `print`
 36 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
   --> src/mdtest_snippet.py:38:14
@@ -376,7 +370,6 @@ help: Remove `print`
 47 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF030]: `print()` call in `assert` statement is likely unintentional
   --> src/mdtest_snippet.py:49:14

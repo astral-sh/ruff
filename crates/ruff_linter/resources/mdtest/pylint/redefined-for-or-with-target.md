@@ -51,13 +51,11 @@ error[PLW2901]: `for` loop variable `i` overwritten by assignment target
 5 |     i = [1]  # snapshot: redefined-for-or-with-target
   |     ^
 
-
 error[PLW2901]: `for` loop variable `i` overwritten by assignment target
   --> src/mdtest_snippet.py:11:5
    |
 11 |     i = {"b": 2}  # snapshot: redefined-for-or-with-target
    |     ^
-
 
 error[PLW2901]: `for` loop variable `i` overwritten by assignment target
   --> src/mdtest_snippet.py:26:5
@@ -65,13 +63,11 @@ error[PLW2901]: `for` loop variable `i` overwritten by assignment target
 26 |     i = {1}  # snapshot: redefined-for-or-with-target
    |     ^
 
-
 error[PLW2901]: `for` loop variable `i` overwritten by assignment target
   --> src/mdtest_snippet.py:29:5
    |
 29 |     i += (1,)  # snapshot: redefined-for-or-with-target
    |     ^
-
 
 error[PLW2901]: `for` loop variable `i` overwritten by assignment target
   --> src/mdtest_snippet.py:32:5
@@ -243,13 +239,11 @@ error[PLW2901]: `for` loop variable `i` overwritten by assignment target
 57 |     i = 5
    |     ^
 
-
 error[PLW2901]: `for` loop variable `i` overwritten by assignment target
   --> src/mdtest_snippet.py:61:5
    |
 61 |     i += 5
    |     ^
-
 
 error[PLW2901]: `for` loop variable `i` overwritten by assignment target
   --> src/mdtest_snippet.py:65:5
@@ -307,7 +301,6 @@ error[PLW2901]: Outer `for` loop variable `i` overwritten by inner `for` loop ta
    |
 91 |     for i, j in enumerate([]):
    |         ^
-
 
 error[PLW2901]: Outer `for` loop variable `j` overwritten by inner `for` loop target
   --> src/mdtest_snippet.py:91:12
@@ -459,7 +452,6 @@ error[PLW2901]: `for` loop variable `a.i` overwritten by assignment target
 150 |     a.i = 2
     |     ^^^
 
-
 error[PLW2901]: `for` loop variable `a.i.j` overwritten by assignment target
    --> src/mdtest_snippet.py:155:5
     |
@@ -487,7 +479,6 @@ error[PLW2901]: `for` loop variable `a.i` overwritten by assignment target
     |
 159 |     a. i = 2
     |     ^^^^
-
 
 error[PLW2901]: `for` loop variable `a.i` overwritten by assignment target
    --> src/mdtest_snippet.py:162:5

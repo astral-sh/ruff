@@ -45,7 +45,6 @@ help: Replace with `min`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB192]: Prefer `max` over `sorted()` to compute the maximum value in a sequence
  --> src/mdtest_snippet.py:5:1
   |
@@ -60,7 +59,6 @@ help: Replace with `max`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB192]: Prefer `max` over `sorted()` to compute the maximum value in a sequence
  --> src/mdtest_snippet.py:8:1
   |
@@ -74,7 +72,6 @@ help: Replace with `max`
 9 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB192]: Prefer `min` over `sorted()` to compute the minimum value in a sequence
   --> src/mdtest_snippet.py:11:1
@@ -120,7 +117,6 @@ help: Replace with `min`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB192]: Prefer `max` over `sorted()` to compute the maximum value in a sequence
   --> src/mdtest_snippet.py:22:1
    |
@@ -134,7 +130,6 @@ help: Replace with `max`
 23 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB192]: Prefer `min` over `sorted()` to compute the minimum value in a sequence
   --> src/mdtest_snippet.py:25:1
@@ -219,7 +214,6 @@ help: Replace with `min`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB192]: Prefer `max` over `sorted()` to compute the maximum value in a sequence
  --> src/mdtest_snippet.py:6:5
   |
@@ -233,7 +227,6 @@ help: Replace with `max`
 7 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB192]: Prefer `min` over `sorted()` to compute the minimum value in a sequence
  --> src/mdtest_snippet.py:9:5
@@ -249,7 +242,6 @@ help: Replace with `min`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB192]: Prefer `min` over `sorted()` to compute the minimum value in a sequence
   --> src/mdtest_snippet.py:12:5
    |
@@ -263,7 +255,6 @@ help: Replace with `min`
 13 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB192]: Prefer `min` over `sorted()` to compute the minimum value in a sequence
   --> src/mdtest_snippet.py:15:5

@@ -112,7 +112,6 @@ info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
 
-
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:13:19
    |
@@ -124,7 +123,6 @@ info:  - as the last argument to `Concatenate`
 info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
-
 
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:15:23
@@ -138,7 +136,6 @@ info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
 
-
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:17:30
    |
@@ -150,7 +147,6 @@ info:  - as the last argument to `Concatenate`
 info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
-
 
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:19:9
@@ -164,7 +160,6 @@ info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
 
-
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:21:15
    |
@@ -177,7 +172,6 @@ info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
 
-
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:23:18
    |
@@ -189,7 +183,6 @@ info:  - as the last argument to `Concatenate`
 info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
-
 
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:25:19
@@ -226,7 +219,6 @@ info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
 
-
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type alias definition
   --> src/mdtest_snippet.py:32:19
    |
@@ -262,7 +254,6 @@ info:  - as the last argument to `Concatenate`
 info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
-
 
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type expression
   --> src/mdtest_snippet.py:39:14
@@ -304,7 +295,6 @@ info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
 
-
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:46:9
    |
@@ -316,7 +306,6 @@ info:  - as the last argument to `Concatenate`
 info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
-
 
 error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type expression
   --> src/mdtest_snippet.py:50:9
@@ -355,7 +344,6 @@ info:  - as the last argument to `Concatenate`
 info:  - as the default type for another ParamSpec
 info:  - as part of a type parameter list when defining a generic class
 info:  - or as part of an argument list when specializing a generic class
-
 
 error[invalid-type-form]: Bare ParamSpec `Q` is not valid in this context in a parameter annotation
   --> src/mdtest_snippet.py:58:36
@@ -830,7 +818,6 @@ error[invalid-type-arguments]: ParamSpec `P` cannot be used to specialize type v
  3 | class OnlyTypeVar[T]:
    |                   - Type variable `T` defined here
 
-
 error[invalid-type-arguments]: ParamSpec `P` cannot be used to specialize type variable `T`
   --> src/mdtest_snippet.py:14:28
    |
@@ -1208,7 +1195,6 @@ info: Function defined here
    |
 14 | def forward[**P](left: Callable[P, None], right: Callable[P, None], /, *args: P.args, **kwargs: P.kwargs) -> None:
    |     ^^^^^^^                               ------------------------ Parameter declared here
-
 
 error[invalid-argument-type]: Argument to function `forward` is incorrect
   --> src/mdtest_snippet.py:24:32

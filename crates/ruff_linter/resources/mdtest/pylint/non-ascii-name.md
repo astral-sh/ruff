@@ -63,7 +63,6 @@ error[PLC2401]: Argument name `ápple_count` contains a non-ASCII character
    |          ^^^^^^^^^^^
 help: Rename the variable using ASCII characters
 
-
 error[PLC2401]: Global name `ápple_count` contains a non-ASCII character
   --> src/mdtest_snippet.py:12:12
    |

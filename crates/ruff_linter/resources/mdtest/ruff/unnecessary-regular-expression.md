@@ -285,7 +285,6 @@ help: Replace with `"a".replace(r"a", "\n")`
 65 | # snapshot: unnecessary-regular-expression
    |
 
-
 error[RUF055]: Plain string pattern passed to `re` function
   --> src/mdtest_snippet.py:66:1
    |
@@ -331,7 +330,6 @@ help: Replace with `"a".replace(r"a", "\\?")`
 71 | # snapshot: unnecessary-regular-expression
    |
 
-
 error[RUF055]: Plain string pattern passed to `re` function
   --> src/mdtest_snippet.py:72:1
    |
@@ -374,7 +372,6 @@ help: Replace with `s.replace(r'abc', "")`
 75 | # snapshot: unnecessary-regular-expression
    |
 
-
 error[RUF055]: Plain string pattern passed to `re` function
   --> src/mdtest_snippet.py:76:1
    |
@@ -387,7 +384,6 @@ help: Replace with `s.replace(r"""abc""", "")`
 76 + s.replace(r"""abc""", "")
 77 | # snapshot: unnecessary-regular-expression
    |
-
 
 error[RUF055]: Plain string pattern passed to `re` function
   --> src/mdtest_snippet.py:78:1

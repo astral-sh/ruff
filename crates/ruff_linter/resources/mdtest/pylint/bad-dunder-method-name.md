@@ -127,7 +127,6 @@ error[PLW3201]: Dunder method `_init_` has no special meaning in Python 3
 6 |     def _init_(self):  # [bad-dunder-name]
   |         ^^^^^^
 
-
 error[PLW3201]: Dunder method `__unicode__` has no special meaning in Python 3
    --> src/mdtest_snippet.py:105:9
     |

@@ -77,7 +77,6 @@ help: Use `Self` as return type
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI034]: `__enter__` methods in classes like `Bad` usually return `self` at runtime
   --> src/mdtest_snippet.pyi:34:9
    |
@@ -92,7 +91,6 @@ help: Use `Self` as return type
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI034]: `__aenter__` methods in classes like `Bad` usually return `self` at runtime
   --> src/mdtest_snippet.pyi:38:15
    |
@@ -106,7 +104,6 @@ help: Use `Self` as return type
 41 |     # snapshot: non-self-return-type
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI034]: `__iadd__` methods in classes like `Bad` usually return `self` at runtime
   --> src/mdtest_snippet.pyi:42:9
@@ -483,7 +480,6 @@ help: Use `Self` as return type
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI034]: `__enter__` methods in classes like `NonGeneric1` usually return `self` at runtime
    --> src/mdtest_snippet.pyi:203:9
     |
@@ -728,7 +724,6 @@ help: Use `Self` as return type
 267 |     # snapshot: non-self-return-type
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI034]: `__iadd__` methods in classes like `ParenthesizedSelfAnnotation` usually return `self` at runtime
    --> src/mdtest_snippet.pyi:268:9

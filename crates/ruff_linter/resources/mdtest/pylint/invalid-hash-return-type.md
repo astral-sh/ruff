@@ -47,7 +47,6 @@ error[PLE0309]: `__hash__` does not return an integer
 8 |         return 3.05  # [invalid-hash-return]
   |                ^^^^
 
-
 error[PLE0309]: `__hash__` does not return an integer
   --> src/mdtest_snippet.py:14:16
    |

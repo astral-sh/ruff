@@ -139,7 +139,6 @@ help: Remove unused private TypeVar `_T`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI018]: Private TypeVarTuple `_Ts` is never used
  --> src/mdtest_snippet.py:9:1
   |
@@ -152,7 +151,6 @@ help: Remove unused private TypeVarTuple `_Ts`
 9 | # snapshot: unused-private-type-var
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI018]: Private ParamSpec `_P` is never used
   --> src/mdtest_snippet.py:11:1

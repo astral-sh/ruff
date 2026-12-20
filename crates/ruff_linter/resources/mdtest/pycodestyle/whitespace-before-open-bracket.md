@@ -40,7 +40,6 @@ help: Removed whitespace before '('
 3 | # snapshot: whitespace-before-open-bracket
   |
 
-
 error[E211]: Whitespace before '['
  --> src/mdtest_snippet.py:5:5
   |
@@ -53,7 +52,6 @@ help: Removed whitespace before '['
 5 + dict['key'] = list [index]
 6 | # error: 12 [whitespace-before-open-bracket] "Whitespace before '['"
   |
-
 
 error[E211]: Whitespace before '['
  --> src/mdtest_snippet.py:5:20

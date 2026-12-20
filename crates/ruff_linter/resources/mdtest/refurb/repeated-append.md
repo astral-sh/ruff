@@ -126,7 +126,6 @@ error[FURB113]: Use `nums.extend((1, 2, 3))` instead of repeatedly calling `nums
    | |______________^
 help: Replace with `nums.extend((1, 2, 3))`
 
-
 error[FURB113]: Use `nums3.extend((1, 2))` instead of repeatedly calling `nums3.append()`
   --> src/mdtest_snippet.py:40:1
    |
@@ -138,7 +137,6 @@ error[FURB113]: Use `nums3.extend((1, 2))` instead of repeatedly calling `nums3.
 45 | | nums3.append(2)
    | |_______________^
 help: Replace with `nums3.extend((1, 2))`
-
 
 error[FURB113]: Use `nums4.extend((1, 2))` instead of repeatedly calling `nums4.append()`
   --> src/mdtest_snippet.py:43:1
