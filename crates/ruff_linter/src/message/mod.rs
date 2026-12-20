@@ -23,10 +23,11 @@ use ruff_source_file::{SourceFile, SourceFileBuilder};
 use ruff_text_size::{TextRange, TextSize};
 
 use crate::Fix;
+use crate::preview::is_reduced_diagnostic_context_enabled;
 use crate::registry::{Linter, Rule, RuleNamespace, RuleSet};
 use crate::rule_selector::PreviewOptions;
 use crate::settings::DEFAULT_SELECTORS;
-use crate::settings::types::OutputFormat;
+use crate::settings::types::{OutputFormat, PreviewMode};
 
 /// Create a `Diagnostic` from a panic.
 pub fn create_panic_diagnostic(error: &PanicError, path: Option<&Path>) -> Diagnostic {
@@ -205,6 +206,16 @@ pub struct RenderContext<'a> {
 impl<'a> RenderContext<'a> {
     pub fn new(notebook_indexes: &'a FxHashMap<String, NotebookIndex>) -> Self {
         Self { notebook_indexes }
+    }
+}
+
+/// Returns the display settings shared by Ruff's linter and formatter diagnostics.
+pub fn diagnostic_display_config(preview: PreviewMode) -> DisplayDiagnosticConfig {
+    let config = DisplayDiagnosticConfig::new("ruff").hide_severity(true);
+    if is_reduced_diagnostic_context_enabled(preview) {
+        config
+    } else {
+        config.context(2)
     }
 }
 

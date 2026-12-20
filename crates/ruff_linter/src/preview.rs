@@ -346,6 +346,11 @@ pub const fn is_human_readable_names_enabled(preview: PreviewMode) -> bool {
     preview.is_enabled()
 }
 
+// https://github.com/astral-sh/ty/issues/3284
+pub(crate) const fn is_reduced_diagnostic_context_enabled(preview: PreviewMode) -> bool {
+    preview.is_enabled()
+}
+
 // https://github.com/astral-sh/ruff/pull/29768
 pub const fn is_script_metadata_enabled(preview: PreviewMode) -> bool {
     preview.is_enabled()

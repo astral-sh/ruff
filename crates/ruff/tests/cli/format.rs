@@ -2707,11 +2707,8 @@ fn invalid_script_metadata_check() -> Result<()> {
     invalid-script-metadata: invalid type: integer `42`, expected a string
      --> script.py:3:21
       |
-    2 | # /// script
     3 | # requires-python = 42
       |                     ^^
-    4 | # ///
-      |
 
 
     ----- stderr -----

@@ -180,25 +180,15 @@ New unsupported syntax errors
 error[invalid-syntax]: Cannot reuse outer quote character in f-strings on Python 3.11 (syntax was added in Python 3.12)
  --> nested_string_quote_style.md:5:24
   |
-3 | f"'single' quotes and {'nested string'}"
-4 | t"'single' quotes and {'nested string'}"
 5 | f'"double" quotes and {'nested string with "double" quotes'}'  # syntax error pre-3.12
   |                        ^
-6 | t'"double" quotes and {'nested string with "double" quotes'}'
-7 | f"'single' quotes and {"nested string with 'single' quotes"}'"  # syntax error pre-3.12
-  |
 warning: Only accept new syntax errors if they are also present in the input. The formatter should not introduce syntax errors.
 
 error[invalid-syntax]: Cannot reuse outer quote character in f-strings on Python 3.11 (syntax was added in Python 3.12)
  --> nested_string_quote_style.md:7:24
   |
-5 | f'"double" quotes and {'nested string with "double" quotes'}'  # syntax error pre-3.12
-6 | t'"double" quotes and {'nested string with "double" quotes'}'
 7 | f"'single' quotes and {"nested string with 'single' quotes"}'"  # syntax error pre-3.12
   |                        ^
-8 | t"'single' quotes and {"nested string with 'single' quotes"}'"
-9 | f'"double" quotes and {"nested string with 'single' quotes"}'  # syntax error pre-3.12
-  |
 warning: Only accept new syntax errors if they are also present in the input. The formatter should not introduce syntax errors.
 
 ```

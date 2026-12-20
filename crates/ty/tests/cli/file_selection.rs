@@ -1203,12 +1203,8 @@ fn invalid_include_pattern() -> anyhow::Result<()> {
       Cause: error[invalid-glob]: Invalid pattern
      --> ty.toml:4:5
       |
-    2 | [src]
-    3 | include = [
     4 |     "src/**test/"
       |     ^^^^^^^^^^^^^ Too many stars at position 5
-    5 | ]
-      |
     "#);
 
     Ok(())
@@ -1279,12 +1275,8 @@ fn invalid_exclude_pattern() -> anyhow::Result<()> {
       Cause: error[invalid-glob]: Invalid pattern
      --> ty.toml:4:5
       |
-    2 | [src]
-    3 | exclude = [
     4 |     "../src"
       |     ^^^^^^^^ The parent directory operator (`..`) at position 1 is not allowed
-    5 | ]
-      |
     "#);
 
     Ok(())

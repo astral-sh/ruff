@@ -3027,11 +3027,8 @@ fn add_noqa_invalid_script_metadata() -> Result<()> {
       Cause: invalid-script-metadata: invalid type: integer `42`, expected a string
      --> script.py:3:21
       |
-    2 | # /// script
     3 | # requires-python = 42
       |                     ^^
-    4 | # ///
-      |
     ");
 
     Ok(())
@@ -3058,11 +3055,8 @@ fn add_ignore_invalid_script_metadata() -> Result<()> {
       Cause: invalid-script-metadata: invalid type: integer `42`, expected a string
      --> script.py:3:21
       |
-    2 | # /// script
     3 | # requires-python = 42
       |                     ^^
-    4 | # ///
-      |
     ");
 
     Ok(())
@@ -4589,11 +4583,8 @@ fn invalid_script_python_requirement() -> Result<()> {
     ^^^^^^^
      --> script.py:4:21
       |
-    3 | # /// script
     4 | # requires-python = 'invalid'
       |                     ^^^^^^^^^
-    5 | # ///
-      |
 
     Found 1 error.
 
@@ -4930,11 +4921,8 @@ fn invalid_script_metadata_stdin() -> Result<()> {
     ^^^^^^^
      --> script.py:2:21
       |
-    1 | # /// script
     2 | # requires-python = 'invalid'
       |                     ^^^^^^^^^
-    3 | # ///
-      |
 
     Found 1 error.
 

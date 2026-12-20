@@ -2561,15 +2561,15 @@ watermelon
     }
 
     impl TestEnvironment {
-        /// Create a new test harness.
-        ///
-        /// This uses the default diagnostic rendering configuration.
+        /// Creates a test harness for rendering diagnostics.
         pub(super) fn new() -> TestEnvironment {
             let mut env = TestEnvironment {
                 db: TestDb::new(),
                 config: DisplayDiagnosticConfig::new("ty"),
                 format: DiagnosticFormat::default(),
             };
+            // Keep adjacent lines visible to test caret placement at line boundaries.
+            env.context(2);
             // Default to a merge window of 0 for testing purposes,
             // even though this is not the default for user-facing diagnostics.
             env.merge_window(0);

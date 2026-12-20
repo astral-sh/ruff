@@ -1468,7 +1468,7 @@ impl DisplayDiagnosticConfig {
             color: false,
             hyperlinks: HyperlinkMode::Auto,
             anonymized_line_numbers: false,
-            context: 2,
+            context: 0,
             merge_window: 2,
             preview: false,
             prefer_rule_codes: false,
@@ -1500,7 +1500,8 @@ impl DisplayDiagnosticConfig {
         }
     }
 
-    /// Set the number of contextual lines to show around each snippet.
+    /// Set the number of extra lines to show before and after each snippet.
+    /// By default, snippets start at the first annotation and end at the last.
     pub fn context(self, lines: usize) -> DisplayDiagnosticConfig {
         DisplayDiagnosticConfig {
             context: lines,
