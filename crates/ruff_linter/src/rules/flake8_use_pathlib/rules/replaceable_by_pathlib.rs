@@ -70,7 +70,7 @@ pub(crate) fn replaceable_by_pathlib(
             }
 
             if let Some(mut diagnostic) = checker.report_diagnostic_if_enabled(OsListdir, range) {
-                if let Some(path) = path {
+                if path.is_some() || call.arguments.is_empty() {
                     diagnostic.try_set_fix(|| {
                         let (import_edit, binding) = checker.importer().get_or_import_symbol(
                             &ImportRequest::import("pathlib", "Path"),
@@ -78,9 +78,10 @@ pub(crate) fn replaceable_by_pathlib(
                             checker.semantic(),
                         )?;
 
+                        let argument = path.map_or("", |path| checker.locator().slice(path));
                         Ok(Fix::applicable_edits(
                             Edit::range_replacement(
-                                format!("{binding}({}).iterdir()", checker.locator().slice(path)),
+                                format!("{binding}({argument}).iterdir()"),
                                 call.range(),
                             ),
                             [import_edit],

@@ -207,3 +207,44 @@ os.listdir(1)
 
 os.listdir(path=1)
 ```
+
+## Current directory
+
+Omitting the path means the current directory. Unpacked keyword arguments can supply a path at
+runtime, so they should not receive the zero-argument suggestion.
+
+```py
+import os
+from pathlib import Path
+
+# snapshot: os-listdir
+os.listdir()
+
+options = {"path": "src"}
+# snapshot: os-listdir
+os.listdir(**options)
+```
+
+```snapshot
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | os.listdir()
+  | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+  |
+4 | # snapshot: os-listdir
+  - os.listdir()
+5 + Path().iterdir()
+6 |
+  |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:9:1
+  |
+9 | os.listdir(**options)
+  | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+```
