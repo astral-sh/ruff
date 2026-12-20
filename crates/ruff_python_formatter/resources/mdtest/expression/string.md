@@ -47,13 +47,13 @@ escape four quotes either way, so the configured quote style breaks the tie.
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 "' \" \" '' \" \" '"
 
 "' \" \" '' \" \" '"
 
---- single
+# --- single
 ...
 '\' " " \'\' " " \''
 
@@ -73,7 +73,7 @@ preserve the escaped backslash and use single quotes so that only the apostrophe
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 "\" ' \" \" ''"
 "' \" '' \" \""
@@ -81,7 +81,7 @@ preserve the escaped backslash and use single quotes so that only the apostrophe
 '\\\' ""'
 '\\\' ""'
 
---- single
+# --- single
 ...
 '" \' " " \'\''
 '\' " \'\' " "'
@@ -103,7 +103,7 @@ R"Test"
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 "Test"
 "Test"
@@ -111,7 +111,7 @@ R"Test"
 r"Test"
 R"Test"
 
---- single
+# --- single
 ...
 'Test'
 'Test'
@@ -144,7 +144,7 @@ if True:
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 "This string will not include \
 backslashes or newline characters."
@@ -270,7 +270,7 @@ The apostrophe in `Let's` makes double quotes preferable even with the single qu
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 (
     "Let's"
@@ -287,7 +287,7 @@ The apostrophe in `Let's` makes double quotes preferable even with the single qu
     "I am confident"
 )
 
---- single
+# --- single
 ...
 (
     "Let's"
@@ -327,7 +327,7 @@ if (
 ```
 
 ```snapshot
---- double
+# --- double
 if (
     a + "Let's"
     "start"
@@ -344,7 +344,7 @@ if (
 ):
     pass
 
---- single
+# --- single
 if (
     a + "Let's"
     'start'
@@ -371,7 +371,7 @@ if "Let's" "start" "with" "a" "simple" "example" "now repeat after me:" "I am co
 ```
 
 ```snapshot
---- double
+# --- double
 if (
     "Let's"
     "start"
@@ -388,7 +388,7 @@ if (
 ):
     pass
 
---- single
+# --- single
 if (
     "Let's"
     'start'
@@ -423,7 +423,7 @@ the intervening comment and keep each trailing comment with its literal.
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 (
     # leading
@@ -433,7 +433,7 @@ the intervening comment and keep each trailing comment with its literal.
     # trailing
 )
 
---- single
+# --- single
 ...
 (
     # leading
@@ -459,7 +459,7 @@ test_particular = [
 ```
 
 ```snapshot
---- double
+# --- double
 test_particular = [
     # squares
     "1.00000000100000000025",
@@ -469,7 +469,7 @@ test_particular = [
     "0000000000000000000000000000000000000000025",
 ]
 
---- single
+# --- single
 test_particular = [
     # squares
     '1.00000000100000000025',
@@ -497,10 +497,10 @@ them lets the dictionary fit on a single line in either quote style.
 ```
 
 ```snapshot
---- double
+# --- double
 {"key": ([], "abc")}
 
---- single
+# --- single
 {'key': ([], 'abc')}
 ```
 
@@ -561,7 +561,7 @@ prefix when we change the quotes.
 ```
 
 ```snapshot
---- single
+# --- single
 ...
 (
     r'aaaaaaaaa'
@@ -586,7 +586,7 @@ put every part on its own line, including the two raw strings that started on th
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 (
     r"aaaaaaaaa"
@@ -599,7 +599,7 @@ put every part on its own line, including the two raw strings that started on th
     """bbbbbbbbbbbbbbbbbbbb"""
 )
 
---- single
+# --- single
 ...
 (
     r'aaaaaaaaa'
@@ -642,14 +642,14 @@ if (
 ```
 
 ```snapshot
---- double
+# --- double
 if (
     r"aaaaaaaaa"
     r"bbbbbbbbbbbbbbbbbbbb"
 ) + ["aaaaaaaaaa", "bbbbbbbbbbbbbbbb"]:
     ...
 
---- single
+# --- single
 if (
     r'aaaaaaaaa'
     r'bbbbbbbbbbbbbbbbbbbb'
@@ -669,13 +669,13 @@ r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
 ```
 
 ```snapshot
---- double
+# --- double
 ...
 (r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb")
 
 r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
 
---- single
+# --- single
 ...
 (r'aaaaaaaaa' r'bbbbbbbbbbbbbbbbbbbb')
 
@@ -697,12 +697,12 @@ between the braces, both parts fit on one line.
 ```
 
 ```snapshot
---- double
+# --- double
 (f"aaaa{10}aaaaa" rf"bbbbbbbbbbbbbbbbbbbb")
 
 (r"""aaaaaaaaa""" r"""bbbbbbbbbbbbbbbbbbbb""")
 
---- single
+# --- single
 (f'aaaa{10}aaaaa' rf'bbbbbbbbbbbbbbbbbbbb')
 
 (r"""aaaaaaaaa""" r"""bbbbbbbbbbbbbbbbbbbb""")
@@ -736,7 +736,7 @@ def docstring():
 ```
 
 ```snapshot
---- single
+# --- single
 def docstring():
     (
         r'aaaaaaaaa'
@@ -760,7 +760,7 @@ def docstring_flat_overlong():
 ```
 
 ```snapshot
---- double
+# --- double
 def docstring_flat():
     r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
 
@@ -771,7 +771,7 @@ def docstring_flat_overlong():
         r"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     )
 
---- single
+# --- single
 def docstring_flat():
     r'aaaaaaaaa' r'bbbbbbbbbbbbbbbbbbbb'
 

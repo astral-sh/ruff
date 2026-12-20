@@ -11,7 +11,7 @@ func(  # comment
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         1,
@@ -28,7 +28,7 @@ func(  # comment
     ]
 )
 
---- preview
+# --- preview
 func([
     1,
     2,
@@ -89,7 +89,7 @@ func([  # comment
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         1,
@@ -107,7 +107,7 @@ func(
     ]
 )
 
---- preview
+# --- preview
 func(
     [
         1,
@@ -141,7 +141,7 @@ func(
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     (
         [
@@ -161,7 +161,7 @@ func(
     )
 )
 
---- preview
+# --- preview
 func(([
     1,
     2,
@@ -186,7 +186,7 @@ func({1: 2, 3: 4, 5: 6,})
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         (
@@ -205,7 +205,7 @@ func(
     }
 )
 
---- preview
+# --- preview
 func([
     (
         x,
@@ -232,7 +232,7 @@ forces the list onto the next line.
 ```
 
 ```snapshot
---- stable
+# --- stable
 (
     [
         1,
@@ -249,7 +249,7 @@ forces the list onto the next line.
     ]
 )
 
---- preview
+# --- preview
 ([
     1,
     2,
@@ -282,7 +282,7 @@ foo(
 ```
 
 ```snapshot
---- stable
+# --- stable
 (
     [  # comment
         1,
@@ -298,7 +298,7 @@ foo(
     ]
 )
 
---- preview
+# --- preview
 ([  # comment
     1,
     2,
@@ -346,7 +346,7 @@ foo(
 ```
 
 ```snapshot
---- preview
+# --- preview
 foo(**[
     a_long_function_name(a_long_variable_name)
     for a_long_variable_name in some_generator
@@ -421,7 +421,7 @@ func([
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         [
@@ -448,7 +448,7 @@ func([
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         # comment
@@ -476,7 +476,7 @@ func([
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         [
@@ -503,7 +503,7 @@ func([
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [
         [  # comment
@@ -528,7 +528,7 @@ func([  # comment
 ```
 
 ```snapshot
---- stable
+# --- stable
 func(
     [  # comment
         [

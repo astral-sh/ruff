@@ -275,7 +275,7 @@ finally:
 ```
 
 ```snapshot
---- py313 (stable), py314 (stable)
+# --- py313 (stable), py314 (stable)
 try:
 
     def f():
@@ -297,7 +297,7 @@ finally:
         pass
         # d
 
---- py313 (preview), py314 (preview)
+# --- py313 (preview), py314 (preview)
 try:
 
     def f():
@@ -438,7 +438,7 @@ except (
 ```
 
 ```snapshot
---- py313
+# --- py313
 try:
     pass
 # These parens can be removed on 3.14+ but not earlier
@@ -461,7 +461,7 @@ except (
 ):
     pass
 
---- py314
+# --- py314
 try:
     pass
 # These parens can be removed on 3.14+ but not earlier
@@ -497,7 +497,7 @@ except* (BaseException, Exception, ValueError):
 ```
 
 ```snapshot
---- py314
+# --- py314
 try:
     pass
 # They can also be omitted for `except*`

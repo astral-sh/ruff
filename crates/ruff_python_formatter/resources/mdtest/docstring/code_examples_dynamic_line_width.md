@@ -57,7 +57,7 @@ def simple():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def simple():
     """
     First line.
@@ -85,7 +85,7 @@ def simple():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def simple():
   """
   First line.
@@ -113,7 +113,7 @@ def simple():
   """
   pass
 
---- tabs
+# --- tabs
 def simple():
 	"""
 	First line.
@@ -141,7 +141,7 @@ def simple():
 	"""
 	pass
 
---- wide-tabs
+# --- wide-tabs
 def simple():
 	"""
 	First line.
@@ -297,7 +297,7 @@ def repeated():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def repeated():
     """
     First line.
@@ -415,7 +415,7 @@ def repeated():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def repeated():
   """
   First line.
@@ -533,7 +533,7 @@ def repeated():
   """
   pass
 
---- tabs
+# --- tabs
 def repeated():
 	"""
 	First line.
@@ -651,7 +651,7 @@ def repeated():
 	"""
 	pass
 
---- wide-tabs
+# --- wide-tabs
 def repeated():
 	"""
 	First line.
@@ -1064,7 +1064,7 @@ def barely_exceeds_limit():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def barely_exceeds_limit():
     """
     First line.
@@ -1094,7 +1094,7 @@ def barely_exceeds_limit():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def barely_exceeds_limit():
   """
   First line.
@@ -1122,7 +1122,7 @@ def barely_exceeds_limit():
   """
   pass
 
---- tabs
+# --- tabs
 def barely_exceeds_limit():
 	"""
 	First line.
@@ -1152,7 +1152,7 @@ def barely_exceeds_limit():
 	"""
 	pass
 
---- wide-tabs
+# --- wide-tabs
 def barely_exceeds_limit():
 	"""
 	First line.
@@ -1247,7 +1247,7 @@ class Abcdefghijklmopqrstuvwxyz(Abc, Def, Ghi, Jkl, Mno, Pqr, Stu, Vwx, Yz, A1, 
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def unindented():
     """
         First line.
@@ -1275,7 +1275,7 @@ def unindented():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def unindented():
   """
       First line.
@@ -1303,7 +1303,7 @@ def unindented():
   """
   pass
 
---- tabs
+# --- tabs
 def unindented():
 	"""
 	    First line.
@@ -1331,7 +1331,7 @@ def unindented():
 	"""
 	pass
 
---- wide-tabs
+# --- wide-tabs
 def unindented():
 	"""
 	    First line.
@@ -1426,7 +1426,7 @@ class Abcdefghijklmopqrstuvwxyz(Abc, Def, Ghi, Jkl, Mno, Pqr, Stu, Vwx, Yz, A1, 
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def unindented_barely_exceeds_limit():
     """
         First line.
@@ -1456,7 +1456,7 @@ def unindented_barely_exceeds_limit():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def unindented_barely_exceeds_limit():
   """
       First line.
@@ -1484,7 +1484,7 @@ def unindented_barely_exceeds_limit():
   """
   pass
 
---- tabs
+# --- tabs
 def unindented_barely_exceeds_limit():
 	"""
 	    First line.
@@ -1514,7 +1514,7 @@ def unindented_barely_exceeds_limit():
 	"""
 	pass
 
---- wide-tabs
+# --- wide-tabs
 def unindented_barely_exceeds_limit():
 	"""
 	    First line.
@@ -1611,7 +1611,7 @@ def doctest_extra_indent1():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_extra_indent1():
   """
   Docstring example containing a class.
@@ -1630,7 +1630,7 @@ def doctest_extra_indent1():
   ...     ]
   """
 
---- tabs
+# --- tabs
 def doctest_extra_indent1():
 	"""
 	Docstring example containing a class.
@@ -1651,7 +1651,7 @@ def doctest_extra_indent1():
 	...         ]
 	"""
 
---- wide-tabs
+# --- wide-tabs
 def doctest_extra_indent1():
 	"""
 	Docstring example containing a class.
@@ -1698,7 +1698,7 @@ class DoctestExtraIndent2:
 ```
 
 ```snapshot
---- four-spaces (preview)
+# --- four-spaces (preview)
 class DoctestExtraIndent2:
     def example2():
         """
@@ -1713,7 +1713,7 @@ class DoctestExtraIndent2:
         ... })
         """
 
---- two-spaces
+# --- two-spaces
 class DoctestExtraIndent2:
   def example2():
     """
@@ -1724,7 +1724,7 @@ class DoctestExtraIndent2:
     >>> df = pl.DataFrame({"foo": [1, 2, 3], "bar": [6, 7, 8], "ham": ["a", "b", "c"]})
     """
 
---- tabs (stable)
+# --- tabs (stable)
 class DoctestExtraIndent2:
 	def example2():
 		"""
@@ -1737,7 +1737,7 @@ class DoctestExtraIndent2:
 		... )
 		"""
 
---- tabs (preview)
+# --- tabs (preview)
 class DoctestExtraIndent2:
 	def example2():
 		"""
@@ -1752,7 +1752,7 @@ class DoctestExtraIndent2:
 		... })
 		"""
 
---- wide-tabs (stable)
+# --- wide-tabs (stable)
 class DoctestExtraIndent2:
 	def example2():
 		"""
@@ -1765,7 +1765,7 @@ class DoctestExtraIndent2:
 		... )
 		"""
 
---- wide-tabs (preview)
+# --- wide-tabs (preview)
 class DoctestExtraIndent2:
 	def example2():
 		"""
@@ -1799,7 +1799,7 @@ def doctest_extra_indent3():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_extra_indent3():
   """
   Pragma comment.
@@ -1809,7 +1809,7 @@ def doctest_extra_indent3():
   >>> af1, af2, af3 = pl.align_frames(df1, df2, df3, on="dt")  # doctest: +IGNORE_RESULT
   """
 
---- tabs
+# --- tabs
 def doctest_extra_indent3():
 	"""
 	Pragma comment.
@@ -1821,7 +1821,7 @@ def doctest_extra_indent3():
 	... )  # doctest: +IGNORE_RESULT
 	"""
 
---- wide-tabs
+# --- wide-tabs
 def doctest_extra_indent3():
 	"""
 	Pragma comment.
@@ -1857,7 +1857,7 @@ def length_doctest():
 ```
 
 ```snapshot
---- four-spaces (stable)
+# --- four-spaces (stable)
 def length_doctest():
     """Get the length of the given list of numbers.
 
@@ -1874,7 +1874,7 @@ def length_doctest():
         20
     """
 
---- four-spaces (preview)
+# --- four-spaces (preview)
 def length_doctest():
     """Get the length of the given list of numbers.
 
@@ -1910,7 +1910,7 @@ def length_doctest():
         20
     """
 
---- two-spaces (stable)
+# --- two-spaces (stable)
 def length_doctest():
   """Get the length of the given list of numbers.
 
@@ -1927,7 +1927,7 @@ def length_doctest():
       20
   """
 
---- two-spaces (preview)
+# --- two-spaces (preview)
 def length_doctest():
   """Get the length of the given list of numbers.
 
@@ -1963,7 +1963,7 @@ def length_doctest():
       20
   """
 
---- tabs (stable)
+# --- tabs (stable)
 def length_doctest():
 	"""Get the length of the given list of numbers.
 
@@ -1980,7 +1980,7 @@ def length_doctest():
 	    20
 	"""
 
---- tabs (preview)
+# --- tabs (preview)
 def length_doctest():
 	"""Get the length of the given list of numbers.
 
@@ -2016,7 +2016,7 @@ def length_doctest():
 	    20
 	"""
 
---- wide-tabs (stable)
+# --- wide-tabs (stable)
 def length_doctest():
 	"""Get the length of the given list of numbers.
 
@@ -2054,7 +2054,7 @@ def length_doctest():
 	    20
 	"""
 
---- wide-tabs (preview)
+# --- wide-tabs (preview)
 def length_doctest():
 	"""Get the length of the given list of numbers.
 
@@ -2111,7 +2111,7 @@ def length_doctest_underindent():
 ```
 
 ```snapshot
---- four-spaces (stable)
+# --- four-spaces (stable)
 def length_doctest_underindent():
     """Get the length of the given list of numbers.
 
@@ -2128,7 +2128,7 @@ def length_doctest_underindent():
         20
     """
 
---- four-spaces (preview)
+# --- four-spaces (preview)
 def length_doctest_underindent():
     """Get the length of the given list of numbers.
 
@@ -2164,7 +2164,7 @@ def length_doctest_underindent():
         20
     """
 
---- two-spaces (stable)
+# --- two-spaces (stable)
 def length_doctest_underindent():
   """Get the length of the given list of numbers.
 
@@ -2181,7 +2181,7 @@ def length_doctest_underindent():
       20
   """
 
---- two-spaces (preview)
+# --- two-spaces (preview)
 def length_doctest_underindent():
   """Get the length of the given list of numbers.
 
@@ -2217,7 +2217,7 @@ def length_doctest_underindent():
       20
   """
 
---- tabs (stable)
+# --- tabs (stable)
 def length_doctest_underindent():
 	"""Get the length of the given list of numbers.
 
@@ -2234,7 +2234,7 @@ def length_doctest_underindent():
 	    20
 	"""
 
---- tabs (preview)
+# --- tabs (preview)
 def length_doctest_underindent():
 	"""Get the length of the given list of numbers.
 
@@ -2270,7 +2270,7 @@ def length_doctest_underindent():
 	    20
 	"""
 
---- wide-tabs (stable)
+# --- wide-tabs (stable)
 def length_doctest_underindent():
 	"""Get the length of the given list of numbers.
 
@@ -2308,7 +2308,7 @@ def length_doctest_underindent():
 	    20
 	"""
 
---- wide-tabs (preview)
+# --- wide-tabs (preview)
 def length_doctest_underindent():
 	"""Get the length of the given list of numbers.
 
@@ -2367,7 +2367,7 @@ def length_markdown():
 ````
 
 ```snapshot
---- four-spaces (stable)
+# --- four-spaces (stable)
 def length_markdown():
     """Get the length of the given list of numbers.
 
@@ -2386,7 +2386,7 @@ def length_markdown():
         ```
     """
 
---- four-spaces (preview)
+# --- four-spaces (preview)
 def length_markdown():
     """Get the length of the given list of numbers.
 
@@ -2425,7 +2425,7 @@ def length_markdown():
         ```
     """
 
---- two-spaces (stable)
+# --- two-spaces (stable)
 def length_markdown():
   """Get the length of the given list of numbers.
 
@@ -2444,7 +2444,7 @@ def length_markdown():
       ```
   """
 
---- two-spaces (preview)
+# --- two-spaces (preview)
 def length_markdown():
   """Get the length of the given list of numbers.
 
@@ -2483,7 +2483,7 @@ def length_markdown():
       ```
   """
 
---- tabs (stable)
+# --- tabs (stable)
 def length_markdown():
 	"""Get the length of the given list of numbers.
 
@@ -2502,7 +2502,7 @@ def length_markdown():
 	    ```
 	"""
 
---- tabs (preview)
+# --- tabs (preview)
 def length_markdown():
 	"""Get the length of the given list of numbers.
 
@@ -2541,7 +2541,7 @@ def length_markdown():
 	    ```
 	"""
 
---- wide-tabs (stable)
+# --- wide-tabs (stable)
 def length_markdown():
 	"""Get the length of the given list of numbers.
 
@@ -2582,7 +2582,7 @@ def length_markdown():
 	    ```
 	"""
 
---- wide-tabs (preview)
+# --- wide-tabs (preview)
 def length_markdown():
 	"""Get the length of the given list of numbers.
 
@@ -2636,7 +2636,7 @@ def length_rst():
 ```
 
 ```snapshot
---- four-spaces (stable)
+# --- four-spaces (stable)
 def length_rst():
     """
     Do cool stuff::
@@ -2647,7 +2647,7 @@ def length_rst():
     """
     pass
 
---- four-spaces (preview)
+# --- four-spaces (preview)
 def length_rst():
     """
     Do cool stuff::
@@ -2678,7 +2678,7 @@ def length_rst():
     """
     pass
 
---- two-spaces (stable)
+# --- two-spaces (stable)
 def length_rst():
   """
   Do cool stuff::
@@ -2689,7 +2689,7 @@ def length_rst():
   """
   pass
 
---- two-spaces (preview)
+# --- two-spaces (preview)
 def length_rst():
   """
   Do cool stuff::
@@ -2720,7 +2720,7 @@ def length_rst():
   """
   pass
 
---- tabs (stable)
+# --- tabs (stable)
 def length_rst():
 	"""
 	Do cool stuff::
@@ -2731,7 +2731,7 @@ def length_rst():
 	"""
 	pass
 
---- tabs (preview)
+# --- tabs (preview)
 def length_rst():
 	"""
 	Do cool stuff::
@@ -2762,7 +2762,7 @@ def length_rst():
 	"""
 	pass
 
---- wide-tabs (stable)
+# --- wide-tabs (stable)
 def length_rst():
 	"""
 	Do cool stuff::
@@ -2795,7 +2795,7 @@ def length_rst():
 	"""
 	pass
 
---- wide-tabs (preview)
+# --- wide-tabs (preview)
 def length_rst():
 	"""
 	Do cool stuff::
@@ -2843,7 +2843,7 @@ def length_rst_in_section():
 ```
 
 ```snapshot
---- four-spaces (stable)
+# --- four-spaces (stable)
 def length_rst_in_section():
     """
     Examples:
@@ -2855,7 +2855,7 @@ def length_rst_in_section():
     """
     pass
 
---- four-spaces (preview)
+# --- four-spaces (preview)
 def length_rst_in_section():
     """
     Examples:
@@ -2886,7 +2886,7 @@ def length_rst_in_section():
     """
     pass
 
---- two-spaces (stable)
+# --- two-spaces (stable)
 def length_rst_in_section():
   """
   Examples:
@@ -2898,7 +2898,7 @@ def length_rst_in_section():
   """
   pass
 
---- two-spaces (preview)
+# --- two-spaces (preview)
 def length_rst_in_section():
   """
   Examples:
@@ -2929,7 +2929,7 @@ def length_rst_in_section():
   """
   pass
 
---- tabs (stable)
+# --- tabs (stable)
 def length_rst_in_section():
 	"""
 	Examples:
@@ -2941,7 +2941,7 @@ def length_rst_in_section():
 	"""
 	pass
 
---- tabs (preview)
+# --- tabs (preview)
 def length_rst_in_section():
 	"""
 	Examples:
@@ -2972,7 +2972,7 @@ def length_rst_in_section():
 	"""
 	pass
 
---- wide-tabs (stable)
+# --- wide-tabs (stable)
 def length_rst_in_section():
 	"""
 	Examples:
@@ -3005,7 +3005,7 @@ def length_rst_in_section():
 	"""
 	pass
 
---- wide-tabs (preview)
+# --- wide-tabs (preview)
 def length_rst_in_section():
 	"""
 	Examples:

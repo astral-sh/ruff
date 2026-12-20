@@ -64,7 +64,7 @@ string = f"{10 + len('bar')=}" f'{10 + len("bar")=}'
 ```
 
 ```snapshot
---- py311
+# --- py311
 params = {}
 string = f"this is my string with \"{params.get('mine')}\""
 string = f'"{params.get("mine")} with {"nested single quoted string"}'
@@ -72,7 +72,7 @@ string = f"{'''inner ' '''}" f'{"""inner " """}'
 string = f"{10 + len('bar')=}{10 + len('bar')=}"
 string = f"{10 + len('bar')=}" f'{10 + len("bar")=}'
 
---- py312
+# --- py312
 params = {}
 string = f"this is my string with \"{params.get("mine")}\""
 string = f'"{params.get("mine")} with {'nested single quoted string'}'

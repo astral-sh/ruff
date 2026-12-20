@@ -45,7 +45,7 @@ with (
 ```
 
 ```snapshot
---- py38
+# --- py38
 with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:
     pass
     # trailing
@@ -68,7 +68,7 @@ with (
 ):  # colon
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
@@ -178,13 +178,13 @@ with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as c:
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb as c
 ):
@@ -249,7 +249,7 @@ with (
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     a as b
     # trailing comment
@@ -262,7 +262,7 @@ with a as (
 ):
     pass
 
---- py39
+# --- py39
 with (
     a as b
     # trailing comment
@@ -290,14 +290,14 @@ with (
 ```
 
 ```snapshot
---- py38
+# --- py38
 with a as (
     b
     # trailing comment
 ):
     pass
 
---- py39
+# --- py39
 with (
     a as (
         b
@@ -319,14 +319,14 @@ with (
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     a  # trailing same line comment
     # trailing own line comment
 ) as b:
     pass
 
---- py39
+# --- py39
 with (
     a as b  # trailing same line comment
     # trailing own line comment
@@ -459,7 +459,7 @@ with [
 ```
 
 ```snapshot
---- py39
+# --- py39
 with (
     [
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -520,7 +520,7 @@ with (  # outer comment
 ```
 
 ```snapshot
---- py39
+# --- py39
 with (  # outer comment
     CtxManager()
 ) as example:
@@ -574,7 +574,7 @@ with (test  # bar
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     test  # bar
 ) as (  # foo
@@ -583,7 +583,7 @@ with (
 ):
     pass
 
---- py39
+# --- py39
 with (
     test as (  # bar  # foo
         # test
@@ -612,7 +612,7 @@ with (test  # bar
 ```
 
 ```snapshot
---- py38
+# --- py38
 with test as (
     # test
     foo
@@ -627,7 +627,7 @@ with (
 ):
     pass
 
---- py39
+# --- py39
 with (
     test as (
         # test
@@ -684,7 +684,7 @@ with (
 ```
 
 ```snapshot
---- py38
+# --- py38
 with a as (  # foo
     b
 ):
@@ -745,7 +745,7 @@ with f(a, ) as b, c as d:
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     f(
         a,
@@ -759,7 +759,7 @@ with f(
 ) as b, c as d:
     pass
 
---- py39
+# --- py39
 with (
     f(
         a,
@@ -791,7 +791,7 @@ with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as b:
@@ -802,7 +802,7 @@ with (
 ) as b:
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as b:
@@ -831,7 +831,7 @@ with (
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as b, c as d:
@@ -844,7 +844,7 @@ with (
 ):
     pass
 
---- py39
+# --- py39
 with (
     (
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -954,7 +954,7 @@ with Child(aaaaaaaaa, bbbbbbbbbbbbbbb, cccccc), Document(aaaaa, bbbbbbbbbb, dddd
 ```
 
 ```snapshot
---- py38
+# --- py38
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -968,7 +968,7 @@ with Child(aaaaaaaaa, bbbbbbbbbbbbbbb, cccccc), Document(
 ):
     pass
 
---- py39
+# --- py39
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -1018,7 +1018,7 @@ with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ```
 
 ```snapshot
---- py38
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ):
@@ -1029,7 +1029,7 @@ with (
 ) as b:
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ):
@@ -1053,7 +1053,7 @@ if True:
 ```
 
 ```snapshot
---- py38
+# --- py38
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -1062,7 +1062,7 @@ if True:
     ) as b:
         pass
 
---- py39
+# --- py39
 if True:
     with (
         anyio.CancelScope(shield=True)

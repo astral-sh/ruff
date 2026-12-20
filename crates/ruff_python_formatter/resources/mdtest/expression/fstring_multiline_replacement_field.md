@@ -22,13 +22,13 @@ if f"aaaaaaaaaaa {[ttttteeeeeeeeest,]} more {
 ```
 
 ```snapshot
---- py311
+# --- py311
 if f"aaaaaaaaaaa {[ttttteeeeeeeeest]} more {
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 }":
     pass
 
---- py312
+# --- py312
 if f"aaaaaaaaaaa {
     [
         ttttteeeeeeeeest,

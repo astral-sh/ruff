@@ -156,7 +156,7 @@ result = (
 ```
 
 ```snapshot
---- preview
+# --- preview
 result = (
     session
     .query(models.Customer.id)

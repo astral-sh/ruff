@@ -33,7 +33,7 @@ rf"rf double"
 ```
 
 ```snapshot
---- single
+# --- single
 "single"  # this string is treated as a docstring
 
 'double'
@@ -46,7 +46,7 @@ rf'fr double'
 rf'rf single'
 rf'rf double'
 
---- double
+# --- double
 "single"  # this string is treated as a docstring
 
 "double"
@@ -59,7 +59,7 @@ rf"fr double"
 rf"rf single"
 rf"rf double"
 
---- preserve
+# --- preserve
 'single'  # this string is treated as a docstring
 
 "double"
@@ -93,7 +93,7 @@ r"""r double triple"""
 ```
 
 ```snapshot
---- single
+# --- single
 b'b single'
 b'b double'
 rb'rb single'
@@ -106,7 +106,7 @@ rb'br double'
 r"""r single triple"""
 r"""r double triple"""
 
---- double
+# --- double
 b"b single"
 b"b double"
 rb"rb single"
@@ -119,7 +119,7 @@ rb"br double"
 r"""r single triple"""
 r"""r double triple"""
 
---- preserve
+# --- preserve
 b'b single'
 b"b double"
 rb'rb single'
@@ -146,7 +146,7 @@ rf"""rf double triple"""
 ```
 
 ```snapshot
---- single, double
+# --- single, double
 f"""f single triple"""
 f"""f double triple"""
 rf"""fr single triple"""
@@ -154,7 +154,7 @@ rf"""fr double triple"""
 rf"""rf single triple"""
 rf"""rf double triple"""
 
---- preserve
+# --- preserve
 f'''f single triple'''
 f"""f double triple"""
 rf'''fr single triple'''
@@ -183,7 +183,7 @@ br"""br double triple"""
 ```
 
 ```snapshot
---- single
+# --- single
 b"""b single triple"""
 b"""b double triple"""
 rb"""rb single triple"""
@@ -196,7 +196,7 @@ rb"""br double triple"""
 'double1single2'
 'double1double2'
 
---- double
+# --- double
 b"""b single triple"""
 b"""b double triple"""
 rb"""rb single triple"""
@@ -209,7 +209,7 @@ rb"""br double triple"""
 "double1single2"
 "double1double2"
 
---- preserve
+# --- preserve
 b'''b single triple'''
 b"""b double triple"""
 rb'''rb single triple'''
@@ -243,7 +243,7 @@ def docstring_single():
 ```
 
 ```snapshot
---- single, double
+# --- single, double
 def docstring_single_triple():
     """single triple"""
 
@@ -259,7 +259,7 @@ def docstring_double():
 def docstring_single():
     "single"
 
---- preserve
+# --- preserve
 def docstring_single_triple():
     '''single triple'''
 

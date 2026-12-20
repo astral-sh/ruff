@@ -172,7 +172,7 @@ else: print("c") # 3
 ```
 
 ```snapshot
---- stable
+# --- stable
 def f():
     if True:
         pass
@@ -206,7 +206,7 @@ elif True:
 else:
     print("c")  # 3
 
---- preview
+# --- preview
 def f():
     if True:
         pass

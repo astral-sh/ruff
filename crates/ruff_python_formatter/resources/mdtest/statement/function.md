@@ -359,7 +359,7 @@ else:
 ```
 
 ```snapshot
---- stable
+# --- stable
 # Comment
 def with_leading_comment(): ...
 
@@ -383,7 +383,7 @@ if True:
 else:
     pass
 
---- preview
+# --- preview
 # Comment
 def with_leading_comment(): ...
 

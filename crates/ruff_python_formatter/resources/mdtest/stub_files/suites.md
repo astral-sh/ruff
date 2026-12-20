@@ -228,7 +228,7 @@ class ComplexStatements:
 ```
 
 ```snapshot
---- preview
+# --- preview
 class ComplexStatements:
     # didn't match the name in the C implementation,
     # meaning it is only *safe* to pass it as a keyword argument on 3.12+

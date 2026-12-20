@@ -601,7 +601,7 @@ else:
 ```
 
 ```snapshot
---- stable
+# --- stable
 if True:
 
     def a():
@@ -609,7 +609,7 @@ if True:
 else:
     pass
 
---- preview
+# --- preview
 if True:
 
     def a():
@@ -686,7 +686,7 @@ else:
 ```
 
 ```snapshot
---- stable
+# --- stable
 match True:
     case 1:
 
@@ -750,7 +750,7 @@ if raw:
 else:
     pass
 
---- preview
+# --- preview
 match True:
     case 1:
 

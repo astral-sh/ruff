@@ -29,7 +29,7 @@ When we ignore the trailing comma, the surrounding expression can stay on one li
 ```
 
 ```snapshot
---- respect
+# --- respect
 (
     "First entry",
     "Second entry",
@@ -38,7 +38,7 @@ When we ignore the trailing comma, the surrounding expression can stay on one li
 
 ("First entry", "Second entry", "last without trailing comma")
 
---- ignore
+# --- ignore
 ("First entry", "Second entry", "last with trailing comma")
 
 ("First entry", "Second entry", "last without trailing comma")
@@ -76,7 +76,7 @@ x2 = lambda y,: 1
 ```
 
 ```snapshot
---- respect
+# --- respect
 def f(a):
     pass
 
@@ -90,7 +90,7 @@ def g(
 x1 = lambda y: 1
 x2 = lambda y,: 1
 
---- ignore
+# --- ignore
 def f(a):
     pass
 
@@ -114,13 +114,13 @@ with (a,):  # magic trailing comma
 ```
 
 ```snapshot
---- respect
+# --- respect
 with (
     a,
 ):  # magic trailing comma
     ...
 
---- ignore
+# --- ignore
 with a:  # magic trailing comma
     ...
 ```

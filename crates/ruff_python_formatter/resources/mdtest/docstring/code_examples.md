@@ -78,7 +78,7 @@ def doctest_simple():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_simple():
   """
   Do cool stuff.
@@ -88,7 +88,7 @@ def doctest_simple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_simple():
 	"""
 	Do cool stuff.
@@ -98,7 +98,7 @@ def doctest_simple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_simple():
     """
     Do cool stuff.
@@ -108,7 +108,7 @@ def doctest_simple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_simple():
   """
   Do cool stuff.
@@ -118,7 +118,7 @@ def doctest_simple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_simple():
 	"""
 	Do cool stuff.
@@ -145,7 +145,7 @@ def doctest_simple_continued():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_simple_continued():
   """
   Do cool stuff.
@@ -156,7 +156,7 @@ def doctest_simple_continued():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_simple_continued():
 	"""
 	Do cool stuff.
@@ -167,7 +167,7 @@ def doctest_simple_continued():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_simple_continued():
     """
     Do cool stuff.
@@ -178,7 +178,7 @@ def doctest_simple_continued():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_simple_continued():
   """
   Do cool stuff.
@@ -189,7 +189,7 @@ def doctest_simple_continued():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_simple_continued():
 	"""
 	Do cool stuff.
@@ -200,7 +200,7 @@ def doctest_simple_continued():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_simple_continued():
 	"""
 	Do cool stuff.
@@ -228,7 +228,7 @@ def doctest_adjacent():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_adjacent():
   """
   Do cool stuff.
@@ -239,7 +239,7 @@ def doctest_adjacent():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_adjacent():
 	"""
 	Do cool stuff.
@@ -250,7 +250,7 @@ def doctest_adjacent():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_adjacent():
     """
     Do cool stuff.
@@ -261,7 +261,7 @@ def doctest_adjacent():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_adjacent():
   """
   Do cool stuff.
@@ -272,7 +272,7 @@ def doctest_adjacent():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_adjacent():
 	"""
 	Do cool stuff.
@@ -299,7 +299,7 @@ def doctest_last_line():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_last_line():
   """
   Do cool stuff.
@@ -308,7 +308,7 @@ def doctest_last_line():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_last_line():
 	"""
 	Do cool stuff.
@@ -317,7 +317,7 @@ def doctest_last_line():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_last_line():
     """
     Do cool stuff.
@@ -326,7 +326,7 @@ def doctest_last_line():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_last_line():
   """
   Do cool stuff.
@@ -335,7 +335,7 @@ def doctest_last_line():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_last_line():
 	"""
 	Do cool stuff.
@@ -360,7 +360,7 @@ def doctest_last_line_continued():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_last_line_continued():
   """
   Do cool stuff.
@@ -370,7 +370,7 @@ def doctest_last_line_continued():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_last_line_continued():
 	"""
 	Do cool stuff.
@@ -380,7 +380,7 @@ def doctest_last_line_continued():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_last_line_continued():
     """
     Do cool stuff.
@@ -390,7 +390,7 @@ def doctest_last_line_continued():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_last_line_continued():
   """
   Do cool stuff.
@@ -400,7 +400,7 @@ def doctest_last_line_continued():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_last_line_continued():
 	"""
 	Do cool stuff.
@@ -410,7 +410,7 @@ def doctest_last_line_continued():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_last_line_continued():
 	"""
 	Do cool stuff.
@@ -434,7 +434,7 @@ def doctest_really_last_line():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_really_last_line():
   """
   Do cool stuff.
@@ -442,7 +442,7 @@ def doctest_really_last_line():
   >>> cool_stuff( x )"""
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_really_last_line():
 	"""
 	Do cool stuff.
@@ -450,7 +450,7 @@ def doctest_really_last_line():
 	>>> cool_stuff( x )"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_really_last_line():
     """
     Do cool stuff.
@@ -458,7 +458,7 @@ def doctest_really_last_line():
     >>> cool_stuff(x)"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_really_last_line():
   """
   Do cool stuff.
@@ -466,7 +466,7 @@ def doctest_really_last_line():
   >>> cool_stuff(x)"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_really_last_line():
 	"""
 	Do cool stuff.
@@ -489,7 +489,7 @@ def doctest_really_last_line_continued():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_really_last_line_continued():
   """
   Do cool stuff.
@@ -498,7 +498,7 @@ def doctest_really_last_line_continued():
   ... more( y )"""
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_really_last_line_continued():
 	"""
 	Do cool stuff.
@@ -507,7 +507,7 @@ def doctest_really_last_line_continued():
 	... more( y )"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_really_last_line_continued():
     """
     Do cool stuff.
@@ -516,7 +516,7 @@ def doctest_really_last_line_continued():
     ... more(y)"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_really_last_line_continued():
   """
   Do cool stuff.
@@ -525,7 +525,7 @@ def doctest_really_last_line_continued():
   ... more(y)"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_really_last_line_continued():
 	"""
 	Do cool stuff.
@@ -553,7 +553,7 @@ def doctest_blank_continued():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_blank_continued():
   """
   Do cool stuff.
@@ -565,7 +565,7 @@ def doctest_blank_continued():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_blank_continued():
 	"""
 	Do cool stuff.
@@ -577,7 +577,7 @@ def doctest_blank_continued():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_blank_continued():
     """
     Do cool stuff.
@@ -589,7 +589,7 @@ def doctest_blank_continued():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_blank_continued():
   """
   Do cool stuff.
@@ -601,7 +601,7 @@ def doctest_blank_continued():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_blank_continued():
 	"""
 	Do cool stuff.
@@ -613,7 +613,7 @@ def doctest_blank_continued():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_blank_continued():
 	"""
 	Do cool stuff.
@@ -643,7 +643,7 @@ def doctest_blank_end():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_blank_end():
   """
   Do cool stuff.
@@ -655,7 +655,7 @@ def doctest_blank_end():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_blank_end():
 	"""
 	Do cool stuff.
@@ -667,7 +667,7 @@ def doctest_blank_end():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_blank_end():
     """
     Do cool stuff.
@@ -678,7 +678,7 @@ def doctest_blank_end():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_blank_end():
   """
   Do cool stuff.
@@ -689,7 +689,7 @@ def doctest_blank_end():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_blank_end():
 	"""
 	Do cool stuff.
@@ -700,7 +700,7 @@ def doctest_blank_end():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_blank_end():
 	"""
 	Do cool stuff.
@@ -731,7 +731,7 @@ def doctest_blank_end_then_some_text():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_blank_end_then_some_text():
   """
   Do cool stuff.
@@ -745,7 +745,7 @@ def doctest_blank_end_then_some_text():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_blank_end_then_some_text():
 	"""
 	Do cool stuff.
@@ -759,7 +759,7 @@ def doctest_blank_end_then_some_text():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_blank_end_then_some_text():
     """
     Do cool stuff.
@@ -772,7 +772,7 @@ def doctest_blank_end_then_some_text():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_blank_end_then_some_text():
   """
   Do cool stuff.
@@ -785,7 +785,7 @@ def doctest_blank_end_then_some_text():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_blank_end_then_some_text():
 	"""
 	Do cool stuff.
@@ -798,7 +798,7 @@ def doctest_blank_end_then_some_text():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_blank_end_then_some_text():
 	"""
 	Do cool stuff.
@@ -827,7 +827,7 @@ def doctest_with_triple_single():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_with_triple_single():
   """
   Do cool stuff.
@@ -836,7 +836,7 @@ def doctest_with_triple_single():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_with_triple_single():
 	"""
 	Do cool stuff.
@@ -845,7 +845,7 @@ def doctest_with_triple_single():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_with_triple_single():
     """
     Do cool stuff.
@@ -854,7 +854,7 @@ def doctest_with_triple_single():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_with_triple_single():
   """
   Do cool stuff.
@@ -863,7 +863,7 @@ def doctest_with_triple_single():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_with_triple_single():
 	"""
 	Do cool stuff.
@@ -887,7 +887,7 @@ def doctest_with_triple_single():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_with_triple_single():
   """
   Do cool stuff.
@@ -896,7 +896,7 @@ def doctest_with_triple_single():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_with_triple_single():
 	"""
 	Do cool stuff.
@@ -905,7 +905,7 @@ def doctest_with_triple_single():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_with_triple_single():
     """
     Do cool stuff.
@@ -914,7 +914,7 @@ def doctest_with_triple_single():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_with_triple_single():
   """
   Do cool stuff.
@@ -923,7 +923,7 @@ def doctest_with_triple_single():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_with_triple_single():
 	"""
 	Do cool stuff.
@@ -947,7 +947,7 @@ def doctest_with_triple_escaped_double():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_with_triple_escaped_double():
   """
   Do cool stuff.
@@ -956,7 +956,7 @@ def doctest_with_triple_escaped_double():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_with_triple_escaped_double():
 	"""
 	Do cool stuff.
@@ -965,7 +965,7 @@ def doctest_with_triple_escaped_double():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_with_triple_escaped_double():
     """
     Do cool stuff.
@@ -974,7 +974,7 @@ def doctest_with_triple_escaped_double():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_with_triple_escaped_double():
   """
   Do cool stuff.
@@ -983,7 +983,7 @@ def doctest_with_triple_escaped_double():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_with_triple_escaped_double():
 	"""
 	Do cool stuff.
@@ -1007,7 +1007,7 @@ def doctest_with_triple_inverted():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_with_triple_inverted():
   '''
   Do cool stuff.
@@ -1016,7 +1016,7 @@ def doctest_with_triple_inverted():
   '''
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_with_triple_inverted():
 	'''
 	Do cool stuff.
@@ -1025,7 +1025,7 @@ def doctest_with_triple_inverted():
 	'''
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_with_triple_inverted():
     '''
     Do cool stuff.
@@ -1034,7 +1034,7 @@ def doctest_with_triple_inverted():
     '''
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_with_triple_inverted():
   '''
   Do cool stuff.
@@ -1043,7 +1043,7 @@ def doctest_with_triple_inverted():
   '''
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_with_triple_inverted():
 	'''
 	Do cool stuff.
@@ -1067,7 +1067,7 @@ def doctest_with_triple_inverted_fstring():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_with_triple_inverted_fstring():
   '''
   Do cool stuff.
@@ -1076,7 +1076,7 @@ def doctest_with_triple_inverted_fstring():
   '''
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_with_triple_inverted_fstring():
 	'''
 	Do cool stuff.
@@ -1085,7 +1085,7 @@ def doctest_with_triple_inverted_fstring():
 	'''
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_with_triple_inverted_fstring():
     '''
     Do cool stuff.
@@ -1094,7 +1094,7 @@ def doctest_with_triple_inverted_fstring():
     '''
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_with_triple_inverted_fstring():
   '''
   Do cool stuff.
@@ -1103,7 +1103,7 @@ def doctest_with_triple_inverted_fstring():
   '''
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_with_triple_inverted_fstring():
 	'''
 	Do cool stuff.
@@ -1134,7 +1134,7 @@ def doctest_nested_doctest_not_formatted():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_nested_doctest_not_formatted():
   '''
   Do cool stuff.
@@ -1148,7 +1148,7 @@ def doctest_nested_doctest_not_formatted():
   '''
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_nested_doctest_not_formatted():
 	'''
 	Do cool stuff.
@@ -1162,7 +1162,7 @@ def doctest_nested_doctest_not_formatted():
 	'''
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_nested_doctest_not_formatted():
     '''
     Do cool stuff.
@@ -1176,7 +1176,7 @@ def doctest_nested_doctest_not_formatted():
     '''
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_nested_doctest_not_formatted():
   '''
   Do cool stuff.
@@ -1190,7 +1190,7 @@ def doctest_nested_doctest_not_formatted():
   '''
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_nested_doctest_not_formatted():
 	'''
 	Do cool stuff.
@@ -1204,7 +1204,7 @@ def doctest_nested_doctest_not_formatted():
 	'''
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_nested_doctest_not_formatted():
 	'''
 	Do cool stuff.
@@ -1237,7 +1237,7 @@ def doctest_varying_start_column():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def doctest_varying_start_column():
     """
     Do cool stuff.
@@ -1249,7 +1249,7 @@ def doctest_varying_start_column():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def doctest_varying_start_column():
   """
   Do cool stuff.
@@ -1261,7 +1261,7 @@ def doctest_varying_start_column():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_varying_start_column():
 	"""
 	Do cool stuff.
@@ -1273,7 +1273,7 @@ def doctest_varying_start_column():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_varying_start_column():
     """
     Do cool stuff.
@@ -1285,7 +1285,7 @@ def doctest_varying_start_column():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_varying_start_column():
   """
   Do cool stuff.
@@ -1297,7 +1297,7 @@ def doctest_varying_start_column():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def doctest_varying_start_column():
 	"""
 	Do cool stuff.
@@ -1333,7 +1333,7 @@ def doctest_long_lines():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def doctest_long_lines():
     """
     Do cool stuff.
@@ -1353,7 +1353,7 @@ def doctest_long_lines():
         lion, giraffe, hippo, zeba, lemur, penguin, monkey
     )
 
---- two-spaces
+# --- two-spaces
 def doctest_long_lines():
   """
   Do cool stuff.
@@ -1373,7 +1373,7 @@ def doctest_long_lines():
     lion, giraffe, hippo, zeba, lemur, penguin, monkey
   )
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_long_lines():
 	"""
 	Do cool stuff.
@@ -1393,7 +1393,7 @@ def doctest_long_lines():
 		lion, giraffe, hippo, zeba, lemur, penguin, monkey
 	)
 
---- format-four-spaces
+# --- format-four-spaces
 def doctest_long_lines():
     """
     Do cool stuff.
@@ -1417,7 +1417,7 @@ def doctest_long_lines():
         lion, giraffe, hippo, zeba, lemur, penguin, monkey
     )
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_long_lines():
   """
   Do cool stuff.
@@ -1441,7 +1441,7 @@ def doctest_long_lines():
     lion, giraffe, hippo, zeba, lemur, penguin, monkey
   )
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_long_lines():
 	"""
 	Do cool stuff.
@@ -1474,7 +1474,7 @@ def doctest_long_lines():
 		lion, giraffe, hippo, zeba, lemur, penguin, monkey
 	)
 
---- format-tabs
+# --- format-tabs
 def doctest_long_lines():
 	"""
 	Do cool stuff.
@@ -1498,7 +1498,7 @@ def doctest_long_lines():
 		lion, giraffe, hippo, zeba, lemur, penguin, monkey
 	)
 
---- width-60
+# --- width-60
 def doctest_long_lines():
     """
     Do cool stuff.
@@ -1548,7 +1548,7 @@ def doctest_skipped_simple():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_skipped_simple():
   """
   Do cool stuff.
@@ -1558,7 +1558,7 @@ def doctest_skipped_simple():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_skipped_simple():
 	"""
 	Do cool stuff.
@@ -1585,7 +1585,7 @@ def doctest_skipped_simple_continued():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_skipped_simple_continued():
   """
   Do cool stuff.
@@ -1596,7 +1596,7 @@ def doctest_skipped_simple_continued():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_skipped_simple_continued():
 	"""
 	Do cool stuff.
@@ -1626,7 +1626,7 @@ def doctest_skipped_inconsistent_indent():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_skipped_inconsistent_indent():
   """
   Do cool stuff.
@@ -1637,7 +1637,7 @@ def doctest_skipped_inconsistent_indent():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_skipped_inconsistent_indent():
 	"""
 	Do cool stuff.
@@ -1666,7 +1666,7 @@ def doctest_skipped_partial_inconsistent_indent():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def doctest_skipped_partial_inconsistent_indent():
   """
   Do cool stuff.
@@ -1678,7 +1678,7 @@ def doctest_skipped_partial_inconsistent_indent():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def doctest_skipped_partial_inconsistent_indent():
 	"""
 	Do cool stuff.
@@ -1690,7 +1690,7 @@ def doctest_skipped_partial_inconsistent_indent():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def doctest_skipped_partial_inconsistent_indent():
     """
     Do cool stuff.
@@ -1702,7 +1702,7 @@ def doctest_skipped_partial_inconsistent_indent():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def doctest_skipped_partial_inconsistent_indent():
   """
   Do cool stuff.
@@ -1714,7 +1714,7 @@ def doctest_skipped_partial_inconsistent_indent():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def doctest_skipped_partial_inconsistent_indent():
 	"""
 	Do cool stuff.
@@ -1726,7 +1726,7 @@ def doctest_skipped_partial_inconsistent_indent():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def doctest_skipped_partial_inconsistent_indent():
 	"""
 	Do cool stuff.
@@ -1756,7 +1756,7 @@ def doctest_skipped_triple_incorrect():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_skipped_triple_incorrect():
   """
   Do cool stuff.
@@ -1766,7 +1766,7 @@ def doctest_skipped_triple_incorrect():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_skipped_triple_incorrect():
 	"""
 	Do cool stuff.
@@ -1787,12 +1787,12 @@ def doctest_skipped_one_line():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_skipped_one_line():
   ">>> foo( x )"
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_skipped_one_line():
 	">>> foo( x )"
 	pass
@@ -1814,7 +1814,7 @@ def doctest_skipped_fstring():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_skipped_fstring():
   f"""
     Do cool stuff.
@@ -1824,7 +1824,7 @@ def doctest_skipped_fstring():
     """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_skipped_fstring():
 	f"""
     Do cool stuff.
@@ -1849,7 +1849,7 @@ def doctest_invalid_skipped_with_triple_double_in_single_quote_string():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def doctest_invalid_skipped_with_triple_double_in_single_quote_string():
   """
   Do cool stuff.
@@ -1858,7 +1858,7 @@ def doctest_invalid_skipped_with_triple_double_in_single_quote_string():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def doctest_invalid_skipped_with_triple_double_in_single_quote_string():
 	"""
 	Do cool stuff.
@@ -1886,7 +1886,7 @@ def rst_literal_simple():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_simple():
   """
   Do cool stuff::
@@ -1897,7 +1897,7 @@ def rst_literal_simple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_simple():
 	"""
 	Do cool stuff::
@@ -1908,7 +1908,7 @@ def rst_literal_simple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_simple():
     """
     Do cool stuff::
@@ -1919,7 +1919,7 @@ def rst_literal_simple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_simple():
   """
   Do cool stuff::
@@ -1930,7 +1930,7 @@ def rst_literal_simple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_simple():
 	"""
 	Do cool stuff::
@@ -1959,7 +1959,7 @@ def rst_literal_simple_continued():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_simple_continued():
   """
   Do cool stuff::
@@ -1971,7 +1971,7 @@ def rst_literal_simple_continued():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_simple_continued():
 	"""
 	Do cool stuff::
@@ -1983,7 +1983,7 @@ def rst_literal_simple_continued():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_simple_continued():
     """
     Do cool stuff::
@@ -1995,7 +1995,7 @@ def rst_literal_simple_continued():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_simple_continued():
   """
   Do cool stuff::
@@ -2007,7 +2007,7 @@ def rst_literal_simple_continued():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def rst_literal_simple_continued():
 	"""
 	Do cool stuff::
@@ -2019,7 +2019,7 @@ def rst_literal_simple_continued():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def rst_literal_simple_continued():
 	"""
 	Do cool stuff::
@@ -2046,7 +2046,7 @@ def rst_literal_second_to_last():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_second_to_last():
   """
   Do cool stuff::
@@ -2055,7 +2055,7 @@ def rst_literal_second_to_last():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_second_to_last():
 	"""
 	Do cool stuff::
@@ -2064,7 +2064,7 @@ def rst_literal_second_to_last():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_second_to_last():
     """
     Do cool stuff::
@@ -2073,7 +2073,7 @@ def rst_literal_second_to_last():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_second_to_last():
   """
   Do cool stuff::
@@ -2082,7 +2082,7 @@ def rst_literal_second_to_last():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_second_to_last():
 	"""
 	Do cool stuff::
@@ -2105,7 +2105,7 @@ def rst_literal_actually_last():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_actually_last():
   """
   Do cool stuff::
@@ -2113,7 +2113,7 @@ def rst_literal_actually_last():
       cool_stuff( 1 )"""
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_actually_last():
 	"""
 	Do cool stuff::
@@ -2121,7 +2121,7 @@ def rst_literal_actually_last():
 	    cool_stuff( 1 )"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_actually_last():
     """
     Do cool stuff::
@@ -2129,7 +2129,7 @@ def rst_literal_actually_last():
         cool_stuff(1)"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_actually_last():
   """
   Do cool stuff::
@@ -2137,7 +2137,7 @@ def rst_literal_actually_last():
       cool_stuff(1)"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_actually_last():
 	"""
 	Do cool stuff::
@@ -2168,7 +2168,7 @@ def rst_literal_with_blank_lines():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_with_blank_lines():
   """
   Do cool stuff::
@@ -2183,7 +2183,7 @@ def rst_literal_with_blank_lines():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_with_blank_lines():
 	"""
 	Do cool stuff::
@@ -2198,7 +2198,7 @@ def rst_literal_with_blank_lines():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_with_blank_lines():
     """
     Do cool stuff::
@@ -2214,7 +2214,7 @@ def rst_literal_with_blank_lines():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_with_blank_lines():
   """
   Do cool stuff::
@@ -2230,7 +2230,7 @@ def rst_literal_with_blank_lines():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def rst_literal_with_blank_lines():
 	"""
 	Do cool stuff::
@@ -2246,7 +2246,7 @@ def rst_literal_with_blank_lines():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def rst_literal_with_blank_lines():
 	"""
 	Do cool stuff::
@@ -2283,7 +2283,7 @@ def rst_literal_extra_blanks():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_extra_blanks():
   """
   Do cool stuff::
@@ -2298,7 +2298,7 @@ def rst_literal_extra_blanks():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_extra_blanks():
 	"""
 	Do cool stuff::
@@ -2313,7 +2313,7 @@ def rst_literal_extra_blanks():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_extra_blanks():
     """
     Do cool stuff::
@@ -2328,7 +2328,7 @@ def rst_literal_extra_blanks():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_extra_blanks():
   """
   Do cool stuff::
@@ -2343,7 +2343,7 @@ def rst_literal_extra_blanks():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_extra_blanks():
 	"""
 	Do cool stuff::
@@ -2376,7 +2376,7 @@ def rst_literal_extra_blanks_at_end():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_extra_blanks_at_end():
   """
   Do cool stuff::
@@ -2389,7 +2389,7 @@ def rst_literal_extra_blanks_at_end():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_extra_blanks_at_end():
 	"""
 	Do cool stuff::
@@ -2402,7 +2402,7 @@ def rst_literal_extra_blanks_at_end():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_extra_blanks_at_end():
     """
     Do cool stuff::
@@ -2415,7 +2415,7 @@ def rst_literal_extra_blanks_at_end():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_extra_blanks_at_end():
   """
   Do cool stuff::
@@ -2428,7 +2428,7 @@ def rst_literal_extra_blanks_at_end():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_extra_blanks_at_end():
 	"""
 	Do cool stuff::
@@ -2461,7 +2461,7 @@ def rst_literal_extra_blanks_in_snippet():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_extra_blanks_in_snippet():
   """
   Do cool stuff::
@@ -2475,7 +2475,7 @@ def rst_literal_extra_blanks_in_snippet():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_extra_blanks_in_snippet():
 	"""
 	Do cool stuff::
@@ -2489,7 +2489,7 @@ def rst_literal_extra_blanks_in_snippet():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_extra_blanks_in_snippet():
     """
     Do cool stuff::
@@ -2503,7 +2503,7 @@ def rst_literal_extra_blanks_in_snippet():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_extra_blanks_in_snippet():
   """
   Do cool stuff::
@@ -2517,7 +2517,7 @@ def rst_literal_extra_blanks_in_snippet():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_extra_blanks_in_snippet():
 	"""
 	Do cool stuff::
@@ -2551,7 +2551,7 @@ def rst_literal_subsequent_line_not_indented():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_subsequent_line_not_indented():
   """
   Do cool stuff::
@@ -2564,7 +2564,7 @@ def rst_literal_subsequent_line_not_indented():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_subsequent_line_not_indented():
 	"""
 	Do cool stuff::
@@ -2577,7 +2577,7 @@ def rst_literal_subsequent_line_not_indented():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_subsequent_line_not_indented():
     """
     Do cool stuff::
@@ -2590,7 +2590,7 @@ def rst_literal_subsequent_line_not_indented():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_subsequent_line_not_indented():
   """
   Do cool stuff::
@@ -2603,7 +2603,7 @@ def rst_literal_subsequent_line_not_indented():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def rst_literal_subsequent_line_not_indented():
 	"""
 	Do cool stuff::
@@ -2616,7 +2616,7 @@ def rst_literal_subsequent_line_not_indented():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def rst_literal_subsequent_line_not_indented():
 	"""
 	Do cool stuff::
@@ -2648,7 +2648,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces():
     """
     Do cool stuff::
@@ -2659,7 +2659,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces():
   """
   Do cool stuff::
@@ -2670,7 +2670,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_first_line_indent_uses_tabs_4spaces():
 	"""
 	Do cool stuff::
@@ -2681,7 +2681,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_first_line_indent_uses_tabs_4spaces():
     """
     Do cool stuff::
@@ -2692,7 +2692,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces():
   """
   Do cool stuff::
@@ -2703,7 +2703,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_first_line_indent_uses_tabs_4spaces():
 	"""
 	Do cool stuff::
@@ -2732,7 +2732,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
     """
     Do cool stuff::
@@ -2744,7 +2744,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
   """
   Do cool stuff::
@@ -2756,7 +2756,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
 	"""
 	Do cool stuff::
@@ -2768,7 +2768,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
     """
     Do cool stuff::
@@ -2780,7 +2780,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
   """
   Do cool stuff::
@@ -2792,7 +2792,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
 	"""
 	Do cool stuff::
@@ -2821,7 +2821,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces():
     """
     Do cool stuff::
@@ -2832,7 +2832,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces():
   """
   Do cool stuff::
@@ -2843,7 +2843,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_first_line_indent_uses_tabs_8spaces():
 	"""
 	Do cool stuff::
@@ -2854,7 +2854,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_first_line_indent_uses_tabs_8spaces():
     """
     Do cool stuff::
@@ -2865,7 +2865,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces():
   """
   Do cool stuff::
@@ -2876,7 +2876,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_first_line_indent_uses_tabs_8spaces():
 	"""
 	Do cool stuff::
@@ -2905,7 +2905,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
     """
     Do cool stuff::
@@ -2917,7 +2917,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
   """
   Do cool stuff::
@@ -2929,7 +2929,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
 	"""
 	Do cool stuff::
@@ -2941,7 +2941,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
     """
     Do cool stuff::
@@ -2953,7 +2953,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
   """
   Do cool stuff::
@@ -2965,7 +2965,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
 	"""
 	Do cool stuff::
@@ -2994,7 +2994,7 @@ def rst_literal_first_line_tab_second_line_spaces():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def rst_literal_first_line_tab_second_line_spaces():
     """
     Do cool stuff::
@@ -3006,7 +3006,7 @@ def rst_literal_first_line_tab_second_line_spaces():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def rst_literal_first_line_tab_second_line_spaces():
   """
   Do cool stuff::
@@ -3018,7 +3018,7 @@ def rst_literal_first_line_tab_second_line_spaces():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_first_line_tab_second_line_spaces():
 	"""
 	Do cool stuff::
@@ -3030,7 +3030,7 @@ def rst_literal_first_line_tab_second_line_spaces():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_first_line_tab_second_line_spaces():
     """
     Do cool stuff::
@@ -3042,7 +3042,7 @@ def rst_literal_first_line_tab_second_line_spaces():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_first_line_tab_second_line_spaces():
   """
   Do cool stuff::
@@ -3054,7 +3054,7 @@ def rst_literal_first_line_tab_second_line_spaces():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_first_line_tab_second_line_spaces():
 	"""
 	Do cool stuff::
@@ -3086,7 +3086,7 @@ def rst_literal_odd_indentation():
 ```
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def rst_literal_odd_indentation():
     """
     Do cool stuff::
@@ -3098,7 +3098,7 @@ def rst_literal_odd_indentation():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def rst_literal_odd_indentation():
   """
   Do cool stuff::
@@ -3110,7 +3110,7 @@ def rst_literal_odd_indentation():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_odd_indentation():
 	"""
 	Do cool stuff::
@@ -3122,7 +3122,7 @@ def rst_literal_odd_indentation():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_odd_indentation():
     """
     Do cool stuff::
@@ -3134,7 +3134,7 @@ def rst_literal_odd_indentation():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_odd_indentation():
   """
   Do cool stuff::
@@ -3146,7 +3146,7 @@ def rst_literal_odd_indentation():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_odd_indentation():
 	"""
 	Do cool stuff::
@@ -3178,7 +3178,7 @@ def rst_literal_lone_colon():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_literal_lone_colon():
   """
   Do cool stuff.
@@ -3191,7 +3191,7 @@ def rst_literal_lone_colon():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_literal_lone_colon():
 	"""
 	Do cool stuff.
@@ -3204,7 +3204,7 @@ def rst_literal_lone_colon():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_literal_lone_colon():
     """
     Do cool stuff.
@@ -3217,7 +3217,7 @@ def rst_literal_lone_colon():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_literal_lone_colon():
   """
   Do cool stuff.
@@ -3230,7 +3230,7 @@ def rst_literal_lone_colon():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_literal_lone_colon():
 	"""
 	Do cool stuff.
@@ -3262,7 +3262,7 @@ def rst_directive_simple():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_directive_simple():
   """
   .. code-block:: python
@@ -3273,7 +3273,7 @@ def rst_directive_simple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_directive_simple():
 	"""
 	.. code-block:: python
@@ -3284,7 +3284,7 @@ def rst_directive_simple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_directive_simple():
     """
     .. code-block:: python
@@ -3295,7 +3295,7 @@ def rst_directive_simple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_directive_simple():
   """
   .. code-block:: python
@@ -3306,7 +3306,7 @@ def rst_directive_simple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_directive_simple():
 	"""
 	.. code-block:: python
@@ -3333,7 +3333,7 @@ def rst_directive_case_insensitive():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_directive_case_insensitive():
   """
   .. cOdE-bLoCk:: python
@@ -3344,7 +3344,7 @@ def rst_directive_case_insensitive():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_directive_case_insensitive():
 	"""
 	.. cOdE-bLoCk:: python
@@ -3355,7 +3355,7 @@ def rst_directive_case_insensitive():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_directive_case_insensitive():
     """
     .. cOdE-bLoCk:: python
@@ -3366,7 +3366,7 @@ def rst_directive_case_insensitive():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_directive_case_insensitive():
   """
   .. cOdE-bLoCk:: python
@@ -3377,7 +3377,7 @@ def rst_directive_case_insensitive():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_directive_case_insensitive():
 	"""
 	.. cOdE-bLoCk:: python
@@ -3405,7 +3405,7 @@ def rst_directive_sourcecode():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_directive_sourcecode():
   """
   .. sourcecode:: python
@@ -3416,7 +3416,7 @@ def rst_directive_sourcecode():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_directive_sourcecode():
 	"""
 	.. sourcecode:: python
@@ -3427,7 +3427,7 @@ def rst_directive_sourcecode():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_directive_sourcecode():
     """
     .. sourcecode:: python
@@ -3438,7 +3438,7 @@ def rst_directive_sourcecode():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_directive_sourcecode():
   """
   .. sourcecode:: python
@@ -3449,7 +3449,7 @@ def rst_directive_sourcecode():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_directive_sourcecode():
 	"""
 	.. sourcecode:: python
@@ -3483,7 +3483,7 @@ def rst_directive_options():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_directive_options():
   """
   .. code-block:: python
@@ -3500,7 +3500,7 @@ def rst_directive_options():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_directive_options():
 	"""
 	.. code-block:: python
@@ -3517,7 +3517,7 @@ def rst_directive_options():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_directive_options():
     """
     .. code-block:: python
@@ -3534,7 +3534,7 @@ def rst_directive_options():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_directive_options():
   """
   .. code-block:: python
@@ -3551,7 +3551,7 @@ def rst_directive_options():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_directive_options():
 	"""
 	.. code-block:: python
@@ -3587,7 +3587,7 @@ def rst_directive_doctest():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def rst_directive_doctest():
   """
   .. code-block:: pycon
@@ -3598,7 +3598,7 @@ def rst_directive_doctest():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def rst_directive_doctest():
 	"""
 	.. code-block:: pycon
@@ -3609,7 +3609,7 @@ def rst_directive_doctest():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def rst_directive_doctest():
     """
     .. code-block:: pycon
@@ -3620,7 +3620,7 @@ def rst_directive_doctest():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def rst_directive_doctest():
   """
   .. code-block:: pycon
@@ -3631,7 +3631,7 @@ def rst_directive_doctest():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def rst_directive_doctest():
 	"""
 	.. code-block:: pycon
@@ -3661,7 +3661,7 @@ def rst_literal_skipped_first_line_not_indented():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_first_line_not_indented():
   """
   Do cool stuff::
@@ -3672,7 +3672,7 @@ def rst_literal_skipped_first_line_not_indented():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_first_line_not_indented():
 	"""
 	Do cool stuff::
@@ -3700,7 +3700,7 @@ def rst_literal_skipped_first_line_not_indented_then_indented():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_first_line_not_indented_then_indented():
   """
   Do cool stuff::
@@ -3712,7 +3712,7 @@ def rst_literal_skipped_first_line_not_indented_then_indented():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_first_line_not_indented_then_indented():
 	"""
 	Do cool stuff::
@@ -3741,7 +3741,7 @@ def rst_literal_skipped_first_line_not_indented_tab():
 ```
 
 ```snapshot
---- four-spaces, format-four-spaces, width-60
+# --- four-spaces, format-four-spaces, width-60
 def rst_literal_skipped_first_line_not_indented_tab():
     """
     Do cool stuff::
@@ -3752,7 +3752,7 @@ def rst_literal_skipped_first_line_not_indented_tab():
     """
     pass
 
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_first_line_not_indented_tab():
   """
   Do cool stuff::
@@ -3763,7 +3763,7 @@ def rst_literal_skipped_first_line_not_indented_tab():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_first_line_not_indented_tab():
 	"""
 	Do cool stuff::
@@ -3792,7 +3792,7 @@ def rst_literal_skipped_first_line_not_indented_tab_multiple():
 ```
 
 ```snapshot
---- four-spaces, format-four-spaces, width-60
+# --- four-spaces, format-four-spaces, width-60
 def rst_literal_skipped_first_line_not_indented_tab_multiple():
     """
     Do cool stuff::
@@ -3804,7 +3804,7 @@ def rst_literal_skipped_first_line_not_indented_tab_multiple():
     """
     pass
 
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_first_line_not_indented_tab_multiple():
   """
   Do cool stuff::
@@ -3816,7 +3816,7 @@ def rst_literal_skipped_first_line_not_indented_tab_multiple():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_first_line_not_indented_tab_multiple():
 	"""
 	Do cool stuff::
@@ -3848,7 +3848,7 @@ def rst_literal_skipped_subsequent_line_not_indented():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_subsequent_line_not_indented():
   """
   Do cool stuff::
@@ -3861,7 +3861,7 @@ def rst_literal_skipped_subsequent_line_not_indented():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_subsequent_line_not_indented():
 	"""
 	Do cool stuff::
@@ -3893,7 +3893,7 @@ def rst_literal_skipped_not_directive():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_not_directive():
   """
   .. code-block::
@@ -3904,7 +3904,7 @@ def rst_literal_skipped_not_directive():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_not_directive():
 	"""
 	.. code-block::
@@ -3934,7 +3934,7 @@ def rst_literal_skipped_possible_false_negative():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_possible_false_negative():
   """
   This is a test.
@@ -3946,7 +3946,7 @@ def rst_literal_skipped_possible_false_negative():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_possible_false_negative():
 	"""
 	This is a test.
@@ -3976,7 +3976,7 @@ def rst_literal_skipped_doctest():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_doctest():
   """
   Do cool stuff::
@@ -3987,7 +3987,7 @@ def rst_literal_skipped_doctest():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_doctest():
 	"""
 	Do cool stuff::
@@ -4017,7 +4017,7 @@ def rst_literal_skipped_markdown():
 ````
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_literal_skipped_markdown():
   """
   Do cool stuff::
@@ -4030,7 +4030,7 @@ def rst_literal_skipped_markdown():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_literal_skipped_markdown():
 	"""
 	Do cool stuff::
@@ -4062,7 +4062,7 @@ def rst_directive_skipped_not_indented():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_directive_skipped_not_indented():
   """
   .. code-block:: python
@@ -4073,7 +4073,7 @@ def rst_directive_skipped_not_indented():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_directive_skipped_not_indented():
 	"""
 	.. code-block:: python
@@ -4101,7 +4101,7 @@ def rst_directive_skipped_wrong_language():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_directive_skipped_wrong_language():
   """
   .. code-block:: rust
@@ -4112,7 +4112,7 @@ def rst_directive_skipped_wrong_language():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_directive_skipped_wrong_language():
 	"""
 	.. code-block:: rust
@@ -4140,7 +4140,7 @@ def rst_directive_skipped_doctest():
 ```
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def rst_directive_skipped_doctest():
   """
   .. code-block:: python
@@ -4151,7 +4151,7 @@ def rst_directive_skipped_doctest():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def rst_directive_skipped_doctest():
 	"""
 	.. code-block:: python
@@ -4183,7 +4183,7 @@ def markdown_simple():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_simple():
   """
   Do cool stuff.
@@ -4196,7 +4196,7 @@ def markdown_simple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_simple():
 	"""
 	Do cool stuff.
@@ -4209,7 +4209,7 @@ def markdown_simple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_simple():
     """
     Do cool stuff.
@@ -4222,7 +4222,7 @@ def markdown_simple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_simple():
   """
   Do cool stuff.
@@ -4235,7 +4235,7 @@ def markdown_simple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_simple():
 	"""
 	Do cool stuff.
@@ -4268,7 +4268,7 @@ def markdown_simple_continued():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_simple_continued():
   """
   Do cool stuff.
@@ -4282,7 +4282,7 @@ def markdown_simple_continued():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_simple_continued():
 	"""
 	Do cool stuff.
@@ -4296,7 +4296,7 @@ def markdown_simple_continued():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_simple_continued():
     """
     Do cool stuff.
@@ -4310,7 +4310,7 @@ def markdown_simple_continued():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_simple_continued():
   """
   Do cool stuff.
@@ -4324,7 +4324,7 @@ def markdown_simple_continued():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def markdown_simple_continued():
 	"""
 	Do cool stuff.
@@ -4338,7 +4338,7 @@ def markdown_simple_continued():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def markdown_simple_continued():
 	"""
 	Do cool stuff.
@@ -4370,7 +4370,7 @@ def markdown_unlabeled():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_unlabeled():
   """
   Do cool stuff.
@@ -4383,7 +4383,7 @@ def markdown_unlabeled():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_unlabeled():
 	"""
 	Do cool stuff.
@@ -4396,7 +4396,7 @@ def markdown_unlabeled():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_unlabeled():
     """
     Do cool stuff.
@@ -4409,7 +4409,7 @@ def markdown_unlabeled():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_unlabeled():
   """
   Do cool stuff.
@@ -4422,7 +4422,7 @@ def markdown_unlabeled():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_unlabeled():
 	"""
 	Do cool stuff.
@@ -4453,7 +4453,7 @@ def markdown_tildes():
 ```
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def markdown_tildes():
   """
   Do cool stuff.
@@ -4466,7 +4466,7 @@ def markdown_tildes():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_tildes():
 	"""
 	Do cool stuff.
@@ -4479,7 +4479,7 @@ def markdown_tildes():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_tildes():
     """
     Do cool stuff.
@@ -4492,7 +4492,7 @@ def markdown_tildes():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_tildes():
   """
   Do cool stuff.
@@ -4505,7 +4505,7 @@ def markdown_tildes():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_tildes():
 	"""
 	Do cool stuff.
@@ -4539,7 +4539,7 @@ def markdown_longer_closing_fence():
 ```````
 
 ```````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_longer_closing_fence():
   """
   Do cool stuff.
@@ -4552,7 +4552,7 @@ def markdown_longer_closing_fence():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_longer_closing_fence():
 	"""
 	Do cool stuff.
@@ -4565,7 +4565,7 @@ def markdown_longer_closing_fence():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_longer_closing_fence():
     """
     Do cool stuff.
@@ -4578,7 +4578,7 @@ def markdown_longer_closing_fence():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_longer_closing_fence():
   """
   Do cool stuff.
@@ -4591,7 +4591,7 @@ def markdown_longer_closing_fence():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_longer_closing_fence():
 	"""
 	Do cool stuff.
@@ -4627,7 +4627,7 @@ def markdown_longer_closing_fence():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_longer_closing_fence():
   """
   Do cool stuff.
@@ -4644,7 +4644,7 @@ def markdown_longer_closing_fence():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_longer_closing_fence():
 	"""
 	Do cool stuff.
@@ -4661,7 +4661,7 @@ def markdown_longer_closing_fence():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_longer_closing_fence():
     """
     Do cool stuff.
@@ -4678,7 +4678,7 @@ def markdown_longer_closing_fence():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_longer_closing_fence():
   """
   Do cool stuff.
@@ -4695,7 +4695,7 @@ def markdown_longer_closing_fence():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_longer_closing_fence():
 	"""
 	Do cool stuff.
@@ -4735,7 +4735,7 @@ def markdown_nested_fences():
 ```````
 
 ```````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_nested_fences():
   """
   Do cool stuff.
@@ -4752,7 +4752,7 @@ def markdown_nested_fences():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_nested_fences():
 	"""
 	Do cool stuff.
@@ -4769,7 +4769,7 @@ def markdown_nested_fences():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_nested_fences():
     """
     Do cool stuff.
@@ -4786,7 +4786,7 @@ def markdown_nested_fences():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_nested_fences():
   """
   Do cool stuff.
@@ -4803,7 +4803,7 @@ def markdown_nested_fences():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_nested_fences():
 	"""
 	Do cool stuff.
@@ -4842,7 +4842,7 @@ def markdown_unclosed_empty_lines():
 ````
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def markdown_unclosed_empty_lines():
   """
   Do cool stuff.
@@ -4855,7 +4855,7 @@ def markdown_unclosed_empty_lines():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_unclosed_empty_lines():
 	"""
 	Do cool stuff.
@@ -4868,7 +4868,7 @@ def markdown_unclosed_empty_lines():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_unclosed_empty_lines():
     """
     Do cool stuff.
@@ -4877,7 +4877,7 @@ def markdown_unclosed_empty_lines():
     cool_stuff(1)"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_unclosed_empty_lines():
   """
   Do cool stuff.
@@ -4886,7 +4886,7 @@ def markdown_unclosed_empty_lines():
   cool_stuff(1)"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_unclosed_empty_lines():
 	"""
 	Do cool stuff.
@@ -4912,7 +4912,7 @@ def markdown_second_to_last():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_second_to_last():
   """
   Do cool stuff.
@@ -4923,7 +4923,7 @@ def markdown_second_to_last():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_second_to_last():
 	"""
 	Do cool stuff.
@@ -4934,7 +4934,7 @@ def markdown_second_to_last():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_second_to_last():
     """
     Do cool stuff.
@@ -4945,7 +4945,7 @@ def markdown_second_to_last():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_second_to_last():
   """
   Do cool stuff.
@@ -4956,7 +4956,7 @@ def markdown_second_to_last():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_second_to_last():
 	"""
 	Do cool stuff.
@@ -4983,7 +4983,7 @@ def markdown_second_to_last():
 ````
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def markdown_second_to_last():
   """
   Do cool stuff.
@@ -4993,7 +4993,7 @@ def markdown_second_to_last():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_second_to_last():
 	"""
 	Do cool stuff.
@@ -5003,7 +5003,7 @@ def markdown_second_to_last():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_second_to_last():
     """
     Do cool stuff.
@@ -5012,7 +5012,7 @@ def markdown_second_to_last():
     cool_stuff(1)"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_second_to_last():
   """
   Do cool stuff.
@@ -5021,7 +5021,7 @@ def markdown_second_to_last():
   cool_stuff(1)"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_second_to_last():
 	"""
 	Do cool stuff.
@@ -5045,7 +5045,7 @@ def markdown_actually_last():
 ````
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def markdown_actually_last():
   """
   Do cool stuff.
@@ -5055,7 +5055,7 @@ def markdown_actually_last():
   ```"""
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_actually_last():
 	"""
 	Do cool stuff.
@@ -5065,7 +5065,7 @@ def markdown_actually_last():
 	```"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_actually_last():
     """
     Do cool stuff.
@@ -5075,7 +5075,7 @@ def markdown_actually_last():
     ```"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_actually_last():
   """
   Do cool stuff.
@@ -5085,7 +5085,7 @@ def markdown_actually_last():
   ```"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_actually_last():
 	"""
 	Do cool stuff.
@@ -5110,7 +5110,7 @@ def markdown_unclosed_actually_last():
 ````
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def markdown_unclosed_actually_last():
   """
   Do cool stuff.
@@ -5119,7 +5119,7 @@ def markdown_unclosed_actually_last():
   cool_stuff( 1 )"""
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_unclosed_actually_last():
 	"""
 	Do cool stuff.
@@ -5128,7 +5128,7 @@ def markdown_unclosed_actually_last():
 	cool_stuff( 1 )"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_unclosed_actually_last():
     """
     Do cool stuff.
@@ -5137,7 +5137,7 @@ def markdown_unclosed_actually_last():
     cool_stuff(1)"""
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_unclosed_actually_last():
   """
   Do cool stuff.
@@ -5146,7 +5146,7 @@ def markdown_unclosed_actually_last():
   cool_stuff(1)"""
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_unclosed_actually_last():
 	"""
 	Do cool stuff.
@@ -5180,7 +5180,7 @@ def markdown_with_blank_lines():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_with_blank_lines():
   """
   Do cool stuff.
@@ -5197,7 +5197,7 @@ def markdown_with_blank_lines():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_with_blank_lines():
 	"""
 	Do cool stuff.
@@ -5214,7 +5214,7 @@ def markdown_with_blank_lines():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_with_blank_lines():
     """
     Do cool stuff.
@@ -5232,7 +5232,7 @@ def markdown_with_blank_lines():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_with_blank_lines():
   """
   Do cool stuff.
@@ -5250,7 +5250,7 @@ def markdown_with_blank_lines():
   """
   pass
 
---- format-wide-tabs
+# --- format-wide-tabs
 def markdown_with_blank_lines():
 	"""
 	Do cool stuff.
@@ -5268,7 +5268,7 @@ def markdown_with_blank_lines():
 	"""
 	pass
 
---- format-tabs
+# --- format-tabs
 def markdown_with_blank_lines():
 	"""
 	Do cool stuff.
@@ -5307,7 +5307,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def markdown_first_line_indent_uses_tabs_4spaces():
     """
     Do cool stuff.
@@ -5320,7 +5320,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def markdown_first_line_indent_uses_tabs_4spaces():
   """
   Do cool stuff.
@@ -5333,7 +5333,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_first_line_indent_uses_tabs_4spaces():
 	"""
 	Do cool stuff.
@@ -5346,7 +5346,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_first_line_indent_uses_tabs_4spaces():
     """
     Do cool stuff.
@@ -5359,7 +5359,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_first_line_indent_uses_tabs_4spaces():
   """
   Do cool stuff.
@@ -5372,7 +5372,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_first_line_indent_uses_tabs_4spaces():
 	"""
 	Do cool stuff.
@@ -5405,7 +5405,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
     """
     Do cool stuff.
@@ -5419,7 +5419,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
   """
   Do cool stuff.
@@ -5433,7 +5433,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
 	"""
 	Do cool stuff.
@@ -5447,7 +5447,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
     """
     Do cool stuff.
@@ -5461,7 +5461,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
   """
   Do cool stuff.
@@ -5475,7 +5475,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
 	"""
 	Do cool stuff.
@@ -5508,7 +5508,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def markdown_first_line_indent_uses_tabs_8spaces():
     """
     Do cool stuff.
@@ -5521,7 +5521,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def markdown_first_line_indent_uses_tabs_8spaces():
   """
   Do cool stuff.
@@ -5534,7 +5534,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_first_line_indent_uses_tabs_8spaces():
 	"""
 	Do cool stuff.
@@ -5547,7 +5547,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_first_line_indent_uses_tabs_8spaces():
     """
     Do cool stuff.
@@ -5560,7 +5560,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_first_line_indent_uses_tabs_8spaces():
   """
   Do cool stuff.
@@ -5573,7 +5573,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_first_line_indent_uses_tabs_8spaces():
 	"""
 	Do cool stuff.
@@ -5606,7 +5606,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
 ````
 
 ````snapshot
---- four-spaces
+# --- four-spaces
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
     """
     Do cool stuff.
@@ -5620,7 +5620,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
   """
   Do cool stuff.
@@ -5634,7 +5634,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
 	"""
 	Do cool stuff.
@@ -5648,7 +5648,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
     """
     Do cool stuff.
@@ -5662,7 +5662,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
   """
   Do cool stuff.
@@ -5676,7 +5676,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
 	"""
 	Do cool stuff.
@@ -5710,7 +5710,7 @@ def markdown_first_line_tab_second_line_spaces():
 ````
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def markdown_first_line_tab_second_line_spaces():
     """
     Do cool stuff.
@@ -5724,7 +5724,7 @@ def markdown_first_line_tab_second_line_spaces():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def markdown_first_line_tab_second_line_spaces():
   """
   Do cool stuff.
@@ -5738,7 +5738,7 @@ def markdown_first_line_tab_second_line_spaces():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_first_line_tab_second_line_spaces():
 	"""
 	Do cool stuff.
@@ -5752,7 +5752,7 @@ def markdown_first_line_tab_second_line_spaces():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_first_line_tab_second_line_spaces():
     """
     Do cool stuff.
@@ -5766,7 +5766,7 @@ def markdown_first_line_tab_second_line_spaces():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_first_line_tab_second_line_spaces():
   """
   Do cool stuff.
@@ -5780,7 +5780,7 @@ def markdown_first_line_tab_second_line_spaces():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_first_line_tab_second_line_spaces():
 	"""
 	Do cool stuff.
@@ -5820,7 +5820,7 @@ def markdown_extra_blanks():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_extra_blanks():
   """
   Do cool stuff.
@@ -5837,7 +5837,7 @@ def markdown_extra_blanks():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_extra_blanks():
 	"""
 	Do cool stuff.
@@ -5854,7 +5854,7 @@ def markdown_extra_blanks():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_extra_blanks():
     """
     Do cool stuff.
@@ -5867,7 +5867,7 @@ def markdown_extra_blanks():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_extra_blanks():
   """
   Do cool stuff.
@@ -5880,7 +5880,7 @@ def markdown_extra_blanks():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_extra_blanks():
 	"""
 	Do cool stuff.
@@ -5916,7 +5916,7 @@ def markdown_extra_blanks_in_snippet():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_extra_blanks_in_snippet():
   """
   Do cool stuff.
@@ -5933,7 +5933,7 @@ def markdown_extra_blanks_in_snippet():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_extra_blanks_in_snippet():
 	"""
 	Do cool stuff.
@@ -5950,7 +5950,7 @@ def markdown_extra_blanks_in_snippet():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_extra_blanks_in_snippet():
     """
     Do cool stuff.
@@ -5966,7 +5966,7 @@ def markdown_extra_blanks_in_snippet():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_extra_blanks_in_snippet():
   """
   Do cool stuff.
@@ -5982,7 +5982,7 @@ def markdown_extra_blanks_in_snippet():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_extra_blanks_in_snippet():
 	"""
 	Do cool stuff.
@@ -6025,7 +6025,7 @@ def markdown_weird_closing():
 ````
 
 ```snapshot
---- four-spaces
+# --- four-spaces
 def markdown_weird_closing():
     """
     Code block with weirdly placed closing fences.
@@ -6045,7 +6045,7 @@ def markdown_weird_closing():
     """
     pass
 
---- two-spaces
+# --- two-spaces
 def markdown_weird_closing():
   """
   Code block with weirdly placed closing fences.
@@ -6065,7 +6065,7 @@ def markdown_weird_closing():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_weird_closing():
 	"""
 	Code block with weirdly placed closing fences.
@@ -6085,7 +6085,7 @@ def markdown_weird_closing():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_weird_closing():
     """
     Code block with weirdly placed closing fences.
@@ -6104,7 +6104,7 @@ def markdown_weird_closing():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_weird_closing():
   """
   Code block with weirdly placed closing fences.
@@ -6123,7 +6123,7 @@ def markdown_weird_closing():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_weird_closing():
 	"""
 	Code block with weirdly placed closing fences.
@@ -6159,7 +6159,7 @@ def markdown_over_indented():
 ````
 
 ```snapshot
---- two-spaces
+# --- two-spaces
 def markdown_over_indented():
   """
   A docstring
@@ -6170,7 +6170,7 @@ def markdown_over_indented():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_over_indented():
 	"""
 	A docstring
@@ -6181,7 +6181,7 @@ def markdown_over_indented():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_over_indented():
     """
     A docstring
@@ -6192,7 +6192,7 @@ def markdown_over_indented():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_over_indented():
   """
   A docstring
@@ -6203,7 +6203,7 @@ def markdown_over_indented():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_over_indented():
 	"""
 	A docstring
@@ -6234,7 +6234,7 @@ def markdown_additional_info_string():
 ````
 
 ````snapshot
---- two-spaces
+# --- two-spaces
 def markdown_additional_info_string():
   """
   Do cool stuff.
@@ -6247,7 +6247,7 @@ def markdown_additional_info_string():
   """
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def markdown_additional_info_string():
 	"""
 	Do cool stuff.
@@ -6260,7 +6260,7 @@ def markdown_additional_info_string():
 	"""
 	pass
 
---- format-four-spaces, width-60
+# --- format-four-spaces, width-60
 def markdown_additional_info_string():
     """
     Do cool stuff.
@@ -6273,7 +6273,7 @@ def markdown_additional_info_string():
     """
     pass
 
---- format-two-spaces
+# --- format-two-spaces
 def markdown_additional_info_string():
   """
   Do cool stuff.
@@ -6286,7 +6286,7 @@ def markdown_additional_info_string():
   """
   pass
 
---- format-wide-tabs, format-tabs
+# --- format-wide-tabs, format-tabs
 def markdown_additional_info_string():
 	"""
 	Do cool stuff.
@@ -6319,7 +6319,7 @@ def markdown_skipped_unclosed_non_python():
 ````
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_unclosed_non_python():
   """
   Do cool stuff.
@@ -6332,7 +6332,7 @@ def markdown_skipped_unclosed_non_python():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_unclosed_non_python():
 	"""
 	Do cool stuff.
@@ -6367,7 +6367,7 @@ def markdown_skipped_accidental_closure():
 ````
 
 ````snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_accidental_closure():
   """
   Do cool stuff.
@@ -6383,7 +6383,7 @@ def markdown_skipped_accidental_closure():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_accidental_closure():
 	"""
 	Do cool stuff.
@@ -6425,7 +6425,7 @@ cool_stuff( 1 )
 ````
 
 ```snapshot
---- four-spaces, format-four-spaces, width-60
+# --- four-spaces, format-four-spaces, width-60
 def markdown_skipped_unindented_completely():
     """
         Do cool stuff.
@@ -6438,7 +6438,7 @@ def markdown_skipped_unindented_completely():
     """
     pass
 
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_unindented_completely():
   """
       Do cool stuff.
@@ -6451,7 +6451,7 @@ def markdown_skipped_unindented_completely():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_unindented_completely():
 	"""
 	    Do cool stuff.
@@ -6483,7 +6483,7 @@ def markdown_skipped_unindented_somewhat():
 ````
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_unindented_somewhat():
   """
   Do cool stuff.
@@ -6496,7 +6496,7 @@ def markdown_skipped_unindented_somewhat():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_unindented_somewhat():
 	"""
 	Do cool stuff.
@@ -6530,7 +6530,7 @@ def markdown_skipped_unindented_with_inconsistent_indentation():
 ````
 
 ```snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_unindented_with_inconsistent_indentation():
   """
   Do cool stuff.
@@ -6544,7 +6544,7 @@ def markdown_skipped_unindented_with_inconsistent_indentation():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_unindented_with_inconsistent_indentation():
 	"""
 	Do cool stuff.
@@ -6578,7 +6578,7 @@ def markdown_skipped_doctest():
 ````
 
 ````snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_doctest():
   """
   Do cool stuff.
@@ -6591,7 +6591,7 @@ def markdown_skipped_doctest():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_doctest():
 	"""
 	Do cool stuff.
@@ -6626,7 +6626,7 @@ def markdown_skipped_rst_literal():
 ````
 
 ````snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_rst_literal():
   """
   Do cool stuff.
@@ -6642,7 +6642,7 @@ def markdown_skipped_rst_literal():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_rst_literal():
 	"""
 	Do cool stuff.
@@ -6680,7 +6680,7 @@ def markdown_skipped_rst_directive():
 ````
 
 ````snapshot
---- two-spaces, format-two-spaces
+# --- two-spaces, format-two-spaces
 def markdown_skipped_rst_directive():
   """
   Do cool stuff.
@@ -6696,7 +6696,7 @@ def markdown_skipped_rst_directive():
   """
   pass
 
---- wide-tabs, tabs, format-wide-tabs, format-tabs
+# --- wide-tabs, tabs, format-wide-tabs, format-tabs
 def markdown_skipped_rst_directive():
 	"""
 	Do cool stuff.

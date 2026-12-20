@@ -25,10 +25,10 @@ print('hello',)
 ```
 
 ```snapshot
---- single, preserve
+# --- single, preserve
 print('hello')
 
---- double
+# --- double
 print("hello")
 ```
 
@@ -39,7 +39,7 @@ print("hello")
 ```
 
 ```snapshot
---- single
+# --- single
 print('hello')
 ```
 

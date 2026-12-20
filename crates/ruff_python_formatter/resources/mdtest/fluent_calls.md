@@ -23,7 +23,7 @@ x = a.b.c().d.e().f.g()
 ```
 
 ```snapshot
---- stable
+# --- stable
 x = a.b()
 
 x = a.b().c()
@@ -42,7 +42,7 @@ x = (
     .f.g()
 )
 
---- preview
+# --- preview
 x = a.b()
 
 x = a.b().c()
@@ -75,7 +75,7 @@ x = a.b()[0].c.d()[1]().e
 ```
 
 ```snapshot
---- stable
+# --- stable
 x = (
     a()[
         0
@@ -94,7 +94,7 @@ x = (
     .e
 )
 
---- preview
+# --- preview
 x = (
     a()[
         0

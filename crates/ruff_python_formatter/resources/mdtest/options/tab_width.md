@@ -30,7 +30,7 @@ the first two break at width eight.
 ```
 
 ```snapshot
---- four
+# --- four
 # Fits with tab width 2
 (
     1
@@ -43,7 +43,7 @@ the first two break at width eight.
 # Fits with tab width 8
 (1 + "	012345678901234567890123456789012345678901234567890123456789012345678901")
 
---- eight
+# --- eight
 # Fits with tab width 2
 (
         1

@@ -642,13 +642,13 @@ if (
 ```
 
 ```snapshot
---- stable
+# --- stable
 if f"implicitconcatenatedstring" + f"implicitconcadddddddddddedring" * len(
     [aaaaaa, bbbbbbbbbbbbbbbb, cccccccccccccccccc, ddddddddddddddddddddddddddd]
 ):
     pass
 
---- preview
+# --- preview
 if f"implicitconcatenatedstring" + f"implicitconcadddddddddddedring" * len([
     aaaaaa,
     bbbbbbbbbbbbbbbb,

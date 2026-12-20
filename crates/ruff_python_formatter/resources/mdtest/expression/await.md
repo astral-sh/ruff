@@ -167,7 +167,7 @@ test_data = await (
 ```
 
 ```snapshot
---- preview
+# --- preview
 test_data = await (
     Stream
     .from_async(async_data)

@@ -1060,7 +1060,7 @@ def test_string_temporal_compare_between(con, op, left, right): ...
 ```
 
 ```snapshot
---- stable
+# --- stable
 @pytest.mark.parametrize(
     "op",
     [
@@ -1098,7 +1098,7 @@ def test_string_temporal_compare_between(con, op, left, right): ...
 )
 def test_string_temporal_compare_between(con, op, left, right): ...
 
---- preview
+# --- preview
 @pytest.mark.parametrize(
     "op",
     [
@@ -1421,7 +1421,7 @@ break before `.timestamp`.
 ```
 
 ```snapshot
---- stable
+# --- stable
 (
     lambda left, right: (
         ibis.timestamp("2017-04-01")  # comment
@@ -1430,7 +1430,7 @@ break before `.timestamp`.
     )
 )
 
---- preview
+# --- preview
 (
     lambda left, right: (
         ibis

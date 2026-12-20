@@ -36,11 +36,11 @@ t'{ "nested" }'
 ```
 
 ```snapshot
---- alternating-py314, alternating-py311, preferred-py311
+# --- alternating-py314, alternating-py311, preferred-py311
 f"{'nested'}"
 t"{'nested'}"
 
---- preferred-py314
+# --- preferred-py314
 f"{"nested"}"
 t"{"nested"}"
 ```
@@ -60,7 +60,7 @@ f'level 1 {f"level 2 {f'level 3 {f"level 4"}'}"}'  # syntax error pre-3.12
 ```
 
 ```snapshot
---- alternating-py314
+# --- alternating-py314
 f"level 1 {f'level 2'}"
 t"level 1 {f'level 2'}"
 f"""level 1 {f"level 2 {f'level 3'}"}"""
@@ -68,7 +68,7 @@ t"""level 1 {f"level 2 {f'level 3'}"}"""
 f"level 1 {f'level 2 {f"level 3"}'}"  # syntax error pre-3.12
 f"level 1 {f'level 2 {f"level 3 {f'level 4'}"}'}"  # syntax error pre-3.12
 
---- preferred-py314
+# --- preferred-py314
 f"level 1 {f"level 2"}"
 t"level 1 {f"level 2"}"
 f"""level 1 {f"level 2 {f"level 3"}"}"""
@@ -76,7 +76,7 @@ t"""level 1 {f"level 2 {f"level 3"}"}"""
 f"level 1 {f"level 2 {f"level 3"}"}"  # syntax error pre-3.12
 f"level 1 {f"level 2 {f"level 3 {f"level 4"}"}"}"  # syntax error pre-3.12
 
---- alternating-py311, preferred-py311
+# --- alternating-py311, preferred-py311
 f"level 1 {f'level 2'}"
 t"level 1 {f'level 2'}"
 f"""level 1 {f"level 2 {f'level 3'}"}"""
@@ -99,13 +99,13 @@ t"{10 + len('bar')=}"
 ```
 
 ```snapshot
---- alternating-py314, preferred-py314
+# --- alternating-py314, preferred-py314
 f"{ "nested" = }"
 t"{ "nested" = }"
 f"{10 + len('bar')=}"
 t"{10 + len('bar')=}"
 
---- alternating-py311, preferred-py311
+# --- alternating-py311, preferred-py311
 f'{ "nested" = }'
 t"{ "nested" = }"
 f"{10 + len('bar')=}"
@@ -134,7 +134,7 @@ t"'single' quotes and {'nested string with "double" quotes'}'"
 ```
 
 ```snapshot
---- alternating-py314
+# --- alternating-py314
 f'"double" quotes and {"nested string"}'
 t'"double" quotes and {"nested string"}'
 f"'single' quotes and {'nested string'}"
@@ -148,7 +148,7 @@ t'"double" quotes and {"nested string with 'single' quotes"}'
 f"'single' quotes and {'nested string with "double" quotes'}'"  # syntax error pre-3.12
 t"'single' quotes and {'nested string with "double" quotes'}'"
 
---- preferred-py314
+# --- preferred-py314
 f'"double" quotes and {"nested string"}'
 t'"double" quotes and {"nested string"}'
 f"'single' quotes and {"nested string"}"
@@ -162,7 +162,7 @@ t'"double" quotes and {"nested string with 'single' quotes"}'
 f"'single' quotes and {'nested string with "double" quotes'}'"  # syntax error pre-3.12
 t"'single' quotes and {'nested string with "double" quotes'}'"
 
---- alternating-py311, preferred-py311
+# --- alternating-py311, preferred-py311
 f'"double" quotes and {"nested string"}'
 t'"double" quotes and {"nested string"}'
 f"'single' quotes and {'nested string'}"
@@ -216,13 +216,13 @@ t'{ {"key": [{"inner": "value"}]} }'
 ```
 
 ```snapshot
---- alternating-py314, alternating-py311, preferred-py311
+# --- alternating-py314, alternating-py311, preferred-py311
 f"{['1', '2']}"
 t"{['1', '2']}"
 f"{ {'key': [{'inner': 'value'}]} }"
 t"{ {'key': [{'inner': 'value'}]} }"
 
---- preferred-py314
+# --- preferred-py314
 f"{["1", "2"]}"
 t"{["1", "2"]}"
 f"{ {"key": [{"inner": "value"}]} }"
@@ -275,11 +275,11 @@ t"{t'''{'nested'} inner'''} outer"
 ```
 
 ```snapshot
---- alternating-py314
+# --- alternating-py314
 f"{f'''{"nested"} inner'''} outer"
 t"{t'''{"nested"} inner'''} outer"
 
---- preferred-py314
+# --- preferred-py314
 f"{f"""{"nested"} inner"""} outer"
 t"{t"""{"nested"} inner"""} outer"
 ```
@@ -304,7 +304,7 @@ t'\'single\' quotes and { "implicit " }' t'{ "concatenation" } with \'single\' q
 ```
 
 ```snapshot
---- alternating-py314, alternating-py311, preferred-py311
+# --- alternating-py314, alternating-py311, preferred-py311
 f"{'implicit '}{'concatenation'}"
 t"{'implicit '}{'concatenation'}"
 
@@ -317,7 +317,7 @@ t"\"double\" quotes and {'implicit '}{'concatenation'} with 'single' quotes"
 f"'single' quotes and {'implicit '}{'concatenation'} with 'single' quotes"
 t"'single' quotes and {'implicit '}{'concatenation'} with 'single' quotes"
 
---- preferred-py314
+# --- preferred-py314
 f"{"implicit "}{"concatenation"}"
 t"{"implicit "}{"concatenation"}"
 
@@ -346,14 +346,14 @@ t'{ ("implicit " "concatenation", ["'single'", "\"double\""]) }'
 ```
 
 ```snapshot
---- alternating-py314, alternating-py311, preferred-py311
+# --- alternating-py314, alternating-py311, preferred-py311
 f"{('implicit concatenation', ['more', 'strings'])}"
 t"{('implicit concatenation', ['more', 'strings'])}"
 
 f"{('implicit concatenation', ["'single'", '"double"'])}"
 t"{('implicit concatenation', ["'single'", '"double"'])}"
 
---- preferred-py314
+# --- preferred-py314
 f"{("implicit concatenation", ["more", "strings"])}"
 t"{("implicit concatenation", ["more", "strings"])}"
 
@@ -373,11 +373,11 @@ t'{v:{d["n"]}}'
 ```
 
 ```snapshot
---- alternating-py314, alternating-py311, preferred-py311
+# --- alternating-py314, alternating-py311, preferred-py311
 f"{v:{d['n']}}"
 t"{v:{d['n']}}"
 
---- preferred-py314
+# --- preferred-py314
 f"{v:{d["n"]}}"
 t"{v:{d["n"]}}"
 ```
@@ -391,9 +391,9 @@ f'''{v:{f"{d['n']}"}}'''
 ```
 
 ```snapshot
---- alternating-py314, alternating-py311, preferred-py311
+# --- alternating-py314, alternating-py311, preferred-py311
 f"""{v:{f"{d['n']}"}}"""
 
---- preferred-py314
+# --- preferred-py314
 f"""{v:{f"{d["n"]}"}}"""
 ```

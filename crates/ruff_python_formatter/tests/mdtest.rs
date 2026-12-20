@@ -129,7 +129,7 @@ fn format_cases(
     outputs.shift_remove(input);
     Ok(outputs
         .into_iter()
-        .map(|(output, names)| format!("--- {}\n{output}", names.join(", ")))
+        .map(|(output, names)| format!("# --- {}\n{output}", names.join(", ")))
         .join("\n"))
 }
 

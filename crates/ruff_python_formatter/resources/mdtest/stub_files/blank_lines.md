@@ -330,7 +330,7 @@ x = 1
 ```
 
 ```snapshot
---- stable
+# --- stable
 def f():
     pass
 
@@ -344,7 +344,7 @@ else:
 
 x = 1
 
---- preview
+# --- preview
 def f():
     pass
 

@@ -68,7 +68,7 @@ raise OsError("") from (
 ```
 
 ```snapshot
---- preview
+# --- preview
 raise OsError("") from (
     Blog.objects
     .filter(
@@ -101,7 +101,7 @@ raise OsError("sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllll
 ```
 
 ```snapshot
---- preview
+# --- preview
 raise OsError("sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllllllll") from (
     Blog.objects
     .filter(
@@ -132,7 +132,7 @@ b1 = (
 ```
 
 ```snapshot
---- preview
+# --- preview
 b1 = (
     session
     .query(models.Customer.id)
@@ -159,7 +159,7 @@ b2 = (
 ```
 
 ```snapshot
---- preview
+# --- preview
 b2 = (
     Blog.objects
     .filter(
@@ -195,7 +195,7 @@ c1 = (
 ```
 
 ```snapshot
---- preview
+# --- preview
 c1 = (
     Blog.objects.filter(
         entry__headline__contains="Lennon",
@@ -229,7 +229,7 @@ d13 = (
 ```
 
 ```snapshot
---- stable
+# --- stable
 d11 = x.e().e().e()  #
 d12 = x.e().e().e()  #
 d13 = (
@@ -238,7 +238,7 @@ d13 = (
     .e()
 )
 
---- preview
+# --- preview
 d11 = x.e().e().e()  #
 d12 = x.e().e().e()  #
 d13 = (
@@ -266,7 +266,7 @@ d3 = (
 ```
 
 ```snapshot
---- preview
+# --- preview
 d2 = (
     x.e().esadjkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkfsdddd()  #
 )
@@ -510,7 +510,7 @@ break before `.merge()`. The lone `.sum()` stays beside the closing parenthesis.
 ```
 
 ```snapshot
---- stable
+# --- stable
 (
     (
         df1_aaaaaaaaaaaa.merge()
@@ -521,7 +521,7 @@ break before `.merge()`. The lone `.sum()` stays beside the closing parenthesis.
     ).sum()
 )
 
---- preview
+# --- preview
 (
     (
         df1_aaaaaaaaaaaa
@@ -550,7 +550,7 @@ than `.sum()` and `.baz()`.
 ```
 
 ```snapshot
---- stable
+# --- stable
 (
     (
         df1_aaaaaaaaaaaa.merge()
@@ -563,7 +563,7 @@ than `.sum()` and `.baz()`.
     .baz()
 )
 
---- preview
+# --- preview
 (
     (
         df1_aaaaaaaaaaaa
@@ -619,7 +619,7 @@ expr = (
 ```
 
 ```snapshot
---- preview
+# --- preview
 expr = (
     pl
     .scan_parquet("/data/pypi-parquet/*.parquet")
@@ -667,7 +667,7 @@ def indentation_matching_for_loop_in_preview():
 ```
 
 ```snapshot
---- stable
+# --- stable
 def indentation_matching_for_loop_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -680,7 +680,7 @@ def indentation_matching_for_loop_in_preview():
                 .attr
             )
 
---- preview
+# --- preview
 def indentation_matching_for_loop_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -709,7 +709,7 @@ def indentation_matching_walrus_in_preview():
 ```
 
 ```snapshot
---- stable
+# --- stable
 def indentation_matching_walrus_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -726,7 +726,7 @@ def indentation_matching_walrus_in_preview():
                 ) == 0 or len(set(names)) > 1:
                     return
 
---- preview
+# --- preview
 def indentation_matching_walrus_in_preview():
     if make_this:
         if more_nested_because_line_length:

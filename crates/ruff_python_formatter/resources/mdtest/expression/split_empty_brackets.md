@@ -154,7 +154,7 @@ return await self.http_client.fetch(
 ```
 
 ```snapshot
---- stable
+# --- stable
 ct_match = ([]).unicodedata.normalize("NFKC", s1).casefold() == (
     []
 ).unicodedata.normalize("NFKCNFKCNFKCNFKCNFKC", s2).casefold()
@@ -165,7 +165,7 @@ return await self.http_client.fetch(
     **kwargs,
 )
 
---- preview
+# --- preview
 ct_match = ([]).unicodedata.normalize(
     "NFKC", s1
 ).casefold() == ([]).unicodedata.normalize("NFKCNFKCNFKCNFKCNFKC", s2).casefold()

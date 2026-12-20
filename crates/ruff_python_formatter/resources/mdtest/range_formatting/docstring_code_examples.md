@@ -190,7 +190,7 @@ if True:
 ```
 
 ```snapshot
---- dynamic
+# --- dynamic
 if True:
     def doctest_long_lines():
         """
@@ -230,7 +230,7 @@ if True:
             lion, giraffe, hippo, zeba, lemur, penguin, monkey
         )
 
---- fixed
+# --- fixed
 if True:
     def doctest_long_lines():
         """
@@ -287,7 +287,7 @@ if True:
 ```
 
 ```snapshot
---- dynamic
+# --- dynamic
 if True:
     def doctest_long_lines():
         """
@@ -326,7 +326,7 @@ if True:
         foo, bar, quux = this_is_a_long_line(lion, giraffe, hippo, zeba, lemur, penguin, monkey)
 
 
---- fixed
+# --- fixed
 if True:
     def doctest_long_lines():
         """
