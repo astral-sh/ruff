@@ -669,12 +669,17 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                     member_valid
                 }
             }
-            InstanceAttributeWriteMember::Instance(fallback) => self.evaluate_instance_fallback(
-                receiver.unwrap_or(object_ty),
-                fallback,
-                value_ty,
-                emit_diagnostics,
-            ),
+            InstanceAttributeWriteMember::Instance(fallback) => {
+                if let FallbackAttributeWriteRequirement::AssignableTo { ty, .. } = fallback {
+                    self.record_expected_string_type(*ty, emit_diagnostics);
+                }
+                self.evaluate_instance_fallback(
+                    receiver.unwrap_or(object_ty),
+                    fallback,
+                    value_ty,
+                    emit_diagnostics,
+                )
+            }
             InstanceAttributeWriteMember::SetAttr => match setattr_result {
                 Ok(_) | Err(CallDunderError::PossiblyUnbound { .. }) => true,
                 Err(CallDunderError::CallError(kind, bindings, _)) => {
@@ -824,6 +829,15 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
         }
     }
 
+    // The contextual retry is speculative. Keep declared types for completions
+    // without changing the first pass used by __setattr__.
+    fn record_expected_string_type(&mut self, ty: Type<'db>, emit_diagnostics: bool) {
+        if emit_diagnostics && let ast::Expr::StringLiteral(literal) = self.value {
+            self.builder
+                .store_maybe_expected_type(ast::ExprRef::from(literal), ty);
+        }
+    }
+
     fn evaluate_explicit_member(
         &mut self,
         requirement: &ExplicitAttributeWriteRequirement<'db>,
@@ -847,6 +861,7 @@ impl<'db> AssignmentAttributeWriteEvaluator<'_, 'db, '_, '_> {
                     .is_some()
                 }),
             ExplicitAttributeWriteRequirement::AssignableTo { ty, origin, .. } => {
+                self.record_expected_string_type(*ty, emit_diagnostics);
                 let value_ty = self.infer_value(TypeContext::from_origin(*ty, *origin), false);
                 self.check_type_pair(value_ty, *ty, emit_diagnostics)
             }

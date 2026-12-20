@@ -8093,6 +8093,48 @@ value: Literal["apple", "banana"] = "app<CURSOR>"
     }
 
     #[test]
+    fn string_literal_completions_attribute_assignment() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+class Audio:
+    format: Literal["flac", "wav"]
+
+Audio().format = "<CURSOR>"
+"#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @r#"
+        flac :: Literal["flac"]
+        wav :: Literal["wav"]
+        "#,
+        );
+    }
+
+    #[test]
+    fn string_literal_completions_instance_attribute_assignment() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal
+
+class Audio:
+    def __init__(self):
+        self.format: Literal["flac", "wav"] = "wav"
+
+Audio().format = "fl<CURSOR>"
+"#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().type_signatures().build().snapshot(),
+            @r#"flac :: Literal["flac"]"#,
+        );
+    }
+
+    #[test]
     fn string_literal_completions_nested_expected_type() {
         let builder = completion_test_builder(
             r#"
