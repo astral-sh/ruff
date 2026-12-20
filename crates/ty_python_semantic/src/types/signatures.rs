@@ -1482,13 +1482,9 @@ impl<'db> Signature<'db> {
         origin: ClassLiteral<'db>,
         self_type: Type<'db>,
     ) -> Option<Self> {
-        if !self.has_explicit_positional_receiver_annotation() {
-            return None;
-        }
         let receiver = self
             .parameters
-            .get(0)?
-            .annotated_type()
+            .explicit_positional_receiver_annotation()?
             .resolve_type_alias(db);
         let protocol = receiver.as_protocol_instance()?;
         if protocol.materialization_kind(db).is_some()
@@ -1615,15 +1611,17 @@ impl<'db> Signature<'db> {
         } else {
             self.parameters.clone()
         };
-        let removed_receiver = binding_parameters
-            .get(0)
-            .is_some_and(Parameter::is_positional);
         let first_parameter = binding_parameters.get(0);
-        let explicit_receiver = first_parameter.filter(|parameter| {
-            (parameter.is_positional()
-                || (parameter.is_variadic() && !parameter.has_starred_annotation()))
-                && !parameter.inferred_annotation
-        });
+        let removed_receiver = first_parameter.is_some_and(Parameter::is_positional);
+        let explicit_receiver = binding_parameters
+            .explicit_positional_receiver_annotation()
+            .or_else(|| {
+                let parameter = first_parameter?;
+                (parameter.is_variadic()
+                    && !parameter.has_starred_annotation()
+                    && !parameter.inferred_annotation)
+                    .then_some(parameter.annotated_type())
+            });
         // If no parameter can receive the implicit positional argument, keep the signature
         // for bound-method diagnostics but make it incompatible with callable contracts.
         let impossible_receiver = binding_parameters.is_standard()
@@ -1659,7 +1657,7 @@ impl<'db> Signature<'db> {
         };
         let receiver_constraint = ReceiverConstraints::new(
             impossible_receiver,
-            explicit_receiver.map(|parameter| {
+            explicit_receiver.map(|annotation| {
                 let receiver = receiver_type.unwrap_or_else(|| {
                     Type::TypeVar(BoundTypeVarInstance::synthetic_self(
                         db,
@@ -1670,14 +1668,9 @@ impl<'db> Signature<'db> {
                 });
                 let annotation = if let Some(typing_self_type) = typing_self_type {
                     let mapping = self_mapping(typing_self_type);
-                    parameter.annotated_type().apply_type_mapping(
-                        db,
-                        env,
-                        &mapping,
-                        TypeContext::default(),
-                    )
+                    annotation.apply_type_mapping(db, env, &mapping, TypeContext::default())
                 } else {
-                    parameter.annotated_type()
+                    annotation
                 };
                 (receiver, annotation)
             }),
@@ -1868,23 +1861,13 @@ impl<'db> Signature<'db> {
             return true;
         }
 
-        // Without a first parameter, there is no receiver annotation to check.
-        let Some(first_parameter) = self.parameters.get(0) else {
+        // Inferred receiver annotations describe the method owner, rather than constraining which
+        // overload is exposed for a bound receiver. Only explicit receiver annotations can prune.
+        let Some(mut expected_self_ty) = self.parameters.explicit_positional_receiver_annotation()
+        else {
             return true;
         };
 
-        // If there is no positional receiver, this signature cannot be pruned based on `self`.
-        if !first_parameter.is_positional() {
-            return true;
-        }
-
-        // Inferred receiver annotations describe the method owner, rather than constraining which
-        // overload is exposed for a bound receiver. Only explicit receiver annotations can prune.
-        if first_parameter.inferred_annotation {
-            return true;
-        }
-
-        let mut expected_self_ty = first_parameter.annotated_type();
         let accepts_any_or_exact_self =
             |ty: Type<'db>| ty.is_dynamic() || ty.is_object() || ty == self_type;
 
@@ -1927,8 +1910,8 @@ impl<'db> Signature<'db> {
 
     pub(crate) fn has_explicit_positional_receiver_annotation(&self) -> bool {
         self.parameters
-            .get(0)
-            .is_some_and(|parameter| parameter.is_positional() && !parameter.inferred_annotation)
+            .explicit_positional_receiver_annotation()
+            .is_some()
     }
 
     /// Returns whether the receiver can determine a method type variable used elsewhere.
@@ -1940,11 +1923,7 @@ impl<'db> Signature<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
-        let Some(receiver) = self
-            .parameters
-            .get(0)
-            .filter(|parameter| parameter.is_positional() && !parameter.inferred_annotation)
-        else {
+        let Some(annotation) = self.parameters.explicit_positional_receiver_annotation() else {
             return false;
         };
         let Some(generic_context) = self.generic_context else {
@@ -1953,7 +1932,6 @@ impl<'db> Signature<'db> {
         let Some(definition) = self.definition else {
             return false;
         };
-        let annotation = receiver.annotated_type();
 
         let mut typevars = match annotation {
             Type::TypeVar(typevar) => Either::Left(std::iter::once(typevar)),
@@ -5865,6 +5843,13 @@ impl<'db> Parameters<'db> {
             .and_then(|parameter| parameter.is_positional().then_some(parameter))
     }
 
+    /// Returns the explicit annotation on a positional `self` or `cls` parameter, excluding `*args`.
+    pub(super) fn explicit_positional_receiver_annotation(&self) -> Option<Type<'db>> {
+        self.get_positional(0)
+            .filter(|parameter| !parameter.inferred_annotation)
+            .map(Parameter::annotated_type)
+    }
+
     /// Return a positional-only parameter (with index) with the given name.
     pub(crate) fn positional_only_by_name(&self, name: &str) -> Option<(usize, &Parameter<'db>)> {
         self.iter().enumerate().find(|(_, parameter)| {
@@ -6145,7 +6130,7 @@ pub(crate) struct Parameter<'db> {
     /// Does the type of this parameter come from an explicit annotation, or was it inferred from
     /// the context, like `Unknown` for any normal un-annotated parameter, `Self` for the `self`
     /// parameter of instance method, or `type[Self]` for `cls` parameter of classmethods.
-    pub(crate) inferred_annotation: bool,
+    inferred_annotation: bool,
 
     /// Syntax-level annotation kind for cases where the annotation has special parameter semantics.
     annotation_kind: ParameterAnnotationKind,

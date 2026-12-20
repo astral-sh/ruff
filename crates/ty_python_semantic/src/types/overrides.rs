@@ -1745,9 +1745,7 @@ fn method_override_types<'db>(
             let explicit_receiver = match superclass_signature.overloads.as_slice() {
                 [signature] => signature
                     .parameters()
-                    .get(0)
-                    .filter(|parameter| parameter.is_positional() && !parameter.inferred_annotation)
-                    .map(Parameter::annotated_type),
+                    .explicit_positional_receiver_annotation(),
                 // TODO: Compare overloaded mixin methods within each overload's explicit receiver
                 // domain. Binding them directly to the concrete subclass can filter out applicable
                 // overloads when the subclass does not itself satisfy the receiver protocol.
