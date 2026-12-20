@@ -31,7 +31,6 @@ help: Remove unnecessary comprehension
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C419]: Unnecessary list comprehension
  --> src/mdtest_snippet.py:4:5
   |
@@ -119,7 +118,6 @@ help: Remove unnecessary comprehension
 5 | # snapshot: unnecessary-comprehension-in-any-or-all
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C419]: Unnecessary set comprehension
  --> src/mdtest_snippet.py:6:5

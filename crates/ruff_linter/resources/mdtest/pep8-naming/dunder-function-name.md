@@ -43,7 +43,6 @@ error[N807]: Function name should not start and end with `__`
 2 | def __bad__():
   |     ^^^^^^^
 
-
 error[N807]: Function name should not start and end with `__`
   --> src/mdtest_snippet.py:16:9
    |

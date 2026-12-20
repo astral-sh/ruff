@@ -46,7 +46,6 @@ help: Add a call to `.items()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLE1141]: Unpacking a dictionary in iteration without calling `.items()`
   --> src/mdtest_snippet.py:17:13
    |
@@ -120,7 +119,6 @@ help: Add a call to `.items()`
 36 |     pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLE1141]: Unpacking a dictionary in iteration without calling `.items()`
   --> src/mdtest_snippet.py:51:13

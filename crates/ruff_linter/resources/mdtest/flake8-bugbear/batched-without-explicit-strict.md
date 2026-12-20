@@ -31,14 +31,12 @@ error[B911]: `itertools.batched()` without an explicit `strict` parameter
   | ^^^^^^^^^^^^^^^^^^^^
 help: Add an explicit `strict` parameter
 
-
 error[B911]: `itertools.batched()` without an explicit `strict` parameter
  --> src/mdtest_snippet.py:8:1
   |
 8 | batched((foo for foo in cycle()))  # snapshot: batched-without-explicit-strict
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Add an explicit `strict` parameter
-
 
 error[B911]: `itertools.batched()` without an explicit `strict` parameter
   --> src/mdtest_snippet.py:10:1
@@ -64,7 +62,6 @@ error[B911]: `itertools.batched()` without an explicit `strict` parameter
 11 | batched(repeat(1, 1))  # snapshot: batched-without-explicit-strict
    | ^^^^^^^^^^^^^^^^^^^^^
 help: Add an explicit `strict` parameter
-
 
 error[B911]: `itertools.batched()` without an explicit `strict` parameter
   --> src/mdtest_snippet.py:14:1
@@ -111,14 +108,12 @@ error[B911]: `itertools.batched()` without an explicit `strict` parameter
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Add an explicit `strict` parameter
 
-
 error[B911]: `itertools.batched()` without an explicit `strict` parameter
   --> src/mdtest_snippet.py:31:1
    |
 31 | itertools.batched((foo for foo in cycle()))  # snapshot: batched-without-explicit-strict
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Add an explicit `strict` parameter
-
 
 error[B911]: `itertools.batched()` without an explicit `strict` parameter
   --> src/mdtest_snippet.py:33:1
@@ -142,7 +137,6 @@ error[B911]: `itertools.batched()` without an explicit `strict` parameter
 34 | itertools.batched(repeat(1, 1))  # snapshot: batched-without-explicit-strict
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Add an explicit `strict` parameter
-
 
 error[B911]: `itertools.batched()` without an explicit `strict` parameter
   --> src/mdtest_snippet.py:37:1

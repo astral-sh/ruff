@@ -84,7 +84,6 @@ help: Replace TypeVar `_S` with `Self`
 9 |
   |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `_S`
   --> src/mdtest_snippet.pyi:11:28
    |
@@ -98,7 +97,6 @@ help: Replace TypeVar `_S` with `Self`
 12 |     @classmethod
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `_S`
   --> src/mdtest_snippet.pyi:14:25
    |
@@ -111,7 +109,6 @@ help: Replace TypeVar `_S` with `Self`
 14 +     def bad_class_method(cls, arg: int) -> Self: ...  # PYI019
 15 |     @classmethod
    |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `_S`
   --> src/mdtest_snippet.pyi:17:33
@@ -194,7 +191,6 @@ help: Replace TypeVar `S` with `Self`
 36 |
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:38:26
    |
@@ -207,7 +203,6 @@ help: Replace TypeVar `S` with `Self`
 38 +     def __init_subclass__(cls) -> Self: ...
 39 |
    |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:41:16
@@ -222,7 +217,6 @@ help: Replace TypeVar `S` with `Self`
 42 |
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:44:16
    |
@@ -235,7 +229,6 @@ help: Replace TypeVar `S` with `Self`
 44 +     def __pos__(self) -> Self: ...
 45 |
    |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:47:16
@@ -250,7 +243,6 @@ help: Replace TypeVar `S` with `Self`
 48 |
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:50:16
    |
@@ -263,7 +255,6 @@ help: Replace TypeVar `S` with `Self`
 50 +     def __sub__(self, other: Self) -> Self: ...
 51 |
    |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:54:27
@@ -278,7 +269,6 @@ help: Replace TypeVar `S` with `Self`
 55 |
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:73:27
    |
@@ -291,7 +281,6 @@ help: Replace TypeVar `S` with `Self`
 73 +     def multiple_type_vars[*Ts, T](self, other: Self, /, *args: *Ts, a: T, b: list[T]) -> Self: ...
 74 |
    |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `_S695`
   --> src/mdtest_snippet.pyi:76:43
@@ -354,7 +343,6 @@ help: Replace TypeVar `_S695` with `Self`
 80 |     def also_uses_s695_but_should_not_be_edited(self, v: set[tuple[_S695]]) -> _S695: ...
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:84:29
    |
@@ -384,7 +372,6 @@ help: Replace TypeVar `S` with `Self`
 89 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
    --> src/mdtest_snippet.pyi:93:34
@@ -477,7 +464,6 @@ help: Replace TypeVar `_S` with `Self`
 112 |
     |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `_S`
    --> src/mdtest_snippet.pyi:115:49
     |
@@ -491,7 +477,6 @@ help: Replace TypeVar `_S` with `Self`
 116 |
     |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `_S`
    --> src/mdtest_snippet.pyi:119:50
     |
@@ -504,7 +489,6 @@ help: Replace TypeVar `_S` with `Self`
 119 +     def bad_class_method_with_mixed_annotations_1(cls) -> Self: ... # PYI019
 120 |
     |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `_S`
    --> src/mdtest_snippet.pyi:123:50
@@ -557,7 +541,6 @@ help: Replace TypeVar `S` with `Self`
 5 +   def __new__(cls, *args: Any, ** kwargs: Any) -> Self: ...  # PYI019
 6 |
   |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
  --> src/mdtest_snippet.pyi:9:30
@@ -709,7 +692,6 @@ help: Replace TypeVar `S` with `Self`
 39 |     @classmethod
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:41:10
    |
@@ -747,7 +729,6 @@ help: Replace TypeVar `S` with `Self`
 45 |     @classmethod
    |
 
-
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:47:10
    |
@@ -783,7 +764,6 @@ help: Replace TypeVar `S` with `Self`
 50 +     def m[T: int](self, other: T) -> Self: ...
 51 |     # snapshot: custom-type-var-for-self
    |
-
 
 error[PYI019]: Use `Self` instead of custom TypeVar `S`
   --> src/mdtest_snippet.pyi:52:10

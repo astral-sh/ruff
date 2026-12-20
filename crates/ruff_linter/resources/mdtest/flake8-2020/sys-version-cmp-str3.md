@@ -22,7 +22,6 @@ error[YTT103]: `sys.version` compared to string (python3.10), use `sys.version_i
 4 | version < "3.5"  # snapshot: sys-version-cmp-str3
   | ^^^^^^^
 
-
 error[YTT103]: `sys.version` compared to string (python3.10), use `sys.version_info`
  --> src/mdtest_snippet.py:5:1
   |

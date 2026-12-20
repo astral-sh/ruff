@@ -34,7 +34,6 @@ help: Replace `np.float` with builtin type
 7 | # snapshot: numpy-deprecated-type-alias
   |
 
-
 error[NPY001]: Type alias `np.int` is deprecated, replace with builtin type
  --> src/mdtest_snippet.py:8:1
   |
@@ -93,7 +92,6 @@ help: Replace `np.int` with builtin type
 14 + result = result.select_dtypes([np.byte, np.ubyte, np.short, np.ushort, int, np.complex])
 15 | pdf = pd.DataFrame(
    |
-
 
 error[NPY001]: Type alias `np.complex` is deprecated, replace with builtin type
   --> src/mdtest_snippet.py:14:80

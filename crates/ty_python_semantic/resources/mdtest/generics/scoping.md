@@ -518,7 +518,6 @@ error[shadowed-type-variable]: Generic class `Bad1` uses type variable `T` alrea
 6 |     class Bad1[T]: ...
   |           ^^^^ `T` used in class definition here
 
-
 error[shadowed-type-variable]: Generic class `Bad2` uses type variable `T` already bound by an enclosing scope
  --> src/mdtest_snippet.py:8:11
   |
@@ -555,7 +554,6 @@ error[shadowed-type-variable]: Generic class `Bad1` uses type variable `T` alrea
 5 |     # snapshot: shadowed-type-variable
 6 |     class Bad1[T]: ...
   |           ^^^^ `T` used in class definition here
-
 
 error[shadowed-type-variable]: Generic class `Bad2` uses type variable `T` already bound by an enclosing scope
  --> src/mdtest_snippet.py:8:11
@@ -956,7 +954,6 @@ error[invalid-type-variable-default]: Type parameters without defaults cannot fo
 4 | T2 = TypeVar("T2")
   | ------------------ `T2` defined here
 
-
 error[invalid-type-variable-default]: Type parameters without defaults cannot follow type parameters with defaults
   --> src/mdtest_snippet.py:13:24
    |
@@ -972,7 +969,6 @@ error[invalid-type-variable-default]: Type parameters without defaults cannot fo
  4 | T2 = TypeVar("T2")
  5 | T3 = TypeVar("T3")
    | ------------------ `T3` defined here
-
 
 error[invalid-type-variable-default]: Type parameters without defaults cannot follow type parameters with defaults
   --> src/mdtest_snippet.py:17:17

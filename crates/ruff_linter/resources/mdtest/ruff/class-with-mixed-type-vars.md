@@ -84,7 +84,6 @@ help: Remove `Generic` base class
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:25:17
    |
@@ -123,14 +122,12 @@ error[RUF053]: Class with type parameter list inherits from `Generic`
    |                   ^^^^^^^^^^^
 help: Remove `Generic` base class
 
-
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:31:12
    |
 31 | class C[T](Generic[_E], list[_E]): ...  # TODO: Type parameter defaults
    |            ^^^^^^^^^^^
 help: Remove `Generic` base class
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:35:22
@@ -165,7 +162,6 @@ help: Remove `Generic` base class
 38 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:41:14
@@ -203,7 +199,6 @@ error[RUF053]: Class with type parameter list inherits from `Generic`
 43 | class C[*Ts](Generic[Unpack[_Bs]], tuple[*Bs]): ...
    |              ^^^^^^^^^^^^^^^^^^^^
 help: Remove `Generic` base class
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:49:5
@@ -254,7 +249,6 @@ error[RUF053]: Class with type parameter list inherits from `Generic`
 54 | class C[**P](Generic[_P2]): ...
    |              ^^^^^^^^^^^^
 help: Remove `Generic` base class
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:58:14
@@ -372,7 +366,6 @@ help: Remove `Generic` base class
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:74:30
    |
@@ -422,14 +415,12 @@ error[RUF053]: Class with type parameter list inherits from `Generic`
    |            ^^^^^^^^^^^^^^^^^^^^
 help: Remove `Generic` base class
 
-
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:83:12
    |
 83 | class C[T](Generic[Unpack[_A]]): ...
    |            ^^^^^^^^^^^^^^^^^^^
 help: Remove `Generic` base class
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:87:12
@@ -462,14 +453,12 @@ error[RUF053]: Class with type parameter list inherits from `Generic`
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove `Generic` base class
 
-
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:93:12
    |
 93 | class C[T](Generic[Unpack[*_As]]): ...
    |            ^^^^^^^^^^^^^^^^^^^^^
 help: Remove `Generic` base class
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
   --> src/mdtest_snippet.py:97:12
@@ -509,7 +498,6 @@ help: Remove `Generic` base class
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF053]: Class with type parameter list inherits from `Generic`
    --> src/mdtest_snippet.py:103:12
     |
@@ -523,7 +511,6 @@ help: Remove `Generic` base class
 104 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
    --> src/mdtest_snippet.py:107:12
@@ -561,7 +548,6 @@ error[RUF053]: Class with type parameter list inherits from `Generic`
 112 | class C[T](Generic[APublicTypeVar]): ...
     |            ^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove `Generic` base class
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
    --> src/mdtest_snippet.py:116:12
@@ -620,7 +606,6 @@ help: Remove `Generic` base class
 121 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF053]: Class with type parameter list inherits from `Generic`
    --> src/mdtest_snippet.py:124:17

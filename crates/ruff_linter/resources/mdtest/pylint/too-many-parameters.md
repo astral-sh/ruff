@@ -41,7 +41,6 @@ error[PLR0913]: Too many parameters in function definition (8 > 5)
 2 | def f(x, y, z, t, u, v, w, r):  # Too many arguments (8/5)
   |     ^
 
-
 error[PLR0913]: Too many parameters in function definition (6 > 5)
   --> src/mdtest_snippet.py:19:5
    |

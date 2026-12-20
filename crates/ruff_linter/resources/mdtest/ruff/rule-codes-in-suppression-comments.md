@@ -33,7 +33,6 @@ help: Replace rule code with name
 4 | value = 1
   |
 
-
 error[RUF106]: Rule code used instead of name in suppression comment
  --> src/mdtest_snippet.py:3:54
   |
@@ -71,7 +70,6 @@ help: Replace rule code with name
 8 | value = 1
   |
 
-
 error[RUF106]: Rule code used instead of name in suppression comment
  --> src/mdtest_snippet.py:7:37
   |
@@ -106,7 +104,6 @@ help: Replace rule code with name
   - # ruff:file-ignore[F401, F841]
 3 + # ruff:file-ignore[unused-import, F841]
   |
-
 
 error[RUF106]: Rule code used instead of name in suppression comment
  --> src/mdtest_snippet.py:3:26
@@ -151,7 +148,6 @@ help: Replace rule code with name
   - # ruff:enable[F401, undefined-name, F841]
 5 + # ruff:enable[unused-import, undefined-name, F841]
   |
-
 
 error[RUF106]: Rule code used instead of name in suppression comment
  --> src/mdtest_snippet.py:3:38
@@ -251,7 +247,6 @@ help: Replace rule code with name
   - value = 1  # explanation # ruff:ignore[F401, F841] reason # another
 3 + value = 1  # explanation # ruff:ignore[unused-import, F841] reason # another
   |
-
 
 error[RUF106]: Rule code used instead of name in suppression comment
  --> src/mdtest_snippet.py:3:46

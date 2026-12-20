@@ -49,7 +49,6 @@ error[PT017]: Found assertion on exception `e` in `except` block, use `pytest.ra
 18 |         assert e.message, "blah blah"
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PT017]: Found assertion on exception `e` in `except` block, use `pytest.raises()` instead
   --> src/mdtest_snippet.py:26:9
    |

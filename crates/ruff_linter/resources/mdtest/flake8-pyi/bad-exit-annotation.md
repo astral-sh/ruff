@@ -178,7 +178,6 @@ help: Annotate star-args with `object`
 132 |     # snapshot: bad-exit-annotation
     |
 
-
 error[PYI036]: If there are no star-args, `__aexit__` should have at least 3 non-keyword-only args (excluding `self`)
    --> src/mdtest_snippet.pyi:133:24
     |
@@ -205,7 +204,6 @@ error[PYI036]: All arguments after the first four in `__exit__` must have a defa
     |
 136 |     def __exit__(self, typ, exc, tb, weird_extra_arg) -> None: ...
     |                                      ^^^^^^^^^^^^^^^
-
 
 error[PYI036]: All keyword-only arguments in `__aexit__` must have a default value
    --> src/mdtest_snippet.pyi:139:48
@@ -234,13 +232,11 @@ error[PYI036]: The first argument in `__exit__` should be annotated with `object
 142 |     def __exit__(self, typ: type[BaseException], exc: BaseException | None, tb: TracebackType | None) -> None: ...
     |                             ^^^^^^^^^^^^^^^^^^^
 
-
 error[PYI036]: The second argument in `__aexit__` should be annotated with `object` or `BaseException | None`
    --> src/mdtest_snippet.pyi:145:73
     |
 145 |     async def __aexit__(self, __typ: type[BaseException] | None, __exc: BaseException, __tb: TracebackType) -> bool | None: ...
     |                                                                         ^^^^^^^^^^^^^
-
 
 error[PYI036]: The third argument in `__aexit__` should be annotated with `object` or `types.TracebackType | None`
    --> src/mdtest_snippet.pyi:145:94
@@ -295,7 +291,6 @@ help: Annotate star-args with `object`
 154 +     def __exit__(self, typ: BaseException | None, *args: object) -> bool: ... # PYI036: Bad star-args annotation
 155 |     # snapshot: bad-exit-annotation
     |
-
 
 error[PYI036]: Star-args in `__aexit__` should be annotated with `object`
    --> src/mdtest_snippet.pyi:156:74

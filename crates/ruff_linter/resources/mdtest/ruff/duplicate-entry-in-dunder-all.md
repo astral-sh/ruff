@@ -76,7 +76,6 @@ help: Remove duplicate entries from `__all__`
 20 | # snapshot: duplicate-entry-in-dunder-all
    |
 
-
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:21:34
    |
@@ -91,7 +90,6 @@ help: Remove duplicate entries from `__all__`
 21 + __all__: typing.Any = ("A", "B")
 22 | # snapshot: duplicate-entry-in-dunder-all
    |
-
 
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:23:22
@@ -108,7 +106,6 @@ help: Remove duplicate entries from `__all__`
 24 | # snapshot: duplicate-entry-in-dunder-all
    |
 
-
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:26:17
    |
@@ -123,7 +120,6 @@ help: Remove duplicate entries from `__all__`
 26 + __all__ = ["A", "B", "B"]
 27 | # snapshot: duplicate-entry-in-dunder-all
    |
-
 
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:26:27
@@ -168,7 +164,6 @@ help: Remove duplicate entries from `__all__`
 29 | # snapshot: duplicate-entry-in-dunder-all
    |
 
-
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:30:22
    |
@@ -183,7 +178,6 @@ help: Remove duplicate entries from `__all__`
 30 + __all__.extend(["B"])
 31 | # snapshot: duplicate-entry-in-dunder-all
    |
-
 
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:32:25
@@ -231,7 +225,6 @@ help: Remove duplicate entries from `__all__`
   -     "A",
 4 |     "B",
   |
-
 
 error[RUF068]: `__all__` contains duplicate entries
  --> src/mdtest_snippet.py:6:5
@@ -336,7 +329,6 @@ help: Remove duplicate entries from `__all__`
 4 | # snapshot: duplicate-entry-in-dunder-all
   |
 
-
 error[RUF068]: `__all__` contains duplicate entries
  --> src/mdtest_snippet.py:3:22
   |
@@ -351,7 +343,6 @@ help: Remove duplicate entries from `__all__`
 3 + __all__ = ("A", "A")
 4 | # snapshot: duplicate-entry-in-dunder-all
   |
-
 
 error[RUF068]: `__all__` contains duplicate entries
  --> src/mdtest_snippet.py:5:17
@@ -368,7 +359,6 @@ help: Remove duplicate entries from `__all__`
 6 | # snapshot: duplicate-entry-in-dunder-all
   |
 
-
 error[RUF068]: `__all__` contains duplicate entries
  --> src/mdtest_snippet.py:7:17
   |
@@ -383,7 +373,6 @@ help: Remove duplicate entries from `__all__`
 7 + __all__ = ("A",)
 8 | # snapshot: duplicate-entry-in-dunder-all
   |
-
 
 error[RUF068]: `__all__` contains duplicate entries
  --> src/mdtest_snippet.py:9:16
@@ -400,7 +389,6 @@ help: Remove duplicate entries from `__all__`
 10 | # snapshot: duplicate-entry-in-dunder-all
    |
 
-
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:11:16
    |
@@ -415,7 +403,6 @@ help: Remove duplicate entries from `__all__`
 11 + __all__ = ("A",)
 12 | __all__ = (
    |
-
 
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:15:5
@@ -438,7 +425,6 @@ help: Remove duplicate entries from `__all__`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:20:5
    |
@@ -459,7 +445,6 @@ help: Remove duplicate entries from `__all__`
 18 | __all__ = (
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:25:5
@@ -482,7 +467,6 @@ help: Remove duplicate entries from `__all__`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:28:18
    |
@@ -497,7 +481,6 @@ help: Remove duplicate entries from `__all__`
 28 + __all__ = ("A",)
 29 | # snapshot: duplicate-entry-in-dunder-all
    |
-
 
 error[RUF068]: `__all__` contains duplicate entries
   --> src/mdtest_snippet.py:30:18

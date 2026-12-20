@@ -24,7 +24,6 @@ error[RUF018]: Avoid assignment expressions in `assert` statements
 2 | assert (x := 0) == 0
   |         ^^^^^^
 
-
 error[RUF018]: Avoid assignment expressions in `assert` statements
  --> src/mdtest_snippet.py:4:12
   |

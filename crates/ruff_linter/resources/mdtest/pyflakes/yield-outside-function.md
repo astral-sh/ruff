@@ -44,7 +44,6 @@ error[F704]: `yield from` statement outside of a function
 6 | yield from 3  # snapshot: yield-outside-function
   | ^^^^^^^^^^^^
 
-
 error[F704]: `await` statement outside of a function
  --> src/mdtest_snippet.py:7:1
   |
@@ -112,7 +111,6 @@ error[F704]: `await` statement outside of a function
    |
 28 | (cor async for cor in await f())  # snapshot: yield-outside-function
    |                       ^^^^^^^^^
-
 
 error[F704]: `await` statement outside of a function
   --> src/mdtest_snippet.py:29:30

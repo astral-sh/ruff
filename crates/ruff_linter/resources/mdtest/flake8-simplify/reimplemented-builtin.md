@@ -96,7 +96,6 @@ help: Replace with `return all(not check(x) for x in iterable)`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM110]: Use `return all(x.is_empty() for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:31:5
    |
@@ -202,7 +201,6 @@ help: Replace with `return any(check(x) for x in iterable)`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM110]: Use `return all(not check(x) for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:12:5
    |
@@ -225,7 +223,6 @@ help: Replace with `return all(not check(x) for x in iterable)`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM110]: Use `return any(check(x) for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:21:5
    |
@@ -247,7 +244,6 @@ help: Replace with `return any(check(x) for x in iterable)`
 22 |     return True
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM110]: Use `return all(not check(x) for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:31:5
@@ -342,7 +338,6 @@ error[SIM110]: Use `return any(check(x) for x in iterable)` instead of `for` loo
   | |________________^
 help: Replace with `return any(check(x) for x in iterable)`
 
-
 error[SIM110]: Use `return all(not check(x) for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:17:5
    |
@@ -397,7 +392,6 @@ help: Replace with `return any(check(x) for x in iterable)`
 26 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM110]: Use `return all(not check(x) for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:35:5
@@ -512,7 +506,6 @@ help: Replace with `return any(check(x) for x in iterable)`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM110]: Use `return any(check(x) for x in await iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:33:5
    |
@@ -612,7 +605,6 @@ help: Replace with `return all(x in y for x in iterable)`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM110]: Use `return all(x <= y for x in iterable)` instead of `for` loop
   --> src/mdtest_snippet.py:11:5
    |
@@ -632,7 +624,6 @@ help: Replace with `return all(x <= y for x in iterable)`
 12 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM110]: Use `return all(not x.isdigit() for x in "012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9")` instead of `for` loop
   --> src/mdtest_snippet.py:19:5

@@ -63,13 +63,11 @@ error[B035]: Dictionary comprehension uses static key: `"key"`
 20 | {"key": value.upper() for value in data}
    |  ^^^^^
 
-
 error[B035]: Dictionary comprehension uses static key: `True`
   --> src/mdtest_snippet.py:22:2
    |
 22 | {True: value.upper() for value in data}
    |  ^^^^
-
 
 error[B035]: Dictionary comprehension uses static key: `0`
   --> src/mdtest_snippet.py:24:2
@@ -77,13 +75,11 @@ error[B035]: Dictionary comprehension uses static key: `0`
 24 | {0: value.upper() for value in data}
    |  ^
 
-
 error[B035]: Dictionary comprehension uses static key: `(1, "a")`
   --> src/mdtest_snippet.py:26:2
    |
 26 | {(1, "a"): value.upper() for value in data}  # Constant tuple
    |  ^^^^^^^^
-
 
 error[B035]: Dictionary comprehension uses static key: `constant`
   --> src/mdtest_snippet.py:28:2
@@ -91,13 +87,11 @@ error[B035]: Dictionary comprehension uses static key: `constant`
 28 | {constant: value.upper() for value in data}
    |  ^^^^^^^^
 
-
 error[B035]: Dictionary comprehension uses static key: `constant + constant`
   --> src/mdtest_snippet.py:30:2
    |
 30 | {constant + constant: value.upper() for value in data}
    |  ^^^^^^^^^^^^^^^^^^^
-
 
 error[B035]: Dictionary comprehension uses static key: `constant.attribute`
   --> src/mdtest_snippet.py:32:2
@@ -105,13 +99,11 @@ error[B035]: Dictionary comprehension uses static key: `constant.attribute`
 32 | {constant.attribute: value.upper() for value in data}
    |  ^^^^^^^^^^^^^^^^^^
 
-
 error[B035]: Dictionary comprehension uses static key: `constant[0]`
   --> src/mdtest_snippet.py:34:2
    |
 34 | {constant[0]: value.upper() for value in data}
    |  ^^^^^^^^^^^
-
 
 error[B035]: Dictionary comprehension uses static key: `tokens`
   --> src/mdtest_snippet.py:36:2

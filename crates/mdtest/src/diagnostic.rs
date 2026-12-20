@@ -2,10 +2,10 @@
 //!
 //! We don't assume that we will get the diagnostics in source order.
 
-use std::fmt::Write;
 use std::ops::{Deref, Range};
 
 use ruff_db::Db;
+use ruff_db::diagnostic::render::{FullRenderer, Renderer};
 use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
@@ -103,22 +103,18 @@ impl<'db> DiagnosticAssertions<'db> {
     }
 
     fn render(&self, diagnostics: &[Diagnostic], python_version: PythonVersion) -> String {
-        let rendered = render_diagnostics(self.db, self.tool_name, diagnostics);
-        let normalized = apply_snapshot_filters(&rendered);
+        let config = diagnostic_display_config(self.tool_name);
+        let rendered = FullRenderer::new(&self.db, &config)
+            .display(diagnostics)
+            .to_string();
+        // FullRenderer ends with "\n\n". The snapshot has no final blank line,
+        // and the parser strips the newline before the closing fence.
+        let normalized = apply_snapshot_filters(rendered.trim_end_matches('\n'));
         match self.snapshot_filter {
             Some(filter) => filter(&normalized, python_version),
             None => normalized.into_owned(),
         }
     }
-}
-
-fn render_diagnostics(db: &dyn Db, tool_name: &'static str, diagnostics: &[Diagnostic]) -> String {
-    let mut rendered = String::new();
-    for diag in diagnostics {
-        writeln!(rendered, "{}", render_diagnostic(db, tool_name, diag)).unwrap();
-    }
-
-    rendered.trim_end_matches('\n').to_string()
 }
 
 pub fn render_diagnostic(db: &dyn Db, tool_name: &'static str, diagnostic: &Diagnostic) -> String {

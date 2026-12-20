@@ -76,7 +76,6 @@ error[PLC0206]: Extracting value from dictionary without calling `.items()`
    |                            ---------------------
 help: Use `for instrument, value in ORCHESTRA.items()` instead
 
-
 error[PLC0206]: Extracting value from dictionary without calling `.items()`
   --> src/mdtest_snippet.py:19:5
    |
@@ -108,7 +107,6 @@ error[PLC0206]: Extracting value from dictionary without calling `.items()`
 23 |     print(f"{instrument}: {temp_orchestra[instrument]}")
    |                            --------------------------
 help: Use `for instrument, value in temp_orchestra.items()` instead
-
 
 error[PLC0206]: Extracting value from dictionary without calling `.items()`
   --> src/mdtest_snippet.py:26:5

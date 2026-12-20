@@ -32,7 +32,6 @@ error[missing-attribute]: Special form `typing.Any` has no attribute `foo`
 help: Objects with type `Any` have a `foo` attribute, but the symbol `typing.Any` does not itself inhabit the type `Any`
 help: This error may indicate that `X` was defined as `X = typing.Any` when `X: typing.Any` was intended
 
-
 error[missing-attribute]: Special form `typing.Any` has no attribute `aaaaooooooo`
   --> src/mdtest_snippet.py:15:1
    |
@@ -41,7 +40,6 @@ error[missing-attribute]: Special form `typing.Any` has no attribute `aaaaoooooo
 help: Objects with type `Any` have an `aaaaooooooo` attribute, but the symbol `typing.Any` does not itself inhabit the type `Any`
 help: This error may indicate that `X` was defined as `X = typing.Any` when `X: typing.Any` was intended
 
-
 error[missing-attribute]: Special form `typing.LiteralString` has no attribute `startswith`
   --> src/mdtest_snippet.py:16:1
    |
@@ -49,7 +47,6 @@ error[missing-attribute]: Special form `typing.LiteralString` has no attribute `
    | ^^^^^^^^^^^^^^^^
 help: Objects with type `LiteralString` have a `startswith` attribute, but the symbol `typing.LiteralString` does not itself inhabit the type `LiteralString`
 help: This error may indicate that `Foo.X` was defined as `Foo.X = typing.LiteralString` when `Foo.X: typing.LiteralString` was intended
-
 
 error[missing-attribute]: Special form `typing.LiteralString` has no attribute `startswith`
   --> src/mdtest_snippet.py:17:1

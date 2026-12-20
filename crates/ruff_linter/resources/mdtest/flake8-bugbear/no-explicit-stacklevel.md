@@ -35,7 +35,6 @@ help: Set `stacklevel=2`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B028]: No explicit `stacklevel` keyword argument found
  --> src/mdtest_snippet.py:6:1
   |
@@ -160,7 +159,6 @@ help: Set `stacklevel=2`
 34 | # snapshot: no-explicit-stacklevel
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B028]: No explicit `stacklevel` keyword argument found
   --> src/mdtest_snippet.py:35:1

@@ -156,7 +156,6 @@ help: Remove `object` inheritance
 8 | @decorator()
   |
 
-
 error[UP004]: Class `A` inherits from `object`
  --> src/mdtest_snippet.py:7:17
   |

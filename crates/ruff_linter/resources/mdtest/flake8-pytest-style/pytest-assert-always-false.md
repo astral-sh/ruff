@@ -64,13 +64,11 @@ error[PT015]: Assertion always fails, replace with `pytest.fail()`
 8 |     assert None
   |     ^^^^^^^^^^^
 
-
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:12:5
    |
 12 |     assert 0
    |     ^^^^^^^^
-
 
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:18:5
@@ -78,13 +76,11 @@ error[PT015]: Assertion always fails, replace with `pytest.fail()`
 18 |     assert f""
    |     ^^^^^^^^^^
 
-
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:20:5
    |
 20 |     assert []
    |     ^^^^^^^^^
-
 
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:26:5
@@ -92,20 +88,17 @@ error[PT015]: Assertion always fails, replace with `pytest.fail()`
 26 |     assert list()
    |     ^^^^^^^^^^^^^
 
-
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:36:5
    |
 36 |     assert list([])
    |     ^^^^^^^^^^^^^^^
 
-
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:38:5
    |
 38 |     assert set(set())
    |     ^^^^^^^^^^^^^^^^^
-
 
 error[PT015]: Assertion always fails, replace with `pytest.fail()`
   --> src/mdtest_snippet.py:40:5

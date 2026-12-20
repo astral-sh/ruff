@@ -124,7 +124,6 @@ error[F821]: Undefined name `Model`
 4 | _ = List["Model"]
   |           ^^^^^
 
-
 error[F821]: Undefined name `Model`
   --> src/mdtest_snippet.py:22:32
    |
@@ -211,7 +210,6 @@ error[F821]: Undefined name `Undefined`
   |
 8 | _ = DefaultNamedArg("Undefined", name="some_prop_name")
   |                      ^^^^^^^^^
-
 
 error[F821]: Undefined name `Undefined`
   --> src/mdtest_snippet.py:10:27
@@ -399,7 +397,6 @@ error[F821]: Undefined name `qux`
 9 |         "baz": list["qux"],
   |                      ^^^
 
-
 error[F821]: Undefined name `dolor`
   --> src/mdtest_snippet.py:17:23
    |
@@ -429,13 +426,11 @@ error[F821]: Undefined name `adipiscing`
 25 |         "consectetur": Annotated["adipiscing", "elit"]
    |                                   ^^^^^^^^^^
 
-
 error[F821]: Undefined name `eiusmod`
   --> src/mdtest_snippet.py:28:34
    |
 28 |         ** {"sed do": str, int: "eiusmod", **tempor}
    |                                  ^^^^^^^
-
 
 error[F821]: Undefined name `tempor`
   --> src/mdtest_snippet.py:28:46

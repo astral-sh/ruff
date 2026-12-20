@@ -44,14 +44,12 @@ help: Replace `foo` with `FOO`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM112]: Use capitalized environment variable `FOO` instead of `foo`
  --> src/mdtest_snippet.py:7:16
   |
 7 | os.environ.get('foo')
   |                ^^^^^
 help: Replace `foo` with `FOO`
-
 
 error[SIM112]: Use capitalized environment variable `FOO` instead of `foo`
   --> src/mdtest_snippet.py:12:11
@@ -95,7 +93,6 @@ help: Replace `foo` with `FOO`
 17 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM112]: Use capitalized environment variable `FOO` instead of `foo`
   --> src/mdtest_snippet.py:22:22

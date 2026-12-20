@@ -716,7 +716,6 @@ info[missing-type-argument]: Missing type arguments for generic class `Parent` (
 26 | class Fine(Parent, Grandparent[T1, T2]): ...  # snapshot: missing-type-argument
    |            ^^^^^^
 
-
 info[missing-type-argument]: Missing type arguments for generic class `Parent3` (expected 2 type arguments)
   --> src/mdtest_snippet.py:27:16
    |
@@ -738,13 +737,11 @@ info[missing-type-argument]: Missing type arguments for generic class `Parent` (
 31 | class Dandy(Parent, Parent3, Parent4): ...
    |             ^^^^^^
 
-
 info[missing-type-argument]: Missing type arguments for generic class `Parent3` (expected 2 type arguments)
   --> src/mdtest_snippet.py:31:21
    |
 31 | class Dandy(Parent, Parent3, Parent4): ...
    |                     ^^^^^^^
-
 
 info[missing-type-argument]: Missing type arguments for generic class `Parent4` (expected 2 type arguments)
   --> src/mdtest_snippet.py:31:30
@@ -775,13 +772,11 @@ error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` amon
    |                         |                Later class base inherits from `Grandparent[T2@BadChild4, T1@BadChild4]`
    |                         Earlier class base inherits from `Grandparent[T1@BadChild4, T2@BadChild4]`
 
-
 info[missing-type-argument]: Missing type arguments for generic class `Parent` (expected 2 type arguments)
   --> src/mdtest_snippet.py:37:17
    |
 37 | class BadChild4(Parent, Parent3[T1, T2], Parent4[T2, T1]): ...
    |                 ^^^^^^
-
 
 error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
   --> src/mdtest_snippet.py:40:7
@@ -812,13 +807,11 @@ error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` amon
    |                 |                        Later class base inherits from `Grandparent[T2@BadChild6, T1@BadChild6]`
    |                 Earlier class base inherits from `Grandparent[T1@BadChild6, T2@BadChild6]`
 
-
 info[missing-type-argument]: Missing type arguments for generic class `Parent3` (expected 2 type arguments)
   --> src/mdtest_snippet.py:43:33
    |
 43 | class BadChild6(Parent[T1, T2], Parent3, Parent4[T2, T1]): ...
    |                                 ^^^^^^^
-
 
 error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
   --> src/mdtest_snippet.py:46:7
@@ -849,13 +842,11 @@ error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` amon
    |                 |               Later class base inherits from `Grandparent[T2@BadChild8, T1@BadChild8]`
    |                 Earlier class base inherits from `Grandparent[T1@BadChild8, T2@BadChild8]`
 
-
 info[missing-type-argument]: Missing type arguments for generic class `Parent4` (expected 2 type arguments)
   --> src/mdtest_snippet.py:49:50
    |
 49 | class BadChild8(Parent[T1, T2], Parent3[T2, T1], Parent4): ...
    |                                                  ^^^^^^^
-
 
 error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
   --> src/mdtest_snippet.py:52:7
@@ -1043,7 +1034,6 @@ error[invalid-type-arguments]: Type `str` is not assignable to upper bound `int`
 14 | BoundedT = TypeVar("BoundedT", bound=int)
    | -------- Type variable defined here
 
-
 error[invalid-type-arguments]: Type `int | str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`
   --> src/mdtest_snippet.py:28:21
    |
@@ -1148,7 +1138,6 @@ error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later 
    | ----------------------------------------------------- `WithDefaultT1` defined here
 64 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
    | --------------------------------------------------------------- `WithDefaultT2` defined here
-
 
 error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
   --> src/mdtest_snippet.py:75:7
@@ -1490,7 +1479,6 @@ error[invalid-type-arguments]: Type `int` is not assignable to upper bound `str`
   |
 3 | T = TypeVar("T", bound=str)
   | - Type variable defined here
-
 
 error[invalid-type-arguments]: Type `str` does not satisfy constraints `int`, `bytes` of type variable `U@Constrained`
  --> src/main.py:4:16

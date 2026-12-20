@@ -58,7 +58,6 @@ help: Remove `usefixtures` decorator or pass arguments
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT026]: Useless `pytest.mark.usefixtures` without arguments
   --> src/mdtest_snippet.py:24:1
    |

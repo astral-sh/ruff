@@ -4697,7 +4697,6 @@ info: Method defined here
 5 |     def __setattr__(self, name: Literal["day", "month", "year"], value: int) -> None:
   |         ^^^^^^^^^^^                                              ---------- Parameter declared here
 
-
 error[invalid-assignment]: Cannot assign object of type `Literal["UTC"]` to attribute `tz` on type `Date`
   --> src/mdtest_snippet.py:16:1
    |
@@ -4710,7 +4709,6 @@ info: Method defined here
   |
 5 |     def __setattr__(self, name: Literal["day", "month", "year"], value: int) -> None:
   |         ^^^^^^^^^^^       ------------------------------------- Parameter declared here
-
 
 error[invalid-assignment]: Cannot assign object of type `Literal["UTC"]` to attribute `tz` on type `Date`
   --> src/mdtest_snippet.py:16:11

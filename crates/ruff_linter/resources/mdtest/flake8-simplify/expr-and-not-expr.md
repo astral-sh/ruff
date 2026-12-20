@@ -39,7 +39,6 @@ help: Replace with `False`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM220]: Use `False` instead of `a and not a`
  --> src/mdtest_snippet.py:6:5
   |
@@ -53,7 +52,6 @@ help: Replace with `False`
 7 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM220]: Use `False` instead of `a and not a`
   --> src/mdtest_snippet.py:10:5

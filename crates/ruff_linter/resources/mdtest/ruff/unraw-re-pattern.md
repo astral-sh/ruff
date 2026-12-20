@@ -34,7 +34,6 @@ help: Replace with raw string
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF039]: First argument to `regex.prefixmatch()` is not raw string
  --> src/mdtest_snippet.py:5:19
   |
@@ -105,7 +104,6 @@ help: Replace with raw string
 7 + re.search(r'two', 'args')
 8 | # snapshot: unraw-re-pattern
   |
-
 
 error[RUF039]: First argument to `re.split()` is not raw string
  --> src/mdtest_snippet.py:9:10
@@ -193,7 +191,6 @@ help: Replace with raw string
 15 + regex.search(r'two', 'args')
 16 | # snapshot: unraw-re-pattern
    |
-
 
 error[RUF039]: First argument to `regex.split()` is not raw string
   --> src/mdtest_snippet.py:17:13
@@ -341,7 +338,6 @@ error[RUF039]: First argument to `re.compile()` is not raw string
    |            ^^^^
 help: Replace with raw string
 
-
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:53:12
    |
@@ -434,14 +430,12 @@ help: Replace with raw string
 11 | # snapshot: unraw-re-pattern
    |
 
-
 error[RUF039]: First argument to `re.split()` is not raw string
   --> src/mdtest_snippet.py:10:12
    |
 10 | re.split(''U"""w"""U'')
    |            ^^^^^^^^
 help: Replace with raw string
-
 
 error[RUF039]: First argument to `re.split()` is not raw string
   --> src/mdtest_snippet.py:10:20
@@ -476,7 +470,6 @@ help: Replace with raw string
 13 + re.subn(r"()"r' am I'"??")
 14 | import regex
    |
-
 
 error[RUF039]: First argument to `re.subn()` is not raw string
   --> src/mdtest_snippet.py:13:21
@@ -549,14 +542,12 @@ help: Replace with raw string
 24 | # snapshot: unraw-re-pattern
    |
 
-
 error[RUF039]: First argument to `regex.split()` is not raw string
   --> src/mdtest_snippet.py:23:15
    |
 23 | regex.split(''U"""w"""U'')
    |               ^^^^^^^^
 help: Replace with raw string
-
 
 error[RUF039]: First argument to `regex.split()` is not raw string
   --> src/mdtest_snippet.py:23:23
@@ -591,7 +582,6 @@ help: Replace with raw string
    - regex.subn("()"r' am I'"??")
 26 + regex.subn(r"()"r' am I'"??")
    |
-
 
 error[RUF039]: First argument to `regex.subn()` is not raw string
   --> src/mdtest_snippet.py:26:24
@@ -695,7 +685,6 @@ error[RUF039]: First argument to `re.search()` is not raw string
 26 |     r''u''  # snapshot: unraw-re-pattern
    |        ^^^
 help: Replace with raw string
-
 
 error[RUF039]: First argument to `re.search()` is not raw string
   --> src/mdtest_snippet.py:27:5
@@ -875,14 +864,12 @@ help: Replace with raw string
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF039]: First argument to `re.finditer()` is not raw string
  --> src/mdtest_snippet.py:8:13
   |
 8 | re.finditer("dou\ble")
   |             ^^^^^^^^^
 help: Replace with raw string
-
 
 error[RUF039]: First argument to `re.fullmatch()` is not raw string
   --> src/mdtest_snippet.py:10:14
@@ -898,7 +885,6 @@ help: Replace with raw string
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF039]: First argument to `re.match()` is not raw string
   --> src/mdtest_snippet.py:12:10
    |
@@ -913,7 +899,6 @@ help: Replace with raw string
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF039]: First argument to `re.subn()` is not raw bytes literal
   --> src/mdtest_snippet.py:14:9
    |
@@ -926,7 +911,6 @@ help: Replace with raw bytes literal
 14 + re.subn(rb"""ytes are""", f"\u006e")
 15 |
    |
-
 
 error[RUF039]: First argument to `regex.findall()` is not raw string
   --> src/mdtest_snippet.py:17:15
@@ -942,7 +926,6 @@ help: Replace with raw string
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:29:12
    |
@@ -957,14 +940,12 @@ help: Replace with raw string
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:31:12
    |
 31 | re.compile("\"")  # without fix
    |            ^^^^
 help: Replace with raw string
-
 
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:33:12
@@ -973,14 +954,12 @@ error[RUF039]: First argument to `re.compile()` is not raw string
    |            ^^^^
 help: Replace with raw string
 
-
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:35:12
    |
 35 | re.compile("\\")  # without fix
    |            ^^^^
 help: Replace with raw string
-
 
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:37:12
@@ -1044,7 +1023,6 @@ help: Replace with raw string
 8 |     # snapshot: unraw-re-pattern
   |
 
-
 error[RUF039]: First argument to `re.compile()` is not raw string
  --> src/mdtest_snippet.py:9:5
   |
@@ -1058,7 +1036,6 @@ help: Replace with raw string
 10 |     # error: [unraw-re-pattern]
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF039]: First argument to `re.compile()` is not raw string
   --> src/mdtest_snippet.py:25:5

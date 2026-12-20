@@ -73,7 +73,6 @@ help: Replace with `.hexdigest()`
 18 | # error: [hashlib-digest-hex] "Use of hashlib's `.digest().hex()`"
    |
 
-
 error[FURB181]: Use of hashlib's `.digest().hex()`
   --> src/mdtest_snippet.py:27:1
    |
@@ -87,14 +86,12 @@ help: Replace with `.hexdigest()`
 28 | # error: [hashlib-digest-hex] "Use of hashlib's `.digest().hex()`"
    |
 
-
 error[FURB181]: Use of hashlib's `.digest().hex()`
   --> src/mdtest_snippet.py:41:1
    |
 41 | shake_128().digest(10).hex()
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `.hexdigest()`
-
 
 error[FURB181]: Use of hashlib's `.digest().hex()`
   --> src/mdtest_snippet.py:43:1
@@ -132,7 +129,6 @@ help: Replace with `.hexdigest()`
 46 |
    |
 
-
 error[FURB181]: Use of hashlib's `.digest().hex()`
   --> src/mdtest_snippet.py:48:1
    |
@@ -145,7 +141,6 @@ help: Replace with `.hexdigest()`
 48 + sha256(b"text").hexdigest()
 49 |
    |
-
 
 error[FURB181]: Use of hashlib's `.digest().hex()`
   --> src/mdtest_snippet.py:51:1

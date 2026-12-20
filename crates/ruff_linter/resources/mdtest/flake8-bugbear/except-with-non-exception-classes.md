@@ -58,13 +58,11 @@ error[B030]: `except` handlers should only be exception classes or tuples of exc
 4 | except 1:
   |        ^
 
-
 error[B030]: `except` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:10:9
    |
 10 | except (1, ValueError):
    |         ^
-
 
 error[B030]: `except` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:16:21
@@ -72,20 +70,17 @@ error[B030]: `except` handlers should only be exception classes or tuples of exc
 16 | except (ValueError, (RuntimeError, (KeyError, TypeError))):
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B030]: `except` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:22:37
    |
 22 | except (ValueError, *(RuntimeError, (KeyError, TypeError))):
    |                                     ^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B030]: `except` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:29:29
    |
 29 | except (*a, *(RuntimeError, (KeyError, TypeError))):
    |                             ^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B030]: `except*` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:36:28
@@ -233,13 +228,11 @@ error[B030]: `except` handlers should only be exception classes or tuples of exc
 4 | except (a, b) * (c, d):
   |        ^^^^^^^^^^^^^^^
 
-
 error[B030]: `except*` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:10:9
    |
 10 | except* 1:
    |         ^
-
 
 error[B030]: `except*` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:16:10
@@ -247,13 +240,11 @@ error[B030]: `except*` handlers should only be exception classes or tuples of ex
 16 | except* (1, ValueError):
    |          ^
 
-
 error[B030]: `except*` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:22:22
    |
 22 | except* (ValueError, (RuntimeError, (KeyError, TypeError))):
    |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B030]: `except*` handlers should only be exception classes or tuples of exception classes
   --> src/mdtest_snippet.py:28:9

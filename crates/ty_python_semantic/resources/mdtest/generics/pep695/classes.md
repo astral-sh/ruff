@@ -522,7 +522,6 @@ error[invalid-type-arguments]: Type `int` is not assignable to upper bound `str`
 1 | class Bounded[T: str]:
   |               - Type variable defined here
 
-
 error[invalid-type-arguments]: Type `str` does not satisfy constraints `int`, `bytes` of type variable `U@Constrained`
  --> src/main.py:4:16
   |
@@ -2883,13 +2882,11 @@ error[invalid-type-variable-bound]: TypeVar upper bound cannot be generic
 2 | class C[S: T, T]:
   |            ^
 
-
 error[invalid-type-variable-bound]: TypeVar upper bound cannot be generic
  --> src/mdtest_snippet.py:6:15
   |
 6 | class D[S, T: S]:
   |               ^
-
 
 error[invalid-type-variable-constraints]: TypeVar constraint cannot be generic
   --> src/mdtest_snippet.py:10:18
@@ -2919,7 +2916,6 @@ error[invalid-generic-class]: Default of `S` cannot reference later type paramet
    |       ^^^ -----  ------- `T` defined here
    |           |
    |           `S` defined here
-
 
 error[invalid-generic-class]: Default of `S` cannot reference later type parameter `T`
   --> src/mdtest_snippet.py:24:7
@@ -3271,7 +3267,6 @@ error[invalid-type-variable-default]: TypeVars with defaults cannot follow a Typ
   |           `Ts` is a TypeVarTuple
 info: Using the default would let the TypeVarTuple consume an extra positional type argument
 
-
 error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
  --> src/mdtest_snippet.py:5:20
   |
@@ -3280,7 +3275,6 @@ error[invalid-type-variable-default]: TypeVars with defaults cannot follow a Typ
   |               |
   |               `Ts` is a TypeVarTuple
 info: Using the default would let the TypeVarTuple consume an extra positional type argument
-
 
 error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
  --> src/mdtest_snippet.py:8:16
@@ -3330,7 +3324,6 @@ error[invalid-type-variable-default]: TypeVars with defaults cannot follow a Typ
    |            |
    |            `Ts` is a TypeVarTuple
 info: Using the default would let the TypeVarTuple consume an extra positional type argument
-
 
 error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
   --> src/mdtest_snippet.py:19:18

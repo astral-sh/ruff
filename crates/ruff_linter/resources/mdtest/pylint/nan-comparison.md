@@ -69,7 +69,6 @@ error[PLW0177]: Comparing against a NaN value; use `math.isnan` instead
 25 | if x == math.nan:
    |         ^^^^^^^^
 
-
 error[PLW0177]: Comparing against a NaN value; use `math.isnan` instead
   --> src/mdtest_snippet.py:29:9
    |
@@ -103,7 +102,6 @@ error[PLW0177]: Comparing against a NaN value; use `np.isnan` instead
    |
 32 | if y == np.NaN:
    |         ^^^^^^
-
 
 error[PLW0177]: Comparing against a NaN value; use `np.isnan` instead
   --> src/mdtest_snippet.py:44:9
@@ -158,7 +156,6 @@ error[PLW0177]: Comparing against a NaN value; use `np.isnan` instead
    |
 53 |     case np.nan:
    |          ^^^^^^
-
 
 error[PLW0177]: Comparing against a NaN value; use `math.isnan` instead
   --> src/mdtest_snippet.py:56:10

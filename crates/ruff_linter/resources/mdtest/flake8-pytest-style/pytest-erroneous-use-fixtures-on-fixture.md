@@ -47,7 +47,6 @@ help: Remove `pytest.mark.usefixtures`
 8 | @pytest.fixture()
   |
 
-
 error[PT025]: `pytest.mark.usefixtures` has no effect on fixtures
   --> src/mdtest_snippet.py:16:1
    |

@@ -40,7 +40,6 @@ help: Replace with `@classmethod` and `abstractmethod`
 6 |     def class_method(cls, arg1): ...
   |
 
-
 error[UP051]: Use `@staticmethod` and `@abstractmethod` instead of `abstractstaticmethod`
  --> src/mdtest_snippet.py:7:5
   |
@@ -54,7 +53,6 @@ help: Replace with `@staticmethod` and `abstractmethod`
 8 +     @abc.abstractmethod  # snapshot: deprecated-abc-decorator
 9 |     def static_method(arg1): ...
   |
-
 
 error[UP051]: Use `@property` and `@abstractmethod` instead of `abstractproperty`
   --> src/mdtest_snippet.py:10:5

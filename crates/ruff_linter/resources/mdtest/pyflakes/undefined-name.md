@@ -109,13 +109,11 @@ error[F821]: Undefined name `B`
 8 |     def f(self, arg: "B") -> "S":
   |                       ^
 
-
 error[F821]: Undefined name `S`
  --> src/mdtest_snippet.py:8:31
   |
 8 |     def f(self, arg: "B") -> "S":
   |                               ^
-
 
 error[F821]: Undefined name `B`
   --> src/mdtest_snippet.py:10:13
@@ -123,20 +121,17 @@ error[F821]: Undefined name `B`
 10 |         x: "B" = 1
    |             ^
 
-
 error[F821]: Undefined name `A`
   --> src/mdtest_snippet.py:16:13
    |
 16 | def f(arg: "A") -> "R":
    |             ^
 
-
 error[F821]: Undefined name `R`
   --> src/mdtest_snippet.py:16:21
    |
 16 | def f(arg: "A") -> "R":
    |                     ^
-
 
 error[F821]: Undefined name `A`
   --> src/mdtest_snippet.py:18:9

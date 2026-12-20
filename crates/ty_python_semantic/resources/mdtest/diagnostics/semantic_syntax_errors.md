@@ -523,13 +523,11 @@ error[invalid-syntax]: `break` outside loop
 1 | break  # snapshot: invalid-syntax
   | ^^^^^
 
-
 error[invalid-syntax]: `continue` outside loop
  --> src/mdtest_snippet.py:2:1
   |
 2 | continue  # snapshot: invalid-syntax
   | ^^^^^^^^
-
 
 error[invalid-syntax]: `break` outside loop
  --> src/mdtest_snippet.py:9:9
@@ -537,20 +535,17 @@ error[invalid-syntax]: `break` outside loop
 9 |         break  # snapshot: invalid-syntax
   |         ^^^^^
 
-
 error[invalid-syntax]: `continue` outside loop
   --> src/mdtest_snippet.py:10:9
    |
 10 |         continue  # snapshot: invalid-syntax
    |         ^^^^^^^^
 
-
 error[invalid-syntax]: `break` outside loop
   --> src/mdtest_snippet.py:14:9
    |
 14 |         break  # snapshot: invalid-syntax
    |         ^^^^^
-
 
 error[invalid-syntax]: `continue` outside loop
   --> src/mdtest_snippet.py:15:9
@@ -602,13 +597,11 @@ error[invalid-syntax]: name `a` cannot refer to a parameter and a global variabl
 4 |     global a  # snapshot: invalid-syntax
   |            ^
 
-
 error[invalid-syntax]: name `a` cannot refer to a parameter and a global variable
  --> src/mdtest_snippet.py:8:16
   |
 8 |         global a  # snapshot: invalid-syntax
   |                ^
-
 
 error[invalid-syntax]: name `a` cannot refer to a parameter and a global variable
   --> src/mdtest_snippet.py:16:16
@@ -616,13 +609,11 @@ error[invalid-syntax]: name `a` cannot refer to a parameter and a global variabl
 16 |         global a  # snapshot: invalid-syntax
    |                ^
 
-
 error[invalid-syntax]: name `a` cannot refer to a parameter and a global variable
   --> src/mdtest_snippet.py:22:12
    |
 22 |     global a  # snapshot: invalid-syntax
    |            ^
-
 
 error[invalid-syntax]: name `a` cannot refer to a parameter and a global variable
   --> src/mdtest_snippet.py:27:12

@@ -44,7 +44,6 @@ help: Replace with `a = min(b, a)`
 4 |
   |
 
-
 error[PLR1730]: Replace `if` statement with `a = max(b, a)`
  --> src/mdtest_snippet.py:7:1
   |
@@ -88,7 +87,6 @@ help: Replace with `b = min(a, b)`
 10 + b = min(a, b)
 11 |
    |
-
 
 error[PLR1730]: Replace `if` statement with `b = max(a, b)`
   --> src/mdtest_snippet.py:14:1
@@ -134,7 +132,6 @@ help: Replace with `a = min(a, b)`
 18 |
    |
 
-
 error[PLR1730]: Replace `if` statement with `a = max(a, b)`
   --> src/mdtest_snippet.py:21:1
    |
@@ -178,7 +175,6 @@ help: Replace with `b = min(b, a)`
 24 + b = min(b, a)
 25 |
    |
-
 
 error[PLR1730]: Replace `if` statement with `b = max(b, a)`
   --> src/mdtest_snippet.py:28:1
@@ -227,7 +223,6 @@ help: Replace with `value = max(value, 10)`
 35 + value = max(value, 10)
 36 |
    |
-
 
 error[PLR1730]: Replace `if` statement with `value = max(10, value)`
   --> src/mdtest_snippet.py:39:1
@@ -281,7 +276,6 @@ help: Replace with `value = min(value, 10)`
 47 |
    |
 
-
 error[PLR1730]: Replace `if` statement with `value = min(10, value)`
   --> src/mdtest_snippet.py:50:1
    |
@@ -333,7 +327,6 @@ help: Replace with `A1.value = max(A1.value, 10)`
 65 + A1.value = max(A1.value, 10)
 66 |
    |
-
 
 error[PLR1730]: Replace `if` statement with `A1.value = min(A1.value, 10)`
   --> src/mdtest_snippet.py:69:1
@@ -408,7 +401,6 @@ help: Replace with `A2 = max(A2, A1)`
 93 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1730]: Replace `if` statement with `A2 = min(A2, A1)`
    --> src/mdtest_snippet.py:100:1
@@ -572,7 +564,6 @@ help: Replace with `self._min = min(self._min, value)`
 175 |         # snapshot: if-stmt-min-max
     |
 
-
 error[PLR1730]: Replace `if` statement with `self._max = max(self._max, value)`
    --> src/mdtest_snippet.py:177:9
     |
@@ -588,7 +579,6 @@ help: Replace with `self._max = max(self._max, value)`
 178 |
     |
 
-
 error[PLR1730]: Replace `if` statement with `self._min = max(self._min, value)`
    --> src/mdtest_snippet.py:181:9
     |
@@ -603,7 +593,6 @@ help: Replace with `self._min = max(self._min, value)`
 181 +         self._min = max(self._min, value)
 182 |         # snapshot: if-stmt-min-max
     |
-
 
 error[PLR1730]: Replace `if` statement with `self._max = min(self._max, value)`
    --> src/mdtest_snippet.py:184:9
@@ -680,7 +669,6 @@ help: Replace with `counter["a"] = max(counter["b"], counter["a"])`
 209 |
     |
 
-
 error[PLR1730]: Replace `if` statement with `counter["b"] = min(counter["a"], counter["b"])`
    --> src/mdtest_snippet.py:212:1
     |
@@ -695,7 +683,6 @@ help: Replace with `counter["b"] = min(counter["a"], counter["b"])`
 212 + counter["b"] = min(counter["a"], counter["b"])
 213 |
     |
-
 
 error[PLR1730]: Replace `if` statement with `counter["b"] = max(counter["b"], counter["a"])`
    --> src/mdtest_snippet.py:216:1

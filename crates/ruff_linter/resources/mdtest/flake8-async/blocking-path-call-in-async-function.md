@@ -132,7 +132,6 @@ error[ASYNC240]: Async functions should not perform blocking pathlib.Path operat
 74 |     Path("src/my_text.txt").exists()  # snapshot: blocking-path-call-in-async-function
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[ASYNC240]: Async functions should not perform blocking pathlib.Path operations
   --> src/mdtest_snippet.py:76:5
    |

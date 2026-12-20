@@ -33,7 +33,6 @@ error[B015]: Pointless comparison. Did you mean to assign a value? Otherwise, pr
 4 | 1 == 1
   | ^^^^^^
 
-
 error[B015]: Pointless comparison. Did you mean to assign a value? Otherwise, prepend `assert` or remove it.
  --> src/mdtest_snippet.py:9:1
   |
@@ -66,7 +65,6 @@ error[B015]: Pointless comparison at end of function scope. Did you mean to retu
   |
 5 |     1 in (1, 2)
   |     ^^^^^^^^^^^
-
 
 error[B015]: Pointless comparison. Did you mean to assign a value? Otherwise, prepend `assert` or remove it.
   --> src/mdtest_snippet.py:10:5
@@ -270,13 +268,11 @@ error[B015]: Pointless comparison. Did you mean to assign a value? Otherwise, pr
 3 | x == 1  # B018
   | ^^^^^^
 
-
 error[B015]: Pointless comparison. Did you mean to assign a value? Otherwise, prepend `assert` or remove it.
  --> src/B015.ipynb:cell 4:4:5
   |
 4 |     x == 1
   |     ^^^^^^
-
 
 error[B015]: Pointless comparison. Did you mean to assign a value? Otherwise, prepend `assert` or remove it.
  --> src/B015.ipynb:cell 6:3:1

@@ -46,7 +46,6 @@ info: Function signature here
 1 | def f(a, b, c=42): ...
   |     ^^^^^^^^^^^^^
 
-
 error[unknown-argument]: Argument `d` does not match any known parameter of function `f`
   --> src/main.py:12:13
    |
@@ -55,7 +54,6 @@ error[unknown-argument]: Argument `d` does not match any known parameter of func
 info: Union variant `def f(a, b, c=42) -> Unknown` is incompatible with this call site
 info: Attempted to call union type `(def f(a, b, c=42) -> Unknown) | (def g(a, b) -> Unknown)`
 
-
 error[unknown-argument]: Argument `d` does not match any known parameter of function `g`
   --> src/main.py:12:13
    |
@@ -63,7 +61,6 @@ error[unknown-argument]: Argument `d` does not match any known parameter of func
    |             ^^^^
 info: Union variant `def g(a, b) -> Unknown` is incompatible with this call site
 info: Attempted to call union type `(def f(a, b, c=42) -> Unknown) | (def g(a, b) -> Unknown)`
-
 
 error[unknown-argument]: Argument `c` does not match any known parameter of bound method `Foo.method`
   --> src/main.py:14:24

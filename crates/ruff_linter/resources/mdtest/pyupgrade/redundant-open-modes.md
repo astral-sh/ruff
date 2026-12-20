@@ -31,7 +31,6 @@ help: Remove mode argument
 3 | # snapshot: redundant-open-modes
   |
 
-
 error[UP015]: Unnecessary mode argument
  --> src/mdtest_snippet.py:4:13
   |
@@ -68,7 +67,6 @@ help: Replace with `rb`
 6 + open("foo", "rb")
 7 | # snapshot: redundant-open-modes
   |
-
 
 error[UP015]: Unnecessary modes, use `rb`
  --> src/mdtest_snippet.py:8:13
@@ -109,7 +107,6 @@ help: Remove mode argument
 11 | # snapshot: redundant-open-modes
    |
 
-
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:12:13
    |
@@ -122,7 +119,6 @@ help: Remove mode argument
 12 + open("foo")
 13 | # snapshot: redundant-open-modes
    |
-
 
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:14:11
@@ -160,7 +156,6 @@ help: Replace with `w`
 16 + open("f", "w")
 17 | # snapshot: redundant-open-modes
    |
-
 
 error[UP015]: Unnecessary modes, use `w`
   --> src/mdtest_snippet.py:18:11
@@ -261,7 +256,6 @@ help: Remove mode argument
 45 | # snapshot: redundant-open-modes
    |
 
-
 error[UP015]: Unnecessary modes, use `rb`
   --> src/mdtest_snippet.py:46:24
    |
@@ -308,7 +302,6 @@ help: Remove mode argument
 56 |     pass
    |
 
-
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:55:42
    |
@@ -343,7 +336,6 @@ help: Replace with `rb`
 59 + with open("foo", "rb") as fa, open("bar", "Ub") as fb:
 60 |     pass
    |
-
 
 error[UP015]: Unnecessary modes, use `rb`
   --> src/mdtest_snippet.py:59:43
@@ -385,7 +377,6 @@ help: Remove mode argument
 63 | # snapshot: redundant-open-modes
    |
 
-
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:64:23
    |
@@ -398,7 +389,6 @@ help: Remove mode argument
 64 + open(name="foo")
 65 | # snapshot: redundant-open-modes
    |
-
 
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:66:11
@@ -451,7 +441,6 @@ help: Replace with `rb`
 78 | # snapshot: redundant-open-modes
    |
 
-
 error[UP015]: Unnecessary modes, use `rb`
   --> src/mdtest_snippet.py:79:23
    |
@@ -464,7 +453,6 @@ help: Replace with `rb`
 79 + open(name="foo", mode="rb")
 80 | # snapshot: redundant-open-modes
    |
-
 
 error[UP015]: Unnecessary modes, use `rb`
   --> src/mdtest_snippet.py:81:11
@@ -517,7 +505,6 @@ help: Remove mode argument
 93 | # snapshot: redundant-open-modes
    |
 
-
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:94:106
    |
@@ -559,7 +546,6 @@ help: Remove mode argument
 96 + open(file="foo", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None)
 97 | # snapshot: redundant-open-modes
    |
-
 
 error[UP015]: Unnecessary mode argument
   --> src/mdtest_snippet.py:98:11
@@ -636,7 +622,6 @@ help: Remove mode argument
 112 + aiofiles.open("foo")
 113 | # error: 22 [redundant-open-modes] "Unnecessary mode argument"
     |
-
 
 error[UP015]: Unnecessary mode argument
    --> src/mdtest_snippet.py:116:27

@@ -26,7 +26,6 @@ error[invalid-syntax]: Expected an expression
 2 | a = (1 or)
   |          ^
 
-
 error[invalid-syntax]: Unparenthesized yield expression cannot be used here
  --> src/mdtest_snippet.py:6:5
   |

@@ -54,7 +54,6 @@ error[abstract-class-instantiation]: Cannot instantiate abstract class `StillAbs
  6 | |     def bar(self): ...
    | |______________________- `bar` declared as abstract on superclass `AbstractBase`
 
-
 error[abstract-class-instantiation]: Cannot instantiate abstract class `AbstractBase2`
   --> src/mdtest_snippet.py:20:1
    |
@@ -66,7 +65,6 @@ error[abstract-class-instantiation]: Cannot instantiate abstract class `Abstract
 14 | /     @abc.abstractmethod
 15 | |     def bar(self): ...
    | |______________________- `bar` declared as abstract
-
 
 error[abstract-class-instantiation]: Cannot instantiate abstract class `StillAbstract3`
   --> src/mdtest_snippet.py:33:1

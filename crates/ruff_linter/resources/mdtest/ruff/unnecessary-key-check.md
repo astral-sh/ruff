@@ -93,7 +93,6 @@ help: Replace with `dict.get`
 12 |     pass
    |
 
-
 error[RUF019]: Unnecessary key check before dictionary access
   --> src/mdtest_snippet.py:15:4
    |
@@ -194,7 +193,6 @@ help: Replace with `dict.get`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF019]: Unnecessary key check before dictionary access
   --> src/mdtest_snippet.py:41:4
    |
@@ -207,7 +205,6 @@ help: Replace with `dict.get`
 41 + if d.get(f"{1}"):
 42 |     pass
    |
-
 
 error[RUF019]: Unnecessary key check before dictionary access
   --> src/mdtest_snippet.py:45:4

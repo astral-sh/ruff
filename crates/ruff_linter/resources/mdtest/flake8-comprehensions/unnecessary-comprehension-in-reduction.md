@@ -34,7 +34,6 @@ help: Remove unnecessary comprehension
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[unnecessary-comprehension-in-reduction]: Unnecessary list comprehension
  --> src/mdtest_snippet.py:4:5
   |
@@ -75,7 +74,6 @@ help: Remove unnecessary comprehension
 3 | # snapshot: unnecessary-comprehension-in-reduction
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[unnecessary-comprehension-in-reduction]: Unnecessary list comprehension
  --> src/mdtest_snippet.py:4:5

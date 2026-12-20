@@ -38,14 +38,12 @@ error[PLW0642]: Reassigned `cls` variable in class method
   |         ^^^
 help: Consider using a different variable name
 
-
 error[PLW0642]: Reassigned `cls` variable in class method
   --> src/mdtest_snippet.py:10:10
    |
 10 |         *cls = "banana"
    |          ^^^
 help: Consider using a different variable name
-
 
 error[PLW0642]: Reassigned `cls` variable in class method
   --> src/mdtest_snippet.py:14:16

@@ -28,7 +28,6 @@ error[S504]: `ssl.wrap_socket` called without an `ssl_version``
 5 | ssl.wrap_socket()
   | ^^^^^^^^^^^^^^^^^
 
-
 error[S504]: `ssl.wrap_socket` called without an `ssl_version``
  --> src/mdtest_snippet.py:7:1
   |

@@ -80,7 +80,6 @@ help: Convert to `X | None`
 12 |     # snapshot: non-pep604-annotation-optional
    |
 
-
 error[UP045]: Use `X | None` for type annotations
   --> src/mdtest_snippet.py:13:9
    |
@@ -287,7 +286,6 @@ help: Convert to `X | None`
 56 | # snapshot: non-pep604-annotation-optional
    |
 
-
 error[UP045]: Use `X | None` for type annotations
   --> src/mdtest_snippet.py:55:27
    |
@@ -321,7 +319,6 @@ help: Convert to `X | None`
 58 + nested_optional_typing: int | None = None
 59 | # snapshot: non-pep604-annotation-optional
    |
-
 
 error[UP045]: Use `X | None` for type annotations
   --> src/mdtest_snippet.py:58:41
@@ -358,7 +355,6 @@ help: Convert to `X | None`
 63 | # snapshot: non-pep604-annotation-optional
    |
 
-
 error[UP045]: Use `X | None` for type annotations
   --> src/mdtest_snippet.py:62:34
    |
@@ -371,7 +367,6 @@ help: Convert to `X | None`
 62 + triple_nested_optional: Optional[str | None] = None
 63 | # snapshot: non-pep604-annotation-optional
    |
-
 
 error[UP045]: Use `X | None` for type annotations
   --> src/mdtest_snippet.py:62:43

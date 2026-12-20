@@ -66,7 +66,6 @@ help: Use a string for the first argument
 8 | def test_PT006_and_PT007_do_not_conflict(param): ...
   |
 
-
 error[PT007]: Wrong values type in `pytest.mark.parametrize` expected `list` of `tuple`
  --> src/mdtest_snippet.py:7:39
   |
@@ -80,7 +79,6 @@ help: Use `list` of `tuple` for parameter values
 8 | def test_PT006_and_PT007_do_not_conflict(param): ...
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT007]: Wrong values type in `pytest.mark.parametrize` expected `list` of `tuple`
  --> src/mdtest_snippet.py:7:44

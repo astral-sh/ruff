@@ -25,13 +25,11 @@ error[F521]: `.format` call has invalid format string: Single '{' encountered in
 2 | "{".format(1)
   | ^^^^^^^^^^^^^
 
-
 error[F521]: `.format` call has invalid format string: Single '}' encountered in format string
  --> src/mdtest_snippet.py:4:1
   |
 4 | "}".format(1)
   | ^^^^^^^^^^^^^
-
 
 error[F521]: `.format` call has invalid format string: Expected '}' before end of string
  --> src/mdtest_snippet.py:6:1

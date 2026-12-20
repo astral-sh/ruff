@@ -36,7 +36,6 @@ info: Function defined here
 4 | def fn1(a: int, b: int, c: int) -> None: ...
   |     ^^^ ------ Parameter declared here
 
-
 error[invalid-argument-type]: Argument to function `foo` is incorrect
  --> src/mdtest_snippet.py:9:18
   |
@@ -47,7 +46,6 @@ info: Function defined here
   |
 4 | def fn1(a: int, b: int, c: int) -> None: ...
   |     ^^^                 ------ Parameter declared here
-
 
 error[unknown-argument]: Argument `unknown` does not match any known parameter of function `foo`
  --> src/mdtest_snippet.py:9:25
@@ -124,13 +122,11 @@ info: Parameter declared here
 3 | def foo[**P, T](fn: Callable[P, T], *args: P.args, **kwargs: P.kwargs): ...
   |                                     ^^^^^^^^^^^^^
 
-
 error[parameter-already-assigned]: Multiple values provided for parameter `a` of function `foo`
   --> src/mdtest_snippet.py:22:13
    |
 22 | foo(fn4, 1, a=2)
    |             ^^^
-
 
 error[missing-argument]: No arguments provided for required parameters `a`, `b` of function `foo`
   --> src/mdtest_snippet.py:25:1

@@ -30,13 +30,11 @@ error[S608]: Possible SQL injection vector through string-based query constructi
 2 | query1 = "SELECT %s FROM table" % (var,)  # bad
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S608]: Possible SQL injection vector through string-based query construction
  --> src/mdtest_snippet.py:4:10
   |
 4 | query2 = "SELECT var FROM " + table
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[S608]: Possible SQL injection vector through string-based query construction
  --> src/mdtest_snippet.py:6:10
@@ -44,13 +42,11 @@ error[S608]: Possible SQL injection vector through string-based query constructi
 6 | query3 = "SELECT " + val + " FROM " + table
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S608]: Possible SQL injection vector through string-based query construction
  --> src/mdtest_snippet.py:8:10
   |
 8 | query4 = "SELECT {} FROM table;".format(var)
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[S608]: Possible SQL injection vector through string-based query construction
   --> src/mdtest_snippet.py:10:10

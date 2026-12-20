@@ -966,7 +966,6 @@ help: Remove suppression comment
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF103]: Invalid suppression comment: missing comma between codes
  --> src/mdtest_snippet.py:4:27
   |
@@ -1026,7 +1025,6 @@ help: Remove unused suppression
 3 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF100]: Unused suppression (non-enabled: `F401`)
  --> src/mdtest_snippet.py:5:21

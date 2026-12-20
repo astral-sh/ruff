@@ -88,7 +88,6 @@ help: Replace with octal literal
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:10:17
    |
@@ -97,7 +96,6 @@ error[RUF064]: Non-octal mode
 info: Current value of 7777 (0o7141) sets permissions: u=--x, g=r--, o=--x
 help: Replace with octal literal
 
-
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:12:17
    |
@@ -105,7 +103,6 @@ error[RUF064]: Non-octal mode
    |                 ^^^^^
 info: Current value of 10000 (0o3420) sets permissions: u=r--, g=-w-, o=---
 help: Replace with octal literal
-
 
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:14:17
@@ -143,7 +140,6 @@ help: Replace with octal literal
 17 | os.umask(0o777)  # OK
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:20:14
@@ -195,7 +191,6 @@ help: Replace with octal literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:27:17
    |
@@ -211,7 +206,6 @@ help: Replace with octal literal
 28 | os.mkdir("foo", 0o600)  # OK
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:31:20
@@ -258,7 +252,6 @@ help: Replace with octal literal
 35 | os.mkfifo("foo", 0o640)  # OK
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:38:17
@@ -341,7 +334,6 @@ help: Replace with octal literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:65:14
    |
@@ -384,7 +376,6 @@ help: Replace with octal literal
 68 | # snapshot: non-octal-permissions
    |
 
-
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:69:17
    |
@@ -418,7 +409,6 @@ error[RUF064]: Non-octal mode
    |                 ^^^
 info: Current value of 0b0 (0o000) sets permissions: u=---, g=---, o=---
 help: Replace with octal literal
-
 
 error[RUF064]: Non-octal mode
   --> src/mdtest_snippet.py:73:17

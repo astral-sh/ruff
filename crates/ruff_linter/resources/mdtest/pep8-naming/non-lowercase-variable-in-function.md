@@ -103,13 +103,11 @@ error[N806]: Variable `Bad` in function should be lowercase
 45 |     Bad = apps.get_model("zerver", "Stream")  # N806
    |     ^^^
 
-
 error[N806]: Variable `Bad` in function should be lowercase
   --> src/mdtest_snippet.py:53:5
    |
 53 |     Bad = import_string("django.core.exceptions.ValidationError")  # N806
    |     ^^^
-
 
 error[N806]: Variable `ValidationError` in function should be lowercase
   --> src/mdtest_snippet.py:63:5
@@ -150,13 +148,11 @@ error[N806]: Variable `BadName` in function should be lowercase
 67 |         case BadName:  # N806
    |              ^^^^^^^
 
-
 error[N806]: Variable `GoodName` in function should be lowercase
   --> src/mdtest_snippet.py:70:18
    |
 70 |         case int(GoodName):  # N806 (capture in class pattern)
    |                  ^^^^^^^^
-
 
 error[N806]: Variable `Rest` in function should be lowercase
   --> src/mdtest_snippet.py:73:16
@@ -164,13 +160,11 @@ error[N806]: Variable `Rest` in function should be lowercase
 73 |         case [*Rest]:  # N806 (star pattern)
    |                ^^^^
 
-
 error[N806]: Variable `Val` in function should be lowercase
   --> src/mdtest_snippet.py:77:22
    |
 77 |         case {"key": Val} as Alias:  # N806 (mapping value + as pattern)
    |                      ^^^
-
 
 error[N806]: Variable `Alias` in function should be lowercase
   --> src/mdtest_snippet.py:77:30

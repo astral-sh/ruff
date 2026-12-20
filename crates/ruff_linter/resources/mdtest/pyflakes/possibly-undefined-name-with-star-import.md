@@ -31,7 +31,6 @@ error[F405]: `name` may be undefined, or defined from star imports
 5 |     print(name)  # snapshot: possibly-undefined-name-with-star-import
   |           ^^^^
 
-
 error[F405]: `a` may be undefined, or defined from star imports
   --> src/mdtest_snippet.py:12:12
    |

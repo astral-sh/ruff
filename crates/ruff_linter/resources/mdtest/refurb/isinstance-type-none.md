@@ -49,7 +49,6 @@ help: Replace with `is` operator
 6 |     pass
   |
 
-
 error[FURB168]: Prefer `is` operator over `isinstance` to check if an object is `None`
  --> src/mdtest_snippet.py:9:4
   |
@@ -62,7 +61,6 @@ help: Replace with `is` operator
 9  + if (foo and bar) is None:
 10 |     pass
    |
-
 
 error[FURB168]: Prefer `is` operator over `isinstance` to check if an object is `None`
   --> src/mdtest_snippet.py:13:4
@@ -77,7 +75,6 @@ help: Replace with `is` operator
 14 |     pass
    |
 
-
 error[FURB168]: Prefer `is` operator over `isinstance` to check if an object is `None`
   --> src/mdtest_snippet.py:17:4
    |
@@ -90,7 +87,6 @@ help: Replace with `is` operator
 17 + if (foo is None) is True:
 18 |     pass
    |
-
 
 error[FURB168]: Prefer `is` operator over `isinstance` to check if an object is `None`
   --> src/mdtest_snippet.py:21:5
@@ -142,7 +138,6 @@ help: Replace with `is` operator
 25 |     pass
    |
 
-
 error[FURB168]: Prefer `is` operator over `isinstance` to check if an object is `None`
   --> src/mdtest_snippet.py:28:4
    |
@@ -155,7 +150,6 @@ help: Replace with `is` operator
 28 + if foo is None:
 29 |     pass
    |
-
 
 error[FURB168]: Prefer `is` operator over `isinstance` to check if an object is `None`
   --> src/mdtest_snippet.py:33:4

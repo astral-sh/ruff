@@ -27,7 +27,6 @@ error[PLC0132]: `TypeVar` name `T` does not match assigned variable name `X`
 5 | X = TypeVar("T")
   |     ^^^^^^^^^^^^
 
-
 error[PLC0132]: `TypeVar` name `T` does not match assigned variable name `X`
  --> src/mdtest_snippet.py:7:5
   |
@@ -50,7 +49,6 @@ error[PLC0132]: `ParamSpec` name `T` does not match assigned variable name `Y`
   |
 9 | Y = ParamSpec("T")
   |     ^^^^^^^^^^^^^^
-
 
 error[PLC0132]: `ParamSpec` name `T` does not match assigned variable name `Y`
   --> src/mdtest_snippet.py:11:5
@@ -75,7 +73,6 @@ error[PLC0132]: `NewType` name `T` does not match assigned variable name `Z`
 13 | Z = NewType("T", int)
    |     ^^^^^^^^^^^^^^^^^
 
-
 error[PLC0132]: `NewType` name `T` does not match assigned variable name `Z`
   --> src/mdtest_snippet.py:15:5
    |
@@ -98,7 +95,6 @@ error[PLC0132]: `TypeVarTuple` name `Ts` does not match assigned variable name `
    |
 17 | Ws = TypeVarTuple("Ts")
    |      ^^^^^^^^^^^^^^^^^^
-
 
 error[PLC0132]: `TypeVarTuple` name `Ts` does not match assigned variable name `Ws`
   --> src/mdtest_snippet.py:19:6

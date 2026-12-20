@@ -102,7 +102,6 @@ help: Add return type annotation: `str`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[ANN205]: Missing return type annotation for staticmethod `foo`
   --> src/mdtest_snippet.py:17:9
    |
@@ -120,7 +119,6 @@ help: Add return type annotation: `builtins.str`
 19 |         return "!"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[ANN206]: Missing return type annotation for classmethod `bar`
   --> src/mdtest_snippet.py:22:9

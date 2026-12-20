@@ -985,7 +985,6 @@ error[DOC102]: Documented parameter `x1` is not in the function's signature
   |     ^^
 help: Remove the extraneous parameter from the docstring
 
-
 error[DOC102]: Documented parameter `x2` is not in the function's signature
  --> src/mdtest_snippet.py:9:9
   |

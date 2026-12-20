@@ -29,7 +29,6 @@ help: Merge into a single `startswith` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PIE810]: Call `endswith` once with a `tuple`
  --> src/mdtest_snippet.py:3:1
   |

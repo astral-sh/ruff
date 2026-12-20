@@ -415,7 +415,6 @@ help: Convert to equality test
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB171]: Membership test against single-item container
  --> src/mdtest_snippet.py:8:4
   |
@@ -429,7 +428,6 @@ help: Convert to equality test
 9 |     print("This is True")
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB171]: Membership test against single-item container
   --> src/mdtest_snippet.py:12:4
@@ -481,7 +479,6 @@ help: Convert to equality test
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB171]: Membership test against single-item container
   --> src/mdtest_snippet.py:25:4
    |
@@ -495,7 +492,6 @@ help: Convert to equality test
 26 |     pass
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB171]: Membership test against single-item container
   --> src/mdtest_snippet.py:29:4
@@ -546,7 +542,6 @@ help: Convert to equality test
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB171]: Membership test against single-item container
  --> src/mdtest_snippet.py:6:4
   |
@@ -560,7 +555,6 @@ help: Convert to equality test
 7 |     print("Single-element set")
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB171]: Membership test against single-item container
   --> src/mdtest_snippet.py:10:4
@@ -609,7 +603,6 @@ help: Convert to equality test
 14 |     print("Single-element set")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB171]: Membership test against single-item container
   --> src/mdtest_snippet.py:25:4
@@ -689,7 +682,6 @@ help: Convert to equality test
 5 |     print("This should be marked unsafe")
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB171]: Membership test against single-item container
  --> src/mdtest_snippet.py:8:4

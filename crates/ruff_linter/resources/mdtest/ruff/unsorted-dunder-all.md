@@ -33,7 +33,6 @@ help: Apply an isort-style sorting to `__all__`
 3 | # snapshot: unsorted-dunder-all
   |
 
-
 error[RUF022]: `__all__` is not sorted
  --> src/mdtest_snippet.py:4:12
   |
@@ -46,7 +45,6 @@ help: Apply an isort-style sorting to `__all__`
 4 + __all__ += ["antipasti", "bar", "foo"]
 5 | # snapshot: unsorted-dunder-all
   |
-
 
 error[RUF022]: `__all__` is not sorted
  --> src/mdtest_snippet.py:6:11
@@ -139,7 +137,6 @@ help: Apply an isort-style sorting to `__all__`
 14 | else:
    |
 
-
 error[RUF022]: `__all__` is not sorted
   --> src/mdtest_snippet.py:16:16
    |
@@ -177,7 +174,6 @@ help: Apply an isort-style sorting to `__all__`
 18 + __all__: list[str] = ["little", "pigs", "the", "three"]
 19 |
    |
-
 
 error[RUF022]: `__all__` is not sorted
   --> src/mdtest_snippet.py:21:11
@@ -222,7 +218,6 @@ help: Apply an isort-style sorting to `__all__`
 24 | # snapshot: unsorted-dunder-all
    |
 
-
 error[RUF022]: `__all__` is not sorted
   --> src/mdtest_snippet.py:25:16
    |
@@ -235,7 +230,6 @@ help: Apply an isort-style sorting to `__all__`
 25 + __all__.extend(("bar", "foo"))
 26 | # snapshot: unsorted-dunder-all
    |
-
 
 error[RUF022]: `__all__` is not sorted
   --> src/mdtest_snippet.py:27:19

@@ -59,7 +59,6 @@ warning[deprecated]: The function `afunc` is deprecated
 21 | MyClass.afunc()  # snapshot: deprecated
    |         ^^^^^ use something else
 
-
 warning[deprecated]: The function `amethod` is deprecated
   --> src/mdtest_snippet.py:22:11
    |
@@ -318,7 +317,6 @@ error[invalid-argument-type]: Argument to class `deprecated` is incorrect
   |
 3 | @deprecated  # snapshot: invalid-argument-type
   | ^^^^^^^^^^^ Expected `LiteralString`, found `def invalid_deco() -> Unknown`
-
 
 error[missing-argument]: No argument provided for required parameter `arg` of bound method `deprecated.__call__`
  --> src/mdtest_snippet.py:6:1

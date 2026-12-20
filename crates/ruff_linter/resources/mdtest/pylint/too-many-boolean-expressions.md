@@ -98,7 +98,6 @@ error[PLR0916]: Too many Boolean expressions (6 > 5)
 12 | elif (a and b) and c and d and e and f:
    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PLR0916]: Too many Boolean expressions (26 > 5)
   --> src/mdtest_snippet.py:72:6
    |

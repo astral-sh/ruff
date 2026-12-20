@@ -40,7 +40,6 @@ help: Apply a natural sort to `Klass.__slots__`
 4 |     # snapshot: unsorted-dunder-slots
   |
 
-
 error[RUF023]: `Klass.__slots__` is not sorted
  --> src/mdtest_snippet.py:5:17
   |
@@ -54,7 +53,6 @@ help: Apply a natural sort to `Klass.__slots__`
 6 |
   |
 
-
 error[RUF023]: `Klass.__slots__` is not sorted
  --> src/mdtest_snippet.py:8:22
   |
@@ -67,7 +65,6 @@ help: Apply a natural sort to `Klass.__slots__`
 8 +     __slots__: set = {'a', 'b', "c"}
 9 |     # snapshot: unsorted-dunder-slots
   |
-
 
 error[RUF023]: `Klass.__slots__` is not sorted
   --> src/mdtest_snippet.py:10:24
@@ -120,7 +117,6 @@ help: Apply a natural sort to `Klass2.__slots__`
 5 |     else:
   |
 
-
 error[RUF023]: `Klass2.__slots__` is not sorted
  --> src/mdtest_snippet.py:7:21
   |
@@ -133,7 +129,6 @@ help: Apply a natural sort to `Klass2.__slots__`
 7 +         __slots__ = "foo1", "foo2", "foo3"  # NB: an implicit tuple (without parens)
 8 |
   |
-
 
 error[RUF023]: `Klass2.__slots__` is not sorted
   --> src/mdtest_snippet.py:10:28
@@ -148,7 +143,6 @@ help: Apply a natural sort to `Klass2.__slots__`
 11 |     # snapshot: unsorted-dunder-slots
    |
 
-
 error[RUF023]: `Klass2.__slots__` is not sorted
   --> src/mdtest_snippet.py:12:17
    |
@@ -161,7 +155,6 @@ help: Apply a natural sort to `Klass2.__slots__`
 12 +     __slots__ = "an_unparenthesized_tuple", "in", "parenthesized_item"
 13 |     # snapshot: unsorted-dunder-slots
    |
-
 
 error[RUF023]: `Klass2.__slots__` is not sorted
   --> src/mdtest_snippet.py:14:17
@@ -231,7 +224,6 @@ help: Apply a natural sort to `Klass3.__slots__`
 9 |     )
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF023]: `Klass3.__slots__` is not sorted
   --> src/mdtest_snippet.py:11:17
@@ -444,7 +436,6 @@ help: Apply a natural sort to `BezierBuilder4.__slots__`
 8 |         # strange comment 2
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF023]: `BezierBuilder4.__slots__` is not sorted
   --> src/mdtest_snippet.py:14:17
@@ -893,7 +884,6 @@ error[RUF023]: `Klass5.__slots__` is not sorted
   | |_____^
 help: Apply a natural sort to `Klass5.__slots__`
 
-
 error[RUF023]: `Klass5.__slots__` is not sorted
   --> src/mdtest_snippet.py:10:17
    |
@@ -907,7 +897,6 @@ error[RUF023]: `Klass5.__slots__` is not sorted
 16 | |     )
    | |_____^
 help: Apply a natural sort to `Klass5.__slots__`
-
 
 error[RUF023]: `Klass5.__slots__` is not sorted
   --> src/mdtest_snippet.py:18:17
@@ -984,7 +973,6 @@ help: Apply a natural sort to `Klass4.__slots__`
 13 |         # comment5
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF023]: `Klass4.__slots__` is not sorted
   --> src/mdtest_snippet.py:15:17

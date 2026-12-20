@@ -73,7 +73,6 @@ help: Replace with `bool`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF038]: `Literal[True, False, ...]` can be replaced with `Literal[...] | bool`
   --> src/mdtest_snippet.py:21:17
    |

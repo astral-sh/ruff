@@ -375,7 +375,6 @@ help: Combine `if` branches
 6 |         return 3
   |
 
-
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:10:5
    |
@@ -499,7 +498,6 @@ help: Combine `if` branches
 3 |     # snapshot: if-with-identical-branches
   |
 
-
 error[SIM114]: Combine `if` branches using logical `or` operator
  --> src/mdtest_snippet.py:4:5
   |
@@ -520,7 +518,6 @@ help: Combine `if` branches
 4 +     if True or False:
 5 |         for _ in range(20):
   |
-
 
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:12:5
@@ -592,7 +589,6 @@ help: Combine `if` branches
 7 |     errors = 1
   |
 
-
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:9:1
    |
@@ -612,7 +608,6 @@ help: Combine `if` branches
 9  + elif result.eofs == "E" or result.eofs == "X":
 10 |     errors = 1
    |
-
 
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:12:1

@@ -29,7 +29,6 @@ help: Remove unused import
   - import fu, bar
   |
 
-
 error[F401]: `bar` imported but unused
  --> src/mdtest_snippet.py:3:12
   |
@@ -61,7 +60,6 @@ help: Remove unused import
 2 | # snapshot: unused-import
   - from baz import fu, bar
   |
-
 
 error[F401]: `baz.bar` imported but unused
  --> src/mdtest_snippet.py:3:21
@@ -498,7 +496,6 @@ help: Remove unused import: `foo1`
 4 |     # snapshot: unused-import
   |
 
-
 error[F401]: `foo2` imported but unused
  --> src/mdtest_snippet.py:5:12
   |
@@ -541,7 +538,6 @@ help: Remove unused import: `foo8`
 9  +     x = 1; x = 1
 10 |     # snapshot: unused-import
    |
-
 
 error[F401]: `foo9` imported but unused
   --> src/mdtest_snippet.py:11:23

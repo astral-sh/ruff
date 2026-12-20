@@ -71,7 +71,6 @@ help: Remove `len`
 6 |     pass
   |
 
-
 error[PLC1802]: `len(['T', 'E', 'S', 'T'])` used as condition without comparison
   --> src/mdtest_snippet.py:10:10
    |
@@ -84,7 +83,6 @@ help: Remove `len`
 10 + if z and ['T', 'E', 'S', 'T']:  # [PLC1802]
 11 |     pass
    |
-
 
 error[PLC1802]: `len('TEST')` used as condition without comparison
   --> src/mdtest_snippet.py:14:12
@@ -175,7 +173,6 @@ help: Remove `len`
 56 |     pass
    |
 
-
 error[PLC1802]: `len('TEST')` used as condition without comparison
   --> src/mdtest_snippet.py:61:10
    |
@@ -228,7 +225,6 @@ help: Remove `len`
 65 |     pass
    |
 
-
 error[PLC1802]: `len('TEST')` used as condition without comparison
   --> src/mdtest_snippet.py:68:11
    |
@@ -242,7 +238,6 @@ help: Remove `len`
 69 |     pass
    |
 
-
 error[PLC1802]: `len('TEST')` used as condition without comparison
   --> src/mdtest_snippet.py:72:13
    |
@@ -255,7 +250,6 @@ help: Remove `len`
 72 + while z and 'TEST':  # [PLC1802]
 73 |     pass
    |
-
 
 error[PLC1802]: `len('TEST')` used as condition without comparison
   --> src/mdtest_snippet.py:76:11
@@ -335,7 +329,6 @@ help: Remove `len`
 102 |
     |
 
-
 error[PLC1802]: `len(args)` used as condition without comparison
    --> src/mdtest_snippet.py:106:12
     |
@@ -349,7 +342,6 @@ help: Remove `len`
 107 |
     |
 
-
 error[PLC1802]: `len(args)` used as condition without comparison
    --> src/mdtest_snippet.py:111:18
     |
@@ -362,7 +354,6 @@ help: Remove `len`
 111 +     assert z and args, args  # [PLC1802]
 112 |
     |
-
 
 error[PLC1802]: `len(args)` used as condition without comparison
    --> src/mdtest_snippet.py:116:18
@@ -470,7 +461,6 @@ help: Remove `len`
 142 |     # snapshot: len-test
     |
 
-
 error[PLC1802]: `len([t + 1 for t in []])` used as condition without comparison
    --> src/mdtest_snippet.py:143:12
     |
@@ -483,7 +473,6 @@ help: Remove `len`
 143 +     assert [t + 1 for t in []]  # [PLC1802]
 144 |     # assert len(u + 1 for u in []) generator has no len
     |
-
 
 error[PLC1802]: `len(set((w + 1) for w in set()))` used as condition without comparison
    --> src/mdtest_snippet.py:146:12
@@ -677,7 +666,6 @@ help: Remove `len`
 236 |         print(x)
     |
 
-
 error[PLC1802]: `len(x)` used as condition without comparison
    --> src/mdtest_snippet.py:243:8
     |
@@ -736,7 +724,6 @@ help: Remove `len`
 261 + bool(ascii(1))
 262 | # snapshot: len-test
     |
-
 
 error[PLC1802]: `len(sorted(""))` used as condition without comparison
    --> src/mdtest_snippet.py:263:6

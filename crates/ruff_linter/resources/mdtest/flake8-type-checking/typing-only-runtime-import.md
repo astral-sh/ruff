@@ -37,7 +37,6 @@ help: Convert to a lazy import (or move into a type-checking block)
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC002]: Make third-party import `vendor.Model` lazy
  --> src/mdtest_snippet.py:2:20
   |
@@ -51,7 +50,6 @@ help: Convert to a lazy import (or move into a type-checking block)
 3 | import pathlib  # snapshot: typing-only-standard-library-import
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[TC003]: Make standard library import `pathlib` lazy
  --> src/mdtest_snippet.py:3:8

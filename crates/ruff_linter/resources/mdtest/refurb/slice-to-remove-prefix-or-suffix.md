@@ -538,7 +538,6 @@ help: Use removeprefix instead of assignment conditional upon startswith.
 6 |     text = "\U00010000heythere"
   |
 
-
 error[FURB188]: Prefer `str.removeprefix()` over conditionally replacing with slice.
   --> src/mdtest_snippet.py:9:5
    |

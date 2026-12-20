@@ -39,7 +39,6 @@ error[YTT201]: `sys.version_info[0] == 3` referenced (python4), use `>=`
 8 | PY3 = version_info[0] == 3  # snapshot: sys-version-info0-eq3
   |       ^^^^^^^^^^^^^^^
 
-
 error[YTT201]: `sys.version_info[0] != 3` referenced (python4), use `<`
  --> src/mdtest_snippet.py:9:7
   |

@@ -38,7 +38,6 @@ help: Replace `zip(d.keys(), d.values())` with `d.items()`
 3 |         ...
   |
 
-
 error[SIM911]: Use `d.items()` instead of `zip(d.keys(), d.values(), strict=True)`
  --> src/mdtest_snippet.py:6:17
   |

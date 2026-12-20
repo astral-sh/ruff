@@ -67,7 +67,6 @@ help: Use the `type` keyword
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP040]: Type alias `x` uses `TypeAlias` annotation instead of the `type` keyword
  --> src/mdtest_snippet.pyi:7:1
   |

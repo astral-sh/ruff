@@ -169,14 +169,12 @@ error[unsupported-operator]: Unary operator `+` is not supported for object of t
    |                 ^^
 info: `No` does not implement `__pos__`
 
-
 error[unsupported-operator]: Unary operator `-` is not supported for object of type `Yes | No`
   --> src/mdtest_snippet.py:18:17
    |
 18 |     reveal_type(-x)  # revealed: str
    |                 ^^
 info: `No` does not implement `__neg__`
-
 
 error[unsupported-operator]: Unary operator `~` is not supported for object of type `Yes | No`
   --> src/mdtest_snippet.py:21:17

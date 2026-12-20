@@ -38,7 +38,6 @@ info: Function defined here
 info: Union variant `def f2(name: str) -> int` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int)`
 
-
 error[too-many-positional-arguments]: Too many positional arguments to function `f1`: expected 0, got 1
   --> src/mdtest_snippet.py:14:11
    |
@@ -166,7 +165,6 @@ error[missing-argument]: No argument provided for required parameter `b` of func
 info: Union variant `def f3(a: int, b: int) -> int` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
 
-
 error[no-matching-overload]: No overload of function `f6` matches arguments
   --> src/mdtest_snippet.py:60:9
    |
@@ -189,7 +187,6 @@ info: Overload implementation defined here
 info: Union variant `Overload[() -> None, (x: str, y: str) -> str]` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
 
-
 error[not-callable]: Object of type `Literal[5]` is not callable
   --> src/mdtest_snippet.py:60:9
    |
@@ -198,7 +195,6 @@ error[not-callable]: Object of type `Literal[5]` is not callable
 info: Union variant `Literal[5]` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
 
-
 error[not-callable]: Object of type `PossiblyNotCallable` is not callable (possibly missing `__call__` method)
   --> src/mdtest_snippet.py:60:9
    |
@@ -206,7 +202,6 @@ error[not-callable]: Object of type `PossiblyNotCallable` is not callable (possi
    |         ^^^^
 info: Union variant `PossiblyNotCallable` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
-
 
 error[invalid-argument-type]: Argument to function `f2` is incorrect
   --> src/mdtest_snippet.py:60:11
@@ -221,7 +216,6 @@ info: Function defined here
 info: Union variant `def f2(name: str) -> int` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
 
-
 error[invalid-argument-type]: Argument to function `f4` is incorrect
   --> src/mdtest_snippet.py:60:11
    |
@@ -234,7 +228,6 @@ info: Type variable defined here
    |        ^^^^^^
 info: Union variant `def f4[T](x: T) -> int` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
-
 
 error[invalid-argument-type]: Argument to function `f5` is incorrect
   --> src/mdtest_snippet.py:60:11
@@ -250,7 +243,6 @@ info: Non-matching overloads for function `f5`:
 info:   () -> None
 info: Union variant `Overload[() -> None, (x: str) -> str]` is incompatible with this call site
 info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
-
 
 error[too-many-positional-arguments]: Too many positional arguments to function `f1`: expected 0, got 1
   --> src/mdtest_snippet.py:60:11
@@ -288,7 +280,6 @@ error[parameter-already-assigned]: Multiple values provided for parameter `name`
    |                  ^^^^^^^^^^
 info: Union variant `def f1(name: str) -> int` is incompatible with this call site
 info: Attempted to call union type `(def f1(name: str) -> int) | (def any(...) -> int)`
-
 
 error[unknown-argument]: Argument `unknown` does not match any known parameter of function `f1`
   --> src/mdtest_snippet.py:14:30
@@ -396,7 +387,6 @@ error[missing-union-attribute]: Attribute `split` is not defined on `int` in uni
   |
 4 |     x.split(" ")
   |     ^^^^^^^
-
 
 error[invalid-argument-type]: Argument to bound method `bytes.split` is incorrect
  --> src/mdtest_snippet.py:4:13

@@ -53,7 +53,6 @@ help: Use a single compare expression
 6 |     pass
   |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:12:4
    |
@@ -67,7 +66,6 @@ help: Use a single compare expression
 13 |     pass
    |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:19:4
    |
@@ -80,7 +78,6 @@ help: Use a single compare expression
 19 + if a <= b < c:  # [boolean-chained-comparison]
 20 |     pass
    |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:26:4
@@ -142,7 +139,6 @@ help: Use a single compare expression
 33 |     pass
    |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:39:4
    |
@@ -156,7 +152,6 @@ help: Use a single compare expression
 40 |     pass
    |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:46:4
    |
@@ -169,7 +164,6 @@ help: Use a single compare expression
 46 + if a > b >= c:  # [boolean-chained-comparison]
 47 |     pass
    |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:53:4
@@ -223,7 +217,6 @@ help: Use a single compare expression
 62 |     pass
    |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:61:14
    |
@@ -236,7 +229,6 @@ help: Use a single compare expression
 61 + if a < b and b < c < d:  # [boolean-chained-comparison]
 62 |     pass
    |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:72:4
@@ -251,7 +243,6 @@ help: Use a single compare expression
 73 |     pass
    |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:72:14
    |
@@ -264,7 +255,6 @@ help: Use a single compare expression
 72 + if a < b and b < c < d and d < e:  # [boolean-chained-comparison]
 73 |     pass
    |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
   --> src/mdtest_snippet.py:72:24
@@ -359,7 +349,6 @@ help: Use a single compare expression
 111 | # snapshot: boolean-chained-comparison
     |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:112:1
     |
@@ -372,7 +361,6 @@ help: Use a single compare expression
 112 + (a < b < c)
 113 | # snapshot: boolean-chained-comparison
     |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:114:3
@@ -387,7 +375,6 @@ help: Use a single compare expression
 115 | # snapshot: boolean-chained-comparison
     |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:116:2
     |
@@ -400,7 +387,6 @@ help: Use a single compare expression
 116 + (a < b < c)
 117 | # snapshot: boolean-chained-comparison
     |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:118:4
@@ -415,7 +401,6 @@ help: Use a single compare expression
 119 |
     |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:122:2
     |
@@ -429,7 +414,6 @@ help: Use a single compare expression
 123 |
     |
 
-
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:122:11
     |
@@ -442,7 +426,6 @@ help: Use a single compare expression
 122 + (a<b) and ((b<c<d))
 123 |
     |
-
 
 error[PLR1716]: Contains chained boolean comparison that can be simplified
    --> src/mdtest_snippet.py:125:1

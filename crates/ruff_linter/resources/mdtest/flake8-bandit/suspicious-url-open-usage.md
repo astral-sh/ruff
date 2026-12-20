@@ -137,7 +137,6 @@ error[S310]: Audit URL open for permitted schemes. Allowing use of `file:` or cu
 60 | urllib.request.urlopen(urllib.request.Request("file:///foo/bar/baz"))
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S310]: Audit URL open for permitted schemes. Allowing use of `file:` or custom schemes is often unexpected.
   --> src/mdtest_snippet.py:60:24
    |

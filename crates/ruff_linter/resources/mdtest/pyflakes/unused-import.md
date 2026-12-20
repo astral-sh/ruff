@@ -134,7 +134,6 @@ help: Remove unused import: `a.b.c`
 4 |
   |
 
-
 error[F401]: `d.e.f` imported but unused
  --> src/mdtest_snippet.py:7:22
   |
@@ -147,7 +146,6 @@ help: Remove unused import: `d.e.f`
 7 |
   |
 
-
 error[F401]: `h.i` imported but unused
   --> src/mdtest_snippet.py:10:8
    |
@@ -159,7 +157,6 @@ help: Remove unused import: `h.i`
    - import h.i
 10 |
    |
-
 
 error[F401]: `j.k` imported but unused
   --> src/mdtest_snippet.py:13:15
@@ -216,7 +213,6 @@ help: Remove unused import: `.background.BackgroundTasks`
 8 |
   |
 
-
 error[F401]: `.datastructures.UploadFile` imported but unused
   --> src/mdtest_snippet.py:12:43
    |
@@ -229,7 +225,6 @@ help: Remove unused import: `.datastructures.UploadFile`
 12 |
    |
 
-
 error[F401]: `background` imported but unused
   --> src/mdtest_snippet.py:19:8
    |
@@ -241,7 +236,6 @@ help: Remove unused import: `background`
    - import background
 19 |
    |
-
 
 error[F401]: `datastructures` imported but unused
   --> src/mdtest_snippet.py:23:26
@@ -794,7 +788,6 @@ help: Remove unused import: `typing.Union`
 32 |
    |
 
-
 error[F401]: `typing.Awaitable` imported but unused
   --> src/mdtest_snippet.py:69:20
    |
@@ -842,7 +835,6 @@ error[F401]: `orjson` imported but unused; consider using `importlib.util.find_s
 7 |         import orjson
   |                ^^^^^^
 help: Remove unused import: `orjson`
-
 
 error[F401]: `orjson` imported but unused; consider using `importlib.util.find_spec` to test for availability
   --> src/mdtest_snippet.py:17:16

@@ -86,13 +86,11 @@ error[N815]: Variable `fN` in class scope should not be mixedCase
 40 |         case int(fN):  # N815
    |                  ^^
 
-
 error[N815]: Variable `fN2` in class scope should not be mixedCase
   --> src/mdtest_snippet.py:44:14
    |
 44 |         case fN2 as fN3:  # N815 (both capture and alias)
    |              ^^^
-
 
 error[N815]: Variable `fN3` in class scope should not be mixedCase
   --> src/mdtest_snippet.py:44:21

@@ -46,7 +46,6 @@ help: Replace `Path().resolve()` with `Path.cwd()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB177]: Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
  --> src/mdtest_snippet.py:7:5
   |
@@ -61,7 +60,6 @@ help: Replace `Path().resolve()` with `Path.cwd()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB177]: Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
   --> src/mdtest_snippet.py:10:5
    |
@@ -75,7 +73,6 @@ help: Replace `Path().resolve()` with `Path.cwd()`
 11 | # error: [implicit-cwd] "Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB177]: Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
   --> src/mdtest_snippet.py:17:5
@@ -120,7 +117,6 @@ help: Replace `Path().resolve()` with `Path.cwd()`
 20 | # snapshot: implicit-cwd
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB177]: Prefer `Path.cwd()` over `Path().resolve()` for current-directory lookups
   --> src/mdtest_snippet.py:21:5

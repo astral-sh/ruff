@@ -44,7 +44,6 @@ help: Replace with `l.reverse()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB187]: Use of assignment of `reversed` on list `l`
   --> src/mdtest_snippet.py:10:5
    |
@@ -58,7 +57,6 @@ help: Replace with `l.reverse()`
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB187]: Use of assignment of `reversed` on list `l`
   --> src/mdtest_snippet.py:16:5

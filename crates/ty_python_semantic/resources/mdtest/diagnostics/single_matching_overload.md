@@ -81,7 +81,6 @@ error[inconsistent-overload-implementation]: Implementation does not accept all 
 info: Implementation signature `(self, x: bytes | int | str, y: int = 0) -> bytes | int | str` is not assignable to overload signature `(self: Other, x: bytes) -> bytes`
 info: parameter `self` has an incompatible type: `Other` is not assignable to `Base`
 
-
 error[invalid-argument-type]: Argument to bound method `Base.f` is incorrect
   --> src/mdtest_snippet.py:20:16
    |

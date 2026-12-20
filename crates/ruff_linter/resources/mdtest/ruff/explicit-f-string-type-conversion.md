@@ -40,7 +40,6 @@ help: Replace with conversion flag
 11 | # snapshot: explicit-f-string-type-conversion
    |
 
-
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:10:16
    |
@@ -53,7 +52,6 @@ help: Replace with conversion flag
 10 + f"{str(bla)}, {bla!r}, {ascii(bla)}"  # RUF010
 11 | # snapshot: explicit-f-string-type-conversion
    |
-
 
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:10:29
@@ -120,7 +118,6 @@ help: Replace with conversion flag
 18 + f"{bla!s}, {(repr(bla))}, {(ascii(bla))}"  # RUF010
 19 |
    |
-
 
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:22:14
@@ -207,7 +204,6 @@ help: Replace with conversion flag
 45 |
    |
 
-
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:47:4
    |
@@ -280,7 +276,6 @@ help: Replace with conversion flag
 54 |
    |
 
-
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:56:4
    |
@@ -293,7 +288,6 @@ help: Replace with conversion flag
 56 + f"{(x := 2)!r}"
 57 |
    |
-
 
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:59:4
@@ -308,7 +302,6 @@ help: Replace with conversion flag
 60 |
    |
 
-
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:62:4
    |
@@ -321,7 +314,6 @@ help: Replace with conversion flag
 62 + f"{(x for x in [])!s}"
 63 |
    |
-
 
 error[RUF010]: Use explicit conversion flag
   --> src/mdtest_snippet.py:65:4

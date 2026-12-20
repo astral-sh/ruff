@@ -144,7 +144,6 @@ help: Use `"Q"` as the name
 9 |
   |
 
-
 error[shadowed-type-variable]: Generic class `Bad` uses type variable `Q` already bound by an enclosing scope
   --> src/mdtest_snippet.py:14:11
    |
@@ -155,7 +154,6 @@ error[shadowed-type-variable]: Generic class `Bad` uses type variable `Q` alread
 13 |     # snapshot: shadowed-type-variable
 14 |     class Bad(Generic[Q]): ...
    |           ^^^^^^^^^^^^^^^ `Q` used in class definition here
-
 
 error[shadowed-type-variable]: Generic class `Bad` uses type variable `Q` already bound by an enclosing scope
   --> src/mdtest_snippet.py:14:11
@@ -573,7 +571,6 @@ error[invalid-type-variable-default]: TypeVar default is inconsistent with the T
   |                  |
   |                  Constraints of `T`
 
-
 error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
   --> src/mdtest_snippet.py:10:36
    |
@@ -748,7 +745,6 @@ error[invalid-type-variable-default]: TypeVar default is inconsistent with the T
 3 | T1 = TypeVar("T1", bound=int)
   | ----------------------------- `T1` defined here
 info: `T1` has bound `int` but is not constrained
-
 
 error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
   --> src/mdtest_snippet.py:10:38
@@ -986,13 +982,11 @@ error[invalid-legacy-type-variable]: The `covariant` parameter of `TypeVar` cann
 7 | T = TypeVar("T", covariant=cond())
   |                            ^^^^^^
 
-
 error[invalid-legacy-type-variable]: The `contravariant` parameter of `TypeVar` cannot have an ambiguous truthiness
   --> src/mdtest_snippet.py:10:32
    |
 10 | U = TypeVar("U", contravariant=cond())
    |                                ^^^^^^
-
 
 error[invalid-legacy-type-variable]: The `infer_variance` parameter of `TypeVar` cannot have an ambiguous truthiness
   --> src/mdtest_snippet.py:13:33

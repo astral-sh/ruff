@@ -30,7 +30,6 @@ error[PLE0304]: `__bool__` does not return `bool`
 4 |         return 3.05  # [invalid-bool-return]
   |                ^^^^
 
-
 error[PLE0304]: `__bool__` does not return `bool`
   --> src/mdtest_snippet.py:10:16
    |

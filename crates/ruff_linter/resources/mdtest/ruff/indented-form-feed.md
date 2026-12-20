@@ -63,7 +63,6 @@ error[RUF054]: Indented form feed
   |  ^
 help: Remove form feed
 
-
 error[RUF054]: Indented form feed
   --> src/mdtest_snippet.py:12:3
    |
@@ -71,14 +70,12 @@ error[RUF054]: Indented form feed
    |         ^
 help: Remove form feed
 
-
 error[RUF054]: Indented form feed
   --> src/mdtest_snippet.py:16:2
    |
 16 |     ␌    pass
    |     ^
 help: Remove form feed
-
 
 error[RUF054]: Indented form feed
   --> src/mdtest_snippet.py:21:5

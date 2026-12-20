@@ -55,7 +55,6 @@ help: Remove extraneous `f` prefix
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F541]: f-string without any placeholders
  --> src/mdtest_snippet.py:6:5
   |
@@ -103,7 +102,6 @@ help: Remove extraneous `f` prefix
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F541]: f-string without any placeholders
  --> src/mdtest_snippet.py:5:1
   |
@@ -117,7 +115,6 @@ help: Remove extraneous `f` prefix
 6 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:10:5
@@ -198,7 +195,6 @@ help: Remove extraneous `f` prefix
 3 |
   |
 
-
 error[F541]: f-string without any placeholders
  --> src/mdtest_snippet.py:5:1
   |
@@ -211,7 +207,6 @@ help: Remove extraneous `f` prefix
 5 + "tuple target"  # snapshot: f-string-missing-placeholders
 6 |
   |
-
 
 error[F541]: f-string without any placeholders
  --> src/mdtest_snippet.py:8:1
@@ -226,7 +221,6 @@ help: Remove extraneous `f` prefix
 9 |
   |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:10:5
    |
@@ -240,7 +234,6 @@ help: Remove extraneous `f` prefix
 11 |
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:15:5
    |
@@ -253,7 +246,6 @@ help: Remove extraneous `f` prefix
 15 +     "inside a function body"  # snapshot: f-string-missing-placeholders
 16 |
    |
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:19:11
@@ -309,7 +301,6 @@ help: Remove extraneous `f` prefix
 6 | # error: 5 [f-string-missing-placeholders] "f-string without any placeholders"
   |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:10:5
    |
@@ -362,7 +353,6 @@ help: Remove extraneous `f` prefix
 18 |     "c"
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:20:5
    |
@@ -376,7 +366,6 @@ help: Remove extraneous `f` prefix
 21 |     # snapshot: f-string-missing-placeholders
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:22:5
    |
@@ -389,7 +378,6 @@ help: Remove extraneous `f` prefix
 22 +     r"e"
 23 | )
    |
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:25:5
@@ -476,7 +464,6 @@ help: Remove extraneous `f` prefix
 39 | # snapshot: f-string-missing-placeholders
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:40:4
    |
@@ -489,7 +476,6 @@ help: Remove extraneous `f` prefix
 40 + f"{''}"
 41 | # snapshot: f-string-missing-placeholders
    |
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:42:1
@@ -504,7 +490,6 @@ help: Remove extraneous `f` prefix
 43 | # snapshot: f-string-missing-placeholders
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:44:1
    |
@@ -518,7 +503,6 @@ help: Remove extraneous `f` prefix
 45 | # snapshot: f-string-missing-placeholders
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:46:1
    |
@@ -531,7 +515,6 @@ help: Remove extraneous `f` prefix
 46 + "{a {x}"
 47 | # snapshot: f-string-missing-placeholders
    |
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:48:1
@@ -582,7 +565,6 @@ help: Remove extraneous `f` prefix
 51 | # snapshot: f-string-missing-placeholders
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:52:3
    |
@@ -595,7 +577,6 @@ help: Remove extraneous `f` prefix
 52 + ''""
 53 | # snapshot: f-string-missing-placeholders
    |
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:54:4
@@ -610,7 +591,6 @@ help: Remove extraneous `f` prefix
 55 | # snapshot: f-string-missing-placeholders
    |
 
-
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:56:7
    |
@@ -623,7 +603,6 @@ help: Remove extraneous `f` prefix
 56 + f"{v:{"0.2f"}}"
 57 | # snapshot: f-string-missing-placeholders
    |
-
 
 error[F541]: f-string without any placeholders
   --> src/mdtest_snippet.py:58:1

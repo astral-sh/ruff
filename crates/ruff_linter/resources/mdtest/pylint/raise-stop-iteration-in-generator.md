@@ -68,7 +68,6 @@ error[PLR1708]: Explicit `raise StopIteration` in generator
    |     ^^^^^^^^^^^^^^^^^^^
 help: Use `return` instead
 
-
 error[PLR1708]: Explicit `raise StopIteration` in generator
   --> src/mdtest_snippet.py:37:5
    |

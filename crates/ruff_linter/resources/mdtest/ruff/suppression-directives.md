@@ -49,7 +49,6 @@ error[E741]: Ambiguous variable name: `I`
 24 |     I = 1  # noqa: E741.F841
    |     ^
 
-
 error[F841]: Local variable `I` is assigned to but never used
   --> src/mdtest_snippet.py:24:5
    |

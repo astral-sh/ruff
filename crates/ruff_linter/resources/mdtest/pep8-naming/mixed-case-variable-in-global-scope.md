@@ -62,13 +62,11 @@ error[N816]: Variable `fN1` in global scope should not be mixedCase
 22 |     case fN1 as fN2:  # N816 (both capture and alias)
    |          ^^^
 
-
 error[N816]: Variable `fN2` in global scope should not be mixedCase
   --> src/mdtest_snippet.py:22:17
    |
 22 |     case fN1 as fN2:  # N816 (both capture and alias)
    |                 ^^^
-
 
 error[N816]: Variable `fN3` in global scope should not be mixedCase
   --> src/mdtest_snippet.py:25:23

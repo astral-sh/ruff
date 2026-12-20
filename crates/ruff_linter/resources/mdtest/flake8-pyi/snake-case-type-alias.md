@@ -115,13 +115,11 @@ error[PYI042]: Type alias `just_literals_pipe_union` should be CamelCase
 11 | just_literals_pipe_union: TypeAlias = (
    | ^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PYI042]: Type alias `_snake_case_alias2` should be CamelCase
   --> src/mdtest_snippet.py:23:1
    |
 23 | _snake_case_alias2: TypeAlias = Literal["whatever"]  # PYI042, since not camel case
    | ^^^^^^^^^^^^^^^^^^
-
 
 error[PYI042]: Type alias `foo_bar` should be CamelCase
   --> src/mdtest_snippet.py:31:6
