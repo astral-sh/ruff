@@ -671,18 +671,6 @@ where
                             );
                         }
 
-                        let ignore = if metadata.is_empty() {
-                            false
-                        } else if let Some(attributes) = metadata.strip_circumfix('{', '}') {
-                            split_attributes(attributes)
-                                .any(|attribute| attribute == r#"data-mdtest="ignore""#)
-                        } else {
-                            bail!(
-                                "Trailing code-block metadata must use the `{{...}}` \
-                                attribute-list syntax."
-                            );
-                        };
-
                         let Some(code) = self.consume_code_block(fence_len) else {
                             let line = self.line_number(backtick_offset_start);
                             bail!("Unterminated code block on line {line}.");
@@ -690,7 +678,7 @@ where
                         self.process_code_block(
                             lang,
                             code,
-                            ignore,
+                            metadata,
                             BacktickOffsets(TextRange::new(
                                 backtick_offset_start,
                                 self.cursor.offset(),
@@ -803,21 +791,32 @@ where
         &mut self,
         lang: &'s str,
         code: &'s str,
-        ignore: bool,
+        metadata: &str,
         backtick_offsets: BacktickOffsets,
     ) -> anyhow::Result<()> {
         // We never pop the implicit root section.
         let section = self.stack.top();
         let test_name = self.sections[section].title;
 
-        if ignore || matches!(lang, "ignore" | "pycon") {
-            self.snapshot_target = None;
-            return Ok(());
+        if !metadata.is_empty() {
+            let attributes = metadata.strip_circumfix('{', '}').context(
+                "Trailing code-block metadata must use the `{...}` attribute-list syntax.",
+            )?;
+            if split_attributes(attributes).any(|attribute| attribute == r#"data-mdtest="ignore""#)
+            {
+                self.snapshot_target = None;
+                return Ok(());
+            }
         }
 
         if lang == "toml" && self.explicit_path.is_none() {
             self.snapshot_target = None;
             return self.process_config_block(code);
+        }
+
+        if matches!(lang, "ignore" | "pycon") {
+            self.snapshot_target = None;
+            return Ok(());
         }
 
         if lang == "snapshot" {
