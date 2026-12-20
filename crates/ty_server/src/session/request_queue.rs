@@ -1,10 +1,8 @@
 use crate::session::client::ClientResponseHandler;
 use lsp_server::RequestId;
 use rustc_hash::FxHashMap;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::fmt::Formatter;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 /// Tracks the pending requests between client and server.
@@ -67,7 +65,7 @@ impl Incoming {
     ///
     /// Returns the method name if the request was still pending, `None` if it was already completed.
     pub(super) fn cancel(&mut self, request_id: &RequestId) -> Option<String> {
-        self.pending.remove(request_id).map(|mut pending| {
+        self.pending.remove(request_id).map(|pending| {
             if let Some(cancellation_token) = pending.cancellation_token.take() {
                 cancellation_token.cancel();
             }
@@ -86,18 +84,17 @@ impl Incoming {
             .map(|pending| pending.method.as_str())
     }
 
-    /// Returns the cancellation token for the given request id if the request is still pending.
-    pub(crate) fn cancellation_token(
+    /// Each retry has its own database handle, so register its new token before scheduling.
+    pub(crate) fn set_cancellation_token(
         &self,
         request_id: &RequestId,
-    ) -> Option<RequestCancellationToken> {
-        let pending = self.pending.get(request_id)?;
-
-        Some(RequestCancellationToken::clone(
-            pending
-                .cancellation_token
-                .get_or_init(RequestCancellationToken::default),
-        ))
+        token: &salsa::CancellationToken,
+    ) {
+        let pending = self
+            .pending
+            .get(request_id)
+            .expect("request should have been tested for cancellation before scheduling");
+        pending.cancellation_token.replace(Some(token.clone()));
     }
 
     /// Marks the request as completed.
@@ -126,7 +123,7 @@ struct PendingRequest {
     /// This is only initialized for background requests. Local tasks don't support cancellation (unless retried)
     /// as they're processed immediately after receiving the request; Making it impossible for a
     /// cancellation message to be processed before the task is completed.
-    cancellation_token: OnceCell<RequestCancellationToken>,
+    cancellation_token: RefCell<Option<salsa::CancellationToken>>,
 }
 
 impl PendingRequest {
@@ -134,30 +131,8 @@ impl PendingRequest {
         Self {
             start_time: Instant::now(),
             method,
-            cancellation_token: OnceCell::new(),
+            cancellation_token: RefCell::new(None),
         }
-    }
-}
-
-/// Token to cancel a specific request.
-///
-/// Can be shared between threads to check for cancellation *after* a request has been scheduled.
-#[derive(Debug, Default)]
-pub(crate) struct RequestCancellationToken(Arc<AtomicBool>);
-
-impl RequestCancellationToken {
-    /// Returns true if the request was cancelled.
-    pub(crate) fn is_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    /// Signals that the request should not be processed because it was cancelled.
-    fn cancel(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    fn clone(this: &Self) -> Self {
-        RequestCancellationToken(this.0.clone())
     }
 }
 
@@ -199,5 +174,32 @@ impl std::fmt::Debug for Outgoing {
             .field("next_request_id", &self.next_request_id)
             .field("response_handlers", &"<response handlers>")
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_targets_only_the_latest_attempt_of_one_request() {
+        let mut incoming = Incoming::default();
+        let id = RequestId::from(1);
+        let other_id = RequestId::from(2);
+        incoming.register(id.clone(), "textDocument/completion".into());
+        incoming.register(other_id.clone(), "textDocument/completion".into());
+        let first = salsa::CancellationToken::default();
+        let retry = salsa::CancellationToken::default();
+        let other = salsa::CancellationToken::default();
+        incoming.set_cancellation_token(&id, &first);
+        incoming.set_cancellation_token(&other_id, &other);
+        incoming.set_cancellation_token(&id, &retry);
+
+        assert!(incoming.cancel(&id).is_some());
+        assert!(!first.is_cancelled());
+        assert!(retry.is_cancelled());
+        assert!(!other.is_cancelled());
+        assert!(incoming.complete(&id).is_none());
+        assert!(incoming.complete(&other_id).is_some());
     }
 }

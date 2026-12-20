@@ -264,11 +264,11 @@ where
     let (id, mut params) = cast_request::<R>(req)?;
 
     let build = move |session: &Session| -> Box<dyn FnOnce(&Client) + Send> {
-        let cancellation_token = session
+        let cancellation_token = salsa::CancellationToken::default();
+        session
             .request_queue()
             .incoming()
-            .cancellation_token(&id)
-            .expect("request should have been tested for cancellation before scheduling");
+            .set_cancellation_token(&id, &cancellation_token);
 
         R::prepare_params(session, &mut params);
 
@@ -319,12 +319,6 @@ where
     let (id, params) = cast_request::<R>(req)?;
 
     let build = move |session: &Session| -> Box<dyn FnOnce(&Client) + Send> {
-        let cancellation_token = session
-            .request_queue()
-            .incoming()
-            .cancellation_token(&id)
-            .expect("request should have been tested for cancellation before scheduling");
-
         let uri = R::document_uri(&params);
 
         let Ok(snapshot) = session.snapshot_document(&uri) else {
@@ -348,6 +342,17 @@ where
 
         let path = snapshot.document().notebook_or_file_path();
         let db = session.project_db(path).clone();
+        // A completion can still be searching the workspace after the next keystroke.
+        // Cancel only its private handle. Other request types retain the queue-only check.
+        let cancellation_token = if R::METHOD == lsp_types::CompletionRequest::METHOD {
+            salsa::Database::cancellation_token(&db)
+        } else {
+            salsa::CancellationToken::default()
+        };
+        session
+            .request_queue()
+            .incoming()
+            .set_cancellation_token(&id, &cancellation_token);
         let log_guidance = snapshot.client_name().log_guidance();
 
         Box::new(move |client| {
@@ -371,6 +376,16 @@ where
                     R::handle_request(&id, &db, snapshot, client, params);
                 });
             }) {
+                if R::METHOD == lsp_types::CompletionRequest::METHOD
+                    && matches!(
+                        error.payload.downcast_ref::<salsa::Cancelled>(),
+                        Some(salsa::Cancelled::Local)
+                    )
+                {
+                    // The client has already received a cancellation response. Do not retry.
+                    tracing::debug!("Stopped cancelled request id={id} method={}", R::METHOD);
+                    return;
+                }
                 panic_response::<R>(&id, client, &error, retry, log_guidance);
             }
         })

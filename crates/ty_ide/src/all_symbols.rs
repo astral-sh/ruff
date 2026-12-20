@@ -31,9 +31,15 @@ pub fn all_symbols<'db>(
     let program = importing_from.program(db);
     let resolver_environment = importing_from.resolver_environment(db);
 
+    // Rayon jobs clone the database, so they cannot see a cancellation
+    // requested on the calling thread through their own database handles.
+    let cancellation = db.cancellation_token();
     let results = all_modules(db, resolver_environment)
         .into_par_iter()
         .map_with_db(db, |db, module| {
+            if cancellation.is_cancelled() {
+                return Vec::new();
+            }
             let name = module.name(db);
 
             let is_non_first_party = module.search_path(db).is_none_or(|sp| !sp.is_first_party());
@@ -81,6 +87,8 @@ pub fn all_symbols<'db>(
         })
         .flat_map_iter(|symbols| symbols)
         .collect();
+    // Unwind on the caller before a partial list can reach the client.
+    db.unwind_if_revision_cancelled();
 
     merge::merge(db, results)
 }
