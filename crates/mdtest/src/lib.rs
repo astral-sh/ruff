@@ -126,7 +126,20 @@ impl<C> MarkdownTestSuite<'_, C> {
             let _ = writeln!(assertion, "\n{}", "-".repeat(50));
         }
 
-        if let Err(error) = markdown_edits.apply(fixture.path, self.source) {
+        if let Some(offset) = self.markdown_crlf {
+            // Saving the whole document with CRLF can change every example's input.
+            // Report section failures, but don't update snapshots from those inputs.
+            let line = line_index
+                .get_or_init(|| LineIndex::from_source_text(self.source))
+                .line_index(offset);
+            output_format.write_error(
+                &mut assertion,
+                fixture.relative_path.as_str(),
+                line,
+                None,
+                &Failure::new("Found CRLF in Markdown. Use LF outside code blocks."),
+            );
+        } else if let Err(error) = markdown_edits.apply(fixture.path, self.source) {
             output_format.write_failure(
                 &mut assertion,
                 fixture.relative_path,
@@ -675,6 +688,44 @@ pub(crate) mod tests {
     #[salsa::db]
     impl salsa::Database for TestDb {}
 
+    fn fixture() -> Fixture<'static> {
+        Fixture {
+            path: Utf8Path::new("test.md"),
+            relative_path: Utf8Path::new("fixtures/test.md"),
+            test_name: "test.md",
+            crate_name: "mdtest",
+        }
+    }
+
+    #[test]
+    fn crlf_is_only_allowed_inside_code_blocks() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            ```py
+            x=1\r
+            ```
+
+            ```snapshot
+            x = 1\r
+            ```
+            ",
+        );
+        let suite = parser::parse::<()>("test.md", &source, |()| Ok(()))?;
+        suite.run_filtered(&fixture(), None, |_, _| Ok(()))?;
+
+        let source = format!("{source}\nMore prose.\r\n");
+        let suite = parser::parse::<()>("test.md", &source, |()| Ok(()))?;
+        let report = suite
+            .run_filtered(&fixture(), None, |_, _| anyhow::bail!("section failed"))
+            .err()
+            .context("expected a failure for CRLF in prose")?
+            .to_string();
+        assert!(report.contains("section failed"));
+        assert!(report.contains("fixtures/test.md:10"));
+        assert!(report.contains("Use LF outside code blocks."));
+        Ok(())
+    }
+
     #[test]
     fn runner_collects_failures_across_blocks_and_sections() -> anyhow::Result<()> {
         let source = dedent(
@@ -697,14 +748,7 @@ pub(crate) mod tests {
             ",
         );
         let suite = parser::parse::<()>("test.md", &source, |()| Ok(()))?;
-        let fixture = Fixture {
-            path: Utf8Path::new("test.md"),
-            relative_path: Utf8Path::new("fixtures/test.md"),
-            test_name: "test.md",
-            crate_name: "mdtest",
-        };
-
-        let result = suite.run_filtered(&fixture, None, |test, cx| {
+        let result = suite.run_filtered(&fixture(), None, |test, cx| {
             let file = test.files().next().context("missing file")?;
             if file.code == "z\n" {
                 anyhow::bail!("setup failed");
@@ -795,8 +839,10 @@ pub(crate) mod tests {
 
         let updated = write_snapshot(&source, "x = 1")?;
         snapshot(&first_block(&updated)?, None).assert_matches("x = 1")?;
-        let updated = write_snapshot(&updated, "x = 1\n")?;
-        snapshot(&first_block(&updated)?, None).assert_matches("x = 1\n")?;
+
+        let updated = write_snapshot(&updated, "x = 1\r\n")?;
+        assert!(updated.contains("\n\n```snapshot\nx = 1\r\n```"));
+        snapshot(&first_block(&updated)?, None).assert_matches("x = 1\r\n")?;
 
         let mut edits = MarkdownEdits::default();
         snapshot(&first_block(&updated)?, Some(&mut edits)).assert_absent()?;

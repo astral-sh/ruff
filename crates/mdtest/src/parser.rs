@@ -60,6 +60,9 @@ where
 pub struct MarkdownTestSuite<'s, C> {
     pub(crate) source: &'s str,
 
+    /// Offset of the first CRLF outside a fenced block's contents.
+    pub(super) markdown_crlf: Option<TextSize>,
+
     /// Header sections.
     sections: IndexVec<SectionId, Section<'s, C>>,
 
@@ -465,6 +468,9 @@ struct Parser<'s, C, F> {
     /// The unparsed remainder of the Markdown source.
     cursor: Cursor<'s>,
 
+    /// The first CRLF in the Markdown parsed so far.
+    markdown_crlf: Option<TextSize>,
+
     // Number of consecutive empty lines.
     preceding_blank_lines: usize,
 
@@ -513,6 +519,7 @@ where
             source,
             files: IndexVec::default(),
             cursor: Cursor::new(source),
+            markdown_crlf: None,
             preceding_blank_lines: 0,
             explicit_path: None,
             stack: SectionStack::new(root_section_id),
@@ -534,6 +541,7 @@ where
 
         MarkdownTestSuite {
             source: self.source,
+            markdown_crlf: self.markdown_crlf,
             sections: self.sections,
             files: self.files,
         }
@@ -543,13 +551,19 @@ where
         self.cursor.eat_while(|c| c.is_whitespace() && c != '\n');
     }
 
-    fn skip_to_beginning_of_next_line(&mut self) -> bool {
-        if let Some(position) = memchr::memchr(b'\n', self.cursor.as_bytes()) {
-            self.cursor.skip_bytes(position + 1);
-            true
-        } else {
-            false
+    /// Consumes the rest of a Markdown line, including its newline.
+    fn consume_markdown_line(&mut self) -> Option<&'s str> {
+        let source = self.cursor.as_str();
+        let end = memchr::memchr(b'\n', source.as_bytes())?;
+        // The caller may already have consumed the carriage return.
+        let newline = self.cursor.offset().to_usize() + end;
+        if self.markdown_crlf.is_none()
+            && let Some(before_crlf) = self.source[..newline].strip_suffix('\r')
+        {
+            self.markdown_crlf = Some(before_crlf.text_len());
         }
+        self.cursor.skip_bytes(end + 1);
+        Some(&source[..end])
     }
 
     fn consume_until(&mut self, mut end_predicate: impl FnMut(char) -> bool) -> Option<&'s str> {
@@ -577,7 +591,15 @@ where
                     if let Some(position) =
                         memchr::memmem::find(self.cursor.as_bytes(), HTML_COMMENT_END)
                     {
-                        let html_comment = self.cursor.as_str()[..position].trim();
+                        // An HTML comment can span multiple Markdown lines.
+                        let comment = &self.cursor.as_str()[..position];
+                        if self.markdown_crlf.is_none()
+                            && let Some((before_crlf, _)) = comment.split_once("\r\n")
+                        {
+                            self.markdown_crlf =
+                                Some(self.cursor.offset() + before_crlf.text_len());
+                        }
+                        let html_comment = comment.trim();
                         let (directive, value) = match html_comment.split_once(':') {
                             Some((directive, value)) => {
                                 (directive.trim(), Some(value.trim().to_string()))
@@ -659,19 +681,17 @@ where
 
                         // Parse the code block language specifier
                         let lang = self
-                            .consume_until(|c| matches!(c, ' ' | '\n'))
+                            .consume_until(|c| matches!(c, ' ' | '\r' | '\n'))
                             .unwrap_or_default();
 
                         self.skip_non_newline_whitespace();
 
-                        let metadata = self.consume_until(|c| c == '\n').unwrap_or_default().trim();
-
-                        if !self.cursor.eat_char('\n') {
+                        let Some(metadata) = self.consume_markdown_line() else {
                             bail!(
                                 "Trailing code-block metadata is not supported. \
                                 Only the code block language can be specified."
                             );
-                        }
+                        };
 
                         let Some(code) = self.consume_code_block(fence_len) else {
                             let line = self.line_number(backtick_offset_start);
@@ -680,7 +700,7 @@ where
                         self.process_code_block(
                             lang,
                             code,
-                            metadata,
+                            metadata.trim(),
                             BacktickOffsets(TextRange::new(
                                 backtick_offset_start,
                                 self.cursor.offset(),
@@ -704,6 +724,7 @@ where
 
                     self.preceding_blank_lines = 0;
                 }
+                '\r' if self.cursor.first() == '\n' => self.preceding_blank_lines += 1,
                 '\n' => {
                     self.preceding_blank_lines += 1;
                     continue;
@@ -724,7 +745,7 @@ where
                 }
             }
 
-            if !self.skip_to_beginning_of_next_line() {
+            if self.consume_markdown_line().is_none() {
                 break;
             }
         }
@@ -1516,10 +1537,11 @@ mod tests {
             y = 2
             ```
             "#,
-        );
+        )
+        .replace('\n', "\r\n");
         let suite = parse("file.md", &source)?;
         let file = suite.files.first().context("missing file")?;
-        assert_eq!(file.code, "x = 1\ny = 2");
+        assert_eq!(file.code, "x = 1\r\ny = 2");
         Ok(())
     }
 
