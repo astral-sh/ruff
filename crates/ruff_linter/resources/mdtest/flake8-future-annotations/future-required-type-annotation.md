@@ -166,7 +166,6 @@ help: Add `from __future__ import annotations`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FA102]: Missing `from __future__ import annotations`, but uses PEP 585 collection
   --> src/mdtest_snippet.py:93:16
    |

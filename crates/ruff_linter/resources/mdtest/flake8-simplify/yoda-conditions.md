@@ -34,7 +34,6 @@ help: Rewrite as `compare == "yoda"`
 2 | 42 == age  # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:2:1
   |
@@ -47,7 +46,6 @@ help: Rewrite as `age == 42`
 2 + age == 42  # snapshot: yoda-conditions
 3 | ("a", "b") == compare  # snapshot: yoda-conditions
   |
-
 
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:3:1
@@ -62,7 +60,6 @@ help: Rewrite as `compare == ("a", "b")`
 4 | "yoda" <= compare  # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:4:1
   |
@@ -75,7 +72,6 @@ help: Rewrite as `compare >= "yoda"`
 4 + compare >= "yoda"  # snapshot: yoda-conditions
 5 | "yoda" < compare  # snapshot: yoda-conditions
   |
-
 
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:5:1
@@ -90,7 +86,6 @@ help: Rewrite as `compare > "yoda"`
 6 | 42 > age  # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:6:1
   |
@@ -104,7 +99,6 @@ help: Rewrite as `age < 42`
 7 | -42 > age  # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:7:1
   |
@@ -117,7 +111,6 @@ help: Rewrite as `age < -42`
 7 + age < -42  # snapshot: yoda-conditions
 8 | +42 > age  # snapshot: yoda-conditions
   |
-
 
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:8:1
@@ -169,7 +162,6 @@ help: Rewrite as `age == YODA`
 2 | YODA > age  # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:2:1
   |
@@ -182,7 +174,6 @@ help: Rewrite as `age < YODA`
 2 + age < YODA  # snapshot: yoda-conditions
 3 | YODA >= age  # snapshot: yoda-conditions
   |
-
 
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:3:1
@@ -197,7 +188,6 @@ help: Rewrite as `age <= YODA`
 4 | JediOrder.YODA == age  # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:4:1
   |
@@ -210,7 +200,6 @@ help: Rewrite as `age == JediOrder.YODA`
 4 + age == JediOrder.YODA  # snapshot: yoda-conditions
 5 | 0 < (number - 100)  # snapshot: yoda-conditions
   |
-
 
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:5:1
@@ -225,7 +214,6 @@ help: Rewrite as `(number - 100) > 0`
 6 | # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:7:1
   |
@@ -239,7 +227,6 @@ help: Rewrite as `A[0][0] > B`
 8 | # snapshot: yoda-conditions
   |
 
-
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:9:5
   |
@@ -252,7 +239,6 @@ help: Rewrite as `A[0][0] > (B)`
 9  + B or A[0][0] > (B)
 10 | # snapshot: yoda-conditions
    |
-
 
 error[SIM300]: Yoda condition detected
   --> src/mdtest_snippet.py:11:1
@@ -296,7 +282,6 @@ help: Rewrite as `UPPER_LIST == ['upper']`
 2 + UPPER_LIST == ['upper']
 3 | # snapshot: yoda-conditions
   |
-
 
 error[SIM300]: Yoda condition detected
  --> src/mdtest_snippet.py:4:1

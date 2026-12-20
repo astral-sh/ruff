@@ -93,7 +93,6 @@ error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `a`
 29 |     def foo_method(self, a: Any, *params: str, **options: str) -> int:
    |                             ^^^
 
-
 error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `foo_method`
   --> src/mdtest_snippet.py:33:67
    |
@@ -131,7 +130,6 @@ help: Add return type annotation: `None`
 3 + def quoted_escape(x: "'in\x74'") -> None: pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[ANN401]: Dynamically typed expressions (typing.Any) are disallowed in `x`
  --> src/mdtest_snippet.py:3:22

@@ -58,7 +58,6 @@ error[PLW0129]: Asserting on a non-empty string literal will always pass
 18 | assert f"hello {a}"  # [assert-on-string-literal]
    |        ^^^^^^^^^^^^
 
-
 error[PLW0129]: Asserting on a string literal may have unintended results
   --> src/mdtest_snippet.py:20:8
    |
@@ -84,13 +83,11 @@ error[PLW0129]: Asserting on an empty string literal will never pass
 22 | assert f""  # [assert-on-string-literal]
    |        ^^^
 
-
 error[PLW0129]: Asserting on an empty string literal will never pass
   --> src/mdtest_snippet.py:24:8
    |
 24 | assert ""  # [assert-on-string-literal]
    |        ^^
-
 
 error[PLW0129]: Asserting on a non-empty string literal will always pass
   --> src/mdtest_snippet.py:26:8

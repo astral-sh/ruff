@@ -57,7 +57,6 @@ help: Add quotes
 6 |
   |
 
-
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:12:10
    |
@@ -70,7 +69,6 @@ help: Add quotes
 12 +     cast("list[tuple[bool | float | int | str]]", 3.0)  # TC006
 13 |
    |
-
 
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:19:10
@@ -131,7 +129,6 @@ help: Add quotes
 6 |
   |
 
-
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:12:17
    |
@@ -144,7 +141,6 @@ help: Add quotes
 12 +     typing.cast("int", 3.0)  # TC006
 13 |
    |
-
 
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:19:12
@@ -197,7 +193,6 @@ help: Add quotes
 5 +     typing.cast("M - ()")
 6 |
   |
-
 
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:13:10
@@ -262,7 +257,6 @@ help: Add quotes
 13 |         , 6.0
    |
 
-
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:22:14
    |
@@ -275,7 +269,6 @@ help: Add quotes
 22 +     cast(typ="int", val=3.0)  # TC006
 23 |     # snapshot: cast-with-unquoted-type
    |
-
 
 error[TC006]: Add quotes to type expression in `typing.cast()`
   --> src/mdtest_snippet.py:24:23

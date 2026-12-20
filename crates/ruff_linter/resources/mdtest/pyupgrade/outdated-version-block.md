@@ -2248,7 +2248,6 @@ help: Remove outdated version block
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP036]: Version block is outdated for minimum Python version
   --> src/mdtest_snippet.py:16:8
    |
@@ -2263,7 +2262,6 @@ help: Remove outdated version block
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP036]: Version block is outdated for minimum Python version
   --> src/mdtest_snippet.py:22:10
    |
@@ -2277,7 +2275,6 @@ help: Remove outdated version block
 22 |     else:
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP036]: Version block is outdated for minimum Python version
   --> src/mdtest_snippet.py:28:8
@@ -2295,7 +2292,6 @@ help: Remove outdated version block
 29 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP036]: Version block is outdated for minimum Python version
   --> src/mdtest_snippet.py:34:8

@@ -83,20 +83,17 @@ error[S505]: DSA key sizes below 2048 bits are considered breakable
 27 | dsa.generate_private_key(key_size=2047, backend=backends.default_backend())
    |                                   ^^^^
 
-
 error[S505]: EC key sizes below 224 bits are considered breakable
   --> src/mdtest_snippet.py:29:31
    |
 29 | ec.generate_private_key(curve=ec.SECT163R2, backend=backends.default_backend())
    |                               ^^^^^^^^^^^^
 
-
 error[S505]: RSA key sizes below 2048 bits are considered breakable
   --> src/mdtest_snippet.py:33:14
    |
 33 |     key_size=2047,
    |              ^^^^
-
 
 error[S505]: DSA key sizes below 2048 bits are considered breakable
   --> src/mdtest_snippet.py:45:26

@@ -234,7 +234,6 @@ help: Remove the unused suppression code
 6 | # snapshot
   |
 
-
 warning[unused-ignore-comment]: Unused `ty: ignore` directive: 'unresolved-reference'
  --> src/mdtest_snippet.py:5:64
   |

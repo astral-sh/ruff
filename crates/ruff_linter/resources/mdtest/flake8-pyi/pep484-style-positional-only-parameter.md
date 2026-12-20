@@ -96,7 +96,6 @@ error[PYI063]: Use PEP 570 syntax for positional-only parameters
   |              ^^^^^^
 help: Add `/` to function signature
 
-
 error[PYI063]: Use PEP 570 syntax for positional-only parameters
   --> src/mdtest_snippet.pyi:15:23
    |

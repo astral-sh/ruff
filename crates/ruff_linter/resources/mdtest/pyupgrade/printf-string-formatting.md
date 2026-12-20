@@ -130,7 +130,6 @@ help: Replace with format specifiers
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP031]: Use format specifiers instead of percent format
   --> src/mdtest_snippet.py:14:15
    |

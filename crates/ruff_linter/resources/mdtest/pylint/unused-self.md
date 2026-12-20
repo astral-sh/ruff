@@ -215,7 +215,6 @@ error[PLR6301]: Method `developer_greeting` could be a function, class method, o
     |         ^^^^^^^^^^^^^^^^^^
 help: Consider adding `@typing.override` if this method overrides a method from a superclass
 
-
 error[PLR6301]: Method `tstring` could be a function, class method, or static method
    --> src/mdtest_snippet.py:145:9
     |

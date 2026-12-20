@@ -47,7 +47,6 @@ help: Replace with `var = a_dict.get(key, "default1")`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM401]: Use `var = a_dict.get(key, "default2")` instead of an `if` block
   --> src/mdtest_snippet.py:10:1
    |
@@ -313,7 +312,6 @@ help: Replace with `a_dict.get(key, "default3")`
 132 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM401]: Use `a_dict.get(key, "default-1")` instead of an `if` block
    --> src/mdtest_snippet.py:134:7

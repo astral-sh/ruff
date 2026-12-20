@@ -66,7 +66,6 @@ error[PLE0305]: `__index__` does not return an integer
 14 |         return {"1": "1"}  # [invalid-index-return]
    |                ^^^^^^^^^^
 
-
 error[PLE0305]: `__index__` does not return an integer
   --> src/mdtest_snippet.py:20:16
    |

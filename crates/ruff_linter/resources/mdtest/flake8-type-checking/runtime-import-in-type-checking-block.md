@@ -536,7 +536,6 @@ help: Move out of type-checking block
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC004]: Move import `array.array` out of type-checking block. Import is used for more than type hinting.
   --> src/flake8_type_checking/runtime_evaluated_base_classes_1.py:11:23
    |
@@ -558,7 +557,6 @@ help: Move out of type-checking block
 12 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[TC004]: Move import `pandas` out of type-checking block. Import is used for more than type hinting.
   --> src/flake8_type_checking/runtime_evaluated_base_classes_1.py:13:12
@@ -673,7 +671,6 @@ help: Move out of type-checking block
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC004]: Move import `array.array` out of type-checking block. Import is used for more than type hinting.
   --> src/flake8_type_checking/runtime_evaluated_decorators_1.py:13:23
    |
@@ -695,7 +692,6 @@ help: Move out of type-checking block
 14 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[TC004]: Move import `pandas` out of type-checking block. Import is used for more than type hinting.
   --> src/flake8_type_checking/runtime_evaluated_decorators_1.py:15:12

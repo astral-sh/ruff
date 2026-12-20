@@ -126,7 +126,6 @@ help: Remove unicode prefix
 23 |
    |
 
-
 error[UP025]: Remove unicode literals from strings
   --> src/mdtest_snippet.py:22:15
    |
@@ -140,7 +139,6 @@ help: Remove unicode prefix
 23 |
    |
 
-
 error[UP025]: Remove unicode literals from strings
   --> src/mdtest_snippet.py:22:27
    |
@@ -153,7 +151,6 @@ help: Remove unicode prefix
 22 + foo(u"Hello", U"world", a="Hello", b=u"world")  # UP025
 23 |
    |
-
 
 error[UP025]: Remove unicode literals from strings
   --> src/mdtest_snippet.py:22:39

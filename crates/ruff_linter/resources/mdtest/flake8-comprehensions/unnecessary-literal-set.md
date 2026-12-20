@@ -37,7 +37,6 @@ help: Rewrite as a set literal
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C405]: Unnecessary tuple literal (rewrite as a set literal)
  --> src/mdtest_snippet.py:4:1
   |
@@ -52,7 +51,6 @@ help: Rewrite as a set literal
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C405]: Unnecessary list literal (rewrite as a set literal)
  --> src/mdtest_snippet.py:6:1
   |
@@ -66,7 +64,6 @@ help: Rewrite as a set literal
 7 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C405]: Unnecessary tuple literal (rewrite as a set literal)
  --> src/mdtest_snippet.py:8:1
@@ -330,7 +327,6 @@ help: Rewrite as a set literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C405]: Unnecessary list literal (rewrite as a set literal)
  --> src/mdtest_snippet.py:9:22
   |
@@ -368,7 +364,6 @@ help: Rewrite as a set literal
 13 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C405]: Unnecessary list literal (rewrite as a set literal)
   --> src/mdtest_snippet.py:12:23
@@ -408,7 +403,6 @@ help: Rewrite as a set literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C405]: Unnecessary list literal (rewrite as a set literal)
   --> src/mdtest_snippet.py:15:24
    |
@@ -445,7 +439,6 @@ help: Rewrite as a set literal
 18 + f"a { {'a', 'b'} - set(['a']) } b"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C405]: Unnecessary list literal (rewrite as a set literal)
   --> src/mdtest_snippet.py:18:25
@@ -559,7 +552,6 @@ help: Rewrite as a set literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C405]: Unnecessary list literal (rewrite as a set literal)
  --> src/mdtest_snippet.py:9:22
   |
@@ -597,7 +589,6 @@ help: Rewrite as a set literal
 13 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C405]: Unnecessary list literal (rewrite as a set literal)
   --> src/mdtest_snippet.py:12:23
@@ -637,7 +628,6 @@ help: Rewrite as a set literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C405]: Unnecessary list literal (rewrite as a set literal)
   --> src/mdtest_snippet.py:15:24
    |
@@ -674,7 +664,6 @@ help: Rewrite as a set literal
 18 + t"a { {'a', 'b'} - set(['a']) } b"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C405]: Unnecessary list literal (rewrite as a set literal)
   --> src/mdtest_snippet.py:18:25

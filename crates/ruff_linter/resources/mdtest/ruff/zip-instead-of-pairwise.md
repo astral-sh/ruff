@@ -57,7 +57,6 @@ help: Replace `zip()` with `itertools.pairwise()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:16:1
    |
@@ -74,7 +73,6 @@ help: Replace `zip()` with `itertools.pairwise()`
 18 | # snapshot: zip-instead-of-pairwise
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:18:1
@@ -93,7 +91,6 @@ help: Replace `zip()` with `itertools.pairwise()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:20:1
    |
@@ -110,7 +107,6 @@ help: Replace `zip()` with `itertools.pairwise()`
 22 | # snapshot: zip-instead-of-pairwise
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:22:1
@@ -156,7 +152,6 @@ help: Replace `zip()` with `itertools.pairwise()`
 26 | # snapshot: zip-instead-of-pairwise
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:26:6
@@ -205,7 +200,6 @@ help: Replace `zip()` with `itertools.pairwise()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:30:1
    |
@@ -222,7 +216,6 @@ help: Replace `zip()` with `itertools.pairwise()`
 32 | # snapshot: zip-instead-of-pairwise
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF007]: Prefer `itertools.pairwise()` over `zip()` when iterating over successive pairs
   --> src/mdtest_snippet.py:32:1

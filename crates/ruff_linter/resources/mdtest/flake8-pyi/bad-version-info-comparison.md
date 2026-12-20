@@ -105,13 +105,11 @@ error[PYI006]: Use `<` or `>=` for `sys.version_info` comparisons
 11 | if sys.version_info == (3, 9):
    |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PYI006]: Use `<` or `>=` for `sys.version_info` comparisons
   --> src/mdtest_snippet.py:30:6
    |
 30 | elif sys.version_info > (3, 11):
    |      ^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[PYI006]: Use `<` or `>=` for `sys.version_info` comparisons
   --> src/mdtest_snippet.py:34:4

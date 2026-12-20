@@ -51,13 +51,11 @@ error[B018]: Found useless expression. Either assign it to a variable or remove 
 12 |     1j  # Number (complex)
    |     ^^
 
-
 error[B018]: Found useless expression. Either assign it to a variable or remove it.
   --> src/mdtest_snippet.py:27:5
    |
 27 |     [1, 2]  # list
    |     ^^^^^^
-
 
 error[B018]: Found useless expression. Either assign it to a variable or remove it.
   --> src/mdtest_snippet.py:32:5
@@ -145,13 +143,11 @@ error[B018]: Found useless expression. Either assign it to a variable or remove 
 83 |     foo.bar  # Attribute (raise)
    |     ^^^^^^^
 
-
 error[B018]: Found useless attribute access. Either assign it to a variable or remove it.
   --> src/mdtest_snippet.py:86:5
    |
 86 |     object().__class__  # Attribute (raise)
    |     ^^^^^^^^^^^^^^^^^^
-
 
 error[B018]: Found useless expression. Either assign it to a variable or remove it.
   --> src/mdtest_snippet.py:89:5
@@ -330,13 +326,11 @@ error[B018]: Found useless expression. Either assign it to a variable or remove 
 3 | x  # B018
   | ^
 
-
 error[B018]: Found useless expression. Either assign it to a variable or remove it.
  --> src/B018.ipynb:cell 4:4:5
   |
 4 |     x
   |     ^
-
 
 error[B018]: Found useless expression. Either assign it to a variable or remove it.
  --> src/B018.ipynb:cell 6:3:1

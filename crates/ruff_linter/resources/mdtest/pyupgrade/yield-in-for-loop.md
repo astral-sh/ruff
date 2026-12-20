@@ -646,7 +646,6 @@ error[UP028]: Replace `yield` over `for` loop with `yield from`
     | |_________________________^
 help: Replace with `yield from`
 
-
 error[UP028]: Replace `yield` over `for` loop with `yield from`
    --> src/mdtest_snippet.py:169:9
     |

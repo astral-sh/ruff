@@ -36,7 +36,6 @@ help: Remove unused import: `a`
 2 |
   |
 
-
 error[F401]: `a.b` imported but unused
  --> src/f401_preview_submodule.py:5:8
   |
@@ -48,7 +47,6 @@ help: Remove unused import: `a.b`
   - import a.b
 5 |
   |
-
 
 error[F401]: `a.c` imported but unused
  --> src/f401_preview_submodule.py:8:8
@@ -390,7 +388,6 @@ help: Remove unused import: `mlflow.pyfunc.loaders.chat_agent`
 2 |
   |
 
-
 error[F401]: `mlflow.pyfunc.loaders.chat_model` imported but unused
  --> src/f401_preview_submodule.py:5:8
   |
@@ -403,7 +400,6 @@ help: Remove unused import: `mlflow.pyfunc.loaders.chat_model`
 5 |
   |
 
-
 error[F401]: `mlflow.pyfunc.loaders.code_model` imported but unused
  --> src/f401_preview_submodule.py:8:8
   |
@@ -415,7 +411,6 @@ help: Remove unused import: `mlflow.pyfunc.loaders.code_model`
   - import mlflow.pyfunc.loaders.code_model
 8 | from mlflow.utils.pydantic_utils import IS_PYDANTIC_V2_OR_NEWER
   |
-
 
 error[F401]: `mlflow.pyfunc.loaders.responses_agent` imported but unused
   --> src/f401_preview_submodule.py:13:12

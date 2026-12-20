@@ -32,7 +32,6 @@ error[RUF065]: Unnecessary `repr()` conversion when formatting with `%s`. Use `%
 7 | logging.warning("%s %s", repr("1"), *["1234"])  # snapshot: logging-eager-conversion
   |                          ^^^^^^^^^
 
-
 error[RUF065]: Unnecessary `repr()` conversion when formatting with `%s`. Use `%r` instead of `%s`
   --> src/mdtest_snippet.py:13:29
    |
@@ -81,13 +80,11 @@ error[RUF065]: Unnecessary `str()` conversion when formatting with `%s`
 5 | logging.info("Hello %s", str("World!"))
   |                          ^^^^^^^^^^^^^
 
-
 error[RUF065]: Unnecessary `str()` conversion when formatting with `%s`
  --> src/mdtest_snippet.py:7:39
   |
 7 | logging.log(logging.INFO, "Hello %s", str("World!"))
   |                                       ^^^^^^^^^^^^^
-
 
 error[RUF065]: Unnecessary `repr()` conversion when formatting with `%s`. Use `%r` instead of `%s`
   --> src/mdtest_snippet.py:11:26
@@ -178,13 +175,11 @@ error[RUF065]: Unnecessary `ascii()` conversion when formatting with `%s`. Use `
 59 | logging.info("ASCII: %s", ascii("Hello\nWorld"))
    |                           ^^^^^^^^^^^^^^^^^^^^^
 
-
 error[RUF065]: Unnecessary `oct()` conversion when formatting with `%s`. Use `%#o` instead of `%s`
   --> src/mdtest_snippet.py:65:27
    |
 65 | logging.info("Octal: %s", oct(42))
    |                           ^^^^^^^
-
 
 error[RUF065]: Unnecessary `hex()` conversion when formatting with `%s`. Use `%#x` instead of `%s`
   --> src/mdtest_snippet.py:71:25

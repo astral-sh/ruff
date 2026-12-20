@@ -39,7 +39,6 @@ help: Replace with comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF024]: Do not pass mutable objects as values to `dict.fromkeys`
   --> src/mdtest_snippet.py:11:1
    |
@@ -83,7 +82,6 @@ help: Replace with comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF024]: Do not pass mutable objects as values to `dict.fromkeys`
   --> src/mdtest_snippet.py:15:1
    |
@@ -98,7 +96,6 @@ help: Replace with comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF024]: Do not pass mutable objects as values to `dict.fromkeys`
   --> src/mdtest_snippet.py:17:1
    |
@@ -112,7 +109,6 @@ help: Replace with comprehension
 18 | # snapshot: mutable-fromkeys-value
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF024]: Do not pass mutable objects as values to `dict.fromkeys`
   --> src/mdtest_snippet.py:19:1

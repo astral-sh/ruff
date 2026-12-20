@@ -292,7 +292,6 @@ info: Two classes cannot coexist in a class's MRO if their instances have incomp
 7 |     str
   |     --- `str` instances have a distinct memory layout because of the way `str` is implemented in a C extension
 
-
 error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
   --> src/mdtest_snippet.py:13:7
    |
@@ -309,7 +308,6 @@ info: Two classes cannot coexist in a class's MRO if their instances have incomp
    |     --- `int` instances have a distinct memory layout because of the way `int` is implemented in a C extension
 15 |     B,
    |     - `B` instances have a distinct memory layout because `B` defines non-empty `__slots__`
-
 
 error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
   --> src/mdtest_snippet.py:19:7
@@ -331,7 +329,6 @@ info: Two classes cannot coexist in a class's MRO if their instances have incomp
 21 |     str
    |     --- `str` instances have a distinct memory layout because of the way `str` is implemented in a C extension
 
-
 error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
   --> src/mdtest_snippet.py:24:7
    |
@@ -346,20 +343,17 @@ info: Two classes cannot coexist in a class's MRO if their instances have incomp
    |         |    `bytes` instances have a distinct memory layout because of the way `bytes` is implemented in a C extension
    |         `int` instances have a distinct memory layout because of the way `int` is implemented in a C extension
 
-
 error[invalid-typed-dict-header]: `@disjoint_base` cannot be used with `TypedDict` class `Movie`
   --> src/mdtest_snippet.py:31:1
    |
 31 | @disjoint_base  # snapshot: invalid-typed-dict-header
    | ^^^^^^^^^^^^^^
 
-
 error[invalid-protocol]: `@disjoint_base` cannot be used with protocol class `SupportsClose`
   --> src/mdtest_snippet.py:34:1
    |
 34 | @disjoint_base  # snapshot: invalid-protocol
    | ^^^^^^^^^^^^^^
-
 
 error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
   --> src/mdtest_snippet.py:37:7
@@ -398,7 +392,6 @@ error[invalid-generic-class]: Inconsistent type arguments for `Sequence` among c
    |           |      |
    |           |      Later class base inherits from `Sequence[str]`
    |           Earlier class base inherits from `Sequence[int]`
-
 
 error[subclass-of-final-class]: Class `Foo` cannot inherit from final class `range`
   --> src/mdtest_snippet.py:43:11

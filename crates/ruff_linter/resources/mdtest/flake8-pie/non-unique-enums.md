@@ -89,13 +89,11 @@ error[PIE796]: Enum contains duplicate value: `2.5`
 19 |     C = 2.5  # snapshot: non-unique-enums
    |     ^^^^^^^
 
-
 error[PIE796]: Enum contains duplicate value: `False`
   --> src/mdtest_snippet.py:25:5
    |
 25 |     D = False  # snapshot: non-unique-enums
    |     ^^^^^^^^^
-
 
 error[PIE796]: Enum contains duplicate value: `None`
   --> src/mdtest_snippet.py:31:5

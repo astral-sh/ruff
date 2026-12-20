@@ -67,7 +67,6 @@ error[PLW0603]: Using the global statement to update `sys` is discouraged
 19 |     global sys
    |            ^^^
 
-
 error[PLW0603]: Using the global statement to update `namedtuple` is discouraged
   --> src/mdtest_snippet.py:26:12
    |

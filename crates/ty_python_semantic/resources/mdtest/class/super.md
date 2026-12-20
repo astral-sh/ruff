@@ -66,7 +66,6 @@ error[missing-attribute]: Object of type `<super: <class 'B'>, C>` has no attrib
 22 | super(B, C()).b  # snapshot: missing-attribute
    | ^^^^^^^^^^^^^^^
 
-
 error[missing-attribute]: Object of type `<super: <class 'B'>, C>` has no attribute `c`
   --> src/mdtest_snippet.py:23:1
    |
@@ -92,13 +91,11 @@ error[missing-attribute]: Object of type `<super: <class 'A'>, C>` has no attrib
 24 | super(A, C()).a  # snapshot: missing-attribute
    | ^^^^^^^^^^^^^^^
 
-
 error[missing-attribute]: Object of type `<super: <class 'A'>, C>` has no attribute `b`
   --> src/mdtest_snippet.py:25:1
    |
 25 | super(A, C()).b  # snapshot: missing-attribute
    | ^^^^^^^^^^^^^^^
-
 
 error[missing-attribute]: Object of type `<super: <class 'A'>, C>` has no attribute `c`
   --> src/mdtest_snippet.py:26:1
@@ -180,7 +177,6 @@ error[invalid-super-argument]: `<Protocol with members 'bar'>` is an abstract/st
    |
 75 |         reveal_type(super(object, x))
    |                     ^^^^^^^^^^^^^^^^
-
 
 error[invalid-super-argument]: `(int, str, /) -> bool` is an abstract/structural type in `super(<class 'object'>, (int, str, /) -> bool)` call
   --> src/mdtest_snippet.py:79:17
@@ -359,7 +355,6 @@ info[missing-type-argument]: Missing type argument for generic class `Foo` (expe
 61 |     def method3(self: Foo):  # snapshot: missing-type-argument
    |                       ^^^
 
-
 error[invalid-super-argument]: `S@method7` is not an instance or subclass of `<class 'Foo'>` in `super(<class 'Foo'>, S@method7)` call
   --> src/mdtest_snippet.py:82:21
    |
@@ -369,7 +364,6 @@ info: Type variable `S` has `object` as its implicit upper bound
 info: `object` is not an instance or subclass of `<class 'Foo'>`
 help: Consider adding an upper bound to type variable `S`
 
-
 error[invalid-super-argument]: `S@method8` is not an instance or subclass of `<class 'Foo'>` in `super(<class 'Foo'>, S@method8)` call
   --> src/mdtest_snippet.py:88:21
    |
@@ -378,7 +372,6 @@ error[invalid-super-argument]: `S@method8` is not an instance or subclass of `<c
 info: Type variable `S` has upper bound `int`
 info: `int` is not an instance or subclass of `<class 'Foo'>`
 
-
 error[invalid-super-argument]: `S@method9` is not an instance or subclass of `<class 'Foo'>` in `super(<class 'Foo'>, S@method9)` call
   --> src/mdtest_snippet.py:94:21
    |
@@ -386,7 +379,6 @@ error[invalid-super-argument]: `S@method9` is not an instance or subclass of `<c
    |                     ^^^^^^^
 info: Type variable `S` has constraints `int, str`
 info: `int | str` is not an instance or subclass of `<class 'Foo'>`
-
 
 error[invalid-super-argument]: `S@method10` is a type variable with an abstract/structural type as its bounds or constraints, in `super(<class 'Foo'>, S@method10)` call
    --> src/mdtest_snippet.py:100:21

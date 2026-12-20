@@ -938,7 +938,6 @@ help: Organize imports
 6 |     case 2:
   |
 
-
 error[I001]: Import block is un-sorted or un-formatted
  --> src/match_case.py:8:9
   |
@@ -986,7 +985,6 @@ help: Organize imports
   -     import os
 5 | else:
   |
-
 
 error[I001]: Import block is un-sorted or un-formatted
  --> src/preserve_indentation.py:7:5
@@ -2198,7 +2196,6 @@ error[I001]: Import block is un-sorted or un-formatted
   | |_________^
 help: Organize imports
 
-
 error[I001]: Import block is un-sorted or un-formatted
  --> src/trailing_suffix.py:7:5
   |
@@ -2405,7 +2402,6 @@ help: Organize imports
 18 |
    |
 
-
 error[I001]: Import block is un-sorted or un-formatted
   --> src/split.py:22:5
    |
@@ -2420,7 +2416,6 @@ help: Organize imports
    -     import B
 24 |
    |
-
 
 error[I001]: Import block is un-sorted or un-formatted
   --> src/split.py:33:1
@@ -2543,7 +2538,6 @@ help: Organize imports
 14 |
    |
 
-
 error[I001]: Import block is un-sorted or un-formatted
   --> src/trailing_comment.py:19:1
    |
@@ -2566,7 +2560,6 @@ help: Organize imports
 20 | from mylib import (
    |
 
-
 error[I001]: Import block is un-sorted or un-formatted
   --> src/trailing_comment.py:38:1
    |
@@ -2586,7 +2579,6 @@ help: Organize imports
 39 |
    |
 
-
 error[I001]: Import block is un-sorted or un-formatted
   --> src/trailing_comment.py:46:1
    |
@@ -2605,7 +2597,6 @@ help: Organize imports
 46 + from mylib import MyClient  # some comment
 47 |
    |
-
 
 error[I001]: Import block is un-sorted or un-formatted
   --> src/trailing_comment.py:55:1
@@ -3693,7 +3684,6 @@ help: Organize imports
 5 | x = 1
   |
 
-
 error[I001]: Import block is un-sorted or un-formatted
  --> src/insert_empty_lines.py:6:1
   |
@@ -3708,7 +3698,6 @@ help: Organize imports
 10 | def f():
    |
 
-
 error[I001]: Import block is un-sorted or un-formatted
   --> src/insert_empty_lines.py:17:1
    |
@@ -3721,7 +3710,6 @@ help: Organize imports
 19 +
 20 | """Docstring"""
    |
-
 
 error[I001]: Import block is un-sorted or un-formatted
   --> src/insert_empty_lines.py:56:1
@@ -3810,7 +3798,6 @@ help: Organize imports
 21 |
    |
 
-
 error[I001]: Import block is un-sorted or un-formatted
   --> src/mdtest_snippet.py:27:5
    |
@@ -3825,7 +3812,6 @@ help: Organize imports
    -     import abc
 29 |
    |
-
 
 error[I001]: Import block is un-sorted or un-formatted
   --> src/mdtest_snippet.py:35:5

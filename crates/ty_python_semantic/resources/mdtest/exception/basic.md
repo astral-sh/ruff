@@ -317,14 +317,12 @@ error[invalid-exception-caught]: Invalid object caught in an exception handler
    |            ^ Object has type `type[str]`
 info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
 
-
 error[invalid-exception-caught]: Invalid tuple caught in an exception handler
   --> src/mdtest_snippet.py:22:12
    |
 22 |     except y as f:
    |            ^ Object has type `tuple[type[OSError], type[RuntimeError], int]`
 info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
-
 
 error[invalid-exception-caught]: Invalid tuple caught in an exception handler
   --> src/mdtest_snippet.py:25:12
@@ -507,7 +505,6 @@ help: Use `NotImplementedError` instead
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-raise]: Cannot use `NotImplemented` as an exception cause
  --> src/mdtest_snippet.py:4:31
   |
@@ -523,7 +520,6 @@ info: An exception cause must be an instance of `BaseException`, subclass of `Ba
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-exception-caught]: Cannot catch `NotImplemented` in an exception handler
  --> src/mdtest_snippet.py:6:8
   |
@@ -538,7 +534,6 @@ info: Can only catch a subclass of `BaseException` or tuple of `BaseException` s
 7 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[invalid-exception-caught]: Invalid tuple caught in an exception handler
  --> src/mdtest_snippet.py:9:8

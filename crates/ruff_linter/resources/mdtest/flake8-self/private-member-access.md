@@ -335,20 +335,17 @@ error[SLF001]: Private member accessed: `_private`
 34 |         if self.bar._private:  # SLF001
    |            ^^^^^^^^^^^^^^^^^
 
-
 error[SLF001]: Private member accessed: `_private`
   --> src/mdtest_snippet.py:37:12
    |
 37 |         if self.bar()._private:  # SLF001
    |            ^^^^^^^^^^^^^^^^^^^
 
-
 error[SLF001]: Private member accessed: `_private_thing`
   --> src/mdtest_snippet.py:40:12
    |
 40 |         if Bar._private_thing:  # SLF001
    |            ^^^^^^^^^^^^^^^^^^
-
 
 error[SLF001]: Private member accessed: `_private_thing`
   --> src/mdtest_snippet.py:46:12

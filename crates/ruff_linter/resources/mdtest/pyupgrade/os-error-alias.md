@@ -37,7 +37,6 @@ help: Replace with builtin `OSError`
 7 |     pass
   |
 
-
 error[UP024]: Replace aliased errors with `OSError`
  --> src/mdtest_snippet.py:9:8
   |

@@ -35,13 +35,11 @@ error[B034]: `re.sub` should pass `count` and `flags` as keyword arguments to av
 5 | re.sub("a", "b", "aaa", re.IGNORECASE)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B034]: `re.sub` should pass `count` and `flags` as keyword arguments to avoid confusion due to unintuitive argument positions
  --> src/mdtest_snippet.py:7:1
   |
 7 | re.sub("a", "b", "aaa", 5)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B034]: `re.sub` should pass `count` and `flags` as keyword arguments to avoid confusion due to unintuitive argument positions
  --> src/mdtest_snippet.py:9:1
@@ -49,13 +47,11 @@ error[B034]: `re.sub` should pass `count` and `flags` as keyword arguments to av
 9 | re.sub("a", "b", "aaa", 5, re.IGNORECASE)
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B034]: `re.subn` should pass `count` and `flags` as keyword arguments to avoid confusion due to unintuitive argument positions
   --> src/mdtest_snippet.py:11:1
    |
 11 | re.subn("a", "b", "aaa", re.IGNORECASE)
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B034]: `re.subn` should pass `count` and `flags` as keyword arguments to avoid confusion due to unintuitive argument positions
   --> src/mdtest_snippet.py:15:1
@@ -85,13 +81,11 @@ error[B034]: `re.split` should pass `maxsplit` and `flags` as keyword arguments 
 17 | re.split(" ", "a a a a", re.I)
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B034]: `re.split` should pass `maxsplit` and `flags` as keyword arguments to avoid confusion due to unintuitive argument positions
   --> src/mdtest_snippet.py:21:1
    |
 21 | re.split(" ", "a a a a", 2, re.I)
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B034]: `re.sub` should pass `count` and `flags` as keyword arguments to avoid confusion due to unintuitive argument positions
   --> src/mdtest_snippet.py:23:1

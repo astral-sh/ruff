@@ -29,7 +29,6 @@ help: Remove unused positional arguments at position(s): 0
 2 | print("{x}".format("!"))  # snapshot: str-format-unused-positional-arguments
   |
 
-
 error[F523]: `.format` call has unused arguments at position(s): 0
  --> src/mdtest_snippet.py:2:7
   |
@@ -81,14 +80,12 @@ help: Remove unused positional arguments at position(s): 1
 3 | # snapshot: str-format-unused-positional-arguments
   |
 
-
 error[F523]: `.format` call has unused arguments at position(s): 0, 2
  --> src/mdtest_snippet.py:4:1
   |
 4 | "{1}".format(1, 2, 3)  # F523
   | ^^^^^^^^^^^^^^^^^^^^^
 help: Remove unused positional arguments at position(s): 0, 2
-
 
 error[F523]: `.format` call has unused arguments at position(s): 2
  --> src/mdtest_snippet.py:7:1
@@ -103,7 +100,6 @@ help: Remove unused positional arguments at position(s): 2
 8 | # snapshot: str-format-unused-positional-arguments
   |
 
-
 error[F523]: `.format` call has unused arguments at position(s): 1
  --> src/mdtest_snippet.py:9:1
   |
@@ -116,7 +112,6 @@ help: Remove unused positional arguments at position(s): 1
 9  + "{0}{2}".format(1, )  # F523, # F524
 10 | # snapshot: str-format-unused-positional-arguments
    |
-
 
 error[F523]: `.format` call has unused arguments at position(s): 0, 3
   --> src/mdtest_snippet.py:11:1
@@ -152,7 +147,6 @@ help: Remove unused positional arguments at position(s): 1
 14 | # snapshot: str-format-unused-positional-arguments
    |
 
-
 error[F523]: `.format` call has unused arguments at position(s): 1, 2
   --> src/mdtest_snippet.py:15:1
    |
@@ -165,7 +159,6 @@ help: Remove unused positional arguments at position(s): 1, 2
 15 + "{}".format(1, )  # F523
 16 | "{:{}}".format(1, 2)  # No issues
    |
-
 
 error[F523]: `.format` call has unused arguments at position(s): 2
   --> src/mdtest_snippet.py:18:1
@@ -224,7 +217,6 @@ help: Remove unused positional arguments at position(s): 1, 2
 26 | # snapshot: str-format-unused-positional-arguments
    |
 
-
 error[F523]: `.format` call has unused arguments at position(s): 2
   --> src/mdtest_snippet.py:27:1
    |
@@ -259,14 +251,12 @@ error[F523]: `.format` call has unused arguments at position(s): 0
    | ^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unused positional arguments at position(s): 0
 
-
 error[F523]: `.format` call has unused arguments at position(s): 0, 2
   --> src/mdtest_snippet.py:31:1
    |
 31 | "{1}{3}".format(1, 2, 3, 4)  # F523, # F524
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unused positional arguments at position(s): 0, 2
-
 
 error[F523]: `.format` call has unused arguments at position(s): 0
   --> src/mdtest_snippet.py:33:1
@@ -310,7 +300,6 @@ help: Remove unused positional arguments at position(s): 0
 36 |
    |
 
-
 error[F523]: `.format` call has unused arguments at position(s): 0
   --> src/mdtest_snippet.py:39:1
    |
@@ -323,7 +312,6 @@ help: Remove unused positional arguments at position(s): 0
 39 + "Hello"
 40 | # snapshot: str-format-unused-positional-arguments
    |
-
 
 error[F523]: `.format` call has unused arguments at position(s): 0
   --> src/mdtest_snippet.py:41:1
@@ -366,7 +354,6 @@ help: Remove unused positional arguments at position(s): 1
 45 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F523]: `.format` call has unused arguments at position(s): 1
   --> src/mdtest_snippet.py:47:1

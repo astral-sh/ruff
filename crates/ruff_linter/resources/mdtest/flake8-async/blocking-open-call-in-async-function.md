@@ -83,7 +83,6 @@ error[ASYNC230]: Async functions should not open files with blocking methods lik
 5 |     open("")  # snapshot: blocking-open-call-in-async-function
   |     ^^^^
 
-
 error[ASYNC230]: Async functions should not open files with blocking methods like `open`
  --> src/mdtest_snippet.py:6:5
   |
@@ -125,13 +124,11 @@ error[ASYNC230]: Async functions should not open files with blocking methods lik
 30 |     Path("foo").open()  # snapshot: blocking-open-call-in-async-function
    |     ^^^^^^^^^^^^^^^^
 
-
 error[ASYNC230]: Async functions should not open files with blocking methods like `open`
   --> src/mdtest_snippet.py:34:5
    |
 34 |     p.open()  # snapshot: blocking-open-call-in-async-function
    |     ^^^^^^
-
 
 error[ASYNC230]: Async functions should not open files with blocking methods like `open`
   --> src/mdtest_snippet.py:37:10
@@ -161,7 +158,6 @@ error[ASYNC230]: Async functions should not open files with blocking methods lik
    |
 43 |         p.open()  # snapshot: blocking-open-call-in-async-function
    |         ^^^^^^
-
 
 error[ASYNC230]: Async functions should not open files with blocking methods like `open`
   --> src/mdtest_snippet.py:48:5

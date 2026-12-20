@@ -41,13 +41,11 @@ error[B032]: Possible unintentional type annotation (using `:`). Did you mean to
 4 | dct["b"]: 2
   | ^^^^^^^^^^^
 
-
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
  --> src/mdtest_snippet.py:6:1
   |
 6 | dct.b: 2
   | ^^^^^^^^
-
 
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
  --> src/mdtest_snippet.py:9:1
@@ -55,13 +53,11 @@ error[B032]: Possible unintentional type annotation (using `:`). Did you mean to
 9 | dct["b"]: "test"
   | ^^^^^^^^^^^^^^^^
 
-
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
   --> src/mdtest_snippet.py:11:1
    |
 11 | dct.b: "test"
    | ^^^^^^^^^^^^^
-
 
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
   --> src/mdtest_snippet.py:15:1
@@ -69,20 +65,17 @@ error[B032]: Possible unintentional type annotation (using `:`). Did you mean to
 15 | dct["b"]: test
    | ^^^^^^^^^^^^^^
 
-
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
   --> src/mdtest_snippet.py:17:1
    |
 17 | dct["b"]: test.lower()
    | ^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
   --> src/mdtest_snippet.py:19:1
    |
 19 | dct.b: test
    | ^^^^^^^^^^^
-
 
 error[B032]: Possible unintentional type annotation (using `:`). Did you mean to assign (using `=`)?
   --> src/mdtest_snippet.py:21:1

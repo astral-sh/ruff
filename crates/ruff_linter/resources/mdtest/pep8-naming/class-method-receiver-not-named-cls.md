@@ -51,7 +51,6 @@ help: Rename `self` to `cls`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[N804]: First argument of a class method should be named `cls`
  --> src/mdtest_snippet.py:9:20
   |

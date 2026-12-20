@@ -88,7 +88,6 @@ help: Merge `global` statements
 13 |     pass
    |
 
-
 error[FURB154]: Use of repeated consecutive `global`
   --> src/mdtest_snippet.py:16:5
    |
@@ -146,7 +145,6 @@ help: Merge `nonlocal` statements
 24 |
    |
 
-
 error[FURB154]: Use of repeated consecutive `nonlocal`
   --> src/mdtest_snippet.py:28:9
    |
@@ -164,7 +162,6 @@ help: Merge `nonlocal` statements
 29 |
    |
 
-
 error[FURB154]: Use of repeated consecutive `nonlocal`
   --> src/mdtest_snippet.py:34:9
    |
@@ -179,7 +176,6 @@ help: Merge `nonlocal` statements
 34 +         nonlocal x, y
 35 |         pass
    |
-
 
 error[FURB154]: Use of repeated consecutive `nonlocal`
   --> src/mdtest_snippet.py:38:9
@@ -232,7 +228,6 @@ help: Merge `global` statements
 46 |         # snapshot: consecutive-global-or-nonlocal-statements
    |
 
-
 error[FURB154]: Use of repeated consecutive `nonlocal`
   --> src/mdtest_snippet.py:48:9
    |
@@ -247,7 +242,6 @@ help: Merge `nonlocal` statements
 48 +         nonlocal y, z
 49 |
    |
-
 
 error[FURB154]: Use of repeated consecutive `nonlocal`
   --> src/mdtest_snippet.py:54:9

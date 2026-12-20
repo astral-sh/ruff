@@ -182,13 +182,11 @@ error[F821]: Undefined name `Y`
 4 | List[TypedDict("x", {"x": "Y"})]
   |                            ^
 
-
 error[F821]: Undefined name `Y`
  --> src/mdtest_snippet.py:6:30
   |
 6 | List[NamedTuple("a", [("a", "Y")])]
   |                              ^
-
 
 error[F821]: Undefined name `Y`
  --> src/mdtest_snippet.py:8:25
@@ -196,20 +194,17 @@ error[F821]: Undefined name `Y`
 8 | List[NamedTuple("a", a="Y")]
   |                         ^
 
-
 error[F821]: Undefined name `a`
   --> src/mdtest_snippet.py:10:33
    |
 10 | List[TypedDict("x", {"x": List["a"]})]
    |                                 ^
 
-
 error[F821]: Undefined name `C`
   --> src/mdtest_snippet.py:12:26
    |
 12 | List[TypeVar("A", bound="C")]
    |                          ^
-
 
 error[F821]: Undefined name `C`
   --> src/mdtest_snippet.py:14:25

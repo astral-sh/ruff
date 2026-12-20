@@ -166,7 +166,6 @@ help: Remove docstring
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PIE790]: Unnecessary `...` literal
  --> src/mdtest_snippet.pyi:5:5
   |

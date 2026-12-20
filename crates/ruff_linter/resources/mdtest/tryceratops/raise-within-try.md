@@ -41,13 +41,11 @@ error[TRY301]: Abstract `raise` to an inner function
 9 |             raise MyException(a)
   |             ^^^^^^^^^^^^^^^^^^^^
 
-
 error[TRY301]: Abstract `raise` to an inner function
   --> src/mdtest_snippet.py:12:9
    |
 12 |         raise MyException(a)
    |         ^^^^^^^^^^^^^^^^^^^^
-
 
 error[TRY301]: Abstract `raise` to an inner function
   --> src/mdtest_snippet.py:18:17

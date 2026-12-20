@@ -36,7 +36,6 @@ help: Remove commented-out code
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[ERA001]: Found commented-out code
  --> src/mdtest_snippet.py:4:1
   |
@@ -182,7 +181,6 @@ help: Remove commented-out code
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[ERA001]: Found commented-out code
   --> src/mdtest_snippet.py:10:5
    |
@@ -253,7 +251,6 @@ help: Remove commented-out code
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[ERA001]: Found commented-out code
  --> src/mdtest_snippet.py:4:1
   |
@@ -266,7 +263,6 @@ help: Remove commented-out code
 4 | # snapshot:
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[ERA001]: Found commented-out code
  --> src/mdtest_snippet.py:6:1
@@ -281,7 +277,6 @@ help: Remove commented-out code
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[ERA001]: Found commented-out code
  --> src/mdtest_snippet.py:8:1
   |
@@ -294,7 +289,6 @@ help: Remove commented-out code
 8 | # snapshot:
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[ERA001]: Found commented-out code
   --> src/mdtest_snippet.py:10:1
@@ -309,7 +303,6 @@ help: Remove commented-out code
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[ERA001]: Found commented-out code
   --> src/mdtest_snippet.py:12:1
    |
@@ -322,7 +315,6 @@ help: Remove commented-out code
 12 | # snapshot:
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[ERA001]: Found commented-out code
   --> src/mdtest_snippet.py:14:1
@@ -366,7 +358,6 @@ help: Remove commented-out code
 3 | #   "requests<3",
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[ERA001]: Found commented-out code
  --> src/mdtest_snippet.py:7:1
@@ -466,7 +457,6 @@ help: Remove commented-out code
 4 | #   "requests<3",
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
-
 
 error[ERA001]: Found commented-out code
  --> src/mdtest_snippet.py:8:1

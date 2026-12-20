@@ -67,7 +67,6 @@ help: Remove `pytest.mark.asyncio`
 13 | @pytest.fixture()
    |
 
-
 error[PT024]: `pytest.mark.asyncio` is unnecessary for fixtures
   --> src/mdtest_snippet.py:20:1
    |
@@ -80,7 +79,6 @@ help: Remove `pytest.mark.asyncio`
 20 | @pytest.fixture()
    |
 
-
 error[PT024]: `pytest.mark.asyncio` is unnecessary for fixtures
   --> src/mdtest_snippet.py:28:1
    |
@@ -92,7 +90,6 @@ help: Remove `pytest.mark.asyncio`
    - @pytest.mark.asyncio()
 28 | async def my_fixture():  # Error after
    |
-
 
 error[PT024]: `pytest.mark.asyncio` is unnecessary for fixtures
   --> src/mdtest_snippet.py:35:1

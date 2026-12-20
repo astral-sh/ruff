@@ -36,7 +36,6 @@ help: Replace with `callable()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B004]: Using `hasattr(x, "__call__")` to test if x is callable is unreliable. Use `callable(x)` for consistent results.
  --> src/mdtest_snippet.py:7:8
   |
@@ -74,7 +73,6 @@ help: Replace with `callable()`
 15 |         print("B U G")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B004]: Using `hasattr(x, "__call__")` to test if x is callable is unreliable. Use `callable(x)` for consistent results.
   --> src/mdtest_snippet.py:17:8

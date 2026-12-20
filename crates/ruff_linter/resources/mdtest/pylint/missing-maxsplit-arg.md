@@ -53,7 +53,6 @@ help: Pass `maxsplit=1` into `str.split()`
 15 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:16:1
    |
@@ -67,7 +66,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 17 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:18:1
    |
@@ -80,7 +78,6 @@ help: Use `str.split()` and pass `maxsplit=1`
 18 + "1,2,3".split(",", maxsplit=1)[0]  # [missing-maxsplit-arg]
 19 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:20:1
@@ -185,7 +182,6 @@ help: Pass `maxsplit=1` into `str.split()`
 39 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:40:1
    |
@@ -199,7 +195,6 @@ help: Pass `maxsplit=1` into `str.split()`
 41 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:42:1
    |
@@ -212,7 +207,6 @@ help: Pass `maxsplit=1` into `str.split()`
 42 + SEQ[:3].split(",", maxsplit=1)[0]  # [missing-maxsplit-arg]
 43 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:44:1
@@ -255,7 +249,6 @@ help: Pass `maxsplit=1` into `str.split()`
 53 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:54:1
    |
@@ -269,7 +262,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 55 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:56:1
    |
@@ -282,7 +274,6 @@ help: Use `str.split()` and pass `maxsplit=1`
 56 + "1,2,3".split(maxsplit=1, sep=",")[0]  # [missing-maxsplit-arg]
 57 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:58:1
@@ -323,7 +314,6 @@ help: Pass `maxsplit=1` into `str.split()`
 61 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:62:1
    |
@@ -336,7 +326,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 62 + "1,2,3".rsplit("split", maxsplit=1)[-1]  # [missing-maxsplit-arg]
 63 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:64:1
@@ -379,7 +368,6 @@ help: Pass `maxsplit=1` into `str.split()`
 67 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:68:1
    |
@@ -392,7 +380,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 68 + Bar.split.rsplit(",", maxsplit=1)[-1]  # [missing-maxsplit-arg]
 69 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:70:1
@@ -461,7 +448,6 @@ help: Pass `maxsplit=1` into `str.split()`
 78 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:77:1
    |
@@ -474,7 +460,6 @@ help: Pass `maxsplit=1` into `str.split()`
 77 + SEQ.split("(")[0].split("[", maxsplit=1)[0]  # [missing-maxsplit-arg]
 78 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:80:1
@@ -489,7 +474,6 @@ help: Pass `maxsplit=1` into `str.split()`
 81 | # snapshot: missing-maxsplit-arg
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:80:1
    |
@@ -502,7 +486,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 80 + SEQ.split("(")[0].rsplit("[", maxsplit=1)[-1]  # [missing-maxsplit-arg]
 81 | # snapshot: missing-maxsplit-arg
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:84:1
@@ -517,7 +500,6 @@ help: Pass `maxsplit=1` into `str.split()`
 85 | "1,2,3".split(",")[1]
    |
 
-
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:84:1
    |
@@ -530,7 +512,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 84 + SEQ.split("(")[0].split("[")[0].rsplit(".", maxsplit=1)[-1]  # [missing-maxsplit-arg]
 85 | "1,2,3".split(",")[1]
    |
-
 
 error[PLC0207]: String is split more times than necessary
   --> src/mdtest_snippet.py:84:1
@@ -686,7 +667,6 @@ help: Pass `maxsplit=1` into `str.split()`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLC0207]: String is split more times than necessary
    --> src/mdtest_snippet.py:164:1
     |
@@ -700,7 +680,6 @@ help: Pass `maxsplit=1` into `str.split()`
 165 | kwargs_with_maxsplit = {"sep": ",", "maxsplit": 1}
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC0207]: String is split more times than necessary
    --> src/mdtest_snippet.py:167:1
@@ -742,7 +721,6 @@ help: Pass `maxsplit=1` into `str.split()`
 170 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLC0207]: String is split more times than necessary
    --> src/mdtest_snippet.py:173:1

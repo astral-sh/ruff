@@ -27,13 +27,11 @@ error[RUF060]: Unnecessary membership test on empty collection
 2 | 1 in []
   | ^^^^^^^
 
-
 error[RUF060]: Unnecessary membership test on empty collection
  --> src/mdtest_snippet.py:4:1
   |
 4 | 1 not in []
   | ^^^^^^^^^^^
-
 
 error[RUF060]: Unnecessary membership test on empty collection
  --> src/mdtest_snippet.py:6:1

@@ -72,7 +72,6 @@ error[E721]: Use `is` and `is not` for type comparisons, or `isinstance()` for i
 20 | assert type(res) == type(False) or type(res) == type(None)
    |        ^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[E721]: Use `is` and `is not` for type comparisons, or `isinstance()` for isinstance checks
   --> src/mdtest_snippet.py:20:36
    |

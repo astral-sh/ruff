@@ -27,14 +27,12 @@ error[missing-argument]: No arguments provided for required parameters `*args`, 
   |         ^^^^^^
 info: These arguments are required because `ParamSpec` `P` could represent any set of parameters at runtime
 
-
 error[missing-argument]: No argument provided for required parameter `**kwargs`
  --> src/mdtest_snippet.py:6:9
   |
 6 |         func(*args)  # snapshot: missing-argument
   |         ^^^^^^^^^^^
 info: These arguments are required because `ParamSpec` `P` could represent any set of parameters at runtime
-
 
 error[missing-argument]: No argument provided for required parameter `*args`
  --> src/mdtest_snippet.py:7:9

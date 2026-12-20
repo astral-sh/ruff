@@ -53,7 +53,6 @@ help: Add missing whitespace
 3 | # snapshot: missing-whitespace
   |
 
-
 error[E231]: Missing whitespace after `,`
  --> src/mdtest_snippet.py:4:5
   |
@@ -66,7 +65,6 @@ help: Add missing whitespace
 4 + a[b1, :]
 5 | # snapshot: missing-whitespace
   |
-
 
 error[E231]: Missing whitespace after `:`
  --> src/mdtest_snippet.py:6:10
@@ -142,7 +140,6 @@ help: Add missing whitespace
 2 + f"{(a, b)}"
 3 |
   |
-
 
 error[E231]: Missing whitespace after `:`
   --> src/mdtest_snippet.py:15:37
@@ -265,7 +262,6 @@ help: Add missing whitespace
 50 |             },
    |
 
-
 error[E231]: Missing whitespace after `,`
   --> src/mdtest_snippet.py:49:24
    |
@@ -312,7 +308,6 @@ help: Add missing whitespace
 4 + def pep_696_bad[A: object="foo"[::-1], B:object =[[["foo", "bar"]]], C:object= bytes](
 5 |     # snapshot: missing-whitespace
   |
-
 
 error[E231]: Missing whitespace after `:`
  --> src/mdtest_snippet.py:6:6
@@ -371,7 +366,6 @@ help: Add missing whitespace
 16 + class PEP696Bad[A: object="foo"[::-1], B:object =[[["foo", "bar"]]], C:object= bytes]:
 17 |     # snapshot: missing-whitespace
    |
-
 
 error[E231]: Missing whitespace after `:`
   --> src/mdtest_snippet.py:20:29
@@ -441,7 +435,6 @@ help: Add missing whitespace
 2 + t"{(a, b)}"
 3 |
   |
-
 
 error[E231]: Missing whitespace after `:`
   --> src/mdtest_snippet.py:15:37

@@ -28,7 +28,6 @@ help: Remove unnecessary dict
 2 | {**{"bar": 10}, "a": "b"}  # snapshot: unnecessary-spread
   |
 
-
 error[PIE800]: Unnecessary spread `**`
  --> src/mdtest_snippet.py:2:4
   |
@@ -63,7 +62,6 @@ help: Remove unnecessary dict
 3 + foo({**foo, "bar": True})  # snapshot: unnecessary-spread
 4 | {**foo, **{"bar": 10}}  # snapshot: unnecessary-spread
   |
-
 
 error[PIE800]: Unnecessary spread `**`
  --> src/mdtest_snippet.py:4:11

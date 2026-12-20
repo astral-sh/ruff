@@ -123,7 +123,6 @@ error[PYI043]: Private type alias `_PrivateAliasT` should not be suffixed with `
 11 | _PrivateAliasT: TypeAlias = str | int  # PYI043, since this ends in a T
    | ^^^^^^^^^^^^^^
 
-
 error[PYI043]: Private type alias `_FooT` should not be suffixed with `T` (the `T` suffix implies that an object is a `TypeVar`)
   --> src/mdtest_snippet.py:30:6
    |

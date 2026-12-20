@@ -107,7 +107,6 @@ error[TRY203]: Remove exception handler; error is immediately re-raised
 36 | |         raise
    | |_____________^
 
-
 error[TRY203]: Remove exception handler; error is immediately re-raised
   --> src/mdtest_snippet.py:42:5
    |

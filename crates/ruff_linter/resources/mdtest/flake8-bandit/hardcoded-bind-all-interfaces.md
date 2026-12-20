@@ -87,13 +87,11 @@ error[S104]: Possible binding to all interfaces
 23 | "0.0.0.0" f"0.0.0.0{expr}0.0.0.0"
    | ^^^^^^^^^
 
-
 error[S104]: Possible binding to all interfaces
   --> src/mdtest_snippet.py:23:13
    |
 23 | "0.0.0.0" f"0.0.0.0{expr}0.0.0.0"
    |             ^^^^^^^
-
 
 error[S104]: Possible binding to all interfaces
   --> src/mdtest_snippet.py:23:26

@@ -357,7 +357,6 @@ info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention 
    |        Prior parameter here was positional-or-keyword
 info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
 
-
 info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
   --> src/mdtest_snippet.py:22:16
    |
@@ -366,7 +365,6 @@ info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention 
    |        |
    |        Prior parameter here was positional-or-keyword
 info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
-
 
 info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
   --> src/mdtest_snippet.py:23:22
@@ -460,7 +458,6 @@ info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention 
    |                       Prior parameter here was positional-or-keyword
 info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
 
-
 error[positional-only-parameter-as-kwarg]: Positional-only parameter 2 (`__x`) passed as keyword argument of bound method `C.method`
   --> src/mdtest_snippet.py:63:14
    |
@@ -471,7 +468,6 @@ info: Method signature here
    |
 48 |     def method(self, __x: int): ...
    |         ^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[positional-only-parameter-as-kwarg]: Positional-only parameter 2 (`__x`) passed as keyword argument of bound method `C.class_method`
   --> src/mdtest_snippet.py:65:16
@@ -1761,7 +1757,6 @@ info: Function defined here
 7 | def f(x: Sized): ...
   |     ^ -------- Parameter declared here
 
-
 error[invalid-argument-type]: Argument to function `f` is incorrect
   --> src/mdtest_snippet.py:15:7
    |
@@ -1776,7 +1771,6 @@ info: Function defined here
 7 | def f(x: Sized): ...
   |     ^ -------- Parameter declared here
 
-
 error[invalid-argument-type]: Argument to function `f` is incorrect
   --> src/mdtest_snippet.py:16:7
    |
@@ -1790,7 +1784,6 @@ info: Function defined here
   |
 7 | def f(x: Sized): ...
   |     ^ -------- Parameter declared here
-
 
 error[invalid-argument-type]: Argument to function `f` is incorrect
   --> src/mdtest_snippet.py:17:7
@@ -2387,7 +2380,6 @@ info: Function defined here
    |
 11 | def f(**kwargs: int) -> None: ...
    |     ^ ------------- Parameter declared here
-
 
 error[invalid-argument-type]: Argument to function `f` is incorrect
   --> src/mdtest_snippet.py:15:3

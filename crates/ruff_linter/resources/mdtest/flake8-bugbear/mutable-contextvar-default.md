@@ -60,14 +60,12 @@ error[B039]: Do not use mutable data structures for `ContextVar` defaults
    |                          ^^
 help: Replace with `None`; initialize with `.set()``
 
-
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:19:26
    |
 19 | ContextVar("cv", default={})  # snapshot: mutable-contextvar-default
    |                          ^^
 help: Replace with `None`; initialize with `.set()``
-
 
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:20:26
@@ -76,14 +74,12 @@ error[B039]: Do not use mutable data structures for `ContextVar` defaults
    |                          ^^^^^^
 help: Replace with `None`; initialize with `.set()``
 
-
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:26:26
    |
 26 | ContextVar("cv", default=[char for char in "foo"])
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `None`; initialize with `.set()``
-
 
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:28:26
@@ -92,14 +88,12 @@ error[B039]: Do not use mutable data structures for `ContextVar` defaults
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `None`; initialize with `.set()``
 
-
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:30:26
    |
 30 | ContextVar("cv", default={char: idx for idx, char in enumerate("foo")})
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `None`; initialize with `.set()``
-
 
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:31:26
@@ -108,14 +102,12 @@ error[B039]: Do not use mutable data structures for `ContextVar` defaults
    |                          ^^^^^^^^^^^^^^^^^^^
 help: Replace with `None`; initialize with `.set()``
 
-
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:32:26
    |
 32 | ContextVar("cv", default=set[str]())  # snapshot: mutable-contextvar-default
    |                          ^^^^^^^^^^
 help: Replace with `None`; initialize with `.set()``
-
 
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:33:36
@@ -155,7 +147,6 @@ error[B039]: Do not use mutable data structures for `ContextVar` defaults
 38 | ContextVar("cv", default=bar())  # snapshot: mutable-contextvar-default
    |                          ^^^^^
 help: Replace with `None`; initialize with `.set()``
-
 
 error[B039]: Do not use mutable data structures for `ContextVar` defaults
   --> src/mdtest_snippet.py:39:26

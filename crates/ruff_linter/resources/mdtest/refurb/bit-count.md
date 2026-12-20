@@ -38,7 +38,6 @@ help: Replace with `(x).bit_count()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB161]: Use of `bin(10).count('1')`
  --> src/mdtest_snippet.py:9:9
   |
@@ -51,7 +50,6 @@ help: Replace with `(10).bit_count()`
 9  + count = (10).bit_count()  # snapshot: bit-count
 10 | count = bin(0b1010).count("1")  # snapshot: bit-count
    |
-
 
 error[FURB161]: Use of `bin(0b1010).count('1')`
   --> src/mdtest_snippet.py:10:9
@@ -87,7 +85,6 @@ help: Replace with `0xA.bit_count()`
 11 + count = 0xA.bit_count()  # snapshot: bit-count
 12 | count = bin(0o12).count("1")  # snapshot: bit-count
    |
-
 
 error[FURB161]: Use of `bin(0o12).count('1')`
   --> src/mdtest_snippet.py:12:9
@@ -133,7 +130,6 @@ help: Replace with `(0x10 + 0x1000).bit_count()`
 14 | count = bin(ten()).count("1")  # snapshot: bit-count
    |
 
-
 error[FURB161]: Use of `bin(ten()).count('1')`
   --> src/mdtest_snippet.py:14:9
    |
@@ -148,7 +144,6 @@ help: Replace with `ten().bit_count()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB161]: Use of `bin(10).count('1')`
   --> src/mdtest_snippet.py:15:9
    |
@@ -161,7 +156,6 @@ help: Replace with `(10).bit_count()`
 15 + count = (10).bit_count()  # snapshot: bit-count
 16 | count = bin("10" "15").count("1")  # snapshot: bit-count
    |
-
 
 error[FURB161]: Use of `bin("10" "15").count('1')`
   --> src/mdtest_snippet.py:16:9
@@ -176,7 +170,6 @@ help: Replace with `("10" "15").bit_count()`
 17 | count = bin("123").count("1") # snapshot: bit-count
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB161]: Use of `bin("123").count('1')`
   --> src/mdtest_snippet.py:17:9

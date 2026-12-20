@@ -35,7 +35,6 @@ help: Add `from __future__ import annotations`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FA100]: Add `from __future__ import annotations` to simplify `typing.List`
  --> src/mdtest_snippet.py:6:13
   |
@@ -108,7 +107,6 @@ help: Add `from __future__ import annotations`
 2 | from typing import Dict, List, Optional, Set, Union, cast
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FA100]: Add `from __future__ import annotations` to simplify `typing.Optional`
  --> src/mdtest_snippet.py:7:18

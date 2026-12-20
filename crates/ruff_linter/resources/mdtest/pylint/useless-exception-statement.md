@@ -297,7 +297,6 @@ help: Add `raise` keyword
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW0133]: Missing `raise` statement on exception
    --> src/mdtest_snippet.py:119:12
     |

@@ -185,7 +185,6 @@ help: Remove redundant type
 21 |
    |
 
-
 error[PYI041]: Use `complex` instead of `float | complex`
   --> src/mdtest_snippet.py:24:30
    |
@@ -198,7 +197,6 @@ help: Remove redundant type
 24 + def f1(arg1: float, *, arg2: list[str] | type[bool] | complex) -> None: ...
 25 |
    |
-
 
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:28:28
@@ -213,7 +211,6 @@ help: Remove redundant type
 29 |
    |
 
-
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:32:26
    |
@@ -226,7 +223,6 @@ help: Remove redundant type
 32 + def f3(arg1: int, *args: float) -> None: ...
 33 |
    |
-
 
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:36:24
@@ -273,7 +269,6 @@ help: Remove redundant type
 39 |
    |
 
-
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:42:26
    |
@@ -287,7 +282,6 @@ help: Remove redundant type
 43 |
    |
 
-
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:46:26
    |
@@ -300,7 +294,6 @@ help: Remove redundant type
 46 + def f7(arg1: int, *args: float) -> None: ...
 47 |
    |
-
 
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:50:26
@@ -423,7 +416,6 @@ help: Remove redundant type
 72 |
    |
 
-
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:74:25
    |
@@ -436,7 +428,6 @@ help: Remove redundant type
 74 +     def bad2(self, arg: complex) -> None: ...
 75 |
    |
-
 
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:77:25
@@ -451,7 +442,6 @@ help: Remove redundant type
 78 |
    |
 
-
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:80:25
    |
@@ -464,7 +454,6 @@ help: Remove redundant type
 80 +     def bad4(self, arg: complex) -> None: ...
 81 |
    |
-
 
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:83:25
@@ -515,7 +504,6 @@ error[PYI041]: Use `float` instead of `int | float`
    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove redundant type
 
-
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:94:27
    |
@@ -528,7 +516,6 @@ help: Remove redundant type
 94 +         def f2(self, arg: None | None | float = None) -> None: ...  # PYI041 - with fix
 95 |
    |
-
 
 error[PYI041]: Use `float` instead of `int | float`
    --> src/mdtest_snippet.py:102:23
@@ -662,7 +649,6 @@ help: Remove redundant type
 32 |     ) -> None: ...  # PYI041
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.pyi:39:9
@@ -837,7 +823,6 @@ help: Remove redundant type
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI041]: Use `float` instead of `int | float`
  --> src/mdtest_snippet.py:7:14
   |
@@ -851,7 +836,6 @@ help: Remove redundant type
 8 | # snapshot: redundant-numeric-union
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:9:11
@@ -1163,7 +1147,6 @@ help: Remove redundant type
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:58:26
    |
@@ -1177,7 +1160,6 @@ help: Remove redundant type
 59 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:61:26
@@ -1193,7 +1175,6 @@ help: Remove redundant type
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:64:26
    |
@@ -1207,7 +1188,6 @@ help: Remove redundant type
 65 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI041]: Use `complex` instead of `int | float | complex`
   --> src/mdtest_snippet.py:67:26
@@ -1263,7 +1243,6 @@ error[PYI041]: Use `float` instead of `int | float`
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove redundant type
 
-
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:80:19
    |
@@ -1277,7 +1256,6 @@ help: Remove redundant type
 81 |         ) -> "None": ...  # PYI041 - with fix
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PYI041]: Use `float` instead of `int | float`
   --> src/mdtest_snippet.py:91:15
@@ -1338,7 +1316,6 @@ error[PYI041]: Use `complex` instead of `int | float | complex`
    |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove redundant type
 
-
 error[PYI041]: Use `complex` instead of `int | float | complex`
    --> src/mdtest_snippet.py:115:25
     |
@@ -1347,7 +1324,6 @@ error[PYI041]: Use `complex` instead of `int | float | complex`
 116 | |                         "(float | complex)") -> "None":
     | |___________________________________________^
 help: Remove redundant type
-
 
 error[PYI041]: Use `complex` instead of `int | float | complex`
    --> src/mdtest_snippet.py:120:25

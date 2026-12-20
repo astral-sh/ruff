@@ -969,7 +969,6 @@ info:  - as methods on protocol classes
 info:  - or as `@abstractmethod`-decorated methods on abstract classes
 info: See https://docs.python.org/3/library/typing.html#typing.overload for more details
 
-
 error[missing-overload-implementation]: Overloads for function `method` must be followed by a non-`@overload`-decorated implementation function
   --> src/mdtest_snippet.py:12:9
    |
@@ -1185,7 +1184,6 @@ warning[useless-overload-body]: Useless body for `@overload`-decorated function 
    |     ^^^^^^^^ This statement will never be executed
 info: `@overload`-decorated functions are solely for type checkers and must be overwritten at runtime by a non-`@overload`-decorated implementation
 help: Consider replacing this function body with `...` or `pass`
-
 
 warning[useless-overload-body]: Useless body for `@overload`-decorated function `foo`
   --> src/mdtest_snippet.py:29:5
@@ -1719,7 +1717,6 @@ error[inconsistent-overload-implementation]: Implementation does not accept all 
 info: Implementation signature `(self, row_key: int | None = None, column_key: int | None = None) -> object` is not assignable to overload signature `(self, column_key: int) -> object`
 info: the parameter named `row_key` does not match `column_key` (and can be used as a keyword parameter)
 
-
 error[inconsistent-overload-implementation]: Implementation does not accept all arguments of this overload
   --> src/mdtest_snippet.py:18:9
    |
@@ -1951,7 +1948,6 @@ error[inconsistent-overload-decorator]: Overloaded function `try_from1` does not
 16 |     def try_from1(cls, x: int | str) -> CheckClassMethod | None:
    |         ^^^^^^^^^
 
-
 error[inconsistent-overload-decorator]: Overloaded function `try_from2` does not use the `@classmethod` decorator consistently
   --> src/mdtest_snippet.py:28:9
    |
@@ -1965,7 +1961,6 @@ error[inconsistent-overload-decorator]: Overloaded function `try_from2` does not
 22 |     def try_from2(cls, x: int) -> CheckClassMethod: ...
    |         --------- Missing here
 
-
 error[inconsistent-overload-decorator]: Overloaded function `try_from3` does not use the `@classmethod` decorator consistently
   --> src/mdtest_snippet.py:40:9
    |
@@ -1973,7 +1968,6 @@ error[inconsistent-overload-decorator]: Overloaded function `try_from3` does not
    |         ^^^^^^^^^
    |         |
    |         Missing here
-
 
 error[not-callable]: Object of type `CheckClassMethod` is not callable
   --> src/mdtest_snippet.py:43:20
@@ -2144,7 +2138,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 18 |     def method2(self, x: int | str) -> int | str:
    |         ------- Implementation defined here
 
-
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
   --> src/mdtest_snippet.py:26:9
    |
@@ -2203,7 +2196,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 14 |       def method2(self, x: str) -> str: ...
    |           ^^^^^^^
 
-
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
   --> src/mdtest_snippet.pyi:19:9
    |
@@ -2215,7 +2207,6 @@ error[misplaced-overload-decorator]: `@final` decorator should be applied only t
 18 |       @overload
 19 |       def method3(self, x: str) -> int: ...  # snapshot: misplaced-overload-decorator
    |           ^^^^^^^
-
 
 error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
   --> src/mdtest_snippet.pyi:22:9
@@ -2291,7 +2282,6 @@ error[misplaced-overload-decorator]: `@override` decorator should be applied onl
    |         ^^^^^^
 27 |     def method(self, x: int | str) -> int | str:
    |         ------ Implementation defined here
-
 
 error[misplaced-overload-decorator]: `@override` decorator should be applied only to the overload implementation
   --> src/mdtest_snippet.py:34:9

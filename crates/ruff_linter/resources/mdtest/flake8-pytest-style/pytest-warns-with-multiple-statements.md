@@ -119,7 +119,6 @@ error[PT031]: `pytest.warns()` block should contain a single simple statement
 46 | |             foo()
    | |_________________^
 
-
 error[PT031]: `pytest.warns()` block should contain a single simple statement
   --> src/mdtest_snippet.py:64:5
    |

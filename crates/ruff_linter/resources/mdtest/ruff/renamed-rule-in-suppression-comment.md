@@ -33,7 +33,6 @@ help: Replace with `TC002`
 3 |
   |
 
-
 error[RUF101]: `PGH001` is a redirect to `S307`
  --> src/mdtest_snippet.py:5:31
   |
@@ -229,7 +228,6 @@ help: Replace with `RUF950`
 8 | # snapshot: renamed-rule-in-suppression-comment
   |
 
-
 error[RUF101]: `RUF940` is a redirect to `RUF950`
   --> src/mdtest_snippet.py:10:16
    |
@@ -242,7 +240,6 @@ help: Replace with `RUF950`
 10 + x = 2  # noqa: RUF950, RUF950, RUF940
 11 | # error: 16 [renamed-rule-in-suppression-comment] "`RUF940` is a redirect to `RUF950`"
    |
-
 
 error[RUF101]: `RUF940` is a redirect to `RUF950`
   --> src/mdtest_snippet.py:10:32

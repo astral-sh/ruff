@@ -1312,7 +1312,6 @@ help: Add `case` branches for the remaining values
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color2.RED` and `Color2.BLUE` are not covered
   --> src/mdtest_snippet.py:13:11
    |
@@ -2165,7 +2164,6 @@ help: Add a `case` branch for the remaining values
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[non-exhaustive-match]: Match is not exhaustive: objects of type `PermissionId & ~Literal[Permission.READ]` are not covered
   --> src/mdtest_snippet.py:17:11
    |
@@ -2825,7 +2823,6 @@ help: Add `case` branches for the remaining values
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` and `Color.BLUE` are not covered
   --> src/module_scope.py:14:11
    |
@@ -3161,7 +3158,6 @@ help: Add a `case` branch for the remaining value
 10 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` and `Color.BLUE` are not covered
   --> src/enum_alias.py:10:11
@@ -3667,7 +3663,6 @@ help: Add `case` branches for the remaining values
 12 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[non-exhaustive-match]: Match is not exhaustive: enum variant `colors.Color.BLUE` is not covered
   --> src/same_name.py:10:11

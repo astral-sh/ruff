@@ -176,7 +176,6 @@ help: Convert `MyType` to class syntax
 15 | # snapshot: functional-typed-dict
    |
 
-
 error[UP013]: Convert `MyType` from `TypedDict` functional to class syntax
   --> src/mdtest_snippet.py:15:1
    |

@@ -151,7 +151,6 @@ help: Remove repeated key `a`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[F602]: Dictionary key `a` repeated
   --> src/mdtest_snippet.py:56:18
    |

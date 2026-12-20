@@ -162,7 +162,6 @@ help: Replace `assertTrue(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:14:9
    |
@@ -176,7 +175,6 @@ help: Replace `assertTrue(...)` with `assert ...`
 15 |         # snapshot: pytest-unittest-assertion
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:16:9
@@ -192,7 +190,6 @@ help: Replace `assertTrue(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:18:9
    |
@@ -206,7 +203,6 @@ help: Replace `assertTrue(...)` with `assert ...`
 19 |         # snapshot: pytest-unittest-assertion
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:20:9
@@ -222,14 +218,12 @@ help: Replace `assertTrue(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:22:9
    |
 22 |         self.assertTrue(*(expr, msg))  # Error, unfixable
    |         ^^^^^^^^^^^^^^^
 help: Replace `assertTrue(...)` with `assert ...`
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:24:9
@@ -238,14 +232,12 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
    |         ^^^^^^^^^^^^^^^
 help: Replace `assertTrue(...)` with `assert ...`
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:26:9
    |
 26 |         self.assertTrue(msg=msg, expr=expr, unexpected_arg=False)  # Error, unfixable
    |         ^^^^^^^^^^^^^^^
 help: Replace `assertTrue(...)` with `assert ...`
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
   --> src/mdtest_snippet.py:28:9
@@ -254,14 +246,12 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertTrue`
    |         ^^^^^^^^^^^^^^^
 help: Replace `assertTrue(...)` with `assert ...`
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIsNotNone`
   --> src/mdtest_snippet.py:31:13
    |
 31 |             self.assertIsNotNone(value)  # Error, unfixable
    |             ^^^^^^^^^^^^^^^^^^^^
 help: Replace `assertIsNotNone(...)` with `assert ...`
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIsNone`
   --> src/mdtest_snippet.py:34:18
@@ -270,14 +260,12 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertIsNone`
    |                  ^^^^^^^^^^^^^^^^^
 help: Replace `assertIsNone(...)` with `assert ...`
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertEqual`
   --> src/mdtest_snippet.py:37:16
    |
 37 |         return self.assertEqual(True, False)  # Error, unfixable
    |                ^^^^^^^^^^^^^^^^
 help: Replace `assertEqual(...)` with `assert ...`
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertFalse`
   --> src/mdtest_snippet.py:41:9
@@ -293,7 +281,6 @@ help: Replace `assertFalse(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertEqual`
   --> src/mdtest_snippet.py:45:9
    |
@@ -307,7 +294,6 @@ help: Replace `assertEqual(...)` with `assert ...`
 46 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertNotEqual`
   --> src/mdtest_snippet.py:49:9
@@ -323,7 +309,6 @@ help: Replace `assertNotEqual(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertGreater`
   --> src/mdtest_snippet.py:53:9
    |
@@ -337,7 +322,6 @@ help: Replace `assertGreater(...)` with `assert ...`
 54 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertGreaterEqual`
   --> src/mdtest_snippet.py:57:9
@@ -353,7 +337,6 @@ help: Replace `assertGreaterEqual(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertLess`
   --> src/mdtest_snippet.py:61:9
    |
@@ -367,7 +350,6 @@ help: Replace `assertLess(...)` with `assert ...`
 62 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertLessEqual`
   --> src/mdtest_snippet.py:65:9
@@ -383,7 +365,6 @@ help: Replace `assertLessEqual(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIn`
   --> src/mdtest_snippet.py:69:9
    |
@@ -397,7 +378,6 @@ help: Replace `assertIn(...)` with `assert ...`
 70 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertNotIn`
   --> src/mdtest_snippet.py:73:9
@@ -413,7 +393,6 @@ help: Replace `assertNotIn(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIsNone`
   --> src/mdtest_snippet.py:77:9
    |
@@ -427,7 +406,6 @@ help: Replace `assertIsNone(...)` with `assert ...`
 78 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIsNotNone`
   --> src/mdtest_snippet.py:81:9
@@ -443,7 +421,6 @@ help: Replace `assertIsNotNone(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIs`
   --> src/mdtest_snippet.py:85:9
    |
@@ -457,7 +434,6 @@ help: Replace `assertIs(...)` with `assert ...`
 86 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIsNot`
   --> src/mdtest_snippet.py:89:9
@@ -473,7 +449,6 @@ help: Replace `assertIsNot(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertIsInstance`
   --> src/mdtest_snippet.py:93:9
    |
@@ -487,7 +462,6 @@ help: Replace `assertIsInstance(...)` with `assert ...`
 94 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertNotIsInstance`
   --> src/mdtest_snippet.py:97:9
@@ -503,7 +477,6 @@ help: Replace `assertNotIsInstance(...)` with `assert ...`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
    --> src/mdtest_snippet.py:101:9
     |
@@ -517,7 +490,6 @@ help: Replace `assertRegex(...)` with `assert ...`
 102 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
    --> src/mdtest_snippet.py:105:9
@@ -533,7 +505,6 @@ help: Replace `assertNotRegex(...)` with `assert ...`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `assertRegexpMatches`
    --> src/mdtest_snippet.py:109:9
     |
@@ -547,7 +518,6 @@ help: Replace `assertRegexpMatches(...)` with `assert ...`
 110 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
    --> src/mdtest_snippet.py:113:9
@@ -563,7 +533,6 @@ help: Replace `assertNotRegex(...)` with `assert ...`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `failIf`
    --> src/mdtest_snippet.py:117:9
     |
@@ -577,7 +546,6 @@ help: Replace `failIf(...)` with `assert ...`
 118 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `failUnless`
    --> src/mdtest_snippet.py:121:9
@@ -593,7 +561,6 @@ help: Replace `failUnless(...)` with `assert ...`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT009]: Use a regular `assert` instead of unittest-style `failUnlessEqual`
    --> src/mdtest_snippet.py:125:9
     |
@@ -607,7 +574,6 @@ help: Replace `failUnlessEqual(...)` with `assert ...`
 126 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT009]: Use a regular `assert` instead of unittest-style `failIfEqual`
    --> src/mdtest_snippet.py:129:9

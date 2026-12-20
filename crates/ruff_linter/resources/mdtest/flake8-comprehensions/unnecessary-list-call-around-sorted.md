@@ -48,7 +48,6 @@ help: Remove unnecessary `list()` call
 5 | # snapshot: unnecessary-list-call-around-sorted
   |
 
-
 error[C413]: Unnecessary `reversed()` call around `sorted()`
  --> src/mdtest_snippet.py:6:1
   |
@@ -62,7 +61,6 @@ help: Remove unnecessary `reversed()` call
 7 | # snapshot: unnecessary-list-call-around-sorted
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C413]: Unnecessary `reversed()` call around `sorted()`
  --> src/mdtest_snippet.py:8:1
@@ -78,7 +76,6 @@ help: Remove unnecessary `reversed()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:10:1
    |
@@ -92,7 +89,6 @@ help: Remove unnecessary `reversed()` call
 11 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:12:1
@@ -108,7 +104,6 @@ help: Remove unnecessary `reversed()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:14:1
    |
@@ -122,7 +117,6 @@ help: Remove unnecessary `reversed()` call
 15 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:16:1
@@ -138,7 +132,6 @@ help: Remove unnecessary `reversed()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:18:1
    |
@@ -152,7 +145,6 @@ help: Remove unnecessary `reversed()` call
 19 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:20:1
@@ -193,7 +185,6 @@ help: Remove unnecessary `reversed()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:24:1
    |
@@ -232,7 +223,6 @@ help: Remove unnecessary `reversed()` call
 27 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C413]: Unnecessary `reversed()` call around `sorted()`
   --> src/mdtest_snippet.py:28:1

@@ -31,7 +31,6 @@ error[B029]: Using `except ():` with an empty tuple does not catch anything; add
 5 | |     pass
   | |________^
 
-
 error[B029]: Using `except ():` with an empty tuple does not catch anything; add exceptions to handle
   --> src/mdtest_snippet.py:10:1
    |
@@ -65,7 +64,6 @@ error[B029]: Using `except* ():` with an empty tuple does not catch anything; ad
 4 | / except* ():
 5 | |     pass
   | |________^
-
 
 error[B029]: Using `except* ():` with an empty tuple does not catch anything; add exceptions to handle
   --> src/mdtest_snippet.py:10:1

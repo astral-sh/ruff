@@ -441,7 +441,6 @@ error[S609]: Possible wildcard injection in call due to `*` usage
 5 | os.popen("chmod +w foo*")
   |          ^^^^^^^^^^^^^^^
 
-
 error[S609]: Possible wildcard injection in call due to `*` usage
  --> src/mdtest_snippet.py:9:18
   |

@@ -30,7 +30,6 @@ error[B022]: No arguments passed to `contextlib.suppress`. No exceptions will be
 5 | with contextlib.suppress():
   |      ^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B022]: No arguments passed to `contextlib.suppress`. No exceptions will be suppressed and therefore this context manager is redundant
  --> src/mdtest_snippet.py:9:6
   |

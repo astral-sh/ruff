@@ -41,7 +41,6 @@ help: Remove unnecessary `round` call
 7 | # snapshot: unnecessary-round
   |
 
-
 error[RUF057]: Value being rounded is already an integer
  --> src/mdtest_snippet.py:8:1
   |
@@ -54,7 +53,6 @@ help: Remove unnecessary `round` call
 8 + 42  # Error (safe)
 9 | # snapshot: unnecessary-round
   |
-
 
 error[RUF057]: Value being rounded is already an integer
   --> src/mdtest_snippet.py:10:1
@@ -154,7 +152,6 @@ help: Remove unnecessary `round` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF057]: Value being rounded is already an integer
   --> src/mdtest_snippet.py:42:1
    |
@@ -168,7 +165,6 @@ help: Remove unnecessary `round` call
 43 | # snapshot: unnecessary-round
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF057]: Value being rounded is already an integer
   --> src/mdtest_snippet.py:44:1
@@ -240,7 +236,6 @@ help: Remove unnecessary `round` call
 66 | 1)
    |
 
-
 error[RUF057]: Value being rounded is already an integer
   --> src/mdtest_snippet.py:68:1
    |
@@ -295,7 +290,6 @@ help: Remove unnecessary `round` call
 74 | # snapshot: unnecessary-round
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF057]: Value being rounded is already an integer
   --> src/mdtest_snippet.py:77:1

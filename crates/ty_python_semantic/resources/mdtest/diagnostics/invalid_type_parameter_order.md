@@ -142,7 +142,6 @@ help: Remove the type parameters from the `Protocol` base
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[invalid-generic-class]: Type parameters without defaults cannot follow type parameters with defaults
   --> src/mdtest_snippet.py:28:14
    |

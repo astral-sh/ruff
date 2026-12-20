@@ -33,7 +33,6 @@ error[N803]: Argument name `A` should be lowercase
 2 | def func(_, a, A):
   |                ^
 
-
 error[N803]: Argument name `A` should be lowercase
  --> src/mdtest_snippet.py:8:28
   |
@@ -73,7 +72,6 @@ error[N803]: Argument name `A` should be lowercase
    |
 28 | func = lambda _, a, A: ...
    |                     ^
-
 
 error[N803]: Argument name `A` should be lowercase
   --> src/mdtest_snippet.py:33:42

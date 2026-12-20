@@ -42,7 +42,6 @@ help: Replace double quotes with single quotes
 3 | # snapshot: bad-quotes-inline-string
   |
 
-
 error[Q000]: Double quotes found but single quotes preferred
  --> src/mdtest_snippet.py:4:25
   |
@@ -55,7 +54,6 @@ help: Replace double quotes with single quotes
 4 + this_should_be_linted = u'double quote string'
 5 | # snapshot: bad-quotes-inline-string
   |
-
 
 error[Q000]: Double quotes found but single quotes preferred
  --> src/mdtest_snippet.py:6:25
@@ -111,7 +109,6 @@ error[Q000]: Double quotes found but single quotes preferred
 2 | s = ""'Start with empty string' ' and lint docstring safely'
   |     ^^
 help: Replace double quotes with single quotes
-
 
 error[Q000]: Double quotes found but single quotes preferred
  --> src/mdtest_snippet.py:4:5
@@ -173,7 +170,6 @@ help: Replace single quotes with double quotes
 3 | # snapshot: bad-quotes-inline-string
   |
 
-
 error[Q000]: Single quotes found but double quotes preferred
  --> src/mdtest_snippet.py:4:25
   |
@@ -186,7 +182,6 @@ help: Replace single quotes with double quotes
 4 + this_should_be_linted = u"double quote string"
 5 | # snapshot: bad-quotes-inline-string
   |
-
 
 error[Q000]: Single quotes found but double quotes preferred
  --> src/mdtest_snippet.py:6:25
@@ -277,7 +272,6 @@ error[Q000]: Single quotes found but double quotes preferred
   |     ^^
 help: Replace single quotes with double quotes
 
-
 error[Q000]: Single quotes found but double quotes preferred
  --> src/mdtest_snippet.py:3:33
   |
@@ -291,7 +285,6 @@ help: Replace single quotes with double quotes
 4 | # snapshot: bad-quotes-inline-string
   |
 
-
 error[Q000]: Single quotes found but double quotes preferred
  --> src/mdtest_snippet.py:6:5
   |
@@ -303,7 +296,6 @@ help: Replace single quotes with double quotes
   - s = 'Do not'" start with empty string" ' and lint docstring safely'
 6 + s = "Do not"" start with empty string" ' and lint docstring safely'
   |
-
 
 error[Q000]: Single quotes found but double quotes preferred
  --> src/mdtest_snippet.py:6:40
@@ -374,7 +366,6 @@ help: Replace double quotes with single quotes
 3 +     'This'
 4 |     # error: 5 [bad-quotes-inline-string] "Double quotes found but single quotes preferred"
   |
-
 
 error[Q000]: Double quotes found but single quotes preferred
   --> src/mdtest_snippet.py:25:1
@@ -447,7 +438,6 @@ help: Replace single quotes with double quotes
 3 +     "This"
 4 |     # error: 5 [bad-quotes-inline-string] "Single quotes found but double quotes preferred"
   |
-
 
 error[Q000]: Single quotes found but double quotes preferred
   --> src/mdtest_snippet.py:25:1

@@ -137,7 +137,6 @@ help: Import from `collections.abc`
 3 |
   |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`
  --> src/mdtest_snippet.py:5:1
   |
@@ -151,7 +150,6 @@ help: Import from `collections.abc`
 6 |
   |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`, `Sequence`
  --> src/mdtest_snippet.py:8:1
   |
@@ -164,7 +162,6 @@ help: Import from `collections.abc`
 8 + from collections.abc import Mapping, Sequence
 9 |
   |
-
 
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:11:1
@@ -180,7 +177,6 @@ help: Import from `collections.abc`
 13 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:14:1
    |
@@ -194,7 +190,6 @@ help: Import from `collections.abc`
 15 + from collections.abc import Mapping
 16 |
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:17:1
@@ -212,7 +207,6 @@ help: Import from `collections.abc`
 19 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:21:1
    |
@@ -229,7 +223,6 @@ help: Import from `collections.abc`
 23 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`, `Sequence`
   --> src/mdtest_snippet.py:25:1
    |
@@ -243,7 +236,6 @@ help: Import from `collections.abc`
 26 + from collections.abc import Mapping, Sequence
 27 |
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:28:1
@@ -323,7 +315,6 @@ help: Import from `collections.abc`
 34 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:38:5
    |
@@ -338,7 +329,6 @@ help: Import from `collections.abc`
 40 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:41:10
    |
@@ -351,7 +341,6 @@ help: Import from `collections.abc`
 41 + if True: from collections.abc import Mapping
 42 |
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:45:1
@@ -366,7 +355,6 @@ help: Import from `collections.abc`
 46 + from collections.abc import Mapping
 47 | import sys
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `Mapping`, `Callable`
   --> src/mdtest_snippet.py:50:5
@@ -390,7 +378,6 @@ help: Import from `collections.abc`
 55 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Callable`
   --> src/mdtest_snippet.py:63:1
    |
@@ -404,7 +391,6 @@ help: Import from `collections.abc`
 64 + from collections.abc import Callable
 65 |
    |
-
 
 error[UP035]: Import from `collections` instead: `OrderedDict`
   --> src/mdtest_snippet.py:63:1
@@ -420,7 +406,6 @@ help: Import from `collections`
 65 |
    |
 
-
 error[UP035]: Import from `re` instead: `Match`, `Pattern`
   --> src/mdtest_snippet.py:63:1
    |
@@ -435,13 +420,11 @@ help: Import from `re`
 65 |
    |
 
-
 error[UP035]: `typing.AbstractSet` is deprecated, use `collections.abc.Set` instead
   --> src/mdtest_snippet.py:63:1
    |
 63 | from typing import Callable, Match, Pattern, List, OrderedDict, AbstractSet, ContextManager
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[UP035]: `typing.ContextManager` is deprecated, use `contextlib.AbstractContextManager` instead
   --> src/mdtest_snippet.py:63:1
@@ -449,13 +432,11 @@ error[UP035]: `typing.ContextManager` is deprecated, use `contextlib.AbstractCon
 63 | from typing import Callable, Match, Pattern, List, OrderedDict, AbstractSet, ContextManager
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[UP035]: `typing.List` is deprecated, use `list` instead
   --> src/mdtest_snippet.py:63:1
    |
 63 | from typing import Callable, Match, Pattern, List, OrderedDict, AbstractSet, ContextManager
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[UP035]: Import from `collections.abc` instead: `Mapping`
   --> src/mdtest_snippet.py:66:10
@@ -511,7 +492,6 @@ error[UP035]: `typing.ContextManager` is deprecated, use `contextlib.AbstractCon
 70 | from typing import ContextManager
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[UP035]: Import from `collections` instead: `OrderedDict`
   --> src/mdtest_snippet.py:73:1
    |
@@ -524,7 +504,6 @@ help: Import from `collections`
 73 + from collections import OrderedDict
 74 |
    |
-
 
 error[UP035]: Import from `typing` instead: `OrderedDict`
   --> src/mdtest_snippet.py:76:1
@@ -539,7 +518,6 @@ help: Import from `typing`
 77 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Callable`
   --> src/mdtest_snippet.py:79:1
    |
@@ -552,7 +530,6 @@ help: Import from `collections.abc`
 79 + from collections.abc import Callable
 80 | from typing import ByteString
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `Container`
   --> src/mdtest_snippet.py:83:1
@@ -567,7 +544,6 @@ help: Import from `collections.abc`
 84 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Hashable`
   --> src/mdtest_snippet.py:86:1
    |
@@ -580,7 +556,6 @@ help: Import from `collections.abc`
 86 + from collections.abc import Hashable
 87 |
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `ItemsView`
   --> src/mdtest_snippet.py:89:1
@@ -595,7 +570,6 @@ help: Import from `collections.abc`
 90 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Iterable`
   --> src/mdtest_snippet.py:92:1
    |
@@ -609,7 +583,6 @@ help: Import from `collections.abc`
 93 |
    |
 
-
 error[UP035]: Import from `collections.abc` instead: `Iterator`
   --> src/mdtest_snippet.py:95:1
    |
@@ -622,7 +595,6 @@ help: Import from `collections.abc`
 95 + from collections.abc import Iterator
 96 |
    |
-
 
 error[UP035]: Import from `collections.abc` instead: `KeysView`
   --> src/mdtest_snippet.py:98:1
@@ -706,7 +678,6 @@ help: Import from `collections.abc`
 101 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `MappingView`
    --> src/mdtest_snippet.py:103:1
     |
@@ -719,7 +690,6 @@ help: Import from `collections.abc`
 103 + from collections.abc import MappingView
 104 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `MutableMapping`
    --> src/mdtest_snippet.py:106:1
@@ -734,7 +704,6 @@ help: Import from `collections.abc`
 107 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `MutableSequence`
    --> src/mdtest_snippet.py:109:1
     |
@@ -747,7 +716,6 @@ help: Import from `collections.abc`
 109 + from collections.abc import MutableSequence
 110 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `MutableSet`
    --> src/mdtest_snippet.py:112:1
@@ -762,7 +730,6 @@ help: Import from `collections.abc`
 113 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `Sequence`
    --> src/mdtest_snippet.py:115:1
     |
@@ -775,7 +742,6 @@ help: Import from `collections.abc`
 115 + from collections.abc import Sequence
 116 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `Sized`
    --> src/mdtest_snippet.py:118:1
@@ -790,7 +756,6 @@ help: Import from `collections.abc`
 119 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `ValuesView`
    --> src/mdtest_snippet.py:121:1
     |
@@ -803,7 +768,6 @@ help: Import from `collections.abc`
 121 + from collections.abc import ValuesView
 122 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `Awaitable`
    --> src/mdtest_snippet.py:124:1
@@ -818,7 +782,6 @@ help: Import from `collections.abc`
 125 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `AsyncIterator`
    --> src/mdtest_snippet.py:127:1
     |
@@ -831,7 +794,6 @@ help: Import from `collections.abc`
 127 + from collections.abc import AsyncIterator
 128 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `AsyncIterable`
    --> src/mdtest_snippet.py:130:1
@@ -846,7 +808,6 @@ help: Import from `collections.abc`
 131 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `Coroutine`
    --> src/mdtest_snippet.py:133:1
     |
@@ -859,7 +820,6 @@ help: Import from `collections.abc`
 133 + from collections.abc import Coroutine
 134 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `Collection`
    --> src/mdtest_snippet.py:136:1
@@ -874,7 +834,6 @@ help: Import from `collections.abc`
 137 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `AsyncGenerator`
    --> src/mdtest_snippet.py:139:1
     |
@@ -887,7 +846,6 @@ help: Import from `collections.abc`
 139 + from collections.abc import AsyncGenerator
 140 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `Reversible`
    --> src/mdtest_snippet.py:142:1
@@ -902,7 +860,6 @@ help: Import from `collections.abc`
 143 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `Generator`
    --> src/mdtest_snippet.py:145:1
     |
@@ -915,7 +872,6 @@ help: Import from `collections.abc`
 145 + from collections.abc import Generator
 146 |
     |
-
 
 error[UP035]: Import from `collections.abc` instead: `Callable`
    --> src/mdtest_snippet.py:148:1
@@ -972,7 +928,6 @@ help: Import from `typing`
 154 |
     |
 
-
 error[UP035]: Import from `typing` instead: `NamedTuple`
    --> src/mdtest_snippet.py:156:1
     |
@@ -985,7 +940,6 @@ help: Import from `typing`
 156 + from typing import NamedTuple
 157 |
     |
-
 
 error[UP035]: Import from `typing` instead: `dataclass_transform`
    --> src/mdtest_snippet.py:159:1
@@ -1000,7 +954,6 @@ help: Import from `typing`
 160 |
     |
 
-
 error[UP035]: Import from `enum` instead: `StrEnum`
    --> src/mdtest_snippet.py:162:1
     |
@@ -1013,7 +966,6 @@ help: Import from `enum`
 162 + from enum import StrEnum
 163 |
     |
-
 
 error[UP035]: Import from `typing` instead: `override`
    --> src/mdtest_snippet.py:165:1
@@ -1028,7 +980,6 @@ help: Import from `typing`
 166 |
     |
 
-
 error[UP035]: Import from `collections.abc` instead: `Buffer`
    --> src/mdtest_snippet.py:168:1
     |
@@ -1041,7 +992,6 @@ help: Import from `collections.abc`
 168 + from collections.abc import Buffer
 169 |
     |
-
 
 error[UP035]: Import from `types` instead: `get_original_bases`
    --> src/mdtest_snippet.py:171:1
@@ -1110,7 +1060,6 @@ help: Import from `typing`
 174 |
     |
 
-
 error[UP035]: Import from `types` instead: `CapsuleType`
    --> src/mdtest_snippet.py:176:1
     |
@@ -1123,7 +1072,6 @@ help: Import from `types`
 176 + from types import CapsuleType
 177 |
     |
-
 
 error[UP035]: Import from `warnings` instead: `deprecated`
    --> src/mdtest_snippet.py:179:1
@@ -1138,7 +1086,6 @@ help: Import from `warnings`
 180 |
     |
 
-
 error[UP035]: Import from `typing` instead: `get_type_hints`
    --> src/mdtest_snippet.py:182:1
     |
@@ -1151,7 +1098,6 @@ help: Import from `typing`
 182 + from typing import get_type_hints
 183 |
     |
-
 
 error[UP035]: Import from `typing` instead: `BinaryIO`
    --> src/mdtest_snippet.py:188:1
@@ -1166,7 +1112,6 @@ help: Import from `typing`
 189 |
     |
 
-
 error[UP035]: Import from `typing` instead: `IO`
    --> src/mdtest_snippet.py:191:1
     |
@@ -1179,7 +1124,6 @@ help: Import from `typing`
 191 + from typing import IO
 192 |
     |
-
 
 error[UP035]: Import from `typing` instead: `TextIO`
    --> src/mdtest_snippet.py:194:1
@@ -1194,7 +1138,6 @@ help: Import from `typing`
 195 |
     |
 
-
 error[UP035]: Import from `re` instead: `Match`
    --> src/mdtest_snippet.py:197:1
     |
@@ -1208,7 +1151,6 @@ help: Import from `re`
 198 |
     |
 
-
 error[UP035]: Import from `re` instead: `Pattern`
    --> src/mdtest_snippet.py:200:1
     |
@@ -1221,7 +1163,6 @@ help: Import from `re`
 200 + from re import Pattern
 201 |
     |
-
 
 error[UP035]: Import from `typing` instead: `no_type_check`
    --> src/mdtest_snippet.py:205:1

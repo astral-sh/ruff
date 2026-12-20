@@ -872,7 +872,6 @@ help: Add explicit `return` statement
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:12:5
    |
@@ -887,7 +886,6 @@ help: Add explicit `return` statement
 16 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:17:5
@@ -904,7 +902,6 @@ help: Add explicit `return` statement
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:22:5
    |
@@ -919,7 +916,6 @@ help: Add explicit `return` statement
 27 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:28:1

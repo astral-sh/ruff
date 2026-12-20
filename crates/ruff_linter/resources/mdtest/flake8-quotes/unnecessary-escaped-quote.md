@@ -45,7 +45,6 @@ help: Remove backslash
 3 | # snapshot: unnecessary-escaped-quote
   |
 
-
 error[Q004]: Unnecessary escape on inner quote character
  --> src/mdtest_snippet.py:4:26
   |
@@ -58,7 +57,6 @@ help: Remove backslash
 4 + this_should_raise_Q004 = "'This' is a 'string'"
 5 | this_is_fine = 'This is a "string"'
   |
-
 
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:12:5
@@ -108,7 +106,6 @@ help: Remove backslash
 3 | # snapshot: unnecessary-escaped-quote
   |
 
-
 error[Q004]: Unnecessary escape on inner quote character
  --> src/mdtest_snippet.py:4:1
   |
@@ -121,7 +118,6 @@ help: Remove backslash
 4 + f"'This' is a 'string'"  # Q004
 5 | f'This is a "string"'
   |
-
 
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:12:5
@@ -177,7 +173,6 @@ help: Remove backslash
 3 | # snapshot: unnecessary-escaped-quote
   |
 
-
 error[Q004]: Unnecessary escape on inner quote character
  --> src/mdtest_snippet.py:4:1
   |
@@ -190,7 +185,6 @@ help: Remove backslash
 4 + f"'foo' {f"foo"}"  # Q004
 5 | # snapshot: unnecessary-escaped-quote
   |
-
 
 error[Q004]: Unnecessary escape on inner quote character
  --> src/mdtest_snippet.py:7:1
@@ -205,7 +199,6 @@ help: Remove backslash
 8 |
   |
 
-
 error[Q004]: Unnecessary escape on inner quote character
  --> src/mdtest_snippet.py:7:12
   |
@@ -218,7 +211,6 @@ help: Remove backslash
 7 + f"\'foo\' {f"'foo'"} \'\'"  # Q004
 8 |
   |
-
 
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:11:1
@@ -233,7 +225,6 @@ help: Remove backslash
 12 | # snapshot: unnecessary-escaped-quote
    |
 
-
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:13:1
    |
@@ -246,7 +237,6 @@ help: Remove backslash
 13 + f"'normal' {f"nested"} 'single quotes'"
 14 | # snapshot: unnecessary-escaped-quote
    |
-
 
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:16:1
@@ -261,7 +251,6 @@ help: Remove backslash
 17 | # snapshot: unnecessary-escaped-quote
    |
 
-
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:16:15
    |
@@ -275,7 +264,6 @@ help: Remove backslash
 17 | # snapshot: unnecessary-escaped-quote
    |
 
-
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:19:1
    |
@@ -287,7 +275,6 @@ help: Remove backslash
    - f"\'normal\' {f"\'nested\' {"other"} 'single quotes'"} normal"  # Q004
 19 + f"'normal' {f"\'nested\' {"other"} 'single quotes'"} normal"  # Q004
    |
-
 
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:19:15
@@ -603,7 +590,6 @@ help: Remove backslash
 8 | # error: 1 [unnecessary-escaped-quote]
   |
 
-
 error[Q004]: Unnecessary escape on inner quote character
  --> src/mdtest_snippet.py:7:12
   |
@@ -648,7 +634,6 @@ help: Remove backslash
 15 | # snapshot: unnecessary-escaped-quote
    |
 
-
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:14:15
    |
@@ -681,7 +666,6 @@ help: Remove backslash
    - f'\"normal\" {f'\"nested\" {'other'} "double quotes"'} normal'  # Q004
 17 + f'"normal" {f'\"nested\" {'other'} "double quotes"'} normal'  # Q004
    |
-
 
 error[Q004]: Unnecessary escape on inner quote character
   --> src/mdtest_snippet.py:17:15

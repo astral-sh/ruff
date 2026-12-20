@@ -130,7 +130,6 @@ error[B012]: `break` inside `finally` blocks cause exceptions to be silenced
 6 |             break  # snapshot: jump-statement-in-finally
   |             ^^^^^
 
-
 error[B012]: `continue` inside `finally` blocks cause exceptions to be silenced
   --> src/mdtest_snippet.py:18:13
    |

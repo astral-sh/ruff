@@ -47,7 +47,6 @@ help: Replace with `except ValueError`
 7 |     pass
   |
 
-
 error[B013]: A length-one tuple literal is redundant in exception handlers
   --> src/mdtest_snippet.py:15:7
    |

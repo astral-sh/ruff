@@ -45,7 +45,6 @@ help: Remove outdated version block
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP036]: Version block is outdated for minimum Python version
   --> src/mdtest_snippet.py:14:10
    |

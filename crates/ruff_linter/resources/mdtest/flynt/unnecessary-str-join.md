@@ -36,7 +36,6 @@ help: Replace with `f"{a}  World"`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FLY002]: Consider `f"Finally, {a} World"` instead of string join
  --> src/mdtest_snippet.py:8:7
   |
@@ -122,7 +121,6 @@ help: Replace with `f"{random()}a{random()}"`
 15 | # snapshot: unnecessary-str-join
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FLY002]: Consider `f"{secrets.token_urlsafe()}a{secrets.token_hex()}"` instead of string join
   --> src/mdtest_snippet.py:16:7

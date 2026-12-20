@@ -358,7 +358,6 @@ warning[unsupported-base]: Unsupported class base
 info: ty cannot resolve a consistent method resolution order (MRO) for class `Foo` due to this base
 info: Only class objects or `Any` are supported as class bases
 
-
 warning[unsupported-base]: Unsupported class base
   --> src/mdtest_snippet.py:28:13
    |
@@ -539,7 +538,6 @@ info: An instance type is only a valid class base if it has a valid `__mro_entri
 info: Type `Bad1` has an `__mro_entries__` method, but it cannot be called with the expected arguments
 info: Expected a signature at least as permissive as `def __mro_entries__(self, bases: tuple[type, ...], /) -> tuple[type, ...]`
 
-
 error[invalid-base]: Invalid class base with type `Bad2`
   --> src/mdtest_snippet.py:16:15
    |
@@ -636,7 +634,6 @@ error[duplicate-base]: Duplicate base class `Eggs`
 21 |     Eggs,
    |     ^^^^ Class `Eggs` later repeated here
 info: Definition of class `Ham` will raise `TypeError` at runtime
-
 
 error[duplicate-base]: Duplicate base class `Spam`
   --> src/mdtest_snippet.py:15:7
@@ -746,7 +743,6 @@ error[duplicate-base]: Duplicate base class `A`
 58 |     A
    |     ^ Class `A` later repeated here
 info: Definition of class `C` will raise `TypeError` at runtime
-
 
 warning[unused-type-ignore-comment]: Unused `type: ignore` directive
   --> src/mdtest_snippet.py:60:5
@@ -867,7 +863,6 @@ error[duplicate-base]: Duplicate base class `int`
   |                                   |
   |                                   Class `int` first included in bases list here
 info: Definition of class `InlineTupleDuplicateBases` will raise `TypeError` at runtime
-
 
 error[invalid-base]: Invalid class base with type `Literal[1]`
  --> src/mdtest_snippet.py:5:38

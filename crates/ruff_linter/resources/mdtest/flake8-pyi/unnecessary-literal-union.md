@@ -112,7 +112,6 @@ help: Replace with a single `Literal`
 15 | # snapshot: unnecessary-literal-union
    |
 
-
 error[PYI030]: Multiple literal members in a union. Use a single literal, e.g. `Literal[1, 2]`
   --> src/mdtest_snippet.pyi:16:9
    |
@@ -125,7 +124,6 @@ help: Replace with a single `Literal`
 16 + field4: Literal[1, 2] | str  # Error
 17 | # snapshot: unnecessary-literal-union
    |
-
 
 error[PYI030]: Multiple literal members in a union. Use a single literal, e.g. `Literal[1, 2]`
   --> src/mdtest_snippet.pyi:18:9

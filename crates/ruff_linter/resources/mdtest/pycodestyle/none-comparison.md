@@ -213,7 +213,6 @@ help: Replace with `cond is None`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[E711]: Comparison to `None` should be `cond is not None`
   --> src/mdtest_snippet.py:27:17
    |

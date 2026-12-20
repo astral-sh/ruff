@@ -201,7 +201,6 @@ error[FURB101]: `open` and `read` should be replaced by `Path("a.txt").read_text
    |      ^^^^^^^^^^^^^^^^^^
 help: Replace with `Path("a.txt").read_text()`
 
-
 error[FURB101]: `open` and `read` should be replaced by `Path("b.txt").read_bytes()`
   --> src/mdtest_snippet.py:30:26
    |

@@ -32,7 +32,6 @@ error[PTH211]: `os.symlink` should be replaced by `Path.symlink_to`
   | ^^^^^^^^^^
 help: Replace with `Path(...).symlink_to(...)`
 
-
 error[PTH211]: `os.symlink` should be replaced by `Path.symlink_to`
  --> src/mdtest_snippet.py:9:1
   |
@@ -127,7 +126,6 @@ error[PTH211]: `os.symlink` should be replaced by `Path.symlink_to`
 35 | os.symlink("usr/bin/python",  dst="tmp/python", target_is_directory=     True    )
    | ^^^^^^^^^^
 help: Replace with `Path(...).symlink_to(...)`
-
 
 error[PTH211]: `os.symlink` should be replaced by `Path.symlink_to`
   --> src/mdtest_snippet.py:38:1

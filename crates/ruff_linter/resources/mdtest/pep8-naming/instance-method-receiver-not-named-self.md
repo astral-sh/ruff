@@ -114,7 +114,6 @@ help: Rename `cls` to `self`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[N805]: First argument of a method should be named `self`
   --> src/mdtest_snippet.py:36:20
    |

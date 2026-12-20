@@ -303,7 +303,6 @@ info:   1. /src (first-party code)
 info:   2. vendored://stdlib (stdlib typeshed stubs vendored by ty)
 info: make sure your Python environment is properly configured: https://docs.astral.sh/ty/modules/#python-environment
 
-
 error[import-not-found]: Cannot resolve imported module `b.foo`
  --> src/mdtest_snippet.py:5:8
   |
@@ -388,7 +387,6 @@ error[import-not-found]: Cannot resolve imported module `tomllib`
 info: The stdlib module `tomllib` is only available on Python 3.11+
 info: Python 3.10 was assumed when resolving modules because it was specified on the command line
 
-
 error[import-not-found]: Cannot resolve imported module `string.templatelib`
  --> src/mdtest_snippet.py:2:6
   |
@@ -396,7 +394,6 @@ error[import-not-found]: Cannot resolve imported module `string.templatelib`
   |      ^^^^^^^^^^^^^^^^^^
 info: The stdlib module `string.templatelib` is only available on Python 3.14+
 info: Python 3.10 was assumed when resolving modules because it was specified on the command line
-
 
 error[missing-module-member]: Module `importlib.resources` has no member `abc`
  --> src/mdtest_snippet.py:3:33
@@ -434,7 +431,6 @@ error[import-not-found]: Cannot resolve imported module `compression.zstd`
 info: The stdlib module `compression` is only available on Python 3.14+
 info: Python 3.10 was assumed when resolving modules because it was specified on the command line
 
-
 error[import-not-found]: Cannot resolve imported module `compression`
  --> src/mdtest_snippet.py:2:6
   |
@@ -443,7 +439,6 @@ error[import-not-found]: Cannot resolve imported module `compression`
 info: The stdlib module `compression` is only available on Python 3.14+
 info: Python 3.10 was assumed when resolving modules because it was specified on the command line
 
-
 error[import-not-found]: Cannot resolve imported module `compression.fakebutwhocansay`
  --> src/mdtest_snippet.py:3:8
   |
@@ -451,7 +446,6 @@ error[import-not-found]: Cannot resolve imported module `compression.fakebutwhoc
   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 info: The stdlib module `compression` is only available on Python 3.14+
 info: Python 3.10 was assumed when resolving modules because it was specified on the command line
-
 
 error[import-not-found]: Cannot resolve imported module `compression`
  --> src/mdtest_snippet.py:4:6
@@ -482,7 +476,6 @@ error[import-not-found]: Cannot resolve imported module `aifc`
   |        ^^^^
 info: The stdlib module `aifc` is only available on Python <=3.12
 info: Python 3.13 was assumed when resolving modules because it was specified on the command line
-
 
 error[import-not-found]: Cannot resolve imported module `distutils`
  --> src/mdtest_snippet.py:2:6

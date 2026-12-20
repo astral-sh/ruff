@@ -33,7 +33,6 @@ help: Replace `exit` with `sys.exit()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1722]: Use `sys.exit()` instead of `quit`
  --> src/mdtest_snippet.py:4:1
   |
@@ -110,7 +109,6 @@ help: Replace `exit` with `sys.exit()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1722]: Use `sys.exit()` instead of `quit`
  --> src/mdtest_snippet.py:6:1
   |
@@ -172,7 +170,6 @@ error[PLR1722]: Use `sys.exit()` instead of `exit`
    |     ^^^^
 help: Replace `exit` with `sys.exit()`
 
-
 error[PLR1722]: Use `sys.exit()` instead of `quit`
   --> src/mdtest_snippet.py:18:5
    |
@@ -208,7 +205,6 @@ help: Replace `exit` with `sys.exit()`
 5 | # snapshot: sys-exit-alias
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1722]: Use `sys.exit()` instead of `quit`
  --> src/mdtest_snippet.py:6:1
@@ -352,7 +348,6 @@ help: Replace `exit` with `sys.exit()`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1722]: Use `sys.exit()` instead of `quit`
  --> src/mdtest_snippet.py:6:1
   |
@@ -424,7 +419,6 @@ help: Replace `exit` with `sys.exit()`
 6 | # snapshot: sys-exit-alias
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1722]: Use `sys.exit()` instead of `quit`
  --> src/mdtest_snippet.py:6:1
@@ -502,7 +496,6 @@ help: Replace `exit` with `sys.exit()`
 4 | # snapshot: sys-exit-alias
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1722]: Use `sys.exit()` instead of `quit`
  --> src/mdtest_snippet.py:4:1

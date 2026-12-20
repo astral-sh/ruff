@@ -66,13 +66,11 @@ error[B025]: try-except block with duplicate exception `pickle.PickleError`
 22 | except pickle.PickleError:  # snapshot: duplicate-try-block-exception
    |        ^^^^^^^^^^^^^^^^^^
 
-
 error[B025]: try-except block with duplicate exception `ValueError`
   --> src/mdtest_snippet.py:29:8
    |
 29 | except ValueError:  # snapshot: duplicate-try-block-exception
    |        ^^^^^^^^^^
-
 
 error[B025]: try-except block with duplicate exception `TypeError`
   --> src/mdtest_snippet.py:31:18
@@ -117,20 +115,17 @@ error[B025]: try-except* block with duplicate exception `ValueError`
 37 | except* ValueError:  # snapshot: duplicate-try-block-exception
    |         ^^^^^^^^^^
 
-
 error[B025]: try-except* block with duplicate exception `pickle.PickleError`
   --> src/mdtest_snippet.py:46:9
    |
 46 | except* pickle.PickleError:  # snapshot: duplicate-try-block-exception
    |         ^^^^^^^^^^^^^^^^^^
 
-
 error[B025]: try-except* block with duplicate exception `ValueError`
   --> src/mdtest_snippet.py:53:9
    |
 53 | except* ValueError:  # snapshot: duplicate-try-block-exception
    |         ^^^^^^^^^^
-
 
 error[B025]: try-except* block with duplicate exception `TypeError`
   --> src/mdtest_snippet.py:55:19

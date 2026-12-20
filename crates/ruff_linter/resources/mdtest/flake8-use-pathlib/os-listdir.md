@@ -240,7 +240,6 @@ help: Replace with `Path(...).iterdir()`
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 
-
 error[PTH208]: Use `pathlib.Path.iterdir()` instead.
  --> src/mdtest_snippet.py:9:1
   |

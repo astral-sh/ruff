@@ -1057,7 +1057,6 @@ help: Replace with `operator.itemgetter(slice(-2, None))`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB118]: Use `operator.itemgetter(slice(-5, -3))` instead of defining a lambda
    --> src/mdtest_snippet.py:150:14
     |

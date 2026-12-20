@@ -69,7 +69,6 @@ help: Replace with `trio.sleep_forever()`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[ASYNC116]: `trio.sleep()` with >24 hour interval should usually be `trio.sleep_forever()`
   --> src/mdtest_snippet.py:13:11
    |
@@ -83,7 +82,6 @@ help: Replace with `trio.sleep_forever()`
 14 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[ASYNC116]: `trio.sleep()` with >24 hour interval should usually be `trio.sleep_forever()`
   --> src/mdtest_snippet.py:17:11
@@ -126,7 +124,6 @@ help: Replace with `trio.sleep_forever()`
 47 |     # also checks that we don't break visit_Call
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[ASYNC116]: `trio.sleep()` with >24 hour interval should usually be `trio.sleep_forever()`
   --> src/mdtest_snippet.py:48:14
@@ -328,7 +325,6 @@ help: Replace with `anyio.sleep_forever()`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[ASYNC116]: `trio.sleep()` with >24 hour interval should usually be `trio.sleep_forever()`
    --> src/mdtest_snippet.py:120:11
     |
@@ -372,7 +368,6 @@ help: Replace with `trio.sleep_forever()`
 128 |     # snapshot: long-sleep-not-forever
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[ASYNC116]: `trio.sleep()` with >24 hour interval should usually be `trio.sleep_forever()`
    --> src/mdtest_snippet.py:129:11

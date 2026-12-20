@@ -201,7 +201,6 @@ help: Rewrite as a dict comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C402]: Unnecessary generator (rewrite as a dict comprehension)
   --> src/mdtest_snippet.py:13:37
    |
@@ -237,7 +236,6 @@ help: Rewrite as a dict comprehension
 17 | def f(x):
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C402]: Unnecessary generator (rewrite as a dict comprehension)
   --> src/mdtest_snippet.py:16:38

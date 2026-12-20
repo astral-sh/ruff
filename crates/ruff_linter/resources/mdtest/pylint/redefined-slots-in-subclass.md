@@ -72,7 +72,6 @@ error[PLW0244]: Slot `a` redefined from base class `AnotherBase`
 26 |     __slots__ = ["a", "b", "e", "f"]
    |                  ^^^
 
-
 error[PLW0244]: Slot `b` redefined from base class `AnotherBase`
   --> src/mdtest_snippet.py:26:23
    |

@@ -151,7 +151,6 @@ error[unsupported-operator]: Unsupported `|` operation
 info: All parameter annotations are evaluated at runtime by default on Python <3.14
 info: Python 3.13 was assumed when inferring types because it was specified on the command line
 
-
 error[invalid-type-form]: Variable of type `Literal["Foo"]` is not allowed in a parameter annotation
   --> src/mdtest_snippet.py:18:16
    |
@@ -312,7 +311,6 @@ error[unsupported-operator]: Unsupported `|` operation
 info: Type parameter scopes are lazy but may be executed at runtime if the `__bound__`, `__value__`
                     or `__constraints__` property of a type parameter is accessed
 
-
 error[unsupported-operator]: Unsupported `|` operation
  --> src/mdtest_snippet.py:5:19
   |
@@ -469,7 +467,6 @@ error[unsupported-operator]: Unsupported `|` operation
   |          |       Has type `None`
   |          Has type `Literal["int"]`
 
-
 error[unsupported-operator]: Unsupported `|` operation
  --> src/mdtest_snippet.py:9:10
   |
@@ -594,7 +591,6 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
    |
 16 | c: """'"int"'""" = 1
    |        ^^^^^ Too many levels of nested string annotations; remove the redundant nested quotes
-
 
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
   --> src/mdtest_snippet.py:20:5
@@ -747,7 +743,6 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
   |         ^^^^^^^^^^^^ Unparenthesized yield expression cannot be used here
 help: Did you mean `typing.Literal["yield from 1"]`?
 
-
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
  --> src/shadowed.py:5:13
   |
@@ -810,7 +805,6 @@ error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
    | |____^-
    |      |
    |      Unexpected token at the end of an expression
-
 
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
   --> src/mdtest_snippet.py:22:6

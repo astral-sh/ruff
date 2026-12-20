@@ -462,14 +462,12 @@ error[invalid-explicit-return]: Return type does not match returned value
 3 |     return ...
   |            ^^^ expected `int`, found `EllipsisType`
 
-
 error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
  --> src/mdtest_snippet.pyi:6:14
   |
 6 | def foo() -> int:
   |              ^^^
 info: Consider changing the return annotation to `-> None` or adding a `return` statement
-
 
 error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
   --> src/mdtest_snippet.pyi:11:14
@@ -511,7 +509,6 @@ error[invalid-explicit-return]: Return type does not match returned value
 6 |         return 1
   |                ^ expected `str`, found `Literal[1]`
 
-
 error[invalid-explicit-return]: Return type does not match returned value
   --> src/mdtest_snippet.py:11:16
    |
@@ -521,7 +518,6 @@ error[invalid-explicit-return]: Return type does not match returned value
 10 |         # snapshot: invalid-explicit-return
 11 |         return 1
    |                ^ expected `str`, found `Literal[1]`
-
 
 error[invalid-explicit-return]: Return type does not match returned value
   --> src/mdtest_snippet.py:14:16
@@ -569,14 +565,12 @@ error[invalid-implicit-return]: Function can implicitly return `None`, which is 
 6 | def f(cond: bool) -> int:
   |                      ^^^
 
-
 error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
   --> src/mdtest_snippet.py:11:22
    |
 11 | def f(cond: bool) -> int:
    |                      ^^^
 info: Consider changing the return annotation to `-> None` or adding a `return` statement
-
 
 error[invalid-implicit-return]: Function can implicitly return `None`, which is not assignable to return type `int`
   --> src/mdtest_snippet.py:16:22
@@ -725,7 +719,6 @@ error[invalid-generator-return-type]: Return type does not match returned value
 info: Function is inferred as returning `types.GeneratorType` because it is a generator function
 info: See https://docs.python.org/3/glossary.html#term-generator for more details
 
-
 error[invalid-explicit-return]: Return type does not match returned value
   --> src/mdtest_snippet.py:24:12
    |
@@ -835,7 +828,6 @@ error[invalid-generator-return-type]: Return type does not match returned value
    |                  ^^^ expected `str`, found `types.AsyncGeneratorType`
 info: Function is inferred as returning `types.AsyncGeneratorType` because it is an async generator function
 info: See https://docs.python.org/3/glossary.html#term-asynchronous-generator for more details
-
 
 error[invalid-syntax]: `return` with value in async generator
   --> src/mdtest_snippet.py:21:5

@@ -48,7 +48,6 @@ error[S503]: Argument default set to insecure SSL protocol: `SSLv2_METHOD`
 10 | def func(protocol=SSL.SSLv2_METHOD):
    |                   ^^^^^^^^^^^^^^^^
 
-
 error[S503]: Argument default set to insecure SSL protocol: `SSLv23_METHOD`
   --> src/mdtest_snippet.py:15:18
    |

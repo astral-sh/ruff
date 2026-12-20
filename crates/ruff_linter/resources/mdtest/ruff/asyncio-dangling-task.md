@@ -30,7 +30,6 @@ error[RUF006]: Store a reference to the return value of `asyncio.create_task`
 6 |     asyncio.create_task(coordinator.ws_connect())  # Error
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[RUF006]: Store a reference to the return value of `asyncio.ensure_future`
   --> src/mdtest_snippet.py:11:5
    |
@@ -110,7 +109,6 @@ error[RUF006]: Store a reference to the return value of `asyncio.create_task`
    |
 56 |     task = asyncio.create_task(coordinator.ws_connect())
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[RUF006]: Store a reference to the return value of `loop.create_task`
   --> src/mdtest_snippet.py:62:26

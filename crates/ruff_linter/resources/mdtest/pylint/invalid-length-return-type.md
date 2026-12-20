@@ -47,7 +47,6 @@ error[PLE0303]: `__len__` does not return a non-negative integer
 8 |         return 3.05  # [invalid-length-return]
   |                ^^^^
 
-
 error[PLE0303]: `__len__` does not return a non-negative integer
   --> src/mdtest_snippet.py:14:16
    |

@@ -68,7 +68,6 @@ help: Import from `unittest.mock` instead
 3 | lazy import mock  # snapshot: deprecated-mock-import
   |
 
-
 error[UP026]: `mock` is deprecated, use `unittest.mock`
  --> src/mdtest_snippet.py:2:13
   |
@@ -587,7 +586,6 @@ help: Import from `unittest.mock` instead
 78 +     from unittest import mock
 79 |
    |
-
 
 error[UP026]: `mock` is deprecated, use `unittest.mock`
   --> src/mdtest_snippet.py:81:12

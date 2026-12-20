@@ -40,7 +40,6 @@ help: Replace with `a`
 2 |     pass
   |
 
-
 error[SIM208]: Use `a == b` instead of `not (not a == b)`
  --> src/mdtest_snippet.py:4:4
   |
@@ -81,7 +80,6 @@ help: Replace with `b`
 16 |
    |
 
-
 error[SIM208]: Use `a` instead of `not (not a)`
   --> src/mdtest_snippet.py:17:3
    |
@@ -94,7 +92,6 @@ help: Replace with `a`
 17 + f(bool(a))  # snapshot: double-negation
 18 |
    |
-
 
 error[SIM208]: Use `a` instead of `not (not a)`
   --> src/mdtest_snippet.py:19:9
@@ -136,7 +133,6 @@ help: Replace with `x in y`
 22 | print(not not x not in y)  # snapshot: double-negation
    |
 
-
 error[SIM208]: Use `x not in y` instead of `not (not x not in y)`
   --> src/mdtest_snippet.py:22:7
    |
@@ -149,7 +145,6 @@ help: Replace with `x not in y`
 22 + print(x not in y)  # snapshot: double-negation
 23 | print(not not x is y)  # snapshot: double-negation
    |
-
 
 error[SIM208]: Use `x is y` instead of `not (not x is y)`
   --> src/mdtest_snippet.py:23:7
@@ -164,7 +159,6 @@ help: Replace with `x is y`
 24 | print(not not x is not y)  # snapshot: double-negation
    |
 
-
 error[SIM208]: Use `x is not y` instead of `not (not x is not y)`
   --> src/mdtest_snippet.py:24:7
    |
@@ -178,7 +172,6 @@ help: Replace with `x is not y`
 25 | print(not not bool(x))  # snapshot: double-negation
    |
 
-
 error[SIM208]: Use `bool(x)` instead of `not (not bool(x))`
   --> src/mdtest_snippet.py:25:7
    |
@@ -191,7 +184,6 @@ help: Replace with `bool(x)`
 25 + print(bool(x))  # snapshot: double-negation
 26 | print(not not x in y in z)  # snapshot: double-negation
    |
-
 
 error[SIM208]: Use `x in y in z` instead of `not (not x in y in z)`
   --> src/mdtest_snippet.py:26:7
@@ -229,7 +221,6 @@ help: Replace with `x == y`
 28 | print(not not x == y in z)  # snapshot: double-negation
    |
 
-
 error[SIM208]: Use `x == y in z` instead of `not (not x == y in z)`
   --> src/mdtest_snippet.py:28:7
    |
@@ -266,14 +257,12 @@ error[SIM208]: Use `x` instead of `not (not x)`
   |           ^^^^^^^^^
 help: Replace with `x`
 
-
 error[SIM208]: Use `bool(x)` instead of `not (not bool(x))`
  --> src/mdtest_snippet.py:5:11
   |
 5 |     print(not not bool(x))  # snapshot: double-negation
   |           ^^^^^^^^^^^^^^^
 help: Replace with `bool(x)`
-
 
 error[SIM208]: Use `x in y` instead of `not (not x in y)`
  --> src/mdtest_snippet.py:7:11
