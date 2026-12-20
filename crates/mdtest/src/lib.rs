@@ -371,28 +371,18 @@ impl MarkdownEdits {
 
         // Record matching expectations too, including an absent snapshot. Another
         // run of the same block might request a different update.
-        let needs_update = snapshot.map(|snapshot| snapshot.expected) != actual;
-        let replacement = match actual {
-            Some(content) if needs_update => {
-                let prefix = if snapshot.is_some() { "" } else { "\n\n" };
-                // A snapshot can itself contain Markdown, for example in a docstring.
-                let longest = content
-                    .universal_newlines()
-                    .map(|line| parser::closing_fence_len(&line))
-                    .max()
-                    .unwrap_or(0);
-                let fence = "`".repeat(3.max(longest + 1));
-                format!("{prefix}{fence}snapshot\n{content}\n{fence}")
+        let edit = if snapshot.map(|snapshot| snapshot.expected) == actual {
+            MarkdownEdit::Unchanged
+        } else if let Some(content) = actual {
+            MarkdownEdit::Write {
+                range,
+                content: content.to_owned(),
             }
-            _ => String::new(),
-        };
-        let edit = MarkdownEdit {
-            range,
-            replacement,
-            needs_update,
+        } else {
+            MarkdownEdit::Remove(range)
         };
 
-        match self.by_start.entry(edit.range.start()) {
+        match self.by_start.entry(range.start()) {
             Entry::Vacant(entry) => {
                 entry.insert(edit);
             }
@@ -417,30 +407,56 @@ impl MarkdownEdits {
     }
 
     fn updated_source(self, source: &str) -> Option<String> {
-        let mut updated = None;
-        for edit in self.by_start.into_values().rev() {
-            if !edit.needs_update {
-                continue;
-            }
-            let mut start = edit.range.start().to_usize();
-            // Remove the blank line inserted along with a snapshot that is no longer needed.
-            if edit.replacement.is_empty() && source[..start].ends_with("\n\n") {
-                start -= 2;
-            }
-            updated
-                .get_or_insert_with(|| source.to_string())
-                .replace_range(start..edit.range.end().to_usize(), &edit.replacement);
+        if self
+            .by_start
+            .values()
+            .all(|edit| matches!(edit, MarkdownEdit::Unchanged))
+        {
+            return None;
         }
-        updated
+
+        let mut updated = String::with_capacity(source.len());
+        let mut cursor = 0;
+        for edit in self.by_start.into_values() {
+            match edit {
+                MarkdownEdit::Unchanged => {}
+                MarkdownEdit::Write { range, content } => {
+                    updated.push_str(&source[cursor..range.start().to_usize()]);
+                    if range.is_empty() {
+                        updated.push_str("\n\n");
+                    }
+                    render_snapshot(&mut updated, &content);
+                    cursor = range.end().to_usize();
+                }
+                MarkdownEdit::Remove(range) => {
+                    // Remove the blank line inserted along with the snapshot.
+                    let before = &source[cursor..range.start().to_usize()];
+                    updated.push_str(before.strip_suffix("\n\n").unwrap_or(before));
+                    cursor = range.end().to_usize();
+                }
+            }
+        }
+        updated.push_str(&source[cursor..]);
+        Some(updated)
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct MarkdownEdit {
-    range: TextRange,
-    replacement: String,
-    /// Whether the rendered snapshot differs from the existing snapshot content.
-    needs_update: bool,
+enum MarkdownEdit {
+    Unchanged,
+    Write { range: TextRange, content: String },
+    Remove(TextRange),
+}
+
+fn render_snapshot(output: &mut String, content: &str) {
+    // A snapshot can itself contain Markdown, for example in a docstring.
+    let longest = content
+        .universal_newlines()
+        .map(|line| parser::closing_fence_len(&line))
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    let _ = write!(output, "{fence}snapshot\n{content}\n{fence}");
 }
 
 /// Run a function over an embedded test file, catching any panics that occur in the process.
