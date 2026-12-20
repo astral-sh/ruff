@@ -2230,6 +2230,11 @@ impl<'db> Signature<'db> {
             .apply_type_mapping(db, type_mapping, tcx, visitor)
     }
 
+    /// Returns whether binding imposed a receiver constraint, including an impossible one.
+    pub(super) fn has_receiver_constraints(&self) -> bool {
+        self.receiver_constraints().is_some()
+    }
+
     pub(super) fn receiver_constraint_types(&self) -> impl Iterator<Item = Type<'db>> + '_ {
         self.receiver_constraints()
             .into_iter()
