@@ -25,7 +25,7 @@ f((1) for _ in (a))
 # --- preview
 f(1 for _ in a)
 
-f((1) for _ in (a))
+f((1) for _ in a)
 ```
 
 Both kinds can appear in the same call. In the call to `tuple`, only the conditional expression
@@ -50,7 +50,7 @@ bases = tuple(
 )
 
 # --- preview
-f((1) for _ in (a))
+f((1) for _ in a)
 
 bases = tuple(
     (base._meta.label_lower if hasattr(base, "_meta") else base)

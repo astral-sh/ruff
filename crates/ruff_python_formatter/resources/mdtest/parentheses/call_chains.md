@@ -651,8 +651,8 @@ expr = (
 
 ## Indentation in preview
 
-In the generator expression the first break moves from inside the subscript to just after
-`self`. The dots line up with the `for` that starts the clause.
+Stable breaks inside the subscript. In preview we wrap the iterable in parentheses so the
+entire chain fits on its own line below `for current_hidden_layer_sizes in (`.
 
 ```py
 def indentation_matching_for_loop_in_preview():
@@ -686,10 +686,9 @@ def indentation_matching_for_loop_in_preview():
         if more_nested_because_line_length:
             identical_hidden_layer_sizes = all(
                 current_hidden_layer_sizes == first_hidden_layer_sizes
-                for current_hidden_layer_sizes in self
-                .component_config[HIDDEN_LAYERS_SIZES]
-                .values()
-                .attr
+                for current_hidden_layer_sizes in (
+                    self.component_config[HIDDEN_LAYERS_SIZES].values().attr
+                )
             )
 ```
 
