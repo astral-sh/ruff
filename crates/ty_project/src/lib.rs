@@ -1060,7 +1060,7 @@ pub enum ProjectReloadResult {
 /// On a cold check, clear each AST as we go to limit peak memory. On subsequent checks,
 /// Salsa can validate this query without fetching an evicted `parsed_module` just to clear it.
 /// If another query reloads the AST in the meantime, we leave it to normal cache eviction.
-#[salsa::tracked(returns(copy))]
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn clear_closed_file_ast(db: &dyn Db, file: ProgramFile<'_>) {
     if !db.is_open_file(file.file(db)) {
         parsed_module(db, file.python_file(db)).clear();
