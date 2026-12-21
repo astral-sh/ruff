@@ -69,6 +69,7 @@ pub(crate) use self::signatures::Signature;
 pub use self::signatures::{ParameterDefault, ParameterKind};
 pub(crate) use self::subclass_of::{SubclassOfInner, SubclassOfType};
 pub(crate) use self::type_expansion::expand_type;
+use crate::diagnostic::LintContext;
 pub(crate) use crate::diagnostic::add_inferred_python_version_hint_to_diagnostic;
 use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
@@ -269,7 +270,9 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
-    check_suppressions(db, file.python_file(db), diagnostics)
+    let context = LintContext::new(db, source_file, file, diagnostics);
+    check_suppressions(&context);
+    context.finish().into_diagnostics()
 }
 
 /// Infer the type of a binding.

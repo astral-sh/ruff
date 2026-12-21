@@ -6,7 +6,6 @@ use std::{
 };
 
 use drop_bomb::DebugDropBomb;
-use ruff_db::PythonFile;
 use ruff_db::diagnostic::DiagnosticTag;
 use ruff_db::parsed::ParsedModuleRef;
 use ruff_db::{
@@ -19,7 +18,7 @@ use salsa::plumbing::{AsId, FromId, Id};
 
 use super::{Type, TypeCheckDiagnostics, infer_definition_types};
 
-use crate::diagnostic::DiagnosticGuard;
+use crate::diagnostic::{DiagnosticGuard, LintContext};
 use crate::importer::Importer;
 use crate::lint::LintSource;
 use crate::reachability::is_range_reachable;
@@ -29,7 +28,6 @@ use crate::types::infer::InferenceFlags;
 use crate::{
     Db, Program,
     lint::{LintId, LintMetadata},
-    suppression::suppressions,
 };
 use ty_module_resolver::{ImportingFile, ResolverEnvironment};
 use ty_python_core::definition::Definition;
@@ -152,13 +150,10 @@ enum DiagnosticMode {
 /// [`InferContext::finish`] and the returned metadata must be stored
 /// on the current inference result.
 pub(crate) struct InferContext<'db, 'ast> {
-    db: &'db dyn Db,
+    lints: LintContext<'db>,
     program_environment: &'ast ProgramEnvironment<'db>,
     scope: ScopeId<'db>,
-    file: File,
-    program_file: ProgramFile<'db>,
     module: &'ast ParsedModuleRef,
-    diagnostics: std::cell::RefCell<TypeCheckDiagnostics>,
     has_invalid_type_form: Cell<bool>,
     has_failed_call: Cell<bool>,
     diagnostic_mode: DiagnosticMode,
@@ -179,17 +174,13 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         module: &'ast ParsedModuleRef,
     ) -> Self {
         debug_assert_eq!(scope.program_file(db), program_file);
-        debug_assert_eq!(program_file.file(db), file);
         debug_assert_eq!(program_environment.program(db), scope.program(db));
 
         Self {
-            db,
+            lints: LintContext::new(db, file, program_file, TypeCheckDiagnostics::default()),
             program_environment,
             scope,
             module,
-            file,
-            program_file,
-            diagnostics: std::cell::RefCell::new(TypeCheckDiagnostics::default()),
             has_invalid_type_form: Cell::new(false),
             has_failed_call: Cell::new(false),
             diagnostic_mode: DiagnosticMode::Normal,
@@ -204,15 +195,11 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
 
     /// The file for which the types are inferred.
     pub(crate) fn file(&self) -> File {
-        self.file
-    }
-
-    fn python_file(&self) -> PythonFile<'db> {
-        self.program_file.python_file(self.db())
+        self.lints.file
     }
 
     pub(crate) fn program_file(&self) -> ProgramFile<'db> {
-        self.program_file
+        self.lints.program_file
     }
 
     #[inline]
@@ -222,8 +209,8 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
 
     pub(crate) fn importing_file(&self) -> ImportingFile<'db> {
         ImportingFile::File(
-            self.file,
-            self.program_environment.resolver_environment(self.db),
+            self.lints.file,
+            self.program_environment.resolver_environment(self.lints.db),
         )
     }
 
@@ -234,7 +221,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
 
     /// Constructs an importer using the file's cached imports and source style.
     pub(crate) fn importer(&self) -> Importer<'_> {
-        Importer::new(self.db, self.program_file, self.module)
+        Importer::new(self.lints.db, self.lints.program_file, self.module)
     }
 
     pub(crate) fn scope(&self) -> ScopeId<'db> {
@@ -261,30 +248,29 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
 
     #[inline]
     pub(crate) fn db(&self) -> &'db dyn Db {
-        self.db
+        self.lints.db
     }
 
     pub(crate) fn extend(&mut self, other: &InferContextResult) {
         *self.has_invalid_type_form.get_mut() |= other.has_invalid_type_form;
         *self.has_failed_call.get_mut() |= other.has_failed_call;
-        let diagnostics = self.diagnostics.get_mut();
         if self.diagnostic_mode == DiagnosticMode::TypeExpressionExplanation {
             let invalid_type_form = DiagnosticId::Lint(INVALID_TYPE_FORM.name());
-            diagnostics.extend_diagnostics(
+            self.lints.extend_diagnostics(
                 (&other.diagnostics)
                     .into_iter()
                     .filter(|diagnostic| diagnostic.id() == invalid_type_form)
                     .cloned(),
             );
         } else {
-            diagnostics.extend(&other.diagnostics);
+            self.lints.extend(&other.diagnostics);
         }
     }
 
     pub(super) fn should_check_file(&self) -> bool {
         *self
             .check_file
-            .get_or_init(|| self.db().should_check_file(self.file))
+            .get_or_init(|| self.db().should_check_file(self.lints.file))
     }
 
     /// Whether diagnostics inferred separately for a referenced alias should be collected.
@@ -295,7 +281,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     }
 
     pub(super) fn has_diagnostics(&self) -> bool {
-        !self.diagnostics.borrow().is_empty()
+        self.lints.has_diagnostics()
     }
 
     /// Records a reachable failed call even when its diagnostic is suppressed. A recovery type
@@ -420,7 +406,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     fn has_no_type_check_ancestor(&self) -> bool {
         // Accessing the semantic index here is fine because
         // the index belongs to the same file as for which we emit the diagnostic.
-        let index = semantic_index(self.db(), self.program_file);
+        let index = semantic_index(self.db(), self.lints.program_file);
 
         let scope_id = self.scope.file_scope_id(self.db());
 
@@ -447,15 +433,15 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     /// This checks both whether the scope itself is reachable and whether the
     /// specific statement or expression containing this range is reachable.
     pub(super) fn is_range_reachable(&self, range: TextRange) -> bool {
-        let db = self.db;
-        let index = semantic_index(self.db(), self.program_file);
+        let db = self.lints.db;
+        let index = semantic_index(self.db(), self.lints.program_file);
         let scope_id = self.scope.file_scope_id(self.db());
         is_range_reachable(db, index, scope_id, range)
     }
 
     /// Are we currently inferring types in a stub file?
     pub(crate) fn in_stub(&self) -> bool {
-        self.file.is_stub(self.db())
+        self.lints.file.is_stub(self.db())
     }
 
     pub(crate) fn defuse(&mut self) {
@@ -474,7 +460,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     pub(crate) fn finish_uncompacted(mut self) -> InferContextResult {
         self.bomb.defuse();
         InferContextResult {
-            diagnostics: self.diagnostics.into_inner(),
+            diagnostics: self.lints.finish(),
             has_invalid_type_form: self.has_invalid_type_form.get(),
             has_failed_call: self.has_failed_call.get(),
         }
@@ -484,11 +470,8 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
 impl fmt::Debug for InferContext<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.debug_struct("InferContext")
-            .field("db", &"<dyn Db>")
+            .field("lints", &self.lints)
             .field("scope", &self.scope)
-            .field("file", &self.file)
-            .field("program_file", &self.program_file)
-            .field("diagnostics", &self.diagnostics)
             .field("has_invalid_type_form", &self.has_invalid_type_form)
             .field("has_failed_call", &self.has_failed_call)
             .field("diagnostic_mode", &self.diagnostic_mode)
@@ -667,7 +650,7 @@ impl Drop for LintDiagnosticGuard<'_, '_> {
             });
         }
 
-        self.ctx.diagnostics.borrow_mut().push(diag);
+        self.ctx.lints.push_diagnostic(diag);
     }
 }
 
@@ -736,7 +719,7 @@ impl<'db, 'ctx> LintDiagnosticGuardBuilder<'db, 'ctx> {
         }
         // Skip over diagnostics if the rule
         // is disabled.
-        let (severity, source) = ctx.db().rule_selection(ctx.file).get(lint)?;
+        let (severity, source) = ctx.lints.severity_and_source(lint)?;
         // If we're not in type checking mode,
         // we can bail now.
         if ctx.is_in_no_type_check() {
@@ -754,9 +737,7 @@ impl<'db, 'ctx> LintDiagnosticGuardBuilder<'db, 'ctx> {
         let (severity, source) = Self::severity_and_source(ctx, lint_id)?;
 
         if !ctx.is_type_expression_explanation() {
-            let suppressions = suppressions(ctx.db(), ctx.python_file());
-            if let Some(suppression) = suppressions.find_suppression(range, lint_id) {
-                ctx.diagnostics.borrow_mut().mark_used(suppression.id());
+            if ctx.lints.is_suppressed(lint_id, range) {
                 return None;
             }
 
@@ -832,18 +813,18 @@ impl<'db, 'ctx> LintDiagnosticGuardBuilder<'db, 'ctx> {
 /// this builder further requires a message (with those three things being the
 /// minimal amount of information with which to construct a diagnostic) before
 /// one can mutate the diagnostic.
-pub(super) struct DiagnosticGuardBuilder<'db, 'ctx> {
+pub(super) struct DiagnosticGuardBuilder<'ctx, 'db> {
     ctx: &'ctx InferContext<'db, 'ctx>,
     id: DiagnosticId,
     severity: Severity,
 }
 
-impl<'db, 'ctx> DiagnosticGuardBuilder<'db, 'ctx> {
+impl<'ctx, 'db> DiagnosticGuardBuilder<'ctx, 'db> {
     fn new(
         ctx: &'ctx InferContext<'db, 'ctx>,
         id: DiagnosticId,
         severity: Severity,
-    ) -> Option<DiagnosticGuardBuilder<'db, 'ctx>> {
+    ) -> Option<DiagnosticGuardBuilder<'ctx, 'db>> {
         if ctx.diagnostic_mode != DiagnosticMode::Normal {
             return None;
         }
@@ -861,9 +842,12 @@ impl<'db, 'ctx> DiagnosticGuardBuilder<'db, 'ctx> {
     ///
     /// The diagnostic can be further mutated on the guard via its `DerefMut`
     /// impl to `Diagnostic`.
-    pub(super) fn into_diagnostic(self, message: impl std::fmt::Display) -> DiagnosticGuard<'ctx> {
+    pub(super) fn into_diagnostic(
+        self,
+        message: impl std::fmt::Display,
+    ) -> DiagnosticGuard<'ctx, 'db> {
         let diag = Diagnostic::new(self.id, self.severity, message);
 
-        DiagnosticGuard::new(self.ctx.file, &self.ctx.diagnostics, diag)
+        DiagnosticGuard::new(&self.ctx.lints, diag)
     }
 }
