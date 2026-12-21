@@ -1,5 +1,97 @@
 # Redundant parentheses
 
+## Comparisons
+
+Parentheses around names do not change a comparison. Parentheses around
+another comparison prevent Python from treating it as part of a chain.
+
+```py
+assert (x) == (y) == (z)
+assert (x == y) == (z)
+assert (x) == (y == z)
+assert (x) == ("a" "b")
+assert ({1}) == ({2})
+assert (x) == "a" "b"
+assert x == (
+    # expected
+    (y)
+)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (x) == (y) == (z)
+assert (x == y) == (z)
+assert (x) == (y == z)
+assert (x) == ("ab")
+assert ({1}) == ({2})
+assert (x) == "ab"
+assert (
+    x
+    ==
+    # expected
+    (y)
+)
+
+# --- preview
+assert x == y == z
+assert (x == y) == z
+assert x == (y == z)
+assert x == "ab"
+assert {1} == {2}
+assert x == "ab"
+assert x == (
+    # expected
+    y
+)
+```
+
+## Line breaks in comparisons
+
+In preview we break before `==` when the comparison is too long. The set can expand inside
+its braces, so `value not in {` stays together.
+
+```toml
+line-width = 36
+```
+
+```py
+if (lookup(key)) == (expected_value_for_key):
+    pass
+if (value) not in ({
+    key,
+    fallback,
+}):
+    pass
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+if (lookup(key)) == (
+    expected_value_for_key
+):
+    pass
+if (value) not in (
+    {
+        key,
+        fallback,
+    }
+):
+    pass
+
+# --- preview
+if (
+    lookup(key)
+    == expected_value_for_key
+):
+    pass
+if value not in {
+    key,
+    fallback,
+}:
+    pass
+```
+
 ## Unpacking
 
 Remove parentheses around individual targets while preserving the structure

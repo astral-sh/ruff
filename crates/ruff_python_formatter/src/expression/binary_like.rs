@@ -13,16 +13,19 @@ use ruff_python_trivia::{SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRa
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{Comments, SourceComment, leading_comments, trailing_comments};
+use crate::expression::expr_compare::{
+    comparison_operand_parentheses, strip_comparison_parentheses,
+};
 use crate::expression::parentheses::{
     Parentheses, in_parentheses_only_group, in_parentheses_only_if_group_breaks,
     in_parentheses_only_soft_line_break, in_parentheses_only_soft_line_break_or_space,
     write_in_parentheses_only_group_end_tag, write_in_parentheses_only_group_start_tag,
 };
-use crate::expression::{OperatorPrecedence, OwnParentheses, has_parentheses};
+use crate::expression::{OperatorPrecedence, OwnParentheses};
 use crate::prelude::*;
 use crate::preview::{
     is_hug_comparator_enabled, is_keep_commented_expressions_together_enabled,
-    is_keep_dict_keys_with_operators_enabled,
+    is_keep_dict_keys_with_operators_enabled, is_remove_redundant_comparison_parentheses_enabled,
 };
 use crate::string::implicit::FormatImplicitConcatenatedString;
 
@@ -54,6 +57,7 @@ impl<'a> BinaryLike<'a> {
 
             rec(
                 Operand::Left {
+                    is_comparison: true,
                     expression: compare.first_operand(),
                     leading_comments,
                 },
@@ -76,7 +80,15 @@ impl<'a> BinaryLike<'a> {
                         trailing_comments: &[],
                     }));
 
-                    rec(Operand::Middle { expression }, comments, trivia, parts);
+                    rec(
+                        Operand::Middle {
+                            is_comparison: true,
+                            expression,
+                        },
+                        comments,
+                        trivia,
+                        parts,
+                    );
                 }
 
                 parts.push(OperandOrOperator::Operator(Operator {
@@ -86,6 +98,7 @@ impl<'a> BinaryLike<'a> {
 
                 rec(
                     Operand::Right {
+                        is_comparison: true,
                         expression: last_expression,
                         trailing_comments,
                     },
@@ -109,6 +122,7 @@ impl<'a> BinaryLike<'a> {
             if let Some((left, rest)) = bool_expression.values.split_first() {
                 rec(
                     Operand::Left {
+                        is_comparison: false,
                         expression: left,
                         leading_comments,
                     },
@@ -124,7 +138,15 @@ impl<'a> BinaryLike<'a> {
 
                 if let Some((right, middle)) = rest.split_last() {
                     for expression in middle {
-                        rec(Operand::Middle { expression }, comments, trivia, parts);
+                        rec(
+                            Operand::Middle {
+                                is_comparison: false,
+                                expression,
+                            },
+                            comments,
+                            trivia,
+                            parts,
+                        );
                         parts.push(OperandOrOperator::Operator(Operator {
                             symbol: OperatorSymbol::Bool(bool_expression.op),
                             trailing_comments: &[],
@@ -133,6 +155,7 @@ impl<'a> BinaryLike<'a> {
 
                     rec(
                         Operand::Right {
+                            is_comparison: false,
                             expression: right,
                             trailing_comments,
                         },
@@ -154,6 +177,7 @@ impl<'a> BinaryLike<'a> {
         ) {
             rec(
                 Operand::Left {
+                    is_comparison: false,
                     leading_comments,
                     expression: &binary.left,
                 },
@@ -169,6 +193,7 @@ impl<'a> BinaryLike<'a> {
 
             rec(
                 Operand::Right {
+                    is_comparison: false,
                     expression: binary.right.as_ref(),
                     trailing_comments,
                 },
@@ -279,6 +304,8 @@ impl Format<PyFormatContext<'_>> for BinaryLike<'_> {
             return in_parentheses_only_group(&&*flat_binary).fmt(f);
         }
 
+        let remove_comparison_parentheses =
+            is_remove_redundant_comparison_parentheses_enabled(f.context());
         let mut string_operands = flat_binary
             .operands()
             .filter_map(|(index, operand)| {
@@ -286,7 +313,10 @@ impl Format<PyFormatContext<'_>> for BinaryLike<'_> {
                     .ok()
                     .filter(|string| {
                         string.is_implicit_concatenated()
-                            && !trivia.parenthesized().contains(string.range())
+                            && (!trivia.parenthesized().contains(string.range())
+                                || (remove_comparison_parentheses
+                                    && operand.is_comparison()
+                                    && !comments.contains_comments(operand.expression().into())))
                     })
                     .map(|string| (index, string, operand))
             })
@@ -527,8 +557,25 @@ impl<'a> CollectionOperation<'a> {
 
 impl Format<PyFormatContext<'_>> for CollectionOperation<'_> {
     fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
-        let left = self.left.format().memoized();
-        let right = self.right.format().memoized();
+        let parentheses = |operand| {
+            if matches!(self.operator, OperatorSymbol::Comparator(_))
+                && strip_comparison_parentheses(operand, f.context())
+            {
+                Parentheses::Never
+            } else {
+                Parentheses::Preserve
+            }
+        };
+        let left = self
+            .left
+            .format()
+            .with_options(parentheses(self.left))
+            .memoized();
+        let right = self
+            .right
+            .format()
+            .with_options(parentheses(self.right))
+            .memoized();
         let inline = format_with(|f| write!(f, [left, space(), self.operator, space(), right]));
 
         // A magic trailing comma or a comment inside either collection already forces it to expand.
@@ -875,6 +922,7 @@ enum Operand<'a> {
     /// ```
     Left {
         expression: &'a Expr,
+        is_comparison: bool,
         /// Leading comments of the outer most binary expression that starts at this node.
         leading_comments: &'a [SourceComment],
     },
@@ -888,7 +936,10 @@ enum Operand<'a> {
     /// ```
     ///
     /// Middle have no leading or trailing comments from the enclosing binary like expression.
-    Middle { expression: &'a Expr },
+    Middle {
+        expression: &'a Expr,
+        is_comparison: bool,
+    },
 
     /// Operand that is on the right side of a binary operation.
     ///
@@ -899,6 +950,7 @@ enum Operand<'a> {
     /// ```
     Right {
         expression: &'a Expr,
+        is_comparison: bool,
         /// Trailing comments of the outer most binary expression that ends at this operand.
         trailing_comments: &'a [SourceComment],
     },
@@ -909,8 +961,25 @@ impl<'a> Operand<'a> {
         match self {
             Operand::Left { expression, .. } => expression,
             Operand::Right { expression, .. } => expression,
-            Operand::Middle { expression } => expression,
+            Operand::Middle { expression, .. } => expression,
         }
+    }
+
+    /// An implicit string can split a flattened comparison into single-operand
+    /// groups. Keep track of the original operator even in those groups.
+    fn is_comparison(&self) -> bool {
+        match self {
+            Self::Left { is_comparison, .. }
+            | Self::Middle { is_comparison, .. }
+            | Self::Right { is_comparison, .. } => *is_comparison,
+        }
+    }
+
+    /// Keep the outermost pair when removing it could move a comment outside
+    /// the remaining parentheses and make them redundant on the next pass.
+    fn preserve_outermost_parentheses(&self, context: &PyFormatContext) -> bool {
+        context.can_drop_parentheses_without_comments(self.expression().into())
+            || (self.is_comparison() && is_remove_redundant_comparison_parentheses_enabled(context))
     }
 
     /// Returns `true` if the operand has any leading comments that are not trivia.
@@ -921,11 +990,11 @@ impl<'a> Operand<'a> {
             Operand::Left {
                 leading_comments, ..
             } => !leading_comments.is_empty(),
-            Operand::Middle { expression } | Operand::Right { expression, .. } => {
+            Operand::Middle { expression, .. } | Operand::Right { expression, .. } => {
                 let leading = comments.leading(*expression);
                 if context.is_expression_parenthesized((*expression).into()) {
                     // Match the outermost pair used when formatting this operand.
-                    if context.can_drop_parentheses_without_comments((*expression).into())
+                    if self.preserve_outermost_parentheses(context)
                         && let Some(first) = leading.iter().find(|comment| comment.is_unformatted())
                     {
                         return !parentheses_iterator((*expression).into(), None, context.tokens())
@@ -975,19 +1044,16 @@ impl<'a> Operand<'a> {
 }
 
 impl Format<PyFormatContext<'_>> for Operand<'_> {
-    fn fmt(&self, f: &mut Formatter<PyFormatContext<'_>>) -> FormatResult<()> {
+    fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
         let expression = self.expression();
 
-        if f.context().is_expression_parenthesized(expression.into()) {
+        if f.context().is_expression_parenthesized(expression.into())
+            && !(self.is_comparison() && strip_comparison_parentheses(expression, f.context()))
+        {
             let comments = f.context().comments().clone();
             let expression_comments = comments.leading_dangling_trailing(expression);
 
-            // Keep comments between nested parentheses inside the outermost pair.
-            // Moving them outside would make the remaining parentheses redundant
-            // on the next formatting pass.
-            if f.context()
-                .can_drop_parentheses_without_comments(expression.into())
-            {
+            if self.preserve_outermost_parentheses(f.context()) {
                 return expression.format().with_options(Parentheses::Always).fmt(f);
             }
 
@@ -1157,9 +1223,10 @@ impl OperatorSymbol {
         match self {
             Self::Comparator(_) => {
                 is_hug_comparator_enabled(context)
-                    && has_parentheses(left, context).is_none()
+                    && comparison_operand_parentheses(left, context).is_none()
                     && !right.is_subscript_expr()
-                    && has_parentheses(right, context) == Some(OwnParentheses::NonEmpty)
+                    && comparison_operand_parentheses(right, context)
+                        == Some(OwnParentheses::NonEmpty)
             }
             Self::Binary(ruff_python_ast::Operator::Mod) => {
                 is_keep_dict_keys_with_operators_enabled(context)

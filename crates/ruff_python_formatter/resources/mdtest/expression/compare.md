@@ -186,8 +186,9 @@ ct_match = (
 )
 ```
 
-A set literal or a parenthesized name on the left lets us break inside the call on the right.
-The `.id` stays with its closing parenthesis.
+With a set on the left we break inside the call on the right, keeping `.id` beside its closing
+parenthesis. In preview we drop the parentheses around the name in the second comparison,
+which lets the whole comparison fit on an indented line.
 
 ```py
 ct_match = (
@@ -200,6 +201,7 @@ ct_match = (
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
     obj=rel_obj, using=instance._state.db
 ).id
@@ -207,6 +209,15 @@ ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
 ct_match = (aaaaaaaaaaaaaaaa) == self.get_content_type(
     obj=rel_obj, using=instance._state.db
 ).id
+
+# --- preview
+ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
+    obj=rel_obj, using=instance._state.db
+).id
+
+ct_match = (
+    aaaaaaaaaaaaaaaa == self.get_content_type(obj=rel_obj, using=instance._state.db).id
+)
 ```
 
 With no `.id` after the call we can split the arguments even when the left operand is a bare
@@ -242,6 +253,7 @@ ct_match = (
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
     obj=rel_obj, using=instance._state.db
 )[id]
@@ -249,6 +261,15 @@ ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
 ct_match = (aaaaaaaaaaaaaaaa) == self.get_content_type(
     obj=rel_obj, using=instance._state.db
 )[id]
+
+# --- preview
+ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
+    obj=rel_obj, using=instance._state.db
+)[id]
+
+ct_match = (
+    aaaaaaaaaaaaaaaa == self.get_content_type(obj=rel_obj, using=instance._state.db)[id]
+)
 ```
 
 ## Attribute access after a subscript
@@ -269,8 +290,8 @@ ct_match = (
 )
 ```
 
-As with a call, enclosing the left operand lets us break inside the subscript on the right. The
-`.id` stays beside the closing bracket.
+With a set on the left we break inside the subscript on the right. In preview we drop the
+parentheses around the name in the second comparison and break before `==`.
 
 ```py
 ct_match = (
@@ -283,6 +304,7 @@ ct_match = (
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type[
     obj, rel_obj, using, instance._state.db
 ].id
@@ -290,6 +312,16 @@ ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type[
 ct_match = (aaaaaaaaaaaaaaaa) == self.get_content_type[
     obj, rel_obj, using, instance._state.db
 ].id
+
+# --- preview
+ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type[
+    obj, rel_obj, using, instance._state.db
+].id
+
+ct_match = (
+    aaaaaaaaaaaaaaaa
+    == self.get_content_type[obj, rel_obj, using, instance._state.db].id
+)
 ```
 
 ## Comments
