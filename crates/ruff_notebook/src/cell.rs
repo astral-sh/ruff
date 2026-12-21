@@ -1,6 +1,7 @@
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
+use ruff_source_file::{Line, UniversalNewlines};
 use ruff_text_size::{TextRange, TextSize};
 
 use crate::schema::{Cell, SourceValue};
@@ -55,7 +56,7 @@ impl Cell {
     ///
     /// A valid code cell is a cell where:
     /// 1. The cell type is [`Cell::Code`]
-    /// 2. The source doesn't contain a cell magic
+    /// 2. All leading cell magics, if any, are supported
     /// 3. If the language id is set, it should be `python`
     pub(crate) fn is_valid_python_code_cell(&self) -> bool {
         let source = match self {
@@ -73,16 +74,32 @@ impl Cell {
         // Ignore cells containing cell magic as they act on the entire cell
         // as compared to line magic which acts on a single line.
         !match source {
-            SourceValue::String(string) => Self::is_magic_cell(string.lines()),
-            SourceValue::StringArray(string_array) => {
-                Self::is_magic_cell(string_array.iter().map(String::as_str))
+            SourceValue::String(string) => Self::is_magic_cell(string.universal_newlines()),
+            // Jupyter joins chunks without separators. In `["%%capture ", "out\n", "%%bash\n"]`,
+            // treating `out` as a separate line would stop the scan before `%%bash`.
+            // We can skip concatenation if every chunk except the last ends in `\n`.
+            SourceValue::StringArray(chunks)
+                if chunks.array_windows().any(|[s, _]| !s.ends_with('\n')) =>
+            {
+                Self::is_magic_cell(chunks.concat().universal_newlines())
+            }
+            SourceValue::StringArray(chunks) => {
+                Self::is_magic_cell(chunks.iter().flat_map(|chunk| chunk.universal_newlines()))
             }
         }
     }
 
     /// Returns `true` if a cell should be ignored due to the use of cell magics.
-    fn is_magic_cell<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
-        let mut lines = lines.peekable();
+    fn is_magic_cell<'a>(lines: impl Iterator<Item = Line<'a>>) -> bool {
+        // IPython uses Python's `str.splitlines()`, which recognizes these additional
+        // line breaks. For example, a form feed can separate `%%capture` from `%%bash`.
+        const EXTRA_LINE_BREAKS: [char; 8] = [
+            '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+        ];
+        let mut lines = lines
+            .flat_map(|line| line.as_str().split(EXTRA_LINE_BREAKS))
+            .skip_while(|line| line.trim().is_empty())
+            .peekable();
 
         // Detect automatic line magics (automagic), which aren't supported by the parser. If a line
         // magic uses automagic, Jupyter doesn't allow following it with non-magic lines anyway, so
@@ -187,31 +204,26 @@ impl Cell {
                         | "xmode"
                 )
             }) {
-                // The second token must _not_ be an operator, like `=` (to avoid false positives).
-                // The assignment operators can never follow an automagic. Some binary operators
-                // _can_, though (e.g., `cd -` is valid), so we omit them.
-                if !tokens.next().is_some_and(|token| {
-                    matches!(
-                        token,
-                        "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**=" | "&=" | "|=" | "^="
-                    )
-                }) {
-                    return true;
-                }
+                // An assignment like `colors =6` is Python. Some binary operators
+                // can follow an automagic (e.g., `cd -` is valid).
+                return !tokens.next().is_some_and(|token| {
+                    [
+                        "=", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", "@=",
+                        "<<=", ">>=",
+                    ]
+                    .iter()
+                    .any(|op| token.starts_with(op))
+                });
             }
         }
 
-        // Detect cell magics (which operate on multiple lines).
-        lines.any(|line| {
-            let Some(first) = line.split_whitespace().next() else {
-                return false;
-            };
-            if first.len() < 2 {
-                return false;
-            }
-            let Some(command) = first.strip_prefix("%%") else {
-                return false;
-            };
+        // A cell magic like `%%time` can wrap another magic like `%%bash`. Once the
+        // Python body starts, a line beginning with `%%` can be part of a multiline string.
+        let mut cell_magics = lines
+            .filter_map(|line| line.split_whitespace().next())
+            .map_while(|first| first.strip_prefix("%%"));
+
+        cell_magics.any(|command| {
             // These cell magics are special in that the lines following them are valid
             // Python code and the variables defined in that scope are available to the
             // rest of the notebook.
