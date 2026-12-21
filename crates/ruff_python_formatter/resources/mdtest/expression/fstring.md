@@ -424,8 +424,6 @@ error[invalid-syntax]: Cannot reuse outer quote character in f-strings on Python
   |
 1 | f"foo {"'bar'"}"
   |        ^
-2 | f"foo {'"bar"'}"
-  |
 warning: Only accept new syntax errors if they are also present in the input. The formatter should not introduce syntax errors.
 
 ```

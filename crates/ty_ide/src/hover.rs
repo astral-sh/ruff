@@ -7663,7 +7663,7 @@ type U<CURSOR> = MyType
             )
             .unwrap();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
 
             let mut diagnostic = Diagnostic::new(
                 DiagnosticId::Lint(LintName::of("hover")),

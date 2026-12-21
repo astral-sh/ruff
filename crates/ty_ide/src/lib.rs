@@ -462,7 +462,7 @@ mod tests {
 
             let mut buf = String::new();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
             for diagnostic in diagnostics {
                 let diag = diagnostic.into_diagnostic();
                 let config = config

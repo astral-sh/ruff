@@ -4863,7 +4863,7 @@ resource = None
             }
             diagnostic.sub(resolved);
 
-            FullRenderer::new(db, &DisplayDiagnosticConfig::new("ty").context(0))
+            FullRenderer::new(db, &DisplayDiagnosticConfig::new("ty"))
                 .display(&[diagnostic])
                 .to_string()
                 .replace('\\', "/")

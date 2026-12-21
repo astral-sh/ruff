@@ -2590,8 +2590,6 @@ select = ["RUF017"]
     quadratic-list-summation: Avoid quadratic list summation
      --> -:3:1
       |
-    1 | x = [1, 2, 3]
-    2 | y = [4, 5, 6]
     3 | sum([x, y], [])
       | ^^^^^^^^^^^^^^^
     help: Replace with `functools.reduce`
@@ -2639,8 +2637,6 @@ unfixable = ["RUF"]
     quadratic-list-summation: Avoid quadratic list summation
      --> -:3:1
       |
-    1 | x = [1, 2, 3]
-    2 | y = [4, 5, 6]
     3 | sum([x, y], [])
       | ^^^^^^^^^^^^^^^
     help: Replace with `functools.reduce`
