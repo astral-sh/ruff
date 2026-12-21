@@ -378,7 +378,10 @@ impl Format<PyFormatContext<'_>> for MaybeParenthesizeExpression<'_> {
             _ if f.context().node_level().is_parenthesized() => {
                 return if matches!(parenthesize, Parenthesize::IfBreaksParenthesizedNested) {
                     parenthesize_if_expands(&expression.format().with_options(Parentheses::Never))
-                        .with_indent(!is_expression_huggable(expression, f.context()))
+                        .with_indent(
+                            node_comments.has_trailing()
+                                || !is_expression_huggable(expression, f.context()),
+                        )
                         .fmt(f)
                 } else {
                     expression.format().with_options(Parentheses::Never).fmt(f)

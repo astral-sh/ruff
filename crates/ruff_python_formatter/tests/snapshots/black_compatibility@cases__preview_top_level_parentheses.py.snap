@@ -136,13 +136,6 @@ f((yield 42))
 -"hello"
 -b"hello"
 -f"hello {x}"
--[]
--{}
--{1, 2}
--a + b
--x.y
--x[0]
--x()
 +(x)
 +(1)
 +(None)
@@ -150,7 +143,13 @@ f((yield 42))
 +("hello")
 +(b"hello")
 +(f"hello {x}")
-+([])
+ []
+-{}
+-{1, 2}
+-a + b
+-x.y
+-x[0]
+-x()
 +({})
 +({1, 2})
 +(a + b)
@@ -220,14 +219,14 @@ f((yield 42))
 -(x,)
 +(())
  (x,)
+-(a, b)
 +((x,))
  (a, b)
--(a, b)
 +((a, b))
  
  # Generator expressions must retain parentheses at statement level
--(x for x in y)
  (x for x in y)
+-(x for x in y)
 +((x for x in y))
  
  # Implicit string concatenation
@@ -279,7 +278,7 @@ f((yield 42))
 ("hello")
 (b"hello")
 (f"hello {x}")
-([])
+[]
 ({})
 ({1, 2})
 (a + b)

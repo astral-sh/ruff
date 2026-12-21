@@ -11,6 +11,7 @@ use ruff_text_size::Ranged;
 use crate::PyFormatOptions;
 use crate::comments::Comments;
 use crate::other::interpolated_string::InterpolatedStringContext;
+use crate::preview::is_remove_redundant_list_parentheses_enabled;
 
 pub struct PyFormatContext<'a> {
     options: PyFormatOptions,
@@ -86,8 +87,22 @@ impl<'a> PyFormatContext<'a> {
         self.tokens
     }
 
+    /// Returns whether to treat the expression as parenthesized when formatting it.
+    /// Layout decisions must ignore any parentheses that will be removed so that
+    /// they are the same on the next formatting pass.
     pub(crate) fn is_expression_parenthesized(&self, expression: ExprRef) -> bool {
-        self.trivia.parenthesized().contains(expression.range())
+        if !self.trivia.parenthesized().contains(expression.range()) {
+            return false;
+        }
+
+        if matches!(expression, ExprRef::List(_) | ExprRef::ListComp(_))
+            && is_remove_redundant_list_parentheses_enabled(self)
+        {
+            let comments = self.comments.leading_dangling_trailing(expression);
+            return comments.has_leading() || comments.has_trailing();
+        }
+
+        true
     }
 
     /// Returns a non-None value only if the formatter is running on a code

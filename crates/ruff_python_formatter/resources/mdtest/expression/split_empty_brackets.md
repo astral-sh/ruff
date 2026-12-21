@@ -139,8 +139,8 @@ ct_match = {1}.unicodedata.normalize("NFKC", s1).casefold() == {
 }.unicodedata.normalize("NFKCNFKCNFKCNFKCNFKC", s2).casefold()
 ```
 
-Stable breaks inside the second `([])`. Preview keeps that pair together and breaks inside the
-first `normalize`. In `fetch` the trailing comma forces one argument per line.
+Stable breaks inside the second `([])`. Preview drops the parentheses around both lists and
+breaks before `==`. In `fetch` the trailing comma forces one argument per line.
 
 ```py
 ct_match = (
@@ -166,9 +166,10 @@ return await self.http_client.fetch(
 )
 
 # --- preview
-ct_match = ([]).unicodedata.normalize(
-    "NFKC", s1
-).casefold() == ([]).unicodedata.normalize("NFKCNFKCNFKCNFKCNFKC", s2).casefold()
+ct_match = (
+    [].unicodedata.normalize("NFKC", s1).casefold()
+    == [].unicodedata.normalize("NFKCNFKCNFKCNFKCNFKC", s2).casefold()
+)
 
 return await self.http_client.fetch(
     f"http://127.0.0.1:{self.port}{path}",
