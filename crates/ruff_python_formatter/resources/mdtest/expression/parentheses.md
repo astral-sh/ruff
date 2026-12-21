@@ -1,5 +1,24 @@
 # Redundant parentheses
 
+## Unpacking
+
+Remove parentheses around individual targets while preserving the structure
+of nested tuples. A parenthesized annotation target has different semantics
+from a bare name.
+
+```py
+(record.x), ((y), [*(rest), (z)]) = data
+((only),) = data
+(annotated): int = 1
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+record.x, (y, [*rest, z]) = data
+(only,) = data
+(annotated): int = 1
+```
+
 ## Subscripts
 
 The brackets can replace the outer parentheses in a tuple index. A nested
