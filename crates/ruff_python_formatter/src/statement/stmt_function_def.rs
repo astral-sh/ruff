@@ -8,7 +8,7 @@ use crate::statement::clause::{ClauseHeader, clause};
 use crate::statement::stmt_class_def::FormatDecorators;
 use crate::statement::suite::SuiteKind;
 use ruff_formatter::write;
-use ruff_python_ast::{NodeKind, StmtFunctionDef};
+use ruff_python_ast::StmtFunctionDef;
 
 #[derive(Default)]
 pub struct FormatStmtFunctionDef;
@@ -86,8 +86,7 @@ impl FormatNodeRule<StmtFunctionDef> for FormatStmtFunctionDef {
         //
         // # comment
         // ```
-        empty_lines_before_trailing_comments(comments.trailing(item), NodeKind::StmtFunctionDef)
-            .fmt(f)
+        empty_lines_before_trailing_comments(comments.trailing(item), item.into()).fmt(f)
     }
 }
 
