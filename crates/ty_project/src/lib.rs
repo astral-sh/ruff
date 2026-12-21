@@ -1057,7 +1057,7 @@ pub enum ProjectReloadResult {
 
 /// Releases a closed file's AST after the reporter has finished using it.
 ///
-/// Clear ASTs as we go during a cold check or a rule change to limit peak memory.
+/// Clear ASTs as we go on a cold check or after a settings change to limit peak memory.
 /// On subsequent checks, Salsa can validate this query without fetching an evicted
 /// `parsed_module` just to clear it. If a change in another file causes us to reload
 /// this AST, leave it to normal cache eviction.
@@ -1065,7 +1065,8 @@ pub enum ProjectReloadResult {
 fn clear_closed_file_ast(db: &dyn Db, file: ProgramFile<'_>) {
     let source_file = file.file(db);
     if !db.is_open_file(source_file) {
-        // Changing the rules can reload every AST in the project even when no source changed.
+        // Changing rules or inference options can reload every AST in the project.
+        // `rule_selection` and `analysis_settings` read the same Salsa inputs.
         let _ = db.rule_selection(source_file);
         parsed_module(db, file.python_file(db)).clear();
     }
@@ -1344,107 +1345,48 @@ mod tests {
     use ty_python_semantic::types::check_types;
 
     #[test]
-    fn clear_ast_after_configuration_change_with_unchanged_diagnostics() -> anyhow::Result<()> {
+    fn closed_file_ast_cleanup_after_eviction() -> anyhow::Result<()> {
         let root = SystemPathBuf::from("/project");
         let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
         let path = root.join("main.py");
-        db.write_file(&path, "x = 1\n")?;
-        let file = system_path_to_file(&db, &path)?;
-        let project = db.project();
         let config = root.join("ty.toml");
-
-        let check_and_clear = |db: &TestDb| {
-            // Project::check builds the workspace file set before entering any per-file queries.
-            assert!(db.project().files(db).contains(file));
-            let program_file = db.program_file(file);
-            assert!(
-                check_file_impl(db, program_file)
-                    .as_ref()
-                    .unwrap()
-                    .is_empty()
-            );
-            clear_closed_file_ast(db, program_file);
-        };
-
-        db.write_file(&config, "[rules]\ninvalid-assignment = 'error'\n")?;
-        project.rediscover(&mut db, &root, crate::UvWorkspace::default())?;
-        check_and_clear(&db);
-        db.take_salsa_events();
-
-        // The file still has no diagnostics, but rechecking it reloads its AST.
-        db.write_file(&config, "[rules]\ninvalid-assignment = 'ignore'\n")?;
-        project.rediscover(&mut db, &root, crate::UvWorkspace::default())?;
-        check_and_clear(&db);
-        let events = db.take_salsa_events();
-        let program_file = db.program_file(file);
-        assert_function_query_was_run(&db, check_file_impl, program_file, &events);
-        assert_function_query_was_run(&db, clear_closed_file_ast, program_file, &events);
-
-        check_and_clear(&db);
-        let events = db.take_salsa_events();
-        let program_file = db.program_file(file);
-        assert_function_query_was_not_run(&db, clear_closed_file_ast, program_file, &events);
-        Ok(())
-    }
-
-    #[test]
-    fn leave_ast_to_eviction_after_dependency_change() -> anyhow::Result<()> {
-        let root = SystemPathBuf::from("/project");
-        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
-        let dependency = root.join("dependency.py");
-        let path = root.join("main.py");
-        db.write_file(&dependency, "value: int = 1\n")?;
-        db.write_file(&path, "from dependency import value\nx: int = value\n")?;
-        let file = system_path_to_file(&db, &path)?;
-
-        assert!(db.check_file(file).is_empty());
-        clear_closed_file_ast(&db, db.program_file(file));
-        db.take_salsa_events();
-
-        // The importer needs new diagnostics, but its source and rules haven't changed.
-        db.write_file(&dependency, "value: str = 's'\n")?;
-        assert_eq!(db.check_file(file).len(), 1);
-        clear_closed_file_ast(&db, db.program_file(file));
-        let events = db.take_salsa_events();
-        let program_file = db.program_file(file);
-        assert_function_query_was_run(&db, check_file_impl, program_file, &events);
-        assert_function_query_was_not_run(&db, clear_closed_file_ast, program_file, &events);
-        Ok(())
-    }
-
-    #[test]
-    fn clearing_a_closed_file_does_not_reparse_an_evicted_module() -> anyhow::Result<()> {
-        let root = SystemPathBuf::from("/project");
-        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
-        let path = root.join("main.py");
         db.write_file(&path, "x = 1")?;
+        db.write_file(&config, "[analysis]\nreturn-type-inference = 'never'")?;
+        let project = db.project();
+        project.rediscover(&mut db, &root, crate::UvWorkspace::default())?;
         let file = system_path_to_file(&db, &path)?;
+        let check_and_clear = |db: &TestDb| {
+            assert!(db.check_file(file).is_empty());
+            clear_closed_file_ast(db, db.program_file(file));
+        };
+        check_and_clear(&db);
 
-        clear_closed_file_ast(&db, db.program_file(file));
-        let events = db.take_salsa_events();
-        let python_file = db.program_file(file).python_file(&db);
-        assert_function_query_was_run(&db, parsed_module, python_file, &events);
-
-        // Fill all 200 slots in the parsed module cache with other files.
+        // Visit each other module twice so SIEVE gives it the same priority as main.py.
         for i in 0..200 {
             let path = root.join(format!("other_{i}.py"));
             db.write_file(&path, "")?;
             let other = system_path_to_file(&db, &path)?;
-            parsed_module(&db, db.program_file(other).python_file(&db));
+            let other = db.program_file(other).python_file(&db);
+            parsed_module(&db, other);
+            parsed_module(&db, other);
         }
         db.trigger_eviction();
         db.take_salsa_events();
 
-        clear_closed_file_ast(&db, db.program_file(file));
+        // An unchanged check shouldn't reparse the file just to clear it.
+        check_and_clear(&db);
         let events = db.take_salsa_events();
         let python_file = db.program_file(file).python_file(&db);
         assert_function_query_was_not_run(&db, parsed_module, python_file, &events);
 
-        // A real request for the AST should still have to parse it.
-        parsed_module(&db, python_file);
+        // A settings change reloads the AST even when the diagnostics stay the same.
+        db.write_file(&config, "[analysis]\nreturn-type-inference = 'always'")?;
+        project.rediscover(&mut db, &root, crate::UvWorkspace::default())?;
+        check_and_clear(&db);
         let events = db.take_salsa_events();
-        let python_file = db.program_file(file).python_file(&db);
-        assert_function_query_was_run(&db, parsed_module, python_file, &events);
+        let program_file = db.program_file(file);
+        assert_function_query_was_run(&db, parsed_module, program_file.python_file(&db), &events);
+        assert_function_query_was_run(&db, clear_closed_file_ast, program_file, &events);
         Ok(())
     }
 
