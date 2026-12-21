@@ -1,7 +1,7 @@
 use ruff_formatter::{FormatError, RemoveSoftLinesBuffer, format_args, write};
 use ruff_python_ast::{
-    AnyNodeRef, Expr, ExprAttribute, ExprCall, FString, Operator, StmtAssign, StringLike, TString,
-    TypeParams,
+    AnyNodeRef, Expr, ExprAttribute, ExprCall, ExprTuple, FString, Operator, StmtAssign,
+    StringLike, TString, TypeParams,
 };
 
 use crate::builders::parenthesize_if_expands;
@@ -10,6 +10,7 @@ use crate::comments::{
 };
 use crate::context::{NodeLevel, WithNodeLevel};
 use crate::expression::expr_lambda::ExprLambdaLayout;
+use crate::expression::expr_tuple::TupleParentheses;
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, Parentheses, Parenthesize, optional_parentheses,
 };
@@ -19,6 +20,7 @@ use crate::expression::{
 };
 use crate::other::interpolated_string::InterpolatedStringLayout;
 use crate::prelude::*;
+use crate::preview::is_remove_redundant_unpacking_parentheses_enabled;
 use crate::statement::trailing_semicolon;
 use crate::string::StringLikeExtensions;
 use crate::string::implicit::{
@@ -42,22 +44,24 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
             "Expected at least on assignment target",
         ))?;
 
-        // The first target is special because it never gets parenthesized nor does the formatter remove parentheses if unnecessary.
-        let format_first = FormatTargetWithEqualOperator {
-            target: first,
-            preserve_parentheses: true,
-        };
+        // Keep explicit tuple parentheses on subsequent targets in a chain.
+        let unpacking = first.as_tuple_expr().filter(|tuple| {
+            is_remove_redundant_unpacking_parentheses_enabled(f.context())
+                && !f.context().comments().has_leading(*tuple)
+                && !f.context().comments().has_trailing(*tuple)
+        });
 
         // Avoid parenthesizing the value if the last target before the assigned value expands.
         if let Some((last, head)) = rest.split_last() {
-            format_first.fmt(f)?;
+            if let Some(tuple) = unpacking {
+                AnyBeforeOperator::Unpacking(tuple).fmt(f)?;
+            } else {
+                first.format().fmt(f)?;
+            }
+            write!(f, [space(), token("="), space()])?;
 
             for target in head {
-                FormatTargetWithEqualOperator {
-                    target,
-                    preserve_parentheses: false,
-                }
-                .fmt(f)?;
+                FormatTargetWithEqualOperator { target }.fmt(f)?;
             }
 
             FormatStatementsLastExpression::RightToLeft {
@@ -70,11 +74,15 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
         }
         // Avoid parenthesizing the value for single-target assignments where the
         // target has its own parentheses (list, dict, tuple, ...) and the target expands.
-        else if has_target_own_parentheses(first, f.context())
-            && !f.context().is_expression_parenthesized(first.into())
+        else if unpacking.is_some()
+            || (has_target_own_parentheses(first, f.context())
+                && !f.context().is_expression_parenthesized(first.into()))
         {
             FormatStatementsLastExpression::RightToLeft {
-                before_operator: AnyBeforeOperator::Expression(first),
+                before_operator: unpacking.map_or(
+                    AnyBeforeOperator::Expression(first),
+                    AnyBeforeOperator::Unpacking,
+                ),
                 operator: AnyAssignmentOperator::Assign,
                 value,
                 statement: item.into(),
@@ -84,7 +92,7 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
         // For single targets that have no split points, parenthesize the value only
         // if it makes it fit. Otherwise omit the parentheses.
         else {
-            format_first.fmt(f)?;
+            write!(f, [first.format(), space(), token("="), space()])?;
             FormatStatementsLastExpression::left_to_right(value, item).fmt(f)?;
         }
 
@@ -103,17 +111,12 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
 /// Formats a single target with the equal operator.
 struct FormatTargetWithEqualOperator<'a> {
     target: &'a Expr,
-
-    /// Whether parentheses should be preserved as in the source or if the target
-    /// should only be parenthesized if necessary (because of comments or because it doesn't fit).
-    preserve_parentheses: bool,
 }
 
 impl Format<PyFormatContext<'_>> for FormatTargetWithEqualOperator<'_> {
     fn fmt(&self, f: &mut Formatter<PyFormatContext<'_>>) -> FormatResult<()> {
-        // Preserve parentheses for the first target or around targets with leading or trailing comments.
-        if self.preserve_parentheses
-            || f.context().comments().has_leading(self.target)
+        // Preserve parentheses around targets with leading or trailing comments.
+        if f.context().comments().has_leading(self.target)
             || f.context().comments().has_trailing(self.target)
         {
             self.target.format().fmt(f)?;
@@ -1245,12 +1248,17 @@ impl Format<PyFormatContext<'_>> for AnyAssignmentOperator {
 #[derive(Copy, Clone, Debug)]
 pub(super) enum AnyBeforeOperator<'a> {
     Expression(&'a Expr),
+    Unpacking(&'a ExprTuple),
     TypeParams(&'a TypeParams),
 }
 
 impl Format<PyFormatContext<'_>> for AnyBeforeOperator<'_> {
     fn fmt(&self, f: &mut Formatter<PyFormatContext<'_>>) -> FormatResult<()> {
         match self {
+            AnyBeforeOperator::Unpacking(tuple) => tuple
+                .format()
+                .with_options(TupleParentheses::NeverPreserve)
+                .fmt(f),
             AnyBeforeOperator::Expression(expression) => {
                 // Preserve parentheses around targets with comments.
                 if f.context().comments().has_leading(*expression)
