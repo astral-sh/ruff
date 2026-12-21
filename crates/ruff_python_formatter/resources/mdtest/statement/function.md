@@ -318,6 +318,18 @@ def single_line_trailing_comma[
     pass
 ```
 
+## A method with an ellipsis body
+
+A method whose entire body is `...` can stay on one line even in a `.py` file. The comment
+above the method belongs to the class body, so it doesn't separate the signature from the
+ellipsis.
+
+```py
+class CachedRepository:
+    # Black's `Preview.dummy_implementations`
+    def get_release_info(self): ...
+```
+
 ## Comments after a function with an ellipsis body
 
 The comment above `if True` introduces the `if`, so the two blank lines after
