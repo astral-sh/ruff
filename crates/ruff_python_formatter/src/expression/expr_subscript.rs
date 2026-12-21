@@ -1,6 +1,7 @@
 use ruff_formatter::{FormatRuleWithOptions, write};
-use ruff_python_ast::AnyNodeRef;
-use ruff_python_ast::{Expr, ExprSubscript, PythonVersion};
+use ruff_python_ast::token::TokenKind;
+use ruff_python_ast::{AnyNodeRef, Expr, ExprSubscript, PythonVersion};
+use ruff_text_size::{Ranged, TextRange};
 
 use crate::expression::CallChainLayout;
 use crate::expression::expr_tuple::TupleParentheses;
@@ -9,6 +10,7 @@ use crate::expression::parentheses::{
 };
 use crate::prelude::*;
 use crate::preview::is_remove_redundant_subscript_parentheses_enabled;
+use crate::verbatim::{suppressed_bracketed_suffix, verbatim_text};
 
 #[derive(Default)]
 pub struct FormatExprSubscript {
@@ -57,6 +59,17 @@ impl FormatNodeRule<ExprSubscript> for FormatExprSubscript {
                     _ => value.format().with_options(Parentheses::Never).fmt(f),
                 }
             }?;
+
+            if comments.has_leading(slice.as_ref())
+                && let Some(range) = suppressed_bracketed_suffix(
+                    TextRange::new(value.end(), item.end()),
+                    TokenKind::Lsqb,
+                    f.context(),
+                )
+            {
+                comments.mark_verbatim_node_comments_formatted(item.into());
+                return verbatim_text(range).fmt(f);
+            }
 
             let format_slice = format_with(|f: &mut PyFormatter| {
                 if let Expr::Tuple(tuple) = slice.as_ref() {

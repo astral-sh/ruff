@@ -1,11 +1,13 @@
 use ruff_formatter::write;
 use ruff_python_ast::StmtImportFrom;
+use ruff_python_ast::token::TokenKind;
 use ruff_text_size::Ranged;
 
 use crate::builders::{PyFormatterExtensions, TrailingComma, parenthesize_if_expands};
 use crate::expression::parentheses::parenthesized;
 use crate::other::identifier::DotDelimitedIdentifier;
 use crate::prelude::*;
+use crate::verbatim::{suppressed_bracketed_suffix, verbatim_text};
 
 #[derive(Default)]
 pub struct FormatStmtImportFrom;
@@ -42,6 +44,17 @@ impl FormatNodeRule<StmtImportFrom> for FormatStmtImportFrom {
                 space(),
             ]
         )?;
+
+        if let Some(first) = names.first()
+            && f.context().comments().has_leading(first)
+            && let Some(range) =
+                suppressed_bracketed_suffix(item.range(), TokenKind::Lpar, f.context())
+        {
+            f.context()
+                .comments()
+                .mark_verbatim_node_comments_formatted(item.into());
+            return verbatim_text(range).fmt(f);
+        }
 
         if let [name] = names.as_slice() {
             // star can't be surrounded by parentheses

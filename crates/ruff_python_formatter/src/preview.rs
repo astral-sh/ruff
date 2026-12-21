@@ -159,3 +159,10 @@ pub(crate) const fn is_remove_redundant_comparison_parentheses_enabled(
 pub(crate) const fn is_wrap_comprehension_in_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`end_fmt_off_at_closing_bracket`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_end_fmt_off_at_closing_bracket_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
