@@ -10,13 +10,8 @@ pub enum GeneratorExpParentheses {
     #[default]
     Default,
 
-    /// Skips the parentheses if they aren't present in the source code. Used when formatting call expressions
-    /// because the parentheses are optional if the generator is the **only** argument:
-    ///
-    /// ```python
-    /// all(x for y in z)`
-    /// ```
-    Preserve,
+    /// The call supplies both the parentheses and any opening parenthesis comment.
+    Omit,
 }
 
 impl FormatRuleWithOptions<ExprGenerator, PyFormatContext<'_>> for FormatExprGenerator {
@@ -40,7 +35,7 @@ impl FormatNodeRule<ExprGenerator> for FormatExprGenerator {
             node_index: _,
             elt,
             generators,
-            parenthesized: is_parenthesized,
+            parenthesized: _,
         } = item;
 
         let joined = format_with(|f| {
@@ -52,10 +47,7 @@ impl FormatNodeRule<ExprGenerator> for FormatExprGenerator {
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
 
-        if self.parentheses == GeneratorExpParentheses::Preserve
-            && dangling.is_empty()
-            && !is_parenthesized
-        {
+        if self.parentheses == GeneratorExpParentheses::Omit {
             write!(
                 f,
                 [group(&elt.format()), soft_line_break_or_space(), &joined]
