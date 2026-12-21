@@ -1592,14 +1592,10 @@ impl<Context> BestFitParenthesize<'_, Context> {
 
 impl<Context> Format<Context> for BestFitParenthesize<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
-        f.write_element(FormatElement::Tag(StartBestFitParenthesize {
-            id: self.group_id,
-        }));
-
+        let layout = tag::Layout::AllLines { id: self.group_id };
+        f.write_element(FormatElement::Tag(StartLayout(layout)));
         Arguments::from(&self.content).fmt(f)?;
-
-        f.write_element(FormatElement::Tag(EndBestFitParenthesize));
-
+        f.write_element(FormatElement::Tag(EndLayout(layout)));
         Ok(())
     }
 }
@@ -2733,4 +2729,29 @@ impl<Context> Format<Context> for BestFitting<'_, Context> {
 
         Ok(())
     }
+}
+
+/// Keep the prefix flat while trying the body flat, optionally expanded, then
+/// parenthesized on its own lines. If even the opening parenthesis won't fit,
+/// expand the prefix and print the body normally. With no prefix the wrapped
+/// body is the fallback. Each part is formatted once.
+pub fn parenthesize_suffix<'a, C>(
+    prefix: Option<&'a dyn Format<C>>,
+    body: &'a impl Format<C>,
+    split_body: bool,
+) -> impl Format<C> {
+    format_with(move |f: &mut Formatter<C>| {
+        let layout = tag::Layout::FirstLine {
+            has_prefix: prefix.is_some(),
+            split_body,
+        };
+        f.write_element(FormatElement::Tag(StartLayout(layout)));
+        if let Some(prefix) = prefix {
+            prefix.fmt(f)?;
+            f.write_element(FormatElement::SplitPoint);
+        }
+        body.fmt(f)?;
+        f.write_element(FormatElement::Tag(EndLayout(layout)));
+        Ok(())
+    })
 }

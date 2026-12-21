@@ -26,10 +26,8 @@ impl Document {
     /// - a non-soft [line break](FormatElement::Line) with mode [`LineMode::Hard`], [`LineMode::Empty`], or [`LineMode::Literal`].
     /// - a [`FormatElement::ExpandParent`]
     ///
-    /// [`BestFitting`] elements act as expand boundaries, meaning that the fact that a
-    /// [`BestFitting`]'s content expands is not propagated past the [`BestFitting`] element.
-    ///
-    /// [`BestFitting`]: FormatElement::BestFitting
+    /// Expansion stops at [`FormatElement::BestFitting`] and [`Tag::StartLayout`].
+    /// The printer chooses how to break their contents independently of the enclosing group.
     pub(crate) fn propagate_expand(&mut self) {
         #[derive(Debug)]
         enum Enclosing<'a> {
@@ -40,7 +38,7 @@ impl Document {
                 expands_before: bool,
             },
             BestFitting,
-            BestFitParenthesize {
+            Layout {
                 expanded: bool,
             },
         }
@@ -70,14 +68,14 @@ impl Document {
                         Some(Enclosing::Group(group)) => !group.mode().is_flat(),
                         _ => false,
                     },
-                    FormatElement::Tag(Tag::StartBestFitParenthesize { .. }) => {
-                        enclosing.push(Enclosing::BestFitParenthesize { expanded: expands });
+                    FormatElement::Tag(Tag::StartLayout(_)) => {
+                        enclosing.push(Enclosing::Layout { expanded: expands });
                         expands = false;
                         continue;
                     }
 
-                    FormatElement::Tag(Tag::EndBestFitParenthesize) => {
-                        if let Some(Enclosing::BestFitParenthesize { expanded }) = enclosing.pop() {
+                    FormatElement::Tag(Tag::EndLayout(_)) => {
+                        if let Some(Enclosing::Layout { expanded }) = enclosing.pop() {
                             expands = expanded;
                         }
                         continue;
@@ -341,6 +339,7 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         write!(f, [token("empty_line")])?;
                     }
                 },
+                FormatElement::SplitPoint => write!(f, [token("split_point")])?,
                 FormatElement::ExpandParent => {
                     write!(f, [token("expand_parent")])?;
                 }
@@ -487,6 +486,9 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             write!(f, [token("verbatim(")])?;
                         }
 
+                        StartLayout(layout) => {
+                            write!(f, [text(&std::format!("layout({layout:?}, "))])?;
+                        }
                         StartGroup(group) => {
                             write!(f, [token("group(")])?;
 
@@ -505,17 +507,6 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                                 GroupMode::Propagated => {
                                     write!(f, [token("expand: propagated,"), space()])?;
                                 }
-                            }
-                        }
-
-                        StartBestFitParenthesize { id } => {
-                            write!(f, [token("best_fit_parenthesize(")])?;
-
-                            if let Some(group_id) = id {
-                                write!(
-                                    f,
-                                    [text(&std::format!("\"{group_id:?}\"")), token(","), space(),]
-                                )?;
                             }
                         }
 
@@ -621,9 +612,9 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         | EndIndentIfGroupBreaks
                         | EndAlign
                         | EndIndent
+                        | EndLayout(_)
                         | EndGroup
                         | EndConditionalGroup
-                        | EndBestFitParenthesize
                         | EndLineSuffix
                         | EndDedent
                         | EndFitsExpanded

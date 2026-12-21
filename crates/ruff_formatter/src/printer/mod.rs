@@ -7,12 +7,12 @@ pub use printer_options::*;
 use ruff_text_size::{TextLen, TextSize};
 
 use crate::format_element::document::Document;
-use crate::format_element::tag::{Condition, GroupMode};
+use crate::format_element::tag::{Condition, GroupMode, Layout};
 use crate::format_element::{BestFittingMode, BestFittingVariants, LineMode, PrintMode};
 use crate::prelude::tag::{DedentMode, Tag, TagKind, VerbatimKind};
 use crate::prelude::{TextWidth, tag};
 use crate::printer::call_stack::{
-    CallStack, FitsCallStack, PrintCallStack, PrintElementArgs, StackFrame,
+    CallStack, FitsCallStack, PrintCallStack, PrintElementArgs, SplitPlan, StackFrame,
 };
 use crate::printer::line_suffixes::{LineSuffixEntry, LineSuffixes};
 use crate::printer::queue::{
@@ -29,6 +29,43 @@ mod line_suffixes;
 mod printer_options;
 mod queue;
 mod stack;
+
+const OPEN_PAREN: FormatElement = FormatElement::Token { text: "(" };
+const INDENT: FormatElement = FormatElement::Tag(Tag::StartIndent);
+const HARD_LINE_BREAK: FormatElement = FormatElement::Line(LineMode::Hard);
+const CLOSE_PAREN: FormatElement = FormatElement::Token { text: ")" };
+
+/// Returns whether the caller must remove a temporary slice after a fit check.
+fn start_layout<'a>(
+    stack: &mut impl CallStack,
+    queue: &mut impl Queue<'a>,
+    args: PrintElementArgs,
+    has_prefix: bool,
+) -> bool {
+    stack.push(TagKind::Layout, args);
+    if !has_prefix && args.plan == SplitPlan::Wrap {
+        queue.extend_back(&[OPEN_PAREN, INDENT, HARD_LINE_BREAK]);
+        true
+    } else {
+        false
+    }
+}
+
+// Both the printer and its fits measurer switch modes at the same boundary.
+fn split_point<'a>(stack: &mut impl CallStack, queue: &mut impl Queue<'a>) -> PrintResult<()> {
+    let args = stack.pop(TagKind::Layout)?;
+    start_layout(stack, queue, args.with_plan(args.plan, false), false);
+    Ok(())
+}
+
+fn end_layout<'a>(stack: &mut impl CallStack, queue: &mut impl Queue<'a>) -> PrintResult<()> {
+    if stack.top().plan == SplitPlan::Wrap {
+        stack.pop(TagKind::Indent)?;
+        queue.extend_back(&[HARD_LINE_BREAK, CLOSE_PAREN]);
+    }
+    stack.pop(TagKind::Layout)?;
+    Ok(())
+}
 
 /// Prints the format elements into a string
 #[derive(Debug, Default)]
@@ -103,6 +140,9 @@ impl<'a> Printer<'a> {
         let args = stack.top();
 
         match element {
+            FormatElement::Tag(StartLayout(layout)) => self.print_layout(*layout, queue, stack)?,
+            FormatElement::SplitPoint => split_point(stack, queue)?,
+            FormatElement::Tag(EndLayout(_)) => end_layout(stack, queue)?,
             FormatElement::Space => self.print_text(Text::Token(" ")),
             FormatElement::Token { text } => self.print_text(Text::Token(text)),
             FormatElement::Text { text, text_width } => self.print_text(Text::Text {
@@ -180,75 +220,6 @@ impl<'a> Printer<'a> {
                 }
 
                 stack.push(TagKind::Group, args.with_print_mode(print_mode));
-            }
-
-            FormatElement::Tag(StartBestFitParenthesize { id }) => {
-                const OPEN_PAREN: FormatElement = FormatElement::Token { text: "(" };
-                const INDENT: FormatElement = FormatElement::Tag(Tag::StartIndent);
-                const HARD_LINE_BREAK: FormatElement = FormatElement::Line(LineMode::Hard);
-
-                let fits_flat = self.flat_group_print_mode(
-                    TagKind::BestFitParenthesize,
-                    *id,
-                    args,
-                    queue,
-                    stack,
-                )? == PrintMode::Flat;
-
-                let print_mode = if fits_flat {
-                    PrintMode::Flat
-                } else {
-                    // Test if the content fits in expanded mode. If not, prefer avoiding the parentheses
-                    // over parenthesizing the expression.
-                    if let Some(id) = id {
-                        self.state
-                            .group_modes
-                            .insert_print_mode(*id, PrintMode::Expanded);
-                    }
-
-                    stack.push(
-                        TagKind::BestFitParenthesize,
-                        args.with_measure_mode(MeasureMode::AllLines),
-                    );
-
-                    queue.extend_back(&[OPEN_PAREN, INDENT, HARD_LINE_BREAK]);
-                    let fits_expanded = self.fits(queue, stack)?;
-                    queue.pop_slice();
-                    stack.pop(TagKind::BestFitParenthesize)?;
-
-                    if fits_expanded {
-                        PrintMode::Expanded
-                    } else {
-                        PrintMode::Flat
-                    }
-                };
-
-                if let Some(id) = id {
-                    self.state.group_modes.insert_print_mode(*id, print_mode);
-                }
-
-                if print_mode.is_expanded() {
-                    // Parenthesize the content. The `EndIndent` is handled inside of the `EndBestFitParenthesize`
-                    queue.extend_back(&[OPEN_PAREN, INDENT, HARD_LINE_BREAK]);
-                }
-
-                stack.push(
-                    TagKind::BestFitParenthesize,
-                    args.with_print_mode(print_mode),
-                );
-            }
-
-            FormatElement::Tag(EndBestFitParenthesize) => {
-                if args.mode().is_expanded() {
-                    const HARD_LINE_BREAK: FormatElement = FormatElement::Line(LineMode::Hard);
-                    const CLOSE_PAREN: FormatElement = FormatElement::Token { text: ")" };
-
-                    // Finish the indent and print the hardline break and closing parentheses.
-                    stack.pop(TagKind::Indent)?;
-                    queue.extend_back(&[HARD_LINE_BREAK, CLOSE_PAREN]);
-                }
-
-                stack.pop(TagKind::BestFitParenthesize)?;
             }
 
             FormatElement::Tag(StartConditionalGroup(group)) => {
@@ -389,6 +360,78 @@ impl<'a> Printer<'a> {
             }
         }
 
+        Ok(())
+    }
+
+    /// Try each layout in order, reusing the same prefix and body. Only the
+    /// selected plan is printed. The fallback is unconditional.
+    fn print_layout(
+        &mut self,
+        layout: Layout,
+        queue: &mut PrintQueue<'a>,
+        stack: &mut PrintCallStack,
+    ) -> PrintResult<()> {
+        let args = stack.top();
+        let (has_prefix, split_body, id, fallback) = match layout {
+            Layout::FirstLine {
+                has_prefix,
+                split_body,
+            } => (
+                has_prefix,
+                split_body,
+                None,
+                if has_prefix {
+                    SplitPlan::BreakPrefix
+                } else {
+                    SplitPlan::Wrap
+                },
+            ),
+            Layout::AllLines { id } => (false, false, id, SplitPlan::Flat),
+        };
+        let mut selected = SplitPlan::Flat;
+        if !(args.mode().is_flat() && self.state.measured_group_fits) {
+            self.state.measured_group_fits = true;
+            selected = fallback;
+            for plan in [SplitPlan::Flat, SplitPlan::SplitBody, SplitPlan::Wrap] {
+                if plan == SplitPlan::SplitBody && !split_body {
+                    continue;
+                }
+                if plan == SplitPlan::Wrap && fallback == SplitPlan::Wrap {
+                    break;
+                }
+                let trial = args.with_plan(plan, has_prefix);
+                if let Some(id) = id {
+                    self.state.group_modes.insert_print_mode(id, trial.mode());
+                }
+                let trial = match layout {
+                    Layout::FirstLine { .. } => trial.with_measure_mode(MeasureMode::FirstLine),
+                    Layout::AllLines { .. } if plan == SplitPlan::Wrap => {
+                        // Inside a flat `fits_expanded` group, the opening hard break
+                        // ends the fit check. Keep the enclosing mode for measurement
+                        // even though the wrapper itself prints in expanded mode.
+                        trial
+                            .with_print_mode(args.mode())
+                            .with_measure_mode(MeasureMode::AllLines)
+                    }
+                    Layout::AllLines { .. } => trial,
+                };
+                let opened = start_layout(stack, queue, trial, has_prefix);
+                let fits = self.fits(queue, stack);
+                if opened {
+                    queue.pop_slice();
+                }
+                stack.pop(TagKind::Layout)?;
+                if fits? {
+                    selected = plan;
+                    break;
+                }
+            }
+        }
+        let chosen = args.with_plan(selected, has_prefix);
+        if let Some(id) = id {
+            self.state.group_modes.insert_print_mode(id, chosen.mode());
+        }
+        start_layout(stack, queue, chosen, has_prefix);
         Ok(())
     }
 
@@ -1236,6 +1279,52 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 }
             }
 
+            FormatElement::Tag(StartLayout(layout)) => {
+                match *layout {
+                    Layout::FirstLine { has_prefix, .. } => {
+                        let nested = if args.mode().is_flat() {
+                            args.with_plan(SplitPlan::Flat, has_prefix)
+                                .with_measure_mode(MeasureMode::FirstLine)
+                        } else {
+                            args.with_plan(
+                                if has_prefix {
+                                    SplitPlan::BreakPrefix
+                                } else {
+                                    SplitPlan::Wrap
+                                },
+                                has_prefix,
+                            )
+                        };
+                        start_layout(&mut self.stack, &mut self.queue, nested, has_prefix);
+                    }
+                    Layout::AllLines { id } => {
+                        // An outer fit check sees the bare body in its inherited mode.
+                        if let Some(id) = id {
+                            self.printer
+                                .state
+                                .group_modes
+                                .insert_print_mode(id, args.mode());
+                        }
+                        self.stack.push(
+                            TagKind::Layout,
+                            args.with_plan(SplitPlan::Flat, false)
+                                .with_print_mode(args.mode()),
+                        );
+                    }
+                }
+            }
+            FormatElement::SplitPoint => split_point(&mut self.stack, &mut self.queue)?,
+            FormatElement::Tag(EndLayout(layout)) => {
+                if matches!(layout, Layout::AllLines { .. }) && args.plan == SplitPlan::Wrap {
+                    // Include comments and other trailing content on the closing line.
+                    self.stack.pop(TagKind::Indent)?;
+                    let outer = self.stack.pop(TagKind::Layout)?;
+                    self.state.line_width = 0;
+                    self.state.pending_indent = outer.indentation();
+                    return Ok(self.fits_text(Text::Token(")"), outer));
+                }
+                end_layout(&mut self.stack, &mut self.queue)?;
+            }
             FormatElement::SourcePosition(_) => {}
 
             FormatElement::BestFitting { variants, mode } => {
@@ -1282,38 +1371,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
 
             FormatElement::Tag(StartGroup(group)) => {
                 return Ok(self.fits_group(TagKind::Group, group.mode(), group.id(), args));
-            }
-
-            FormatElement::Tag(StartBestFitParenthesize { id }) => {
-                if let Some(id) = id {
-                    self.printer
-                        .state
-                        .group_modes
-                        .insert_print_mode(*id, args.mode());
-                }
-
-                // Don't use the parenthesized with indent layout even when measuring expanded mode similar to `BestFitting`.
-                // This is to expand the left and not right after the `(` parentheses (it is okay to expand after the content that it wraps).
-                self.stack.push(TagKind::BestFitParenthesize, args);
-            }
-
-            FormatElement::Tag(EndBestFitParenthesize) => {
-                // If this is the end tag of the outer most parentheses for which we measure if it fits,
-                // pop the indent.
-                if args.mode().is_expanded() && self.stack.top_kind() == Some(TagKind::Indent) {
-                    self.stack.pop(TagKind::Indent).unwrap();
-                    let unindented = self.stack.pop(TagKind::BestFitParenthesize)?;
-
-                    // There's a hard line break after the indent but don't return `Fits::Yes` here
-                    // to ensure any trailing comments (that, unfortunately, are attached to the statement and not the expression)
-                    // fit too.
-                    self.state.line_width = 0;
-                    self.state.pending_indent = unindented.indentation();
-
-                    return Ok(self.fits_text(Text::Token(")"), unindented));
-                }
-
-                self.stack.pop(TagKind::BestFitParenthesize)?;
             }
 
             FormatElement::Tag(StartConditionalGroup(group)) => {
@@ -2010,6 +2067,160 @@ two lines`,
             printed.as_code(),
             "[\n  1, 2, 3\n]; // Using reserved width causes this content \
             to not fit even though it's a line suffix element"
+        );
+    }
+
+    fn at_width(root: &dyn Format<SimpleFormatContext>, width: u16) -> Printed {
+        format_with_options(
+            root,
+            PrinterOptions {
+                indent_style: IndentStyle::Space,
+                line_width: LineWidth::try_from(width).unwrap(),
+                ..PrinterOptions::default()
+            },
+        )
+    }
+
+    #[test]
+    fn parenthesized_layout_tracks_group_mode_and_source_positions() {
+        use crate::SourceMarker;
+        use ruff_text_size::TextSize;
+
+        let content = format_with(|f: &mut Formatter<SimpleFormatContext>| {
+            let id = f.group_id("value");
+            write!(
+                f,
+                [
+                    token("x = "),
+                    best_fit_parenthesize(&format_args![
+                        source_position(TextSize::new(4)),
+                        token("longword"),
+                        source_position(TextSize::new(12)),
+                    ])
+                    .with_group_id(Some(id)),
+                    if_group_breaks(&token("!")).with_group_id(Some(id)),
+                ]
+            )
+        });
+
+        assert_eq!(at_width(&content, 12).as_code(), "x = longword");
+        let expanded = at_width(&content, 10);
+        assert_eq!(expanded.as_code(), "x = (\n  longword\n)!");
+        assert_eq!(
+            expanded.sourcemap(),
+            [
+                SourceMarker {
+                    source: TextSize::new(4),
+                    dest: TextSize::new(8)
+                },
+                SourceMarker {
+                    source: TextSize::new(12),
+                    dest: TextSize::new(16)
+                },
+            ]
+        );
+        assert_eq!(at_width(&content, 9).as_code(), "x = longword");
+    }
+
+    #[test]
+    fn parenthesized_layout_measures_the_closing_line_and_suffix() {
+        let content = format_with(|f| {
+            write!(
+                f,
+                [
+                    token("x = "),
+                    best_fit_parenthesize(&token("longword")),
+                    line_suffix(&token(" # trailing"), 11),
+                ]
+            )
+        });
+
+        assert_eq!(
+            at_width(&content, 12).as_code(),
+            "x = (\n  longword\n) # trailing"
+        );
+        assert_eq!(at_width(&content, 11).as_code(), "x = longword # trailing");
+    }
+
+    #[test]
+    fn fits_expanded_remeasures_wrapping_inside_a_flat_group() {
+        let printed = at_width(
+            &group(&fits_expanded(&best_fit_parenthesize(&token("longword")))),
+            4,
+        );
+        assert_eq!(printed.as_code(), "(\n  longword\n)");
+    }
+
+    #[test]
+    fn outer_measurement_sees_the_bare_expression_even_in_expanded_mode() {
+        let printed = at_width(
+            &best_fitting![
+                group(&format_args![
+                    token("x = "),
+                    best_fit_parenthesize(&token("longword"))
+                ])
+                .should_expand(true),
+                token("fallback")
+            ]
+            .with_mode(BestFittingMode::AllLines),
+            10,
+        );
+
+        assert_eq!(printed.as_code(), "fallback");
+    }
+
+    #[test]
+    fn suffix_layout_keeps_the_prefix_flat_until_the_open_paren_overflows() {
+        let doc = format_with(|f| {
+            parenthesize_suffix(
+                Some(&format_args![
+                    group(&format_args![
+                        token("a["),
+                        soft_block_indent(&token("i")),
+                        token("]")
+                    ]),
+                    token(" = ")
+                ]),
+                &group(&format_args![
+                    token("foo("),
+                    soft_block_indent(&token("x")),
+                    token(")")
+                ]),
+                true,
+            )
+            .fmt(f)
+        });
+        assert_eq!(at_width(&doc, 13).as_code(), "a[i] = foo(x)");
+        assert_eq!(at_width(&doc, 11).as_code(), "a[i] = foo(\n  x\n)");
+        assert_eq!(at_width(&doc, 10).as_code(), "a[i] = (\n  foo(x)\n)");
+        assert_eq!(at_width(&doc, 7).as_code(), "a[\n  i\n] = foo(\n  x\n)");
+    }
+
+    #[test]
+    fn wrapping_after_a_suffix_preserves_the_body_and_following_text() {
+        let doc = format_with(|f| {
+            write!(
+                f,
+                [
+                    token("lambda: "),
+                    line_suffix(&token("  # close"), 9),
+                    parenthesize_suffix(
+                        None,
+                        &group(&format_args![
+                            token("f("),
+                            soft_block_indent(&token("x")),
+                            token(")")
+                        ]),
+                        true
+                    ),
+                    hard_line_break(),
+                    token("next")
+                ]
+            )
+        });
+        assert_eq!(
+            at_width(&doc, 18).as_code(),
+            "lambda: (  # close\n  f(x)\n)\nnext"
         );
     }
 

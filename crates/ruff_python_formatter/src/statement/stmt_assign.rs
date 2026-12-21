@@ -616,27 +616,39 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 let last_target = before_operator.memoized();
                 let last_target_breaks = last_target.inspect(f)?.will_break();
 
-                // Don't parenthesize the `value` if it is known that the target will break.
-                // This is mainly a performance optimisation that avoids unnecessary memoization
-                // and using the costly `BestFitting` layout if it is already known that only the last variant
-                // can ever fit because the left breaks.
-                if format_implicit_flat.is_none()
-                    && format_interpolated_string.is_none()
-                    && last_target_breaks
-                {
-                    return write!(
-                        f,
-                        [
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
+                if format_implicit_flat.is_none() && format_interpolated_string.is_none() {
+                    // If the target already breaks, only the fallback can apply.
+                    if last_target_breaks {
+                        return write!(
+                            f,
+                            [
+                                last_target,
+                                space(),
+                                operator,
+                                space(),
+                                value.format().with_options(Parentheses::Never),
+                                inline_comments
+                            ]
+                        );
+                    }
+
+                    // Try breaking inside the value's own delimiters before wrapping it.
+                    let split_value = value.is_call_expr()
+                        || value.is_subscript_expr()
+                        || value.is_attribute_expr();
+                    return parenthesize_suffix(
+                        Some(&format_args![last_target, space(), operator, space()]),
+                        &format_args![
                             value.format().with_options(Parentheses::Never),
                             inline_comments
-                        ]
-                    );
+                        ],
+                        split_value,
+                    )
+                    .fmt(f);
                 }
 
+                // Joined and expanded strings have different contents, so they still
+                // need separate alternatives.
                 let format_value = format_with(|f| {
                     if let Some(format_implicit_flat) = format_implicit_flat.as_ref() {
                         if format_implicit_flat.string().is_interpolated_string() {
@@ -649,15 +661,11 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         } else {
                             format_implicit_flat.fmt(f)
                         }
-                    } else if let Some(format_interpolated_string) =
-                        format_interpolated_string.as_ref()
-                    {
+                    } else {
                         // Similar to above, remove any soft line breaks emitted by the f-string
                         // formatting.
                         let mut buffer = RemoveSoftLinesBuffer::new(&mut *f);
                         write!(buffer, [format_interpolated_string])
-                    } else {
-                        value.format().with_options(Parentheses::Never).fmt(f)
                     }
                 })
                 .memoized();
@@ -728,26 +736,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     )
                 });
 
-                // For call expressions, prefer breaking after the call expression's opening parentheses
-                // over parenthesizing the entire call expression.
-                // For subscripts, try breaking the subscript first
-                // For attribute chains that contain any parenthesized value: Try expanding the parenthesized value first.
-                if value.is_call_expr() || value.is_subscript_expr() || value.is_attribute_expr() {
-                    best_fitting![
-                        single_line,
-                        // Avoid parenthesizing the call expression if the `(` fit on the line
-                        format_args![
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
-                            group(&format_value).should_expand(true),
-                        ],
-                        flat_target_parenthesize_value,
-                        split_target_flat_value
-                    ]
-                    .fmt(f)
-                } else if let Some(format_implicit_flat) = &format_implicit_flat {
+                if let Some(format_implicit_flat) = &format_implicit_flat {
                     // F-String containing an expression with a magic trailing comma, a comment, or a
                     // multiline debug expression should never be joined. Use the default layout.
                     //
@@ -896,7 +885,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .with_mode(BestFittingMode::AllLines)
                         .fmt(f)
                     }
-                } else if let Some(format_interpolated_string) = &format_interpolated_string {
+                } else {
                     // F/T-String containing an interpolation with a magic trailing comma, a comment, or a
                     // multiline debug expression should never be joined. Use the default layout.
                     //
@@ -1029,13 +1018,6 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .with_mode(BestFittingMode::AllLines)
                         .fmt(f)
                     }
-                } else {
-                    best_fitting![
-                        single_line,
-                        flat_target_parenthesize_value,
-                        split_target_flat_value
-                    ]
-                    .fmt(f)
                 }
             }
         }

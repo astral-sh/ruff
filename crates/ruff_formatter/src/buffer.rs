@@ -1,5 +1,6 @@
 use super::{Arguments, FormatElement, Formatter, write};
 use crate::format_element::Interned;
+use crate::format_element::tag::Layout;
 use crate::prelude::{LineMode, Tag};
 use crate::{FormatResult, FormatState};
 use rustc_hash::FxHashMap;
@@ -534,8 +535,14 @@ impl RemoveSoftLineBreaksState {
             Self::Default => match element {
                 FormatElement::Line(LineMode::Soft) => true,
 
-                // `BestFitting` is resolved to its most-flat entry by this buffer, so we can drop
-                // the start and end tags, leaving only their contents.
+                // The flat layout prints the prefix and body consecutively.
+                FormatElement::SplitPoint
+                | FormatElement::Tag(
+                    Tag::StartLayout(Layout::FirstLine { .. })
+                    | Tag::EndLayout(Layout::FirstLine { .. }),
+                ) => true,
+
+                // This buffer already picked the flattest entry.
                 FormatElement::Tag(Tag::StartBestFittingEntry | Tag::EndBestFittingEntry) => true,
 
                 // Entered the start of an `if_group_breaks` or `if_group_fits`

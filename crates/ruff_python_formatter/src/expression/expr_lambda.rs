@@ -407,15 +407,7 @@ impl Format<PyFormatContext<'_>> for FormatBody<'_> {
                 expand_parent().fmt(f)?;
             }
 
-            best_fitting![
-                // body all flat
-                unparenthesized,
-                // body expanded
-                group(&unparenthesized).should_expand(true),
-                // parenthesized
-                format_args![token("("), block_indent(&unparenthesized), token(")")]
-            ]
-            .fmt(f)
+            parenthesize_suffix(None, &unparenthesized, true).fmt(f)
         }
         // For other cases with their own parentheses, such as lists, sets, dicts, tuples,
         // etc., we can just format the body directly. Their own formatting results in the

@@ -18,6 +18,16 @@ pub(super) struct StackFrame {
     args: PrintElementArgs,
 }
 
+/// How to print a layout's prefix and body. The layout frame retains the plan
+/// while nested groups choose their own print modes.
+#[derive(Copy, Clone, Eq, PartialEq, Debug)]
+pub(super) enum SplitPlan {
+    Flat,
+    SplitBody,
+    Wrap,
+    BreakPrefix,
+}
+
 /// Stores arguments passed to `print_element` call, holding the state specific to printing an element.
 /// E.g. the `indent` depends on the token the Printer's currently processing. That's why
 /// it must be stored outside of the [`PrinterState`] that stores the state common to all elements.
@@ -27,6 +37,7 @@ pub(super) struct StackFrame {
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub(super) struct PrintElementArgs {
     indent: Indentation,
+    pub(super) plan: SplitPlan,
     mode: PrintMode,
     measure_mode: MeasureMode,
 }
@@ -71,6 +82,17 @@ impl PrintElementArgs {
         self
     }
 
+    pub(super) fn with_plan(mut self, plan: SplitPlan, has_prefix: bool) -> Self {
+        self.plan = plan;
+        self.with_print_mode(
+            if plan == SplitPlan::BreakPrefix || (!has_prefix && plan != SplitPlan::Flat) {
+                PrintMode::Expanded
+            } else {
+                PrintMode::Flat
+            },
+        )
+    }
+
     pub(crate) fn with_print_mode(mut self, mode: PrintMode) -> Self {
         self.mode = mode;
         self
@@ -86,6 +108,7 @@ impl Default for PrintElementArgs {
     fn default() -> Self {
         Self {
             indent: Indentation::Level(0),
+            plan: SplitPlan::Flat,
             mode: PrintMode::Expanded,
             measure_mode: MeasureMode::FirstLine,
         }

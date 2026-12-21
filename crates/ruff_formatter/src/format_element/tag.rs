@@ -3,6 +3,16 @@ use crate::{GroupId, TextSize};
 use std::cell::Cell;
 use std::num::NonZeroU8;
 
+/// How to choose a layout for a single body and an optional prefix.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Layout {
+    /// Try a flat line, then optionally split inside the body, then wrap it.
+    /// A prefix can expand if even the opening delimiter wouldn't fit.
+    FirstLine { has_prefix: bool, split_body: bool },
+    /// Only keep a wrapper if the entire result fits, otherwise revert to flat.
+    AllLines { id: Option<GroupId> },
+}
+
 /// A Tag marking the start and end of some content to which some special formatting should be applied.
 ///
 /// Tags always come in pairs of a start and an end tag and the styling defined by this tag
@@ -24,6 +34,11 @@ pub enum Tag {
     /// Reverse operation of `Indent` and can be used to *undo* an `Align` for nested content.
     StartDedent(DedentMode),
     EndDedent,
+
+    /// Choose how to print the enclosed content. Both ends carry the policy
+    /// so a buffer flattening a first-line choice can discard either tag locally.
+    StartLayout(Layout),
+    EndLayout(Layout),
 
     /// Creates a logical group where its content is either consistently printed:
     /// - on a single line: Omitting `LineMode::Soft` line breaks and printing spaces for `LineMode::SoftOrSpace`
@@ -87,15 +102,6 @@ pub enum Tag {
     /// Marks the start and end of a best-fitting variant.
     StartBestFittingEntry,
     EndBestFittingEntry,
-
-    /// Parenthesizes the content but only if adding the parentheses and indenting the content
-    /// makes the content fit in the configured line width.
-    ///
-    /// See [`crate::builders::best_fit_parenthesize`] for an in-depth explanation.
-    StartBestFitParenthesize {
-        id: Option<GroupId>,
-    },
-    EndBestFitParenthesize,
 }
 
 impl Tag {
@@ -106,6 +112,7 @@ impl Tag {
             Tag::StartIndent
                 | Tag::StartAlign(_)
                 | Tag::StartDedent(_)
+                | Tag::StartLayout(_)
                 | Tag::StartGroup(_)
                 | Tag::StartConditionalGroup(_)
                 | Tag::StartConditionalContent(_)
@@ -117,7 +124,6 @@ impl Tag {
                 | Tag::StartLabelled(_)
                 | Tag::StartFitsExpanded(_)
                 | Tag::StartBestFittingEntry
-                | Tag::StartBestFitParenthesize { .. }
         )
     }
 
@@ -134,6 +140,7 @@ impl Tag {
             StartIndent | EndIndent => TagKind::Indent,
             StartAlign(_) | EndAlign => TagKind::Align,
             StartDedent(_) | EndDedent => TagKind::Dedent,
+            StartLayout(_) | EndLayout(_) => TagKind::Layout,
             StartGroup(_) | EndGroup => TagKind::Group,
             StartConditionalGroup(_) | EndConditionalGroup => TagKind::ConditionalGroup,
             StartConditionalContent(_) | EndConditionalContent => TagKind::ConditionalContent,
@@ -145,9 +152,6 @@ impl Tag {
             StartLabelled(_) | EndLabelled => TagKind::Labelled,
             StartFitsExpanded { .. } | EndFitsExpanded => TagKind::FitsExpanded,
             StartBestFittingEntry | EndBestFittingEntry => TagKind::BestFittingEntry,
-            StartBestFitParenthesize { .. } | EndBestFitParenthesize => {
-                TagKind::BestFitParenthesize
-            }
         }
     }
 }
@@ -161,6 +165,7 @@ pub enum TagKind {
     Indent,
     Align,
     Dedent,
+    Layout,
     Group,
     ConditionalGroup,
     ConditionalContent,
@@ -172,7 +177,6 @@ pub enum TagKind {
     Labelled,
     FitsExpanded,
     BestFittingEntry,
-    BestFitParenthesize,
 }
 
 #[derive(Debug, Copy, Default, Clone, Eq, PartialEq)]
