@@ -1,5 +1,96 @@
 # Redundant parentheses
 
+## Generators
+
+Only a call can use a generator without its own parentheses. The base list
+of a class requires them even for a single base.
+
+```py
+f((base for base in bases))
+
+
+class C((base for base in bases)):
+    pass
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+f(base for base in bases)
+
+
+class C((base for base in bases)):
+    pass
+```
+
+Keep both opening parentheses when each has its own comment.
+
+```py
+f(  # call
+    (  # generator
+        x for x in items
+    )
+)
+```
+
+## Comments between nested parentheses
+
+Keep the outer parentheses around a binary operand when they contain a comment.
+
+```py
+items = default or (
+    ((f(x,) for x in values))  # Fallback
+)
+(
+    # First choice
+    ([1])
+) or other
+assert x == (
+    # Expected
+    ([y])
+)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+items = (
+    default
+    or (
+        (
+            f(
+                x,
+            )
+            for x in values
+        )
+    )  # Fallback
+)
+# First choice
+([1]) or other
+assert (
+    x
+    ==
+    # Expected
+    ([y])
+)
+
+# --- preview
+items = default or (
+    (
+        f(
+            x,
+        )
+        for x in values
+    )  # Fallback
+)
+(
+    # First choice
+    [1]
+) or other
+assert x == (
+    # Expected
+    [y]
+)
+```
+
 ## Lists
 
 A list or list comprehension already has brackets. Keep the parentheses when a

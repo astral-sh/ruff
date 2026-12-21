@@ -4,6 +4,7 @@ use std::ops::{Deref, Index};
 use smallvec::SmallVec;
 
 use ruff_formatter::write;
+use ruff_python_ast::token::parentheses_iterator;
 use ruff_python_ast::{
     Expr, ExprAttribute, ExprBinOp, ExprBoolOp, ExprCompare, ExprUnaryOp, StringLike, UnaryOp,
 };
@@ -804,6 +805,14 @@ impl<'a> Operand<'a> {
             Operand::Middle { expression } | Operand::Right { expression, .. } => {
                 let leading = comments.leading(*expression);
                 if context.is_expression_parenthesized((*expression).into()) {
+                    // Match the outermost pair used when formatting this operand.
+                    if context.can_drop_parentheses_without_comments((*expression).into())
+                        && let Some(first) = leading.iter().find(|comment| comment.is_unformatted())
+                    {
+                        return !parentheses_iterator((*expression).into(), None, context.tokens())
+                            .any(|range| range.start() < first.start());
+                    }
+
                     leading.iter().any(|comment| {
                         !comment.is_formatted()
                             && matches!(
@@ -853,6 +862,15 @@ impl Format<PyFormatContext<'_>> for Operand<'_> {
         if f.context().is_expression_parenthesized(expression.into()) {
             let comments = f.context().comments().clone();
             let expression_comments = comments.leading_dangling_trailing(expression);
+
+            // Keep comments between nested parentheses inside the outermost pair.
+            // Moving them outside would make the remaining parentheses redundant
+            // on the next formatting pass.
+            if f.context()
+                .can_drop_parentheses_without_comments(expression.into())
+            {
+                return expression.format().with_options(Parentheses::Always).fmt(f);
+            }
 
             // Format leading comments that are before the inner most `(` outside of the expression's parentheses.
             // ```python

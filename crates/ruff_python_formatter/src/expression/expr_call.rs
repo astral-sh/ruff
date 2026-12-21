@@ -5,6 +5,7 @@ use ruff_python_ast::{Expr, ExprCall};
 use crate::comments::dangling_comments;
 use crate::expression::CallChainLayout;
 use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses, Parentheses};
+use crate::other::arguments::ArgumentsParent;
 use crate::prelude::*;
 
 #[derive(Default)]
@@ -55,7 +56,10 @@ impl FormatNodeRule<ExprCall> for FormatExprCall {
             dangling_comments(dangling).fmt(f)?;
 
             // Format the arguments.
-            arguments.format().fmt(f)
+            arguments
+                .format()
+                .with_options(ArgumentsParent::Call)
+                .fmt(f)
         });
 
         // Allow to indent the parentheses while

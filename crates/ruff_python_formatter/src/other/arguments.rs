@@ -1,4 +1,4 @@
-use ruff_formatter::{FormatContext, write};
+use ruff_formatter::{FormatContext, FormatRuleWithOptions, write};
 use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, StringFlags, StringLike};
 use ruff_python_trivia::{PythonWhitespace, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -8,10 +8,29 @@ use crate::expression::is_expression_huggable;
 use crate::expression::parentheses::{Parentheses, empty_parenthesized, parenthesized};
 use crate::other::commas;
 use crate::prelude::*;
+use crate::preview::is_remove_redundant_generator_parentheses_enabled;
 use crate::string::StringLikeExtensions;
 
 #[derive(Default)]
-pub struct FormatArguments;
+pub struct FormatArguments {
+    parent: ArgumentsParent,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ArgumentsParent {
+    #[default]
+    Class,
+    Call,
+}
+
+impl FormatRuleWithOptions<Arguments, PyFormatContext<'_>> for FormatArguments {
+    type Options = ArgumentsParent;
+
+    fn with_options(mut self, parent: Self::Options) -> Self {
+        self.parent = parent;
+        self
+    }
+}
 
 impl FormatNodeRule<Arguments> for FormatArguments {
     fn fmt_fields(&self, item: &Arguments, f: &mut PyFormatter) -> FormatResult<()> {
@@ -34,18 +53,48 @@ impl FormatNodeRule<Arguments> for FormatArguments {
             return write!(f, [empty_parenthesized("(", dangling, ")")]);
         }
 
+        // Only a call can use an unparenthesized generator. A class base list
+        // uses the same arguments node, but requires the inner parentheses.
+        if self.parent == ArgumentsParent::Call
+            && let [Expr::Generator(generator)] = args.as_ref()
+            && keywords.is_empty()
+        {
+            let comments = f.context().comments().clone();
+            let outer = comments.dangling(item);
+            let inner = comments.dangling(generator);
+
+            // A trailing comma requires the generator's own parentheses. Flat
+            // f-string expressions always drop that comma (see `JoinCommaSeparatedBuilder`).
+            let keep_comma = f
+                .context()
+                .interpolated_string_state()
+                .can_contain_line_breaks()
+                != Some(false)
+                && commas::has_magic_trailing_comma(
+                    TextRange::new(generator.end(), range.end()),
+                    f.context(),
+                );
+            if !generator.parenthesized
+                || (is_remove_redundant_generator_parentheses_enabled(f.context())
+                    && !keep_comma
+                    && (inner.is_empty() || (outer.is_empty() && !comments.has_leading(generator))))
+            {
+                let content = generator
+                    .format()
+                    .with_options(GeneratorExpParentheses::Omit);
+                return parenthesized("(", &group(&content), ")")
+                    .with_dangling_comments(if inner.is_empty() { outer } else { inner })
+                    .fmt(f);
+            }
+        }
+
         let all_arguments = format_with(|f: &mut PyFormatter| {
             let source = f.context().source();
             let mut joiner = f.join_comma_separated(range.end());
             match args.as_ref() {
                 [arg] if keywords.is_empty() => {
                     match arg {
-                        Expr::Generator(generator_exp) => joiner.entry(
-                            generator_exp,
-                            &generator_exp
-                                .format()
-                                .with_options(GeneratorExpParentheses::Preserve),
-                        ),
+                        Expr::Generator(generator) => joiner.entry(generator, &generator.format()),
                         other => {
                             let parentheses =
                                 if is_single_argument_parenthesized(arg, range.end(), source) {
