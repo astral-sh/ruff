@@ -841,11 +841,13 @@ impl<'m> Context<'m> {
                 type_checking_block,
                 ..CollectionContext::none()
             },
-            ContextKind::NonImport(_) => {
+            ContextKind::NonImport(ContextNonImport { ref target }) => {
                 let env = model.program_environment();
                 let exception_ty = self.cursor.exception_ty(db, &env);
+
                 let complete_callable_parentheses = settings.complete_function_parentheses
-                    && !self.cursor.suppress_callable_parentheses();
+                    && !self.cursor.suppress_callable_parentheses(target);
+
                 let existing_class_bases = self.cursor.enclosing_class_def().map(|class_def| {
                     let mut bases = extract_base_class_names(class_def);
                     // Exclude the class being defined from its own base class
@@ -857,13 +859,14 @@ impl<'m> Context<'m> {
                     }
                     bases
                 });
+
                 CollectionContext {
                     exception_ty,
                     is_raising_exception: exception_ty.is_some(),
                     type_checking_block,
                     complete_class_parentheses: complete_callable_parentheses
                         && existing_class_bases.is_none()
-                        && !self.cursor.suppress_class_parentheses(model),
+                        && !self.cursor.suppress_class_parentheses(model, target),
                     existing_class_bases,
                     valid_keywords: self.cursor.valid_keywords(),
                     complete_function_and_method_parentheses: complete_callable_parentheses,
@@ -1086,16 +1089,44 @@ impl<'m> ContextCursor<'m> {
         Some(&self.source[TextRange::new(content_start, self.offset)])
     }
 
-    fn suppress_callable_parentheses(&self) -> bool {
-        self.is_completing_callee() || self.is_in_decorator_name()
+    fn suppress_callable_parentheses(&self, target: &CompletionTargetAst<'_>) -> bool {
+        self.is_completing_callee(target) || self.is_in_decorator_name()
     }
 
-    fn is_completing_callee(&self) -> bool {
+    fn is_completing_callee(&self, target: &CompletionTargetAst<'_>) -> bool {
         self.covering_node.ancestors().any(|node| match node {
-            ast::AnyNodeRef::ExprCall(call) => callee_name_range(call.func.as_ref())
-                .is_some_and(|range| range.contains_range(self.range)),
+            ast::AnyNodeRef::ExprCall(call) => self.is_completing_name_of(&call.func, target),
             _ => false,
         })
+    }
+
+    /// Returns whether we're completing the final identifier of `expr`.
+    /// Only names and attribute accesses can match.
+    ///
+    /// If `expr` is `input.strip`, this matches `input.st<CURSOR>rip()`
+    /// but not `inp<CURSOR>ut.strip()`. The existing parentheses belong to
+    /// `strip`, so completing the built-in function `input` should produce
+    /// `input().strip()`.
+    fn is_completing_name_of(&self, expr: &ast::Expr, target: &CompletionTargetAst<'_>) -> bool {
+        let name_range = match expr {
+            ast::Expr::Name(name) => name.range(),
+            ast::Expr::Attribute(attribute) => attribute.attr.range(),
+            _ => return false,
+        };
+
+        let target_range = match target {
+            CompletionTargetAst::ObjectDot { expr }
+                if self.range.is_empty() && !expr.attr.is_valid() =>
+            {
+                // Use the range of the missing attribute name instead of the empty range
+                // at the cursor. In `label. <CURSOR>()`, the parser places the missing name
+                // immediately after the dot, one space before the cursor.
+                expr.attr.range()
+            }
+            _ => self.range,
+        };
+
+        name_range.contains_range(target_range)
     }
 
     fn is_in_decorator_name(&self) -> bool {
@@ -1109,13 +1140,22 @@ impl<'m> ContextCursor<'m> {
             .any(|node| matches!(node, ast::AnyNodeRef::Decorator(_)))
     }
 
-    fn suppress_class_parentheses(&self, model: &SemanticModel<'_>) -> bool {
+    fn suppress_class_parentheses(
+        &self,
+        model: &SemanticModel<'_>,
+        target: &CompletionTargetAst<'_>,
+    ) -> bool {
         is_in_annotation_expression(model, &self.covering_node, self.range)
             || self.covering_node.ancestors().any(|node| match node {
                 ast::AnyNodeRef::ExceptHandlerExceptHandler(handler) => handler
                     .type_
                     .as_deref()
                     .is_some_and(|expr| expr.range().contains_range(self.range)),
+                // Suppress `()` when completing the class being subscripted because
+                // the subscript may supply type arguments, as in `list[int]`.
+                ast::AnyNodeRef::ExprSubscript(subscript) => {
+                    self.is_completing_name_of(&subscript.value, target)
+                }
                 _ => false,
             })
     }
@@ -1598,20 +1638,6 @@ impl<'m> ContextCursor<'m> {
             }
             _ => false,
         }
-    }
-}
-
-/// Returns the callee's name range, if any, to match against the name being completed.
-///
-/// For an attribute access, use the final name (`method` in `obj.method`),
-/// not the receiver. For a subscript, follow the base (`list` in `list[int]`),
-/// not the expression in brackets.
-fn callee_name_range(expr: &ast::Expr) -> Option<TextRange> {
-    match expr {
-        ast::Expr::Name(name) => Some(name.range()),
-        ast::Expr::Attribute(attribute) => Some(attribute.attr.range()),
-        ast::Expr::Subscript(subscript) => callee_name_range(subscript.value.as_ref()),
-        _ => None,
     }
 }
 
@@ -10927,38 +10953,38 @@ call<CURSOR>(
     #[test]
     fn completing_a_missing_method_name_adds_parentheses_if_needed() {
         assert_callable_completion("'draft'.<CURSOR>('a')", "find", "find");
+        assert_callable_completion("('draft'. <CURSOR>)('a')", "find", "find");
         assert_callable_completion("'draft'. <CURSOR>", "find", "find($0)");
     }
 
     #[test]
-    fn complete_function_parentheses_inside_existing_subscript_call() {
-        for (expression, expected) in [
-            ("li<CURSOR>st[int]([3])", "list"),
-            ("(li<CURSOR>st[int])([3])", "list"),
-            ("iden<CURSOR>tity[int](3)", "identity"),
-            ("box.it<CURSOR>em[int](3)", "item"),
-        ] {
-            let source = format!(
-                "\
-def identity[T](value: T) -> T:
-    return value
+    fn completing_a_subscript_base_adds_parentheses_only_for_the_function() {
+        let source = "
+            def lookup():
+                return {int: sum}
 
-class Box:
-    def item[T](self, value: T) -> T:
-        return value
+            l<CURSOR>[int]([3])
+        ";
 
-box = Box()
-{expression}
-",
-            );
-            let builder = completion_test_builder(&source)
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .snippets_support(true)
-                .filter(move |completion| completion.name == expected);
+        assert_callable_completion(source, "list", "list");
+        assert_callable_completion(source, "lookup", "lookup($0)");
+    }
 
-            assert_eq!(builder.build().snapshot(), expected, "{expression}");
-        }
+    #[test]
+    fn completing_a_generic_class_omits_parentheses_before_type_arguments() {
+        let source = "
+            import builtins
+
+            (builtins.li<CURSOR>st[int])([3])
+        ";
+
+        assert_callable_completion("lis<CURSOR>[int]", "list", "list");
+        assert_callable_completion(source, "list", "list");
+    }
+
+    #[test]
+    fn completing_a_method_before_an_index_adds_parentheses() {
+        assert_callable_completion("[abs].co<CURSOR>py[0](3)", "copy", "copy($0)");
     }
 
     #[test]
