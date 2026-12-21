@@ -2529,9 +2529,9 @@ pub(super) fn report_invalid_assignment<'db>(
     value_ty: Type<'db>,
 ) {
     // Computing the diagnostic range can require loading an imported module's tokens.
-    if !context.is_lint_enabled(&INVALID_ASSIGNMENT) {
+    let Some(lint) = context.enabled_lint(&INVALID_ASSIGNMENT) else {
         return;
-    }
+    };
 
     let db = context.db();
     let definition_kind = definition.kind(context.db());
@@ -2559,7 +2559,7 @@ pub(super) fn report_invalid_assignment<'db>(
     );
     let diagnostic_range =
         assignment_diagnostic_range(context, target_node, value_node, invalid_element.as_ref());
-    let Some(builder) = context.report_lint(&INVALID_ASSIGNMENT, diagnostic_range) else {
+    let Some(builder) = context.report_enabled_lint(lint, diagnostic_range) else {
         return;
     };
     let settings =

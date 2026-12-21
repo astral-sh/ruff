@@ -83,8 +83,18 @@ impl<'db> LintContext<'db> {
         self.db.rule_selection(self.file).get(id)
     }
 
-    pub(crate) fn is_lint_disabled(&self, lint: &'static LintMetadata) -> bool {
-        self.severity_and_source(LintId::of(lint)).is_none()
+    /// Look up `lint` once for the entire file, returning `None` if it's disabled.
+    ///
+    /// Pass the returned lint to `report_enabled_lint` for each violation.
+    pub(crate) fn enabled_lint(&self, lint: &'static LintMetadata) -> Option<LintEnabled> {
+        let id = LintId::of(lint);
+        let (severity, source) = self.severity_and_source(id)?;
+
+        Some(LintEnabled {
+            id,
+            severity,
+            source: Some(source),
+        })
     }
 
     pub(crate) fn used_suppressions(&self) -> UsedSuppressions<'_> {
@@ -92,7 +102,7 @@ impl<'db> LintContext<'db> {
     }
 
     /// Return whether a suppression matches and mark it as used.
-    pub(crate) fn is_suppressed(&self, id: LintId, range: TextRange) -> bool {
+    fn is_suppressed(&self, id: LintId, range: TextRange) -> bool {
         // Keep this query lazy for inference regions that never report a diagnostic.
         let suppressions = suppressions(self.db, self.python_file());
         let Some(suppression) = suppressions.find_suppression(range, id) else {
@@ -103,35 +113,31 @@ impl<'db> LintContext<'db> {
         true
     }
 
-    pub(crate) fn report_lint(
+    /// Return a diagnostic builder for `lint` unless it is suppressed at `range`.
+    /// A matching suppression is marked as used.
+    pub(crate) fn report_enabled_lint(
         &self,
-        lint: &'static LintMetadata,
+        lint: LintEnabled,
         range: TextRange,
     ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
-        let id = LintId::of(lint);
-        let (severity, source) = self.severity_and_source(id)?;
-
-        if self.is_suppressed(id, range) {
+        if self.is_suppressed(lint.id, range) {
             return None;
         }
 
-        Some(self.report_lint_unchecked(id, range, severity, Some(source)))
+        Some(self.report_lint_unchecked(lint, range))
     }
 
-    /// Start a diagnostic for a selected lint. The caller is responsible for
-    /// checking suppressions and, during inference, reachability.
+    /// Start a diagnostic without checking suppressions or reachability.
     pub(crate) fn report_lint_unchecked(
         &self,
-        id: LintId,
+        lint: LintEnabled,
         range: TextRange,
-        severity: Severity,
-        source: Option<LintSource>,
     ) -> LintDiagnosticGuardBuilder<'_, 'db> {
         LintDiagnosticGuardBuilder {
             ctx: self,
-            id,
-            severity,
-            source,
+            id: lint.id,
+            severity: lint.severity,
+            source: lint.source,
             primary_range: range,
             message_override: None,
         }
@@ -180,6 +186,14 @@ impl UsedSuppressions<'_> {
     pub(crate) fn len(&self) -> usize {
         self.0.borrow().used_len()
     }
+}
+
+/// A rule selected once for a file or inference region.
+#[derive(Clone, Copy)]
+pub(crate) struct LintEnabled {
+    pub(crate) id: LintId,
+    pub(crate) severity: Severity,
+    pub(crate) source: Option<LintSource>,
 }
 
 /// An abstraction for mutating a diagnostic through the lense of a lint.
@@ -449,8 +463,9 @@ mod tests {
         );
         reveal.annotate(Annotation::primary(Span::from(file).with_range(range)));
 
+        let enabled = context.enabled_lint(&UNDEFINED_REVEAL).unwrap();
         let lint = context
-            .report_lint(&UNDEFINED_REVEAL, range)
+            .report_enabled_lint(enabled, range)
             .unwrap()
             .into_diagnostic("undefined reveal");
 

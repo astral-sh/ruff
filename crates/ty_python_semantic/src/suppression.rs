@@ -18,8 +18,8 @@ use rustc_hash::FxHasher;
 
 use crate::Db;
 use crate::declare_lint;
-use crate::diagnostic::{LintContext, LintDiagnosticGuardBuilder};
-use crate::lint::{GetLintError, Level, LintId, LintMetadata, LintRegistry, LintStatus};
+use crate::diagnostic::{LintContext, LintDiagnosticGuardBuilder, LintEnabled};
+use crate::lint::{GetLintError, Level, LintId, LintRegistry, LintStatus};
 
 pub use crate::suppression::add_ignore::suppress_single;
 pub(crate) use crate::suppression::add_ignore::{SuppressFix, suppress_all};
@@ -183,23 +183,17 @@ impl<'db> SuppressionContext<'_, 'db> {
     /// that an ignore cannot suppress its own diagnostic.
     fn report_lint_skip_suppression(
         &self,
-        lint: &'static LintMetadata,
+        lint: LintEnabled,
         range: TextRange,
-    ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
-        let id = LintId::of(lint);
-        let (severity, source) = self.lints.severity_and_source(id)?;
-
-        Some(
-            self.lints
-                .report_lint_unchecked(id, range, severity, Some(source)),
-        )
+    ) -> LintDiagnosticGuardBuilder<'_, 'db> {
+        self.lints.report_lint_unchecked(lint, range)
     }
 }
 
 fn check_blanket_suppressions(context: &SuppressionContext<'_, '_>) {
-    if context.lints.is_lint_disabled(&BLANKET_IGNORE_COMMENT) {
+    let Some(lint) = context.lints.enabled_lint(&BLANKET_IGNORE_COMMENT) else {
         return;
-    }
+    };
 
     for suppression in context.suppressions.iter().filter(|suppression| {
         suppression.kind == SuppressionKind::Ty && suppression.target == SuppressionTarget::All
@@ -209,7 +203,7 @@ fn check_blanket_suppressions(context: &SuppressionContext<'_, '_>) {
         if let Some(lint_suppression) = select_preferred_suppression(
             context
                 .suppressions
-                .lint_suppressions(suppression.range, LintId::of(&BLANKET_IGNORE_COMMENT))
+                .lint_suppressions(suppression.range, lint.id)
                 .filter(|candidate| candidate.target.is_lint()),
             suppression.range,
         ) {
@@ -217,23 +211,22 @@ fn check_blanket_suppressions(context: &SuppressionContext<'_, '_>) {
                 .lints
                 .used_suppressions()
                 .mark_used(lint_suppression.id());
-        } else if let Some(diag) =
-            context.report_lint_skip_suppression(&BLANKET_IGNORE_COMMENT, suppression.range)
-        {
-            diag.into_diagnostic("Use specific rule codes in `ty: ignore`");
+        } else {
+            context
+                .report_lint_skip_suppression(lint, suppression.range)
+                .into_diagnostic("Use specific rule codes in `ty: ignore`");
         }
     }
 }
 
 /// Checks for `ty: ignore` and `type: ignore[ty:<code>]` comments that reference unknown rules.
 fn check_unknown_rule(context: &SuppressionContext<'_, '_>) {
-    let lints = context.lints;
-    if lints.is_lint_disabled(&UNKNOWN_RULE_IN_IGNORE_COMMENT) {
+    let Some(lint) = context.lints.enabled_lint(&UNKNOWN_RULE_IN_IGNORE_COMMENT) else {
         return;
-    }
+    };
 
     for unknown in &context.suppressions.unknown {
-        if let Some(diag) = lints.report_lint(&UNKNOWN_RULE_IN_IGNORE_COMMENT, unknown.range) {
+        if let Some(diag) = context.lints.report_enabled_lint(lint, unknown.range) {
             let mut diag = diag.into_diagnostic(&unknown.reason);
             if let Some(info) = unknown.reason.info() {
                 diag.info(info);
@@ -244,9 +237,9 @@ fn check_unknown_rule(context: &SuppressionContext<'_, '_>) {
 
 fn check_renamed_rules(context: &SuppressionContext<'_, '_>) {
     let lints = context.lints;
-    if lints.is_lint_disabled(&RENAMED_RULE_IN_IGNORE_COMMENT) {
+    let Some(renamed) = lints.enabled_lint(&RENAMED_RULE_IN_IGNORE_COMMENT) else {
         return;
-    }
+    };
 
     let source = source_text(lints.db, lints.file);
     for suppression in context.suppressions.iter() {
@@ -262,7 +255,7 @@ fn check_renamed_rules(context: &SuppressionContext<'_, '_>) {
         if name == canonical {
             continue;
         }
-        let Some(diag) = lints.report_lint(&RENAMED_RULE_IN_IGNORE_COMMENT, range) else {
+        let Some(diag) = lints.report_enabled_lint(renamed, range) else {
             continue;
         };
         let mut diag = diag.into_diagnostic(format_args!(
@@ -278,13 +271,12 @@ fn check_renamed_rules(context: &SuppressionContext<'_, '_>) {
 }
 
 fn check_invalid_suppression(context: &SuppressionContext<'_, '_>) {
-    let lints = context.lints;
-    if lints.is_lint_disabled(&INVALID_IGNORE_COMMENT) {
+    let Some(lint) = context.lints.enabled_lint(&INVALID_IGNORE_COMMENT) else {
         return;
-    }
+    };
 
     for invalid in &context.suppressions.invalid {
-        if let Some(diag) = lints.report_lint(&INVALID_IGNORE_COMMENT, invalid.error.range) {
+        if let Some(diag) = context.lints.report_enabled_lint(lint, invalid.error.range) {
             diag.into_diagnostic(format_args!(
                 "Invalid `{kind}` comment: {reason}",
                 kind = invalid.kind,

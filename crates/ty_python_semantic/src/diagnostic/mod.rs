@@ -9,7 +9,9 @@ use std::fmt::Write;
 mod context;
 mod levenshtein;
 
-pub(crate) use context::{LintContext, LintDiagnosticGuard, LintDiagnosticGuardBuilder};
+pub(crate) use context::{
+    LintContext, LintDiagnosticGuard, LintDiagnosticGuardBuilder, LintEnabled,
+};
 
 /// Suggest a name from `existing_names` that is similar to `wrong_name`.
 pub(crate) fn did_you_mean<'a, O, I>(options: O, typo: &str) -> Option<&'a str>

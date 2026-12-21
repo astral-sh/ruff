@@ -17,7 +17,7 @@ use salsa::plumbing::{AsId, FromId, Id};
 
 use super::{Type, TypeCheckDiagnostics, infer_definition_types};
 
-use crate::diagnostic::{DiagnosticGuard, LintContext};
+use crate::diagnostic::{DiagnosticGuard, LintContext, LintEnabled};
 pub(super) use crate::diagnostic::{LintDiagnosticGuard, LintDiagnosticGuardBuilder};
 use crate::importer::Importer;
 use crate::lint::LintSource;
@@ -362,6 +362,20 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         self.severity_and_source(LintId::of(lint)).is_some()
     }
 
+    /// Look up `lint` once for this inference region, returning `None` if it's disabled.
+    ///
+    /// Pass the returned lint to `report_enabled_lint` for each violation.
+    pub(super) fn enabled_lint(&self, lint: &'static LintMetadata) -> Option<LintEnabled> {
+        let id = LintId::of(lint);
+        let (severity, source) = self.severity_and_source(id)?;
+
+        Some(LintEnabled {
+            id,
+            severity,
+            source,
+        })
+    }
+
     /// Optionally return a builder for a lint diagnostic guard.
     ///
     /// If the current context believes a diagnostic should be reported for
@@ -395,32 +409,43 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         lint: &'static LintMetadata,
         ranged: T,
     ) -> Option<LintDiagnosticGuardBuilder<'ctx, 'db>> {
-        let id = LintId::of(lint);
-        if id == LintId::of(&INVALID_TYPE_FORM) {
+        let Some(enabled) = self.enabled_lint(lint) else {
+            // Invalid type forms affect inference even when the rule is disabled.
+            if LintId::of(lint) == LintId::of(&INVALID_TYPE_FORM) {
+                self.mark_invalid_type_form();
+            }
+            return None;
+        };
+
+        self.report_enabled_lint(enabled, ranged)
+    }
+
+    /// Start a diagnostic unless this particular occurrence is suppressed or unreachable.
+    pub(super) fn report_enabled_lint(
+        &self,
+        lint: LintEnabled,
+        ranged: impl Ranged,
+    ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
+        if lint.id == LintId::of(&INVALID_TYPE_FORM) {
             self.mark_invalid_type_form();
         }
 
-        let (severity, source) = self.severity_and_source(id)?;
-
         let range = ranged.range();
-        if !self.is_type_expression_explanation() {
-            // Record matching suppressions even in unreachable code.
-            if self.lints.is_suppressed(id, range) {
-                return None;
-            }
-
-            // Suppress diagnostics in unreachable code. This checks both whether
-            // the scope itself is unreachable and whether the specific statement or
-            // expression containing this diagnostic is unreachable.
-            if !self.is_range_reachable(range) {
-                return None;
-            }
+        if self.is_type_expression_explanation() {
+            return Some(self.lints.report_lint_unchecked(lint, range));
         }
 
-        Some(
-            self.lints
-                .report_lint_unchecked(id, range, severity, source),
-        )
+        // Record matching suppressions even in unreachable code.
+        let builder = self.lints.report_enabled_lint(lint, range)?;
+
+        // Suppress diagnostics in unreachable code. This checks both whether
+        // the scope itself is unreachable and whether the specific statement or
+        // expression containing this diagnostic is unreachable.
+        if !self.is_range_reachable(range) {
+            return None;
+        }
+
+        Some(builder)
     }
 
     /// Optionally return a builder for a diagnostic guard.
