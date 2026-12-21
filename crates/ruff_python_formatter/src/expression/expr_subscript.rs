@@ -1,6 +1,6 @@
 use ruff_formatter::{FormatRuleWithOptions, write};
 use ruff_python_ast::AnyNodeRef;
-use ruff_python_ast::{Expr, ExprSubscript};
+use ruff_python_ast::{Expr, ExprSubscript, PythonVersion};
 
 use crate::expression::CallChainLayout;
 use crate::expression::expr_tuple::TupleParentheses;
@@ -8,6 +8,7 @@ use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, Parentheses, parenthesized,
 };
 use crate::prelude::*;
+use crate::preview::is_remove_redundant_subscript_parentheses_enabled;
 
 #[derive(Default)]
 pub struct FormatExprSubscript {
@@ -60,6 +61,14 @@ impl FormatNodeRule<ExprSubscript> for FormatExprSubscript {
             let format_slice = format_with(|f: &mut PyFormatter| {
                 if let Expr::Tuple(tuple) = slice.as_ref() {
                     write!(f, [tuple.format().with_options(TupleParentheses::Preserve)])
+                } else if is_remove_redundant_subscript_parentheses_enabled(f.context())
+                    && !matches!(slice.as_ref(), Expr::Yield(_) | Expr::YieldFrom(_))
+                    && (!slice.is_named_expr()
+                        || f.options().target_version() >= PythonVersion::PY310)
+                    && !comments.has_leading(slice.as_ref())
+                    && !comments.has_trailing(slice.as_ref())
+                {
+                    slice.format().with_options(Parentheses::Never).fmt(f)
                 } else {
                     write!(f, [slice.format()])
                 }
