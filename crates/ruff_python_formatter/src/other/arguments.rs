@@ -3,12 +3,17 @@ use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, StringFlags, StringLike};
 use ruff_python_trivia::{PythonWhitespace, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
+use crate::comments::leading_node_comments;
 use crate::expression::expr_generator::GeneratorExpParentheses;
 use crate::expression::is_expression_huggable;
 use crate::expression::parentheses::{Parentheses, empty_parenthesized, parenthesized};
 use crate::other::commas;
+use crate::other::comprehension::group_comprehension;
 use crate::prelude::*;
-use crate::preview::is_remove_redundant_generator_parentheses_enabled;
+use crate::preview::{
+    is_keep_commented_expressions_together_enabled,
+    is_remove_redundant_generator_parentheses_enabled,
+};
 use crate::string::StringLikeExtensions;
 
 #[derive(Default)]
@@ -77,14 +82,29 @@ impl FormatNodeRule<Arguments> for FormatArguments {
             if !generator.parenthesized
                 || (is_remove_redundant_generator_parentheses_enabled(f.context())
                     && !keep_comma
+                    // Otherwise the comment moves to the generator, which can
+                    // make the element's parentheses redundant on the next pass.
+                    && !(comments.has_leading(generator.elt.as_ref())
+                        && f.context().is_expression_parenthesized(generator.elt.as_ref().into()))
                     && (inner.is_empty() || (outer.is_empty() && !comments.has_leading(generator))))
             {
                 let content = generator
                     .format()
                     .with_options(GeneratorExpParentheses::Omit);
-                return parenthesized("(", &group(&content), ")")
-                    .with_dangling_comments(if inner.is_empty() { outer } else { inner })
-                    .fmt(f);
+                return parenthesized(
+                    "(",
+                    &format_with(|f: &mut PyFormatter| {
+                        // Once the inner parentheses are gone, the same comment
+                        // attaches to the generator instead of its first element.
+                        if is_keep_commented_expressions_together_enabled(f.context()) {
+                            leading_node_comments(generator).fmt(f)?;
+                        }
+                        group_comprehension(Some(&generator.elt), &content).fmt(f)
+                    }),
+                    ")",
+                )
+                .with_dangling_comments(if inner.is_empty() { outer } else { inner })
+                .fmt(f);
             }
         }
 
