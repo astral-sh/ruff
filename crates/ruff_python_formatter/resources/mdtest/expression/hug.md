@@ -124,8 +124,8 @@ func([  # comment
 ])
 ```
 
-Preview keeps all the opening delimiters together, including an extra pair of parentheses around
-a list or the parentheses of a tuple.
+Preview drops the extra parentheses around the list and keeps the opening delimiters together.
+The tuple still needs its own parentheses.
 
 ```py
 func(([1, 2, 3,]))
@@ -162,11 +162,11 @@ func(
 )
 
 # --- preview
-func(([
+func([
     1,
     2,
     3,
-]))
+])
 
 
 func((
@@ -265,8 +265,8 @@ the opening parenthesis keeps the parentheses and forces the list onto the next 
 )
 ```
 
-Moving the comment inside the list leaves room for `([`. In a call, a single unpacked
-comprehension can start with `foo(*[` in preview.
+Moving the comment inside the list lets preview drop the outer parentheses. In a call, a single
+unpacked comprehension can start with `foo(*[` in preview.
 
 ```py
 (
@@ -299,11 +299,11 @@ foo(
 )
 
 # --- preview
-([  # comment
+[  # comment
     1,
     2,
     3,
-])
+]
 
 foo(*[
     a_long_function_name(a_long_variable_name)

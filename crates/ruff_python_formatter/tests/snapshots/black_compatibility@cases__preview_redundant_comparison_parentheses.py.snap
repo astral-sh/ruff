@@ -169,10 +169,9 @@ is_missing = offloadable_content_blocks(result=tool_result, store=FileSystemStor
 +assert (await fn()) == (await other())
  
  # Container displays
--assert [1, 2] == [3, 4]
+ assert [1, 2] == [3, 4]
 -assert {"a": 1} == {"b": 2}
 -assert {1, 2} == {3, 4}
-+assert ([1, 2]) == ([3, 4])
 +assert ({"a": 1}) == ({"b": 2})
 +assert ({1, 2}) == ({3, 4})
  
@@ -288,7 +287,7 @@ assert (obj.method(x)) == (other.method(y))
 assert (await fn()) == (await other())
 
 # Container displays
-assert ([1, 2]) == ([3, 4])
+assert [1, 2] == [3, 4]
 assert ({"a": 1}) == ({"b": 2})
 assert ({1, 2}) == ({3, 4})
 
