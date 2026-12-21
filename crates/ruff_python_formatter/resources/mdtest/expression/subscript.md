@@ -37,7 +37,7 @@ repro(
 )[0]  # some long comment also taking up space
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 repro("some long string that takes up some space")[
     0  # some long comment also taking up space
 ]
@@ -61,7 +61,7 @@ repro(
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 repro("some long string that takes up some space")[
     0
 ]  # some long comment also taking up space
@@ -84,7 +84,7 @@ A parenthesis can come between the name and the opening bracket. The comment sti
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (repro)[  # some long comment also taking up space
     0
 ]
@@ -101,7 +101,7 @@ beside the closing parenthesis.
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     repro  # some long comment also taking up space
 )[0]

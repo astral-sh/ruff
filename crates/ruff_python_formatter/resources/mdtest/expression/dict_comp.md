@@ -17,7 +17,7 @@ next line. A comment after the value also forces a break before `for`.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {i: i for i in []}
 
 {
@@ -59,7 +59,7 @@ the comments on the two `if` clauses distinct.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     # above a
     a: a  # a
@@ -100,7 +100,7 @@ place to break the target. The iterable itself is one long name that still excee
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -127,7 +127,7 @@ beside `in` without [adding a comma to the outer target](https://github.com/astr
 {k: v for a, a, a, a, a, a, a, a, a, a, (a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,)  in this_is_a_very_long_variable_which_will_cause_a_trailing_comma_which_breaks_the_comprehension}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     k: v
     for a, a, a, a, a, a, a, a, a, a, [
@@ -226,7 +226,7 @@ selected_choices = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 selected_choices = {
     k: str(v) for v in value if str(v) not in self.choices.field.empty_values
 }
@@ -250,7 +250,7 @@ its own line and add a trailing comma before `) in z`.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     k: v
     for (  # foo
@@ -282,7 +282,7 @@ a = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = {
     k: [
         1,
@@ -318,7 +318,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     key:
     # queries => map(pluck("fragment")) => flatten()
@@ -342,7 +342,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     key:  # queries => map(pluck("fragment")) => flatten()
     [clause for kf_pair in queries for clause in kf_pair["fragment"]]
@@ -367,7 +367,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     key: (
         # queries => map(pluck("fragment")) => flatten()
@@ -393,7 +393,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     key: (  # queries => map(pluck("fragment")) => flatten()
         [clause for kf_pair in queries for clause in kf_pair["fragment"]]
@@ -430,7 +430,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     (
         key

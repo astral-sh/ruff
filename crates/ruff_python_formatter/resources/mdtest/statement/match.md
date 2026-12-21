@@ -36,7 +36,7 @@ match (  # hello
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # leading match comment
 match (  # hello
     foo,  # trailing expr comment  # another
@@ -58,7 +58,7 @@ match [  # comment
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match [  # comment
     first,
     second,
@@ -145,7 +145,7 @@ match newlines:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match newlines:
     # case 1 leading comment
 
@@ -202,7 +202,7 @@ match long_lines:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match long_lines:
     case "this is a long line for if condition" if (
         aaaaaaaaahhhhhhhh == 1 and bbbbbbaaaaaaaaaaa == 2
@@ -244,7 +244,7 @@ match pattern_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_comments:
     case (
         only_trailing  # trailing 1
@@ -264,7 +264,7 @@ match pattern_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_comments:
     case (  # leading
         only_leading
@@ -286,7 +286,7 @@ match pattern_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_comments:
     case (
         # leading
@@ -307,7 +307,7 @@ match pattern_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_comments:
     case no_comments:
         pass
@@ -346,7 +346,7 @@ match pattern_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_comments:
     case (
         pattern
@@ -375,7 +375,7 @@ match pattern_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_comments:
     case (
         pattern
@@ -401,7 +401,7 @@ match subject:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match subject:
     case (
         pattern  # 1
@@ -457,7 +457,7 @@ match foo:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case "a", "b":
         pass
@@ -492,7 +492,7 @@ match foo:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case [  # leading
         # leading
@@ -538,7 +538,7 @@ match foo:
         y = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case 1:
         y = 0
@@ -607,7 +607,7 @@ match foo:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case [1, 2, *rest]:
         pass
@@ -720,7 +720,7 @@ match foo:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case 1:
         pass
@@ -866,7 +866,7 @@ match foo:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case {"a": 1, "b": 2}:
         pass
@@ -1030,7 +1030,7 @@ match pattern_match_class:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_match_class:
     case Point2D(
         # own line
@@ -1144,7 +1144,7 @@ match pattern_match_or:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern_match_or:
     case (  # leading 1
         a  # trailing 1  # trailing 2
@@ -1247,7 +1247,7 @@ match pattern:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match pattern:
     case (a,):
         pass
@@ -1357,7 +1357,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Unparenthesized tuples
 match x:
     case Child(aaaaaaaaa, bbbbbbbbbbbbbbb, cccccc), Doc(
@@ -1396,7 +1396,7 @@ match guard_comments:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match guard_comments:
     case "abcd" if (  # trailing open parentheses comment
         aaaaaaaaahhhhhhhh == 1 and bbbbbbaaaaaaaaaaa == 2
@@ -1446,7 +1446,7 @@ match class_pattern:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # regression tests from https://github.com/astral-sh/ruff/issues/17796
 match class_pattern:
     case Class(xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) as capture:
@@ -1514,7 +1514,7 @@ match class_pattern:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match class_pattern:
     # 1
     case Class(

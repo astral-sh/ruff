@@ -38,8 +38,8 @@ not_fixed
 
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test():
     # fmt: off
     a_very_small_indent
@@ -57,7 +57,7 @@ not_fixed
 
 # fmt: on
 
---- two-spaces
+# --- two-spaces
 def test():
   # fmt: off
   a_very_small_indent
@@ -75,7 +75,7 @@ not_fixed
 
 # fmt: on
 
---- tabs
+# --- tabs
 def test():
 	# fmt: off
 	a_very_small_indent

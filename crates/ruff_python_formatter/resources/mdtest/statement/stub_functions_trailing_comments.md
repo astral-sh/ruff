@@ -17,7 +17,7 @@ def baz(self) -> None:
 # comment 4
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # comment 1
 def foo(self) -> None: ...
 def bar(self) -> None: ...
@@ -45,7 +45,7 @@ def baz(self) -> None:
     return None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo(self) -> None: ...
 
 
@@ -69,7 +69,7 @@ def foo(self) -> None: ...
 # comment 5
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo(self) -> None: ...  # comment 5
 def baz(self) -> None:
     return None

@@ -25,7 +25,7 @@ raise ImproperlyConfigured(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise ImproperlyConfigured(
     "The app module %r has multiple filesystem locations (%r); "
     "you must configure this app with an AppConfig subclass "
@@ -53,7 +53,7 @@ operand is a tuple, we can split that too.
 ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "cccccccccccccccccccccccccccccccccccccccccccc" % aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -112,7 +112,7 @@ self._assert_skipping(
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 self._assert_skipping(
     SkipTestCase("test_foo").test_foo,
     ValueError,
@@ -141,7 +141,7 @@ self._assert_skipping(
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 self._assert_skipping(
     SkipTestCase("test_foo").test_foo,
     ValueError,
@@ -168,7 +168,7 @@ beside the last literal.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -190,7 +190,7 @@ last.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     b + c + d + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -212,7 +212,7 @@ the first and last lines.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     b + c + d + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     f"bbbbbb{z}bbbbbbbbbbbbbbbbbbbbbbb"
@@ -234,7 +234,7 @@ literals without putting the comparison operators on separate lines.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     b < c > d < "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -254,7 +254,7 @@ self.assertEqual(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 self.assertEqual(
     response.status_code,
     status_code,
@@ -274,7 +274,7 @@ def test():
    ) % {"lhs": lhs_sql, "rhs": rhs_sql}, tuple(lhs_params) * 2 + tuple(rhs_params) * 2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     return (
         "((TIME_TO_SEC(%(lhs)s) * 1000000 + MICROSECOND(%(lhs)s)) -"
@@ -304,7 +304,7 @@ def test3():
            ) % (lhs, datatype_values, lhs, lhs), (tuple(params) + (json_path,)) * 3
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test3():
     return (
         "(CASE WHEN JSON_TYPE(%s, %%s) IN (%s) "
@@ -327,7 +327,7 @@ c = (a *
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a +
     # test leading binary comment
@@ -359,7 +359,7 @@ c = (a
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a
     +  # test trailing comment
@@ -385,7 +385,7 @@ c = (a
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a * "a"
     "b"  # test trailing binary comment
@@ -405,7 +405,7 @@ c = (a
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a * "a"
     "b"
@@ -426,7 +426,7 @@ c = (a
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a * "a"
     "b" +
@@ -445,7 +445,7 @@ c = ("a" "b" +
  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     "a"
     "b" +
@@ -470,7 +470,7 @@ pair share a line on either side of `+`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     b + c + d + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb" + "cccccccccccccccccccccccccc"
@@ -488,7 +488,7 @@ class EC2REPATH:
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 "abc" + "de" + "fg" + "hij"
 
 

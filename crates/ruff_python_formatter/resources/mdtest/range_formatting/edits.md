@@ -21,7 +21,7 @@ class Event:
             raise ValueError(f"unknown event name '{event_name}'")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Event:
     event_name: ClassVar[str]
 
@@ -53,7 +53,7 @@ class Event:
             raise ValueError(f"unknown event name '{event_name}'")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Event:
     event_name: ClassVar[str]
 
@@ -83,7 +83,7 @@ a = [
 print("Don't format this"  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = [
     1,
     2,
@@ -110,7 +110,7 @@ call(
 print("Don't format this"  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(a, b, c, d)
 
 print("Don't format this"  )
@@ -130,7 +130,7 @@ extra spaces inside `print` alone.
 print("Don't format this"  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 #-----------------------------------------------------------------------------
 # The user adds a new comment at the end:
 #
@@ -156,7 +156,7 @@ def test  ():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def convert_str(value: str) -> str:  # Trailing comment
     """Return a string as-is."""
 
@@ -177,7 +177,7 @@ def test_comment_indent():
     print("test")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_comment_indent():
     # A misaligned comment
     print("test")
@@ -196,7 +196,7 @@ def new_function_inserted_after_test_start ():
     print("This should get formatted" )<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_start ():
     print("Ideally this gets not reformatted" )
 

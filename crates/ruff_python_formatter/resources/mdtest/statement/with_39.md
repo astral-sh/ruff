@@ -23,7 +23,7 @@ with cmd, xxxxxxxx.some_kind_of_method(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     cmd,
     xxxxxxxx.some_kind_of_method(
@@ -53,7 +53,7 @@ with xxxxxxxx.some_kind_of_method(
 ).another_method(): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with xxxxxxxx.some_kind_of_method(
     some_argument=[
         "first",
@@ -86,7 +86,7 @@ with (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb as c
 ):

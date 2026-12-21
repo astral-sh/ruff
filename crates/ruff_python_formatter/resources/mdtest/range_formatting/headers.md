@@ -13,7 +13,7 @@ def  test(<RANGE_START>a, b, c:    str<RANGE_END>, d):
 print( "Should not get formatted")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test(a, b, c: str, d):
     print ( "Don't format the body when only making changes to the clause header")
 
@@ -35,7 +35,7 @@ class <RANGE_START>  Test(OtherClass<RANGE_END>)\
 print( "don't format this")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test(OtherClass): # comment
 
     # Should not get formatted
@@ -56,7 +56,7 @@ def  test2(<RANGE_START>a, b, c:    str, d):<RANGE_END>
 print( "Should not get formatted")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test2(a, b, c: str, d):
     print ( "Don't format the body when only making changes to the clause header")
 
@@ -71,7 +71,7 @@ def  test3(<RANGE_START>a, b, c:    str, d):<RANGE_END> # fmt: skip
     print ( "Don't format the body when only making changes to the clause header")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def  test3(a, b, c:    str, d): # fmt: skip
     print ( "Don't format the body when only making changes to the clause header")
 ```
@@ -88,7 +88,7 @@ def  test4(<RANGE_START>   a):
     print("Not this" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test4(a):
     print("Format this")
 
@@ -109,7 +109,7 @@ The end of the selection determines whether we adjust the spacing before the com
     print("Not formatted"  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if a + b:  # trailing clause header comment
     print("Not formatted"  )
 
@@ -131,7 +131,7 @@ def test5():
     <RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test5():
     x    =     1
     try:
@@ -155,7 +155,7 @@ def  test():
         print("Do not format this" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def  test():
 
     print("before" )
@@ -176,7 +176,7 @@ def  test(   a):<RANGE_END>
 print("after" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @decorator(a)
 def test(a):
     print(  "body")
@@ -195,7 +195,7 @@ print("after" )
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @decorator(a)
 def  test(   a):
     print(  "body")
@@ -213,7 +213,7 @@ and move `print` onto its own line.
 def  test(<RANGE_START>a ): <RANGE_END>print("body" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test(a):
     print("body")
 ```
@@ -225,7 +225,7 @@ spaces in the header alone.
 def  test2(  a):    <RANGE_START>print("body"  )<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def  test2(  a):
     print("body")
 ```
@@ -239,7 +239,7 @@ print("more"   )<RANGE_END>
 print("after"  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def  test3(  a):
     print("body")
 
@@ -257,7 +257,7 @@ if aaaaaaaaaaaa + bbbbbbbbbbbbbb + cccccccccccccccccc + ddd:   <RANGE_START>prin
 if aaaaaaaaaaaa + bbbbbbbbbbbbbb + cccccccccccccccccc + ddd: <RANGE_START>print("aaaa long body, should wrap or be indented", "more content to make it exceed the 88 chars limit")<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if aaaaaaaaaaaa + bbbbbbbbbbbbbb + cccccccccccccccccc + ddd:
     print("aaaa long body, should wrap or be indented")
 

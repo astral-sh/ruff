@@ -30,7 +30,7 @@ b3 = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b1 = [
     aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa
 ]
@@ -58,7 +58,7 @@ c1 = [ # trailing open bracket
 ] # trailing close bracket
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c1 = [  # trailing open bracket
     # leading item
     1,
@@ -95,7 +95,7 @@ and closing brackets stay in place.
 ]  # outer comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [  # end-of-line comment
     1
 ]

@@ -22,7 +22,7 @@ b"\" test"
 b'\' test'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b"' test"
 b'" test'
 
@@ -39,13 +39,13 @@ b"' \" \" '' \" \" '"
 b'\' " " \'\' " " \''
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 b"' \" \" '' \" \" '"
 
 b"' \" \" '' \" \" '"
 
---- single
+# --- single
 b'\' " " \'\' " " \''
 
 b'\' " " \'\' " " \''
@@ -62,15 +62,15 @@ b"\\' \"\""
 b'\\\' ""'
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 b"\" ' \" \" ''"
 b"' \" '' \" \""
 
 b'\\\' ""'
 b'\\\' ""'
 
---- single
+# --- single
 b'" \' " " \'\''
 b'\' " \'\' " "'
 
@@ -88,15 +88,15 @@ rb"Test"
 Rb"Test"
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 b"Test"
 b"Test"
 
 rb"Test"
 Rb"Test"
 
---- single
+# --- single
 b'Test'
 b'Test'
 
@@ -116,8 +116,8 @@ if True:
         backslashes or newline characters.'
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 b"This string will not include \
 backslashes or newline characters."
 
@@ -139,7 +139,7 @@ String \'
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b"""Multiline
 String \"
 """
@@ -162,7 +162,7 @@ String """
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b"""Multiline
 String ""
 """
@@ -196,7 +196,7 @@ String \"\"\"
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b"""Multiline
 String '"""
 
@@ -216,7 +216,7 @@ b"Let's" b"start" b"with" b"a" b"simple" b"example"
 b"Let's" b"start" b"with" b"a" b"simple" b"example" b"now repeat after me:" b"I am confident" b"I am confident" b"I am confident" b"I am confident" b"I am confident"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b"Let'sstartwithasimpleexample"
 
 b"Let'sstartwithasimpleexamplenow repeat after me:I am confidentI am confidentI am confidentI am confidentI am confident"
@@ -231,8 +231,8 @@ The apostrophe in `Let's` makes double quotes preferable even with the single qu
 )
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 (
     b"Let's"
     b"start"
@@ -248,7 +248,7 @@ The apostrophe in `Let's` makes double quotes preferable even with the single qu
     b"I am confident"
 )
 
---- single
+# --- single
 (
     b"Let's"
     b'start'
@@ -286,8 +286,8 @@ if (
     pass
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 if (
     a + b"Let's"
     b"start"
@@ -304,7 +304,7 @@ if (
 ):
     pass
 
---- single
+# --- single
 if (
     a + b"Let's"
     b'start'
@@ -330,8 +330,8 @@ if b"Let's" b"start" b"with" b"a" b"simple" b"example" b"now repeat after me:" b
     pass
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 if (
     b"Let's"
     b"start"
@@ -348,7 +348,7 @@ if (
 ):
     pass
 
---- single
+# --- single
 if (
     b"Let's"
     b'start'
@@ -381,8 +381,8 @@ the intervening comment and keep each trailing comment with its literal.
 )
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 (
     # leading
     b"a"  # trailing part comment
@@ -391,7 +391,7 @@ the intervening comment and keep each trailing comment with its literal.
     # trailing
 )
 
---- single
+# --- single
 (
     # leading
     b'a'  # trailing part comment
@@ -415,8 +415,8 @@ test_particular = [
 ]
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 test_particular = [
     # squares
     b"1.00000000100000000025",
@@ -426,7 +426,7 @@ test_particular = [
     b"0000000000000000000000000000000000000000025",
 ]
 
---- single
+# --- single
 test_particular = [
     # squares
     b'1.00000000100000000025',
@@ -453,11 +453,11 @@ Joining them lets the entire dictionary fit on one line in both quote styles.
 }
 ```
 
-```snapshot
---- double
+```py {data-mdtest="snapshot"}
+# --- double
 {"key": ([], b"abc")}
 
---- single
+# --- single
 {'key': ([], b'abc')}
 ```
 

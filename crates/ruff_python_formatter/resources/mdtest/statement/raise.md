@@ -11,7 +11,7 @@ raise a from (aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjf
 raise a from OsError("aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise a from aksjdhflsakhdflkjsadlfajkslhf
 raise a from (aksjdhflsakhdflkjsadlfajkslhf,)
 raise (aaaaa.aaa(a).a) from (aksjdhflsakhdflkjsadlfajkslhf)
@@ -35,7 +35,7 @@ raise a from aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfs
 raise OsError("aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa") from e
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # some comment
 raise a from aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa  # some comment
 # some comment
@@ -58,7 +58,7 @@ raise OsError(
 raise OsError("aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa") from OsError("aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise OsError(
     # should i stay
     "aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa"  # mhhh very long
@@ -91,7 +91,7 @@ raise aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbb 
 raise (aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbb + cccccccccccccccccccccc + ddddddddddddddddddddddddd)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise OsError(
     "aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa"
 ) from a.aaaaa(aaa).a(aaaa)
@@ -143,7 +143,7 @@ raise ( # hey 2
 ) # whaaaaat
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise (  # hey
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     # Holala
@@ -183,7 +183,7 @@ raise (
 ) # what now
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # some comment
 raise aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa[
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -220,7 +220,7 @@ raise hello( # should I stay here
 ) # trailing comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise (  # should I stay here
     # just a comment here
 )  # trailing comment
@@ -245,7 +245,7 @@ raise hello( # should I stay here
 ) # trailing comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise (  # should I stay here
     test,
     # just a comment here

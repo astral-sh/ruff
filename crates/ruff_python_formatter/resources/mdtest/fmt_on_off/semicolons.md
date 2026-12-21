@@ -14,7 +14,7 @@ def f():
 formatted   = true;
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     # fmt: off
     a = 10

@@ -18,7 +18,7 @@ still surround the result.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (t"{one}{two}")
 ```
 
@@ -51,7 +51,7 @@ result_f = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 result_f = (
     t"Traceback (most recent call last):\n"
     t'  File "{__file__}", line {lineno_f + 5}, in _check_recursive_traceback_display\n'
@@ -84,7 +84,7 @@ examples](fstring.md#adjacent-strings-and-comments).
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     t"{1}"
     # comment 1
@@ -107,7 +107,7 @@ can follow the joined string instead.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     t"{1}"  # comment 2
     t"{2}"
@@ -129,7 +129,7 @@ those parentheses and put each element on its own line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     1,
     (  # comment 4
@@ -151,7 +151,7 @@ a line of its own before the comma.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (
         t"{1}"
@@ -171,7 +171,7 @@ y = t'''c{1}d"""e'''
 z = t'''a{""}b''' t'''c{1}d"""e'''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"""a{""}b"""
 y = t'''c{1}d"""e'''
 z = t"""a{""}b""" t'''c{1}d"""e'''
@@ -192,7 +192,7 @@ x = t"{   # comment 7
     a = }"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"{a}"
 x = t"{
     a = }"
@@ -216,7 +216,7 @@ aaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = t"asaaaaaaaaaaaaaaaa {aaaaaaaaaaaa + bbbbbbbbbbbb + ccccccccccccccc + dddddddd} cccccccccc"
 aaaaaaaaaaa = (
     t"asaaaaaaaaaaaaaaaa {aaaaaaaaaaaa + bbbbbbbbbbbb + ccccccccccccccc} cccccccccc"
@@ -240,7 +240,7 @@ x = t"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa { # comment 9
                                              'bbbbbbbbbbbbbbbbbbbbbbbbbbbbb' = } ccccccccccccccc"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa {'bbbbbbbbbbbbbbbbbbbbbbbbbbbbb'} ccccccccccccccc"
 x = t"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb" = } ccccccccccccccc"
 x = t"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa {  # comment 8
@@ -268,7 +268,7 @@ x = t"aaaaaaaaaaaa { bbbbbbbbbbbbbb } cccccccccccccccccccc { ddddddddddddddd
                                                             } eeeeeeeeeeeeee"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"aaaaaaaaaaaa {bbbbbbbbbbbbbb} cccccccccccccccccccc {ddddddddddddddd} eeeeeeeeeeeeee"
 
 x = t"aaaaaaaaaaaa {bbbbbbbbbbbbbb} cccccccccccccccccccc {
@@ -295,7 +295,7 @@ x = t"aaaaaaaaaaaa { bbbbbbbbbbbbbb
                                             ddddddddddddddd } eeeeeeeeeeeeee"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"aaaaaaaaaaaa {
     bbbbbbbbbbbbbb  # comment 10
 } cccccccccccccccccccc {ddddddddddddddd} eeeeeeeeeeeeee"
@@ -321,7 +321,7 @@ x = t"aaaaa { {'aaaaaa', 'bbbbbbb', 'ccccccccc'}!s} bbbbbb"
 x = t"aaaaa { {'aaaaaa', 'bbbbbbb', 'ccccccccc'}:.3f} bbbbbb"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"{ {'x': 1, 'y': 2} }"
 x = t"{ {'x': 1, 'y': 2} }"
 x = t"{ {'x': 1, 'y': 2} = }"
@@ -345,7 +345,7 @@ xxxxxxx = t"{
 }"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 xxxxxxx = (
     t"{ {'aaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbb', 'ccccccccccccccccccccc'} }"
 )
@@ -371,7 +371,7 @@ t'foo \'bar\' {x}'
 t"foo {"bar"}"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"foo 'bar' {x}"
 t'foo "bar" {x}'
 t'foo "bar" {x}'
@@ -392,7 +392,7 @@ fr'double quotes " {x}'  # Keep single because `"` can't be escaped
 fr'flip quotes {x}'  # Use preferred quotes, because raw string contains now quotes.
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"single quoted '{x}' double quoted \"{x}\""  # Same number of quotes => use preferred quote style
 t'single quote \' {x} double quoted "{x}"'  # More double quotes => use single quotes
 t"single quoted '{x}' double quote \" {x}"  # More single quotes => use double quotes
@@ -415,7 +415,7 @@ t'foo {10 + len("bar")}'
 t"foo {10 + len('bar')}"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"foo {"'bar'"}"
 t"foo {'"bar"'}"
 
@@ -436,7 +436,7 @@ t"""test {"inner"}"""
 t"""test {'''inner'''}"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"foo {10 + len("bar")=}"
 t"""foo {10 + len('''bar''')=}"""
 t"""foo {10 + len('bar')=}"""  # Fine to change the quotes because it uses triple quotes
@@ -456,7 +456,7 @@ t'{b"""other " """}'
 t'{t"""other " """}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"{'''other " '''}"
 t"{'''other " ''' + 'more'}"
 t"{b'''other " '''}"
@@ -472,7 +472,7 @@ t"""test {t'inner {'''inner inner'''}'}"""
 t"""test {t'''inner {"""inner inner"""}'''}"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"""test {t"inner {'''inner inner'''}"}"""
 t"""test {t'''inner {"""inner inner"""}'''}"""
 ```
@@ -498,7 +498,7 @@ t"""aaaaaa {[
 ]} ccc"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"aaaaaaa {['aaaaaaaaaaaaaaa', 'bbbbbbbbbbbbb', 'ccccccccccccccccc', 'ddddddddddddddd', 'eeeeeeeeeeeeee']} aaaaaaa"
 
 t"""aaaaaa {
@@ -523,7 +523,7 @@ t"aaaaaa {[
 ]} ccccccc"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"aaaaaa {
     [
         xxxxxxxxxxxx,
@@ -549,7 +549,7 @@ xxxxxxxxxxxxxxx = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 xxxxxxxxxxxxxxx = t"aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbb {
     xxxxxxxxxxx  # comment 14
     + yyyyyyyyyy
@@ -568,7 +568,7 @@ t"{ # comment 15
 # comment 20
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"{  # comment 15
     # comment 16
     foo  # comment 17
@@ -586,7 +586,7 @@ t"aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbb ccccccccccc {
     :.3f} ddddddddddddddd eeeeeeee"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbb ccccccccccc {
     variable:.3f} ddddddddddddddd eeeeeeee"
 ```
@@ -603,7 +603,7 @@ t"""aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbb ccccccccccc {variable
 } ddddddddddddddd eeeeeeee"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"""aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbb ccccccccccc {
     variable:.3f} ddddddddddddddd eeeeeeee"""
 t"""aaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbb ccccccccccc {
@@ -624,7 +624,7 @@ aaaaaaaaaaa = t"""asaaaaaaaaaaaaaaaa {
      # comment} cccccccccc"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = t"""asaaaaaaaaaaaaaaaa {
     aaaaaaaaaaaa + bbbbbbbbbbbb + ccccccccccccccc + dddddddd:.3f
      # comment
@@ -646,7 +646,7 @@ x = t"{x   =   !s
          :>0}"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"aaaaaaaaa { x   = !r}"
 
 x = t"{x   =   !s:>0}"
@@ -676,7 +676,7 @@ f"{1 # comment 21-4
 :} a"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"{
     1
     # comment 21-3
@@ -709,7 +709,7 @@ x = t"""{"foo " +    # comment 24
         """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = t"""{
     "foo "  # comment 24
     + t"{   x =
@@ -733,7 +733,7 @@ t"""{  # comment 26
 } woah {x}"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"""{  # comment 26
     foo  # after foo
     :>{
@@ -754,7 +754,7 @@ aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     expression}moreeeeeeeeeeeeeeeee"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeee"
 )
@@ -774,7 +774,7 @@ xxxxxxx = t"{
 }"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 xxxxxxx = (
     t"{ {'aaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbb', 'cccccccccccccccccccccccccc'} }"
 )
@@ -799,7 +799,7 @@ aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     expression}moreeeeeeeeeeeeeeeee"  # comment loooooooong
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeee"  # comment
 )
@@ -818,7 +818,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeee"  # comment loooooooong
 ```
 
@@ -836,7 +836,7 @@ aaaa, bbbb = t"aaaa {[
 ]} bbbb"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaa = t"aaaa {
     [
         1,
@@ -858,7 +858,7 @@ aaaaaaaaaaaaaaaaaa, bbbbbbbbbbb = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     expression}moreeeeeeeeeeeeeeeee"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa, bbbbbbbbbbb = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeee"  # comment
 )
@@ -875,7 +875,7 @@ aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
     t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 )
@@ -898,7 +898,7 @@ aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = t"aaaaaaaaaaaaaaaaaaa {
     aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc
 } ddddddddddddddddddd"
@@ -923,7 +923,7 @@ a = t"test{
 } togethereeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = (
     t"test{expression}flat"
     t"can be {joined} togethereeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -941,7 +941,7 @@ a = t"test{
 } togethereeeeeeeeeeeeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = t"test{expression}flatcan be {joined} togethereeeeeeeeeeeeeeeeeeeeeeeeeee"  # inline
 ```
 
@@ -956,7 +956,7 @@ aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
 }moreeeeeeeeeeeeeeeeeeee" # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     [
         a,
@@ -975,7 +975,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     [
         a,
@@ -998,7 +998,7 @@ aaaaa[aaaaaaaaaaa] = (t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     [
         a,
@@ -1023,7 +1023,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeee{
     [
         a  # comment
@@ -1042,7 +1042,7 @@ aaaaa[aaaaaaaaaaa] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = t"testeeeeeeeeeeeeeeeeeeeeeeeee{
     [
         a  # comment
@@ -1062,7 +1062,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeee{
     a=}moreeeeeeeeeeeeeeeeeetest"  # comment
 ```
@@ -1082,7 +1082,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeee{a +
     b=}moreeeeeeeeeeeeeeeeeetest"  # comment
 
@@ -1105,7 +1105,7 @@ aaaaa[aaaaaaaaaaa] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = t"testeeeeeeeeeeeeeeeeeeeeeeeee{
     a=}moreeeeeeeeeeeeeeeeeetest"  # comment
 
@@ -1128,7 +1128,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeee{a:.3f}moreeeeeeeeeeeeeeeeeetest"  # comment
 )
@@ -1152,7 +1152,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"""testeeeeeeeeeeeeeeeeeeeeeeeee{
     a:.3f
     }moreeeeeeeeeeeeeeeeeetest"""  # comment
@@ -1178,7 +1178,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     [
         a,
@@ -1212,7 +1212,7 @@ if (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if t"aaaaaaaaaaa {ttttteeeeeeeeest} more {
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 }":
@@ -1237,7 +1237,7 @@ if t"aaaaaaaaaaa {ttttteeeeeeeeest} more {  # comment
 }": pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if t"aaaaaaaaaaa {ttttteeeeeeeeest} more {aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}":
     pass
 
@@ -1265,7 +1265,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if t"aaaaaaaaaaa {
     [
         ttttteeeeeeeeest,
@@ -1293,7 +1293,7 @@ if t"aaaaaaaaaaa {[ttttteeeeeeeeest,]} more {
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if t"aaaaaaaaaaa {
     [
         ttttteeeeeeeeest,
@@ -1318,7 +1318,7 @@ for a in t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeeee
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for a in t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeeeeee":
     pass
 
@@ -1343,7 +1343,7 @@ for a in (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for a in t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     expression
 }moreeeeeeeeeeeeeeeeeeeeeeeeeeeeee":
@@ -1368,7 +1368,7 @@ with t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeeeeeeee
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeeeeee":
     pass
 
@@ -1392,7 +1392,7 @@ with (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
     expression
 }moreeeeeeeeeeeeeeeeeeeeeeeeeeeeee":
@@ -1418,7 +1418,7 @@ assert t"aaaaaaaaa{expression}bbbbbbbbbbbb", t"cccccccccccccccc{
         expression}dddddddddddddddd"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert t"aaaaaaaaa{expression}bbbbbbbbbbbb", t"cccccccccc{expression}dddddddddd"
 
 assert t"aaaaaaaaa{expression}bbbbbbbbbbbb", t"cccccccccccccccc{
@@ -1439,7 +1439,7 @@ assert t"aaaaaaaaaaaaaaaaaaaaaaaaaaa{
 assert t"aaaaaaaaaaaaaaaaaaaaaaaaaaa{expression}bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", t"ccccccc{expression}dddddddddd"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert t"aaaaaaaaa{expression}bbbbbbbbbbbb", (
     t"cccccccccccccccc{expression}dddddddddddddddd"
 )
@@ -1464,7 +1464,7 @@ assert t"aaaaaaaaaaaaaaaaaaaaaaaaaaa{
 assert t"aaaaaaaaaaaaaaaaaaaaaaaaaaa{expression}bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", t"cccccccccccccccccccccccccccccccc {expression} ddddddddddddddddddddddddddddddddddddd"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert t"aaaaaaaaaaaaaaaaaaaaaaaaaaa{
     expression
 }bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", t"ccccccccccccccccccccc {
@@ -1491,7 +1491,7 @@ call(t"{
 }")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(t"{testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee}")
 
 call(
@@ -1510,7 +1510,7 @@ call(t"{  # comment
 call(t"""aaaaaaaaaaaaaaaa bbbbbbbbbb {testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee}""")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     t"{  # comment
         testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -1535,7 +1535,7 @@ call(t"""aaaaaaaaaaaaaaaa
                 }""")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     t"""aaaaaaaaaaaaaaaa bbbbbbbbbb {
         testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -1560,7 +1560,7 @@ call(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(t"""aaaaaaaaaaaaaaaa
      bbbbbbbbbb {
     testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee  # comment
@@ -1585,7 +1585,7 @@ call(t"{
 }")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     t"{
         aaaaaa
@@ -1625,7 +1625,7 @@ hello {
 """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if indent0:
     if indent1:
         if indent2:
@@ -1662,7 +1662,7 @@ _ = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 _ = (
     t"This string should change its quotes to double quotes"
     t"This string uses double quotes in an expression {"it's a quote"}"
@@ -1688,7 +1688,7 @@ t"{'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'a' if Tr
 t"{'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'a' if True else ""}"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"{'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' if True else ''}"
 t"{'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' if True else ''}"
 ```
@@ -1710,7 +1710,7 @@ t'foo {10 + len("bar")=}'
 t'''foo {10 + len("""bar""")=}'''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"foo {10 + len("bar")=}"
 t"""foo {10 + len("""bar""")=}"""
 ```
@@ -1728,7 +1728,7 @@ t'{1=: "abcd {'aa'}}'
 t'{x:a{z:hy "user"}} \'\'\''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t'{1: hy "user"}'
 t'{1:hy "user"}'
 t'{1: abcd "{1}" }'
@@ -1753,7 +1753,7 @@ t'{x=:a{y:{z:hy "user"}}} \'\'\''
 t'{x:a{y=:{z:hy "user"}}} \'\'\''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"{t'{z=:hy "user"}'} '''"
 
 
@@ -1776,7 +1776,7 @@ t'''{1=: "this" is fine}'''  # Change quotes to double quotes because they're pr
 t'{1=: {'ab"cd"'}}'  # It's okay if the quotes are in an expression part.
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"""{1=: "this" is fine}"""
 t"""{1=: "this" is fine}"""  # Change quotes to double quotes because they're preferred
 t"{1=: {'ab"cd"'}}"  # It's okay if the quotes are in an expression part.
@@ -1796,7 +1796,7 @@ print(t"{1, 2, {3} }")
 print(t"{(1, 2, {3})}")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 print(t"{ {1, 2, 3} - {2} }")
 print(t"{ {1: 2}.keys() }")
 print(t"{({1, 2, 3}) - ({2})}")
@@ -1817,7 +1817,7 @@ print(t"{  # Tuple with multiple elements that doesn't fit on a single line gets
 }")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 print(t"{({},)}")  # A single item tuple gets parenthesized
 print(t"{({}.values(),)}")
 print(t"{ {}, 1 }")  # A tuple with multiple elements doesn't get parenthesized
@@ -1838,6 +1838,6 @@ We drop the trailing comma here. It shouldn't force the enclosing `print` call t
 print(t"{ {}, 1, }")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 print(t"{ {}, 1 }")
 ```

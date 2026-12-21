@@ -11,7 +11,7 @@ greeting += "This is very long, formal greeting for whomever is name here. Dear 
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 tree_depth += 1
 
 greeting += (

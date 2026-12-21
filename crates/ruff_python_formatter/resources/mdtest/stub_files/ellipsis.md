@@ -14,7 +14,7 @@ else:
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True: ...
 elif True: ...
 else: ...
@@ -55,7 +55,7 @@ else:
     ... # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True: ...  # comment
 elif True: ...  # comment
 else: ...  # comment
@@ -78,7 +78,7 @@ else:
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for i in []: ...
 else: ...
 
@@ -118,7 +118,7 @@ else:
     ... # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for i in []: ...  # comment
 else: ...  # comment
 
@@ -135,7 +135,7 @@ with True:
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with True: ...
 ```
 
@@ -162,7 +162,7 @@ with True:
     ... # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with True: ...  # comment
 ```
 
@@ -181,7 +181,7 @@ match x:
         ... # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case 1: ...
     case 2:
@@ -203,7 +203,7 @@ finally:
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try: ...
 except: ...
 finally: ...
@@ -234,7 +234,7 @@ finally:
     ...  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try: ...  # comment
 except: ...  # comment
 finally: ...  # comment

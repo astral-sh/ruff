@@ -19,7 +19,7 @@ class Semicolon:
     x=4
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Simple:
     x = 1
     x=2  # fmt: skip
@@ -47,7 +47,7 @@ class SemicolonNewLogicalLine:
     x=4
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TrailingSemicolon:
     x = 1
     x=2;x=3    ;  # fmt: skip
@@ -70,7 +70,7 @@ class ManySemicolonOneLine:
     x=5
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class ManySemicolonOneLine:
     x = 1
     x=2;x=3;x=4  # fmt: skip
@@ -95,7 +95,7 @@ class CompoundInSuiteNewline:
     x=2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class CompoundInSuite:
     x = 1
 
@@ -134,7 +134,7 @@ class MultiLineSemicolon:
     ]; x=2 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class MultiLineSkip:
     x = 1
     x = [
@@ -167,7 +167,7 @@ class LineContinuationSemicolonBefore:
     y=1 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class LineContinuationSemicolonAfter:
     x = 1
     x = ['a']\
@@ -196,7 +196,7 @@ class LineContinuationSemicolonAndNewlineAndComment:
     y=1 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class LineContinuationSemicolonAndNewline:
     x = 1
     x = ["a"]
@@ -222,7 +222,7 @@ class RepeatedLineContinuation:
     y=1 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class RepeatedLineContinuation:
     x = 1
     x = ['a']; \
@@ -245,7 +245,7 @@ class MultiLineSemicolonComments:
     ]; x=2    # 5   # fmt: skip    # 6
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class MultiLineSemicolonComments:
     x = 1
     # 1
@@ -272,7 +272,7 @@ class MultilineDocstringSkipped:
     x=1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class DocstringSkipped:
     '''This is a docstring'''  # fmt: skip
 
@@ -300,7 +300,7 @@ class FirstStatementNewlines:
     x=1 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class FirstStatementNewlines:
     x=1  # fmt: skip
 ```
@@ -321,7 +321,7 @@ class ChainingSemicolons:
     ];x=1;x=1 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class ChainingSemicolons:
     x=[
         '1',
@@ -348,7 +348,7 @@ class LotsOfComments:
     # 6
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class LotsOfComments:
     # 1
     x=[ # 2
@@ -369,7 +369,7 @@ class MixingCompound:
     def foo(): bar(); import zoo # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class MixingCompound:
     def foo(): bar(); import zoo  # fmt: skip
 ```
@@ -386,7 +386,7 @@ def main() -> None:
 print(); print() # noqa # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def main() -> None:
     import ipdb; ipdb.set_trace()  # noqa: E402,E702,I001 # fmt: skip
 
@@ -425,7 +425,7 @@ def foo(): x=[
 ];x=1 # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # 0
 '''Module docstring
 multiple lines'''  # 1 # fmt: skip # 2
@@ -469,7 +469,7 @@ x = 1 # ; # fmt: skip
 _;  #unrelated semicolon
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1;  # fmt: skip
 
 x = 1   ;  # fmt: skip

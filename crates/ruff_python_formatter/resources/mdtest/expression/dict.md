@@ -22,7 +22,7 @@ b # trailing
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # before
 {  # open
     key:  # key
@@ -57,7 +57,7 @@ b
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     # middle with single item
     **b
@@ -82,7 +82,7 @@ We move the first comma before the comment on `**a`. The next two comments both 
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     **a,  # comment before preceding node's comma
     # before
@@ -102,7 +102,7 @@ A trailing comma makes even a single key-value pair expand. Empty braces stay to
  3:4,}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {}
 
 {
@@ -129,7 +129,7 @@ mapping = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     asdfsadfalsdkjfhalsdkjfhalskdjfhlaksjdfhlaskjdfhlaskjdfhlaksdjfh: 1,
     adsfadsflasdflasdfasdfasdasdf: 2,
@@ -164,7 +164,7 @@ x={  # dangling end of line comment
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = {  # dangling end of line comment
 }
 ```
@@ -193,7 +193,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     "must":
     # queries => map(pluck("fragment")) => flatten()
@@ -222,7 +222,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     "must": (
         # queries => map(pluck("fragment")) => flatten()
@@ -245,7 +245,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     "must": (  # queries => map(pluck("fragment")) => flatten()
         [clause for kf_pair in queries for clause in kf_pair["fragment"]]
@@ -279,7 +279,7 @@ query = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 query = {
     (
         "must"  # queries => map(pluck("fragment")) => flatten()

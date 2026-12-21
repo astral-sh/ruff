@@ -14,7 +14,7 @@ call(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     # Leading starred comment
     # Trailing star comment
@@ -45,7 +45,7 @@ call(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     # Leading starred comment
     *(  # Leading value comment
@@ -77,7 +77,7 @@ call(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     x,
     # Leading starred comment
@@ -110,7 +110,7 @@ call(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     x,
     # Trailing star comment

@@ -18,6 +18,6 @@ We reduce three newlines to one.
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 
 ```

@@ -17,7 +17,7 @@ though the whole set comprehension would otherwise fit on one line.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {i for i in []}
 
 {
@@ -59,7 +59,7 @@ and keep the comments on the conditions separate.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     # above a
     a  # a
@@ -100,7 +100,7 @@ the nested list shortens the target, but the iterable is too long even on its ow
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -131,7 +131,7 @@ selected_choices = {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 selected_choices = {
     str(v) for v in value if str(v) not in self.choices.field.empty_values
 }

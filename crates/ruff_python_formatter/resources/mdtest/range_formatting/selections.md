@@ -28,7 +28,7 @@ def test_empty_lines ():
     print(" Do not format this")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test ():
     if True:
         print(1 + 2)
@@ -59,7 +59,7 @@ def  test():
     <RANGE_START><RANGE_END>print( "test" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def  test():
     print( "test" )
 ```
@@ -81,7 +81,7 @@ print("still in range"  )
 print("After range end"  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 print("Before range start" )
 
 
@@ -104,7 +104,7 @@ def needs_parentheses( ) -> bool:
     return item.sizing_mode is None and <RANGE_START>item.width_policy == "auto" and item.height_policy == "automatic"<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def needs_parentheses( ) -> bool:
     return (
         item.sizing_mode is None
@@ -124,7 +124,7 @@ def no_longer_needs_parentheses( ) -> bool:
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def no_longer_needs_parentheses( ) -> bool:
     return item.width_policy == "auto" and item.height_policy == "automatic"
 ```
@@ -138,7 +138,7 @@ def format_range_after_inserted_parens   ():
     print("Format this" ) <RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def format_range_after_inserted_parens   ():
     a and item.sizing_mode is None and item.width_policy == "auto" and item.height_policy == "automatic"
     print("Format this")
@@ -158,7 +158,7 @@ def  test():
 def  test_formatted(): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def  test():
     pass
 

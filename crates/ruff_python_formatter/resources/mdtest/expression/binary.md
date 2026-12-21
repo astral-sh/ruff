@@ -12,7 +12,7 @@ below the comment on the operator.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     aaaaaaaa
     +  # trailing operator comment
@@ -31,7 +31,7 @@ comment beside it.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     aaaaaaaa  # trailing left comment
     +  # trailing operator comment
@@ -58,7 +58,7 @@ operator keeps its own end-of-line comment.
  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     # leading left most comment
     aaaaaaaa
@@ -87,7 +87,7 @@ aaaaaaaaaaaaaa + (a for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 aaaaaaaaaaaaaa + {a for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaa + caaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaal(
     argument1, argument2, argument3
 )
@@ -138,7 +138,7 @@ aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ] # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     + [bbbbbbbbbbbbbbbbbbbbbb, ccccccccccccccccccccc, dddddddddddddddd, eee]
@@ -159,7 +159,7 @@ not (aaaaaaaaaaaaaa + {a for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 not (
     aaaaaaaaaaaaaa
     + {a for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}
@@ -195,7 +195,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     aaaaaaaaaaaaaaaaaa
     +
@@ -239,7 +239,7 @@ if [
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     [
         aaaaaaaaaaaaa,
@@ -280,7 +280,7 @@ if aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     & [
@@ -334,7 +334,7 @@ if [
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if [
     aaaaaaaaaaaaa,
     bbbbbbbbbbbbbbbbbbbb,
@@ -420,7 +420,7 @@ if [
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if [
     fffffffffffffffff,
     gggggggggggggggggggg,
@@ -472,7 +472,7 @@ operand has parentheses. Without them `10**2` needs no spaces.
 10**2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 10 ** (2)
 10**2
 ```
@@ -504,7 +504,7 @@ x = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     ()
     - (  #
@@ -554,7 +554,7 @@ expected_content = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 expected_content = (
     """<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -617,7 +617,7 @@ expected_content = """<?xml version="1.0" encoding="UTF-8"?>
 """ + sssssssssssssssssssssssssssssssssssssssssooooo * looooooooooooooooooooooooooooooongggggggggggg
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 expected_content = (
     """<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -639,7 +639,7 @@ short
 """, arg3=True)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     arg1,
     arg2,
@@ -668,7 +668,7 @@ expected_content = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 expected_content = """<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <sitemap><loc>%s/simple/sitemap-simple.xml</loc><lastmod>%s</lastmod>
@@ -696,7 +696,7 @@ expected_content = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 expected_content = (
     """<?xml version="1.0" encoding="UTF-8"?>
 <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -734,7 +734,7 @@ assert (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert (
     spec,
     format,
@@ -753,7 +753,7 @@ rowuses = [(1 << j) |                  # column ordinal
            for j in rangen]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 rowuses = [
     (1 << j)  # column ordinal
     | (1 << (n + i - j + n - 1))  # NW-SE ordinal
@@ -775,7 +775,7 @@ rowuses = [((1 << j) # column ordinal
            for j in rangen]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 rowuses = [
     (1 << j)  # column ordinal
     |
@@ -853,7 +853,7 @@ z = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 z = (
     a
     +
@@ -887,7 +887,7 @@ z = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 z = (
     (
         x and y
@@ -928,7 +928,7 @@ xxxxxxxxxxxxxxxx = f"aaaaaaaaaaaaaaaaaaaaa {
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 xxxxxxxxxxxxxxxx = f"aaaaaaaaaaaaaaaaaaaaa {expression} bbbbbbbbbbbbbbbbbbbbbbbb" + (
     yyyyyyyyyyyyyy + zzzzzzzzzzz
 )
@@ -944,7 +944,7 @@ aaaaaaaaaaa = f"hellooooooooooooooooooooooo \
         worlddddddddddddddddddddddddddddddddd" + (aaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbb)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     f"hellooooooooooooooooooooooo \
         worlddddddddddddddddddddddddddddddddd"
@@ -967,7 +967,7 @@ xxxxxxxxxxxxxxxx = t"aaaaaaaaaaaaaaaaaaaaa {
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 xxxxxxxxxxxxxxxx = t"aaaaaaaaaaaaaaaaaaaaa {expression} bbbbbbbbbbbbbbbbbbbbbbbb" + (
     yyyyyyyyyyyyyy + zzzzzzzzzzz
 )
@@ -983,7 +983,7 @@ aaaaaaaaaaa = t"hellooooooooooooooooooooooo \
         worlddddddddddddddddddddddddddddddddd" + (aaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbb)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     t"hellooooooooooooooooooooooo \
         worlddddddddddddddddddddddddddddddddd"

@@ -14,7 +14,7 @@ String \"
 """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 "This string will not include \
 backslashes or newline characters."
 
@@ -39,7 +39,7 @@ t"{
 }"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Regression test for https://github.com/astral-sh/ruff/issues/18667
 f"{
 1=

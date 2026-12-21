@@ -10,7 +10,7 @@ call(3, "dogsay", textwrap.dedent("""dove
     coo""" % "cowabunga"))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     3,
     "dogsay",
@@ -36,7 +36,7 @@ path.write_text(textwrap.dedent("""\
 """))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 path.write_text(
     textwrap.dedent("""\
     A triple-quoted string

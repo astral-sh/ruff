@@ -49,7 +49,7 @@ class Test:
 c = 30
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Removes the line above
 
 a = 10  # Keeps the line above

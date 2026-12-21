@@ -14,7 +14,7 @@ class DocstringWithComment0:
     """This is a docstring."""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class NormalDocstring:
     """This is a docstring."""
 
@@ -43,7 +43,7 @@ class DocstringWithComment2:
     """This is a docstring."""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class DocstringWithComment2:
     # This is a comment
     """This is a docstring."""
@@ -59,7 +59,7 @@ class DocstringWithComment3:
     """This is a docstring."""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class DocstringWithComment3:
     # This is a comment
 
@@ -81,7 +81,7 @@ class DocstringWithComment4:
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class DocstringWithComment4:
     # This is a comment
 

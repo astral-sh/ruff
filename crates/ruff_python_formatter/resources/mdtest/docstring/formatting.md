@@ -45,8 +45,8 @@ def single_line_backslashes2():
   return
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def single_line_backslashes1():
     """content\ """
     return
@@ -56,7 +56,7 @@ def single_line_backslashes2():
     """content\\"""
     return
 
---- two-spaces
+# --- two-spaces
 def single_line_backslashes1():
   """content\ """
   return
@@ -66,7 +66,7 @@ def single_line_backslashes2():
   """content\\"""
   return
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def single_line_backslashes1():
 	"""content\ """
 	return
@@ -92,8 +92,8 @@ def multiline_backslashes1():
   return
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def single_line_backslashes3():
     """content\\\ """
     return
@@ -104,7 +104,7 @@ def multiline_backslashes1():
     some lines of text\ """
     return
 
---- two-spaces
+# --- two-spaces
 def single_line_backslashes3():
   """content\\\ """
   return
@@ -115,7 +115,7 @@ def multiline_backslashes1():
   some lines of text\ """
   return
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def single_line_backslashes3():
 	"""content\\\ """
 	return
@@ -137,20 +137,20 @@ def multiline_backslashes2():
   return
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def multiline_backslashes2():
     """This is a docstring with
     some lines of text\\"""
     return
 
---- two-spaces
+# --- two-spaces
 def multiline_backslashes2():
   """This is a docstring with
   some lines of text\\"""
   return
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def multiline_backslashes2():
 	"""This is a docstring with
 	some lines of text\\"""
@@ -166,20 +166,20 @@ def multiline_backslashes3():
   return
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def multiline_backslashes3():
     """This is a docstring with
     some lines of text\\\ """
     return
 
---- two-spaces
+# --- two-spaces
 def multiline_backslashes3():
   """This is a docstring with
   some lines of text\\\ """
   return
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def multiline_backslashes3():
 	"""This is a docstring with
 	some lines of text\\\ """
@@ -201,8 +201,8 @@ def multiple_negatively_indented_docstring_lines():
     """
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def multiple_negatively_indented_docstring_lines():
     """a
     b
@@ -211,7 +211,7 @@ def multiple_negatively_indented_docstring_lines():
        e
     """
 
---- two-spaces
+# --- two-spaces
 def multiple_negatively_indented_docstring_lines():
   """a
   b
@@ -220,7 +220,7 @@ def multiple_negatively_indented_docstring_lines():
      e
   """
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def multiple_negatively_indented_docstring_lines():
 	"""a
 	b
@@ -239,20 +239,20 @@ def overindented_docstring():
     """
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def overindented_docstring():
     """a
     over-indented
     """
 
---- two-spaces
+# --- two-spaces
 def overindented_docstring():
   """a
   over-indented
   """
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def overindented_docstring():
 	"""a
 	over-indented
@@ -273,8 +273,8 @@ def comment_before_docstring():
     """  # ... neither lose this function comment
 ```
 
-```snapshot
---- two-spaces
+```py {data-mdtest="snapshot"}
+# --- two-spaces
 def comment_before_docstring():
   # don't lose this function comment ...
   """Does nothing.
@@ -282,7 +282,7 @@ def comment_before_docstring():
   But it has comments
   """  # ... neither lose this function comment
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def comment_before_docstring():
 	# don't lose this function comment ...
 	"""Does nothing.
@@ -303,8 +303,8 @@ class CommentBeforeDocstring():
     """  # ... neither lose this class comment
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 class CommentBeforeDocstring:
     # don't lose this class comment ...
     """Empty class.
@@ -312,7 +312,7 @@ class CommentBeforeDocstring:
     But it has comments
     """  # ... neither lose this class comment
 
---- two-spaces
+# --- two-spaces
 class CommentBeforeDocstring:
   # don't lose this class comment ...
   """Empty class.
@@ -320,7 +320,7 @@ class CommentBeforeDocstring:
   But it has comments
   """  # ... neither lose this class comment
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class CommentBeforeDocstring:
 	# don't lose this class comment ...
 	"""Empty class.
@@ -345,8 +345,8 @@ class IndentMeSome:
          """
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 class IndentMeSome:
     def doc_string_without_linebreak_after_colon(self):
         """This is somewhat strange
@@ -357,7 +357,7 @@ class IndentMeSome:
            indentation can be incorrect, but this is also an edge case.
         """
 
---- two-spaces
+# --- two-spaces
 class IndentMeSome:
   def doc_string_without_linebreak_after_colon(self):
     """This is somewhat strange
@@ -368,7 +368,7 @@ class IndentMeSome:
        indentation can be incorrect, but this is also an edge case.
     """
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class IndentMeSome:
 	def doc_string_without_linebreak_after_colon(self):
 		"""This is somewhat strange
@@ -390,16 +390,16 @@ class IgnoreImplicitlyConcatenatedStrings:
     """""" ""
 ```
 
-```snapshot
---- two-spaces
+```py {data-mdtest="snapshot"}
+# --- two-spaces
 class IgnoreImplicitlyConcatenatedStrings:
   """""" ""
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class IgnoreImplicitlyConcatenatedStrings:
 	"""""" ""
 
---- single-quotes
+# --- single-quotes
 class IgnoreImplicitlyConcatenatedStrings:
     """""" ''
 ```
@@ -416,14 +416,14 @@ def docstring_that_ends_with_quote_and_a_line_break1():
     """
 ```
 
-```snapshot
---- two-spaces
+```py {data-mdtest="snapshot"}
+# --- two-spaces
 def docstring_that_ends_with_quote_and_a_line_break1():
   """
   he said "the news of my death have been greatly exaggerated"
   """
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def docstring_that_ends_with_quote_and_a_line_break1():
 	"""
 	he said "the news of my death have been greatly exaggerated"
@@ -445,8 +445,8 @@ def docstring_that_ends_with_quote_and_a_line_break3():
     """
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def docstring_that_ends_with_quote_and_a_line_break2():
     """he said "the news of my death have been greatly exaggerated" """
 
@@ -454,7 +454,7 @@ def docstring_that_ends_with_quote_and_a_line_break2():
 def docstring_that_ends_with_quote_and_a_line_break3():
     """he said "the news of my death have been greatly exaggerated" """
 
---- two-spaces
+# --- two-spaces
 def docstring_that_ends_with_quote_and_a_line_break2():
   """he said "the news of my death have been greatly exaggerated" """
 
@@ -462,7 +462,7 @@ def docstring_that_ends_with_quote_and_a_line_break2():
 def docstring_that_ends_with_quote_and_a_line_break3():
   """he said "the news of my death have been greatly exaggerated" """
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def docstring_that_ends_with_quote_and_a_line_break2():
 	"""he said "the news of my death have been greatly exaggerated" """
 
@@ -481,13 +481,13 @@ class ByteDocstring:
     first_statement = 1
 ```
 
-```snapshot
---- two-spaces
+```py {data-mdtest="snapshot"}
+# --- two-spaces
 class ByteDocstring:
   b"""   has leading whitespace"""
   first_statement = 1
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class ByteDocstring:
 	b"""   has leading whitespace"""
 	first_statement = 1
@@ -507,8 +507,8 @@ class CommentAfterDocstring1:
         pass
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 class CommentAfterDocstring1:
     """Browse module classes and functions in IDLE."""
 
@@ -517,7 +517,7 @@ class CommentAfterDocstring1:
     def __init__(self):
         pass
 
---- two-spaces
+# --- two-spaces
 class CommentAfterDocstring1:
   """Browse module classes and functions in IDLE."""
 
@@ -526,7 +526,7 @@ class CommentAfterDocstring1:
   def __init__(self):
     pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class CommentAfterDocstring1:
 	"""Browse module classes and functions in IDLE."""
 
@@ -548,8 +548,8 @@ class CommentAfterDocstring2:
         pass
 ```
 
-```snapshot
---- two-spaces
+```py {data-mdtest="snapshot"}
+# --- two-spaces
 class CommentAfterDocstring2:
   """Browse module classes and functions in IDLE."""
 
@@ -558,7 +558,7 @@ class CommentAfterDocstring2:
   def __init__(self):
     pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class CommentAfterDocstring2:
 	"""Browse module classes and functions in IDLE."""
 
@@ -579,8 +579,8 @@ class CommentAfterDocstring3:
         pass
 ```
 
-```snapshot
---- two-spaces
+```py {data-mdtest="snapshot"}
+# --- two-spaces
 class CommentAfterDocstring3:
   """Browse module classes and functions in IDLE."""
 
@@ -588,7 +588,7 @@ class CommentAfterDocstring3:
   def __init__(self):
     pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class CommentAfterDocstring3:
 	"""Browse module classes and functions in IDLE."""
 
@@ -609,8 +609,8 @@ class CommentAfterDocstring4:
         pass
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 class CommentAfterDocstring4:
     """Browse module classes and functions in IDLE."""
 
@@ -618,7 +618,7 @@ class CommentAfterDocstring4:
     def __init__(self):
         pass
 
---- two-spaces
+# --- two-spaces
 class CommentAfterDocstring4:
   """Browse module classes and functions in IDLE."""
 
@@ -626,7 +626,7 @@ class CommentAfterDocstring4:
   def __init__(self):
     pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class CommentAfterDocstring4:
 	"""Browse module classes and functions in IDLE."""
 
@@ -651,8 +651,8 @@ def f():
     pass
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 class CommentAfterDocstring5:
     """Browse module classes and functions in IDLE."""
 
@@ -665,7 +665,7 @@ def f():
 
     pass
 
---- two-spaces
+# --- two-spaces
 class CommentAfterDocstring5:
   """Browse module classes and functions in IDLE."""
 
@@ -678,7 +678,7 @@ def f():
 
   pass
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class CommentAfterDocstring5:
 	"""Browse module classes and functions in IDLE."""
 
@@ -707,8 +707,8 @@ class TabbedIndent:
 		"""
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 class TabbedIndent:
     def tabbed_indent(self):
         """check for correct tabbed formatting
@@ -717,7 +717,7 @@ class TabbedIndent:
                 - author
         """
 
---- two-spaces
+# --- two-spaces
 class TabbedIndent:
   def tabbed_indent(self):
     """check for correct tabbed formatting
@@ -726,7 +726,7 @@ class TabbedIndent:
             - author
     """
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 class TabbedIndent:
 	def tabbed_indent(self):
 		"""check for correct tabbed formatting
@@ -746,18 +746,18 @@ def single_quoted():
     return
 ```
 
-```snapshot
---- four-spaces, single-quotes
+```py {data-mdtest="snapshot"}
+# --- four-spaces, single-quotes
 def single_quoted():
     "content\ "
     return
 
---- two-spaces
+# --- two-spaces
 def single_quoted():
   "content\ "
   return
 
---- wide-tabs, tabs
+# --- wide-tabs, tabs
 def single_quoted():
 	"content\ "
 	return

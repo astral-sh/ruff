@@ -52,8 +52,8 @@ expressions
   # fmt: on
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test():
     # fmt: off
     a_very_small_indent
@@ -80,7 +80,7 @@ expressions
          pass
         # fmt: on
 
---- one-space
+# --- one-space
 def test():
  # fmt: off
  a_very_small_indent
@@ -107,7 +107,7 @@ expressions
    pass
   # fmt: on
 
---- tabs
+# --- tabs
 def test():
 	# fmt: off
 	a_very_small_indent
@@ -156,7 +156,7 @@ disabled +  formatting;
 formatted;
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 def test():
   pass
@@ -193,8 +193,8 @@ def test():
 formatted;
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test():
     pass
     # fmt: off
@@ -211,7 +211,7 @@ def test():
 
 formatted
 
---- one-space
+# --- one-space
 def test():
  pass
  # fmt: off
@@ -228,7 +228,7 @@ def test():
 
 formatted
 
---- tabs
+# --- tabs
 def test():
 	pass
 	# fmt: off

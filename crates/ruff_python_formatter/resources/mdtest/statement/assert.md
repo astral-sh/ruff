@@ -43,7 +43,7 @@ assert (
 # Trailing assert
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert (  # Dangle1
     # Dangle2
 )
@@ -203,7 +203,7 @@ def test():
     ), "Not what we expected and the message is too long to fit in one lineeeeeeeeeeeeeee"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     assert {
         key1: value1,

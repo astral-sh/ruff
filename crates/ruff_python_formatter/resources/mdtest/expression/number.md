@@ -12,7 +12,7 @@ We add a zero on the missing side of a decimal point and use a lowercase `e` for
 1.1E+1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 0.1
 1.0
 1e1

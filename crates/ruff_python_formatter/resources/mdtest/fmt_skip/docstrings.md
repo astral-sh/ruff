@@ -11,7 +11,7 @@ def test():
         # trailing comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     # leading comment
     """ This docstring does not
@@ -32,7 +32,7 @@ def test():
     and_this +  gets + formatted + too
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     # leading comment
     """This docstring gets formatted"""  # trailing comment

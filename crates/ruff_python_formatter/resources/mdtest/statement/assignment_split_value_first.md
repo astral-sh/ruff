@@ -20,7 +20,7 @@ bbbbbbbbbbbbbbbb = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbb
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = bbb
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 bbbbbbbbbbbbbbbb = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvv
 )
@@ -107,7 +107,7 @@ def f():
     ] = collections.defaultdict(list)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     """Black's `Preview.prefer_splitting_right_hand_side_of_assignments`"""
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb] = (
@@ -196,7 +196,7 @@ target expanded.
 ) = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvvvvvvv
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     a
     # trailing
@@ -283,7 +283,7 @@ this_is_a_ridiculously_long_name_and_nobodyddddddddddddddddddddddddddddddd = fun
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 this_is_a_ridiculously_long_name_and_nobody_in_their_right_mind_would_use_one_like_it = function()
 this_is_a_ridiculously_long_name_and_nobodyddddddddddddddddddddddddddddddd = (
     a.b.function(arg1, arg2, arg3)
@@ -401,7 +401,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = cccccccc  # comment
 ```
 
@@ -417,7 +417,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -439,7 +439,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -462,7 +462,7 @@ type A[VeryLongTypeNameThatShouldBreakFirstToTheRightBeforeSplitngtinthatExceeds
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type A[str, int, number] = (
     VeryLongTypeNameThatShouldBreakFirstToTheRightBeforeSplitngtin
 )

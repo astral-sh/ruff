@@ -15,7 +15,7 @@ A leading `...` keeps the following string from being treated as a module docstr
 ) # join
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 "aaaaaaaaabbbbbbbbbbbbbbbbbbbb"  # Join
 
 ("aaaaaaaaaaabbbbbbbbbbbbbbbb")  # join
@@ -34,7 +34,7 @@ need to escape the apostrophe.
 "different '" 'quote "are fine"' # join
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 (
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -55,7 +55,7 @@ delimiter and would need three with the other.
 'one double"' 'two "double"' " two 'single'"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 "one single'two 'single' two \"double\""
 
@@ -75,7 +75,7 @@ f"{'Hy \"User\"'}" 'more'
 b"aaaaaaaaa" b"bbbbbbbbbbbbbbbbbbbb" # Join
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 "two \"double\" two 'single'"
 
@@ -98,7 +98,7 @@ keeps its own prefix.
 ) # too long to join
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (b"aaaaaaaaaaabbbbbbbbbbbbbbbb")  # join
 
 
@@ -120,7 +120,7 @@ change which parts a pragma applies to.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 (
     "fffffffffffff"
@@ -153,7 +153,7 @@ field. We double its braces to keep them literal.
 "a {not_a_variable}" f"b {10}" "c"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"a {{not_a_variable}}b {10}c"
 ```
 
@@ -169,7 +169,7 @@ expression
 f"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{expression}bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" f"cccccccccccccccccccc {20999}" "more"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{
     expression
 }bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccc {20999}more"
@@ -188,7 +188,7 @@ joined
 } together"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"test{expression}flatcan be {joined} together"
 ```
 
@@ -203,7 +203,7 @@ joined
 } eeeeeeeeeeeeeeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = (
     f"test{expression}flat"
     f"cean beeeeeeee {joined} eeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -219,7 +219,7 @@ f"single quote ' {x}" f'double quoted "{x}"'  # More double quotes => use single
 f"single quoted '{x}'" f'double quote " {x}"'  # More single quotes => use double quotes
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"single quoted '{x}'double quoted \"{x}\""  # Same number of quotes => use preferred quote style
 f'single quote \' {x}double quoted "{x}"'  # More double quotes => use single quotes
 f"single quoted '{x}'double quote \" {x}\""  # More single quotes => use double quotes
@@ -240,7 +240,7 @@ f"{b'''test ' '''}" f'{b"""other " """}'
 f"{f'''test ' '''}" f'{f"""other " """}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"{'''test'''}{'''other'''}"
 
 f"{'''test ' '''}" f'{"""other " """}'
@@ -262,7 +262,7 @@ f"{10 + len('bar')=}" f'no debug{10}' f"{10 + len('bar')=}"
 f"{10 + len('bar')=}" f'{10 + len("bar")=}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"{10 + len('bar')=}{10 + len('bar')=}"
 f"{10 + len('bar')=}no debug{10}{10 + len('bar')=}"
 
@@ -280,7 +280,7 @@ expression
 }bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" t"cccccccccccccccccccc {20999}" t"more"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{
     expression
 }bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccc {20999}more"
@@ -301,7 +301,7 @@ joined
 } together"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa{expression}bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcccccccccccccccccccc {20999}more"
 
 t"test{expression}flatcan be {joined} together"
@@ -318,7 +318,7 @@ joined
 } eeeeeeeeeeeeeeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = (
     t"test{expression}flat"
     t"cean beeeeeeee {joined} eeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -336,7 +336,7 @@ t"single quoted '{x}'" t'double quote " {x}"'  # More single quotes => use doubl
 t"{'''test'''}" t'{"""other"""}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"single quoted '{x}'double quoted \"{x}\""  # Same number of quotes => use preferred quote style
 t'single quote \' {x}double quoted "{x}"'  # More double quotes => use single quotes
 t"single quoted '{x}'double quote \" {x}\""  # More single quotes => use double quotes
@@ -354,7 +354,7 @@ t"{b'''test ' '''}" t'{b"""other " """}'
 t"{t'''test ' '''}" t'{t"""other " """}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"{'''test ' '''}{'''other " '''}"
 t"{some_where_nested('''test ' ''')}{'''other " ''' + 'more'}"
 t"{b'''test ' '''}{b'''other " '''}"
@@ -371,7 +371,7 @@ t"{10 + len('bar')=}" t'no debug{10}' t"{10 + len('bar')=}"
 t"{10 + len('bar')=}" t'{10 + len("bar")=}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 t"{10 + len('bar')=}{10 + len('bar')=}"
 t"{10 + len('bar')=}no debug{10}{10 + len('bar')=}"
 
@@ -397,7 +397,7 @@ t"test" tr"test"
 t"test" tR"test"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"test" rf"test"
 f"test" Rf"test"
 
@@ -433,7 +433,7 @@ with "aa" "bbb" "cccccccccccccccccccccccccccccccccccccccccccccc":
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with "aabbbcccccccccccccccccccccccccccccccccccccccccccccc":
     pass
 ```
@@ -449,7 +449,7 @@ with "aa" "bbb" "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     "aabbbccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 ):
@@ -471,7 +471,7 @@ with f"aaaaaaa{expression}bbbb" f"ccc {20999}" "more":
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with f"aaaaaaa{expression}bbbbccc {20999}more":
     pass
 ```
@@ -485,7 +485,7 @@ for a in "aaaaaaaaa" "bbbbbbbbb" "ccccccccc" "dddddddddd":
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for a in "aaaaaaaaabbbbbbbbbcccccccccdddddddddd":
     pass
 ```
@@ -503,7 +503,7 @@ for a in "aaaaaaaaa" "bbbbbbbbb" "ccccccccc" "dddddddddd" "eeeeeeeeeeeeeee" "fff
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for a in (
     "aaaaaaaaabbbbbbbbbcccccccccddddddddddeeeeeeeeeeeeeeefffffffffffffggggggggggggggghh"
 ):
@@ -531,7 +531,7 @@ results fit on the same line.
 assert "aaaaaaaaa" "bbbbbbbbbbbb", "cccccccccccccccc" "dddddddddddddddd"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert "aaaaaaaaabbbbbbbbbbbb", "ccccccccccccccccdddddddddddddddd"
 ```
 
@@ -544,7 +544,7 @@ assert "aaaaaaaaa" "bbbbbbbbbbbb", "cccccccccccccccc" "dddddddddddddddd" "eeeeee
 assert "aaaaaaaaa" "bbbbbbbbbbbb", "cccccccccccccccc" "dddddddddddddddd" "eeeeeeeeeeeee" "fffffffffffffff" "ggggggggggggg" "hhhhhhhhhhh"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert "aaaaaaaaabbbbbbbbbbbb", (
     "ccccccccccccccccddddddddddddddddeeeeeeeeeeeeefffffffffff"
 )
@@ -568,7 +568,7 @@ assert "aaaaaaaaa" "bbbbbbbbbbbb" "cccccccccccccccc" "dddddddddddddddd" "eeeeeee
 assert "aaaaaaaaa" "bbbbbbbbbbbb" "cccccccccccccccc" "dddddddddddddddd" "eeeeeeeeeeeee" "fffffffffffffff" "ggggggggggggg", "hhhhhhhhhhh"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert (
     "aaaaaaaaabbbbbbbbbbbbccccccccccccccccddddddddddddddddeeeeeeeeeeeeefffffffffffffff"
 ), "ggggggggggggghhhhhhhhhhh"
@@ -593,7 +593,7 @@ assert "aaaaaaaaa" "bbbbbbbbbbbb" "cccccccccccccccc" "dddddddddddddddd" "eeeeeee
 assert "aaaaaaaaa" "bbbbbbbbbbbb" "cccccccccccccccc" "dddddddddddddddd" "eeeeeeeeeeeee" "fffffffffffffff" "ggggggggggggg", "hhhhhhhhhhh" "iiiiiiiiiiiiiiiiii" "jjjjjjjjjjjjj" "kkkkkkkkkkkkkkkkk" "llllllllllll" "mmmmmmmmmmmmmm"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert (
     "aaaaaaaaabbbbbbbbbbbbccccccccccccccccddddddddddddddddeeeeeeeeeeeeefffffffffffffff"
 ), (
@@ -641,14 +641,14 @@ if (
     pass
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 if f"implicitconcatenatedstring" + f"implicitconcadddddddddddedring" * len(
     [aaaaaa, bbbbbbbbbbbbbbbb, cccccccccccccccccc, ddddddddddddddddddddddddddd]
 ):
     pass
 
---- preview
+# --- preview
 if f"implicitconcatenatedstring" + f"implicitconcadddddddddddedring" * len([
     aaaaaa,
     bbbbbbbbbbbbbbbb,
@@ -674,7 +674,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     f"implicit"
     """concatenate
@@ -704,7 +704,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     [
         aaaaaa,
@@ -750,7 +750,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case "implicitconcatenatedstring" | [
         aaaaaa,
@@ -791,7 +791,7 @@ def short_docstring():
     "Implicit" "concatenated" "docstring"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def short_docstring():
     "Implicitconcatenateddocstring"
 ```
@@ -808,7 +808,7 @@ def docstring_with_leading_whitespace():
     "    This is a " "implicit" "concatenated" "docstring"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def long_docstring():
     "Loooooooooooooooooooooongdoooooooooooooooooooocstriiiiiiiiiiiiiiiiiiiiiiiiiiiiiiingexceeding the line widthbut it should be concatenated anyways because it is single line"
 
@@ -828,7 +828,7 @@ def docstring_with_leading_empty_parts():
     "       " "   " "" "This is a " "implicit" "concatenated" "docstring"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def docstring_with_trailing_whitespace():
     "This is a implicitconcatenateddocstring"
 
@@ -848,7 +848,7 @@ def all_empty():
     "          " "       " " "
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def docstring_with_trailing_empty_parts():
     "This is a implicitconcatenateddocstring"
 
@@ -868,7 +868,7 @@ def f_string_in_docstring_position():
     f"  don't trim the" "f-string literal "
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def byte_string_in_docstring_position():
     b"  don't trim thebytes literal "
 
@@ -893,7 +893,7 @@ def implicit_with_comment():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def single_quoted():
     "content\ "
     return
@@ -919,7 +919,7 @@ LEEEEEEEEEEEEEEEEEEEEEEFT = RRRRRRRRIIIIIIIIIIIIGGGGGHHHT | {
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 LEEEEEEEEEEEEEEEEEEEEEEFT = RRRRRRRRIIIIIIIIIIIIGGGGGHHHT | {
     "entityNameeeeeeeeeeeeeeeeee",  # comment must be long enough to
     "some long implicit concatenated stringthat should join",
@@ -936,7 +936,7 @@ assert False, "Implicit concatenated string" "uses {} layout on {} format".forma
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert False, "Implicit concatenated stringuses {} layout on {} format".format(
     "Multiline", "first"
 )
@@ -955,7 +955,7 @@ assert False, "Implicit concatenated stringuses {} layout on {} format"[
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert False, await "Implicit concatenated stringuses {} layout on {} format".format(
     "Multiline", "first"
 )
@@ -974,7 +974,7 @@ assert False, +"Implicit concatenated string" "uses {} layout on {} format".form
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert False, +"Implicit concatenated stringuses {} layout on {} format".format(
     "Multiline", "first"
 )
@@ -988,7 +988,7 @@ f'{1=: "abcd \'\'}' "a"
 f'{1=: "abcd \'\'}' f"{1=: 'abcd \"\"}"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f'a{1=: "abcd \'\'}'
 f'{1=: "abcd \'\'}a'
 f'{1=: "abcd \'\'}' f"{1=: 'abcd \"\"}"
@@ -1011,7 +1011,7 @@ f"aaaaaaaaaaaaaaaa \
                ddddddddddddddddddd")  # comment 2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"aaaaaaaaaaaaaaaa \
         bbbbbbbbbbbcccccccccccccc \
                ddddddddddddddddddd"
@@ -1041,7 +1041,7 @@ spaces after each escaped newline.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     f"aaaaaaaaaaaaaaaa \
             bbbbbbbbbbb"  # comment 3

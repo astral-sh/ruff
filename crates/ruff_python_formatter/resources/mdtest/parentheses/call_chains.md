@@ -27,7 +27,7 @@ raise OsError(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise OsError(
     "sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllllllll"
 ) from a.aaaaa(
@@ -67,8 +67,8 @@ raise OsError("") from (
 )
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 raise OsError("") from (
     Blog.objects
     .filter(
@@ -100,8 +100,8 @@ raise OsError("sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllll
 )
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 raise OsError("sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllllllll") from (
     Blog.objects
     .filter(
@@ -131,8 +131,8 @@ b1 = (
 )
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 b1 = (
     session
     .query(models.Customer.id)
@@ -158,8 +158,8 @@ b2 = (
 )
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 b2 = (
     Blog.objects
     .filter(
@@ -194,8 +194,8 @@ c1 = (
 ).all()
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 c1 = (
     Blog.objects.filter(
         entry__headline__contains="Lennon",
@@ -228,8 +228,8 @@ d13 = (
 )
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 d11 = x.e().e().e()  #
 d12 = x.e().e().e()  #
 d13 = (
@@ -238,7 +238,7 @@ d13 = (
     .e()
 )
 
---- preview
+# --- preview
 d11 = x.e().e().e()  #
 d12 = x.e().e().e()  #
 d13 = (
@@ -265,8 +265,8 @@ d3 = (
 )
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 d2 = (
     x.e().esadjkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkfsdddd()  #
 )
@@ -296,7 +296,7 @@ f4 = (a)(b).c(1,)
 f5 = (a.b()).c(1,)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 e1 = (1 + 2).w().t()
 e2 = (1 + 2)().w().t()
 e3 = (1 + 2)[1].w().t()
@@ -411,7 +411,7 @@ keeping `.sum()` on the next line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (df1_aaaaaaaaaaaa.merge())
     .groupby(
@@ -434,7 +434,7 @@ expands `groupby` outside those parentheses.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (  # foo
         df1_aaaaaaaaaaaa.merge()
@@ -459,7 +459,7 @@ after the closing parenthesis.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (
         df1_aaaaaaaaaaaa.merge().groupby(
@@ -483,7 +483,7 @@ and `.bar()` start on their own lines.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (
         df1_aaaaaaaaaaaa.merge().groupby(
@@ -509,8 +509,8 @@ break before `.merge()`. The lone `.sum()` stays beside the closing parenthesis.
 )
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 (
     (
         df1_aaaaaaaaaaaa.merge()
@@ -521,7 +521,7 @@ break before `.merge()`. The lone `.sum()` stays beside the closing parenthesis.
     ).sum()
 )
 
---- preview
+# --- preview
 (
     (
         df1_aaaaaaaaaaaa
@@ -549,8 +549,8 @@ than `.sum()` and `.baz()`.
 )
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 (
     (
         df1_aaaaaaaaaaaa.merge()
@@ -563,7 +563,7 @@ than `.sum()` and `.baz()`.
     .baz()
 )
 
---- preview
+# --- preview
 (
     (
         df1_aaaaaaaaaaaa
@@ -618,8 +618,8 @@ expr = (
 )
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 expr = (
     pl
     .scan_parquet("/data/pypi-parquet/*.parquet")
@@ -666,8 +666,8 @@ def indentation_matching_for_loop_in_preview():
            )
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 def indentation_matching_for_loop_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -680,7 +680,7 @@ def indentation_matching_for_loop_in_preview():
                 .attr
             )
 
---- preview
+# --- preview
 def indentation_matching_for_loop_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -708,8 +708,8 @@ def indentation_matching_walrus_in_preview():
                     return
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 def indentation_matching_walrus_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -726,7 +726,7 @@ def indentation_matching_walrus_in_preview():
                 ) == 0 or len(set(names)) > 1:
                     return
 
---- preview
+# --- preview
 def indentation_matching_walrus_in_preview():
     if make_this:
         if more_nested_because_line_length:
@@ -754,7 +754,7 @@ chain so we can split it before the dots.
 x = (aaaaaaaaaaaaaaaaaaaaaa).bbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccc().dddddddddddddddddddddddd().eeeeeeeeeeee
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     (aaaaaaaaaaaaaaaaaaaaaa)
     .bbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccc()

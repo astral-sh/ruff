@@ -36,8 +36,8 @@ def test  ():
 print("not formatted" )
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test  ():
     print("before")
     1 + 2
@@ -49,7 +49,7 @@ def test  ():
 
 print("not formatted" )
 
---- tabs
+# --- tabs
 def test  ():
 	print("before")
 	1 + 2
@@ -61,7 +61,7 @@ def test  ():
 
 print("not formatted" )
 
---- two-spaces
+# --- two-spaces
 def test  ():
   print("before" )
   1 + 2
@@ -91,8 +91,8 @@ def test2  ():
 print("not formatted" )
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test2  ():
     print("before")
     1 + 2
@@ -103,7 +103,7 @@ def test2  ():
 
 print("not formatted" )
 
---- tabs
+# --- tabs
 def test2  ():
 	print("before")
 	1 + 2
@@ -114,7 +114,7 @@ def test2  ():
 
 print("not formatted" )
 
---- two-spaces
+# --- two-spaces
 def test2  ():
   print("before" )
   1 + 2
@@ -143,8 +143,8 @@ that starts at the beginning of the line and we need to preserve the leading spa
   print("Done" )<RANGE_END>
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test3  ():
     print("before")
     1 + 2
@@ -156,7 +156,7 @@ that starts at the beginning of the line and we need to preserve the leading spa
 
     print("Done")
 
---- tabs
+# --- tabs
 def test3  ():
 	print("before")
 	1 + 2
@@ -168,7 +168,7 @@ that starts at the beginning of the line and we need to preserve the leading spa
 
 	print("Done")
 
---- two-spaces
+# --- two-spaces
 def test3  ():
   print("before" )
   1 + 2
@@ -194,8 +194,8 @@ def test4  ():
   print("Done" )<RANGE_END>
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test4  ():
     print("before")
     1 + 2
@@ -204,7 +204,7 @@ def test4  ():
 
     print("Done")
 
---- tabs
+# --- tabs
 def test4  ():
 	print("before")
 	1 + 2
@@ -213,7 +213,7 @@ def test4  ():
 
 	print("Done")
 
---- two-spaces
+# --- two-spaces
 def test4  ():
   print("before" )
   1 + 2
@@ -242,8 +242,8 @@ def test5 ():
   pass
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test5 ():
     print("before")
     if True:
@@ -256,7 +256,7 @@ def test5 ():
 
     pass
 
---- tabs
+# --- tabs
 def test5 ():
 	print("before")
 	if True:
@@ -269,7 +269,7 @@ def test5 ():
 
 	pass
 
---- two-spaces
+# --- two-spaces
 def test5 ():
   print("before" )
   if True:
@@ -302,8 +302,8 @@ def test7 ():
     print("Format to fix indentation" )
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test6 ():
 
     print("Format")
@@ -316,7 +316,7 @@ def test7 ():
     print(3 + 4)
     print("Format to fix indentation" )
 
---- tabs
+# --- tabs
 def test6 ():
 
 	print("Format")
@@ -329,7 +329,7 @@ def test7 ():
 	print(3 + 4)
 	print("Format to fix indentation")
 
---- two-spaces
+# --- two-spaces
 def test6 ():
 
   print("Format")

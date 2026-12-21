@@ -9,7 +9,7 @@ a1 = 1 if True else 2
 a2 = "this is a very long text that will make the group break to check that parentheses are added" if True else 2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a1 = 1 if True else 2
 
 a2 = (
@@ -33,7 +33,7 @@ b1 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b1 = (
     # We return "a" ...
     "a"  # that's our True value
@@ -57,7 +57,7 @@ c1 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c1 = (
     "a"  # 1
     # 2
@@ -84,7 +84,7 @@ c2 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c2 = (
     "a"  # 1
     # 2
@@ -109,7 +109,7 @@ d1 = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 d1 = [
     ("a")
     # 1
@@ -131,7 +131,7 @@ e1 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 e1 = (
     a
     if True  # 1
@@ -169,7 +169,7 @@ def something():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def something():
     clone._iterable_class = (
         (NamedValuesListIterable if named else FlatValuesListIterable)
@@ -192,7 +192,7 @@ def something():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def something():
     clone._iterable_class = (
         NamedValuesListIterable
@@ -215,7 +215,7 @@ def something():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def something():
     clone._iterable_class = (
         NamedValuesListIterable
@@ -242,7 +242,7 @@ def something():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def something():
     clone._iterable_class = (
         NamedValuesListIterable
@@ -270,7 +270,7 @@ def something():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def something():
     clone._iterable_class = (
         NamedValuesListIterable

@@ -11,7 +11,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: int = (
     a + 1 * a
 )
@@ -34,7 +34,7 @@ JSONSerializable: TypeAlias = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb: Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
     Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb()
 )
@@ -55,7 +55,7 @@ JSONSerializable: str | int | float | bool | None | list | tuple | JSONMapping =
 D: (E := 4) = (F := 5)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 JSONSerializable: str | int | float | bool | None | list | tuple | JSONMapping = {
     1,
     2,
@@ -87,7 +87,7 @@ def preserve_invalid_type_expressions_in_annotations():
     yielded_from: (yield from iter) = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class DefaultRunner:
     task_runner_cls: TaskRunnerProtocol | typing.Callable[[], typing.Any] = (
         DefaultTaskRunner

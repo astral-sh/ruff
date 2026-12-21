@@ -37,8 +37,8 @@ def test():
     and_this +  gets + formatted + too
 ```
 
-```snapshot
---- four-spaces
+```py {data-mdtest="snapshot"}
+# --- four-spaces
 def test():
     # fmt: off
     """ This docstring does not
@@ -59,7 +59,7 @@ def test():
 
     and_this + gets + formatted + too
 
---- two-spaces
+# --- two-spaces
 def test():
   # fmt: off
   """ This docstring does not

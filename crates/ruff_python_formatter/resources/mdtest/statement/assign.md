@@ -13,7 +13,7 @@ a2 = (
 ) = 2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # break left hand side
 a1akjdshflkjahdslkfjlasfdahjlfds = bakjdshflkjahdslkfjlasfdahjlfds = (
     cakjdshflkjahdslkfjlasfdahjlfds
@@ -35,7 +35,7 @@ aa = [
 ] = dddd = ddd = fkjaödkjaföjfahlfdalfhaöfaöfhaöfha = g = [3]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Break the last element
 a = asdf = (
     fjhalsdljfalflaflapamsakjsdhflakjdslfjhalsdljfalflaflapamsakjsdhflakjdslfjhalsdljfal
@@ -59,7 +59,7 @@ aa = [
 ] = dddd = ddd = fkjaödkjaföjfahlfdalfhaöfaöfhaöfha = g = [3]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aa = [] = dddd = ddd = fkjaödkjaföjfahlfdalfhaöfaöfhaöfha = g = [3]
 
 aa = [
@@ -79,7 +79,7 @@ aaaa = ( # trailing
     bbbbb) = cccccccccccccccc = 3
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aa = [] = dddd = ddd = fkjaödkjaföjfahlfdalfhaöfaöfhaöfha = g = [3]
 
 aaaa = (  # trailing
@@ -127,7 +127,7 @@ x = (
 ) = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = [  # comment
     a,
     b,
@@ -154,7 +154,7 @@ def main() -> None:
         )[0]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def main() -> None:
     if True:
         some_very_long_variable_name_abcdefghijk = (
@@ -184,7 +184,7 @@ c = b[dddddd, aaaaaa] =  (
 ) = xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = b[dddddd, aaaaaa] = (
     a[aaaaaaa, bbbbbbbbbbbbbbbbbbb]
     # comment

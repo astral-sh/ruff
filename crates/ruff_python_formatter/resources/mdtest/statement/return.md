@@ -25,7 +25,7 @@ return (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 return len(
     self.nodeseeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 ), sum(len(node.parents) for node in self.node_map.values())
@@ -48,7 +48,7 @@ def f():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     return (
         self.get_filename()
@@ -69,7 +69,7 @@ def f():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     return (
         self.get_filename() + ".csv" + "text/csv",
@@ -89,7 +89,7 @@ def f():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     return (
         self.get_filename() + ".csv",
@@ -109,7 +109,7 @@ def f():
     return self.get_filename() + ".csv" + "text/csv", output.getvalue().encode("utf-8----------------")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     return (
         self.get_filename()
@@ -133,7 +133,7 @@ def f():
     return self.get_filename() + ".csv", "text/csv", output.getvalue().encode("utf-8----------------")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     return (
         self.get_filename() + ".csv",

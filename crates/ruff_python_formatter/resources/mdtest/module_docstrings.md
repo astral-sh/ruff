@@ -12,7 +12,7 @@ Black's `Preview.module_docstring_newlines`
 first_stmt_after_module_level_docstring = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 """
 Black's `Preview.module_docstring_newlines`
 """
@@ -44,7 +44,7 @@ def reference_docstring_newlines():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def raw_docstring():
     r"""Black's `Preview.accept_raw_docstrings`
     a
@@ -69,7 +69,7 @@ class RemoveNewlineBeforeClassDocstring:
     """Black's `Preview.no_blank_line_before_class_docstring`"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class RemoveNewlineBeforeClassDocstring:
     """Black's `Preview.no_blank_line_before_class_docstring`"""
 ```

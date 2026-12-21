@@ -14,7 +14,7 @@ while (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 x_aa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -83,7 +83,7 @@ aaaaaaaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbb
 aaaaaaaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaa = """111111111111111111111111111111111111111111111111111111111111111111111111111
 1111111111111111111111111111111111111111111111111111111111111111111111111111111111111"""
 
@@ -126,7 +126,7 @@ def test():
     m2m_also_quite_long_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz = models.ManyToManyFieldAttributeChainField
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaa = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  # awkward comment
 
 
@@ -153,7 +153,7 @@ def test():
         allows_group_by_select_index = self.connection.features.allows_group_by_select_index
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 m2m_also_quite_long_zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz = (
     models.ManyToManyField(Person, blank=True)
 )
@@ -186,7 +186,7 @@ if True:
             model.config.use_cache = False  # FSTM still requires this hack -> FSTM should probably be refactored s
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if True:
         if True:
@@ -202,7 +202,7 @@ Regression test for [#7463](https://github.com/astral-sh/ruff/issues/7463).
 mp3fmt="<span style=\"color: grey\"><a href=\"{}\" id=\"audiolink\">listen</a></span></br>\n"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 mp3fmt = (
     '<span style="color: grey"><a href="{}" id="audiolink">listen</a></span></br>\n'
 )

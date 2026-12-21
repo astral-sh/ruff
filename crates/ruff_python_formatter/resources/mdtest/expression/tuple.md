@@ -23,7 +23,7 @@ b3 = ("The", "Night", "of", "Wishes:", "Or", "the", "Satanarchaeolidealcohellish
 c1 = (("cicero"), ("Qui", "autem,", "si", "maxime", "hoc", "placeat,", "moderatius", "tamen", "id", "uolunt", "fieri,", "difficilem", "quandam", "temperantiam", "postulant", "in", "eo,", "quod", "semel", "admissum", "coerceri", "reprimique", "non", "potest,", "ut", "propemodum", "iustioribus", "utamur", "illis,", "qui", "omnino", "auocent", "a", "philosophia,", "quam", "his,", "qui", "rebus", "infinitis", "modum", "constituant", "in", "reque", "eo", "meliore,", "quo", "maior", "sit,", "mediocritatem", "desiderent."), ("de", "finibus", "bonorum", "et", "malorum"))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b1 = (
     ("Michael", "Ende"),
     ("Der", "satanarchäolügenialkohöllische", "Wunschpunsch"),
@@ -125,7 +125,7 @@ e3 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 d1 = ((("3D",),),)
 d2 = (
     (
@@ -211,7 +211,7 @@ f3 = ( # end-of-line
 ) # trailing
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 e4 = (
     "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor",
     "incididunt",
@@ -242,7 +242,7 @@ g1 = ( # a
 ) # e
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f4 = (  # end-of-line
     # own-line
     # own-line 2
@@ -268,7 +268,7 @@ g2 = ( # a
 ) # g
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 g2 = (  # a
     # b
     1,  # c
@@ -290,7 +290,7 @@ i1 = ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 h1 = (1, 2)
 h2 = (
     1,

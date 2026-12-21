@@ -14,7 +14,7 @@ def test(
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test(
     # comment
     # another
@@ -36,7 +36,7 @@ def test(
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test(
     # comment
     a,
@@ -58,7 +58,7 @@ def arguments_on_their_own_line(aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbb, 
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def single_line(aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbb, ccccccccccccccccc):
     pass
 
@@ -80,7 +80,7 @@ def last_pos_only_trailing_comma(a, b, /,):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def argument_per_line(
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     bbbbbbbbbbbbbbb,
@@ -115,7 +115,7 @@ def varg_with_leading_comments(
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def last_pos_no_trailing_comma(a, b, /):
     pass
 
@@ -138,7 +138,7 @@ def kwarg_with_leading_comments(
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def kwarg_with_leading_comments(
     a,
     b,
@@ -160,7 +160,7 @@ def argument_with_long_default(
 ):  ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def argument_with_long_default(
     a,
     b=ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
@@ -180,7 +180,7 @@ def argument_with_long_type_annotation(
 ):  ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def argument_with_long_type_annotation(
     a,
     b: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
@@ -212,7 +212,7 @@ def test[
 ](): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test[
     # comment
     A,
@@ -243,7 +243,7 @@ def type_param_comments[ # trailing bracket comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def type_param_comments[  # trailing bracket comment
     # leading comment
     A,
@@ -272,7 +272,7 @@ def params_on_their_own_line[Aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Bbbbbbbbbbbbbbb, Ccc
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def single_line[Aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, Bbbbbbbbbbbbbbb, Ccccccccccccccccc]():
     pass
 
@@ -298,7 +298,7 @@ def single_line_trailing_comma[A, B, C,]():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def param_per_line[
     Aaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     Bbbbbbbbbbbbbbb,
@@ -358,8 +358,8 @@ else:
     pass
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 # Comment
 def with_leading_comment(): ...
 
@@ -383,7 +383,7 @@ if True:
 else:
     pass
 
---- preview
+# --- preview
 # Comment
 def with_leading_comment(): ...
 
@@ -430,7 +430,7 @@ def foo(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo(
     b=3 + 2,  # comment
 ): ...
@@ -457,7 +457,7 @@ def f12(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f11(
     a,
     # positional only comment, leading
@@ -488,7 +488,7 @@ def f13(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f13(
     a,
     # positional only comment, leading
@@ -518,7 +518,7 @@ def f22(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f21(
     a=1,
     # keyword only comment, leading
@@ -550,7 +550,7 @@ def f23(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f23(
     a,
     # keyword only comment, leading
@@ -572,7 +572,7 @@ def f24(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f24(
     # keyword only comment, leading
     *,  # keyword only comment, trailing
@@ -608,7 +608,7 @@ def f32(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f31(
     a=1,
     # positional only comment, leading
@@ -648,7 +648,7 @@ def f33(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f33(
     a,
     # positional only comment, leading
@@ -674,7 +674,7 @@ def f34(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f34(
     a,
     # positional only comment, leading
@@ -698,7 +698,7 @@ def f35(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f35(
     # keyword only comment, leading
     *,  # keyword only comment, trailing
@@ -723,7 +723,7 @@ def f41(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f41(
     a,
     /,  # 1  # 2
@@ -752,7 +752,7 @@ def f42(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f42(
     a,
     /,  # 1
@@ -800,7 +800,7 @@ def f(a, *args, b, **kwds, ): pass
 def f(a, *, b, **kwds, ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(
     a,
 ):
@@ -925,7 +925,7 @@ def f(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(
     # first
     # second
@@ -964,7 +964,7 @@ def f(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(
     a,
     /,
@@ -986,7 +986,7 @@ def f(  # first
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(  # first
     *,
     # second
@@ -1009,7 +1009,7 @@ def f(  # first
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(  # first
     # second
     *,
@@ -1040,7 +1040,7 @@ def f(  # first
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(  # first
     a,
 ):  # second
@@ -1057,7 +1057,7 @@ def f(  # first
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(  # first
     a,
     # second
@@ -1078,7 +1078,7 @@ def f(  # first
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(  # first
     a,
     # third
@@ -1097,7 +1097,7 @@ def this_is_unusual() -> (please := no): ...
 def this_is_unusual(x) -> (please := no): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def this_is_unusual() -> (please := no): ...
 
 
@@ -1117,7 +1117,7 @@ except ImportError:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:
 
     def test():
@@ -1150,7 +1150,7 @@ def default_arg_comments(
     print(a, b, c, d)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def default_arg_comments(
     a: str =  # a
     "a",
@@ -1182,7 +1182,7 @@ def default_arg_comments2(#
     print(x)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def default_arg_comments2(  #
     x: int  # =
     =  #
@@ -1210,7 +1210,7 @@ def comment_before_equals(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def comment_before_equals(
     x
     # comment
@@ -1240,7 +1240,7 @@ def function_with_one_argument_and_a_keyword_separator(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def function_with_one_argument_and_a_positional_separator(
     argument: str, /
 ) -> ReallyReallyReallyReallyReallyReallyReallyReallyLongName:
@@ -1263,7 +1263,7 @@ def function_with_variadic_generics(*args: *tuple[int]): ...
 def function_with_variadic_generics(*args: *tuple[int],): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def function_with_variadic_generics(*args: *tuple[int]): ...
 def function_with_variadic_generics(
     *args: *tuple[int],
@@ -1279,7 +1279,7 @@ expand, leaving the return type and ellipsis together.
 def func[T](lotsoflongargs: T, lotsoflongargs2: T, lotsoflongargs3: T, lotsoflongargs4: T, lotsoflongargs5: T) -> T: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def func[T](
     lotsoflongargs: T,
     lotsoflongargs2: T,
@@ -1304,7 +1304,7 @@ def foo[S](x: S) -> S: ...
 def foo(x: S) -> S: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @decorator
 # comment
 def foo[S](x: S) -> S: ...
@@ -1332,7 +1332,7 @@ def foo(x: S) -> S: ...
 def foo(x: S) -> S: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @decorator
 # comment
 def foo() -> S: ...
@@ -1376,7 +1376,7 @@ def foo(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo(
     arg: (  # comment with non-return annotation
         int | range | memoryview
@@ -1397,7 +1397,7 @@ def foo(arg: (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo(
     arg: (
         int
@@ -1434,7 +1434,7 @@ def args_type_annotation(*
     args: int): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def args_no_type_annotation(
     # comment
     *args,
@@ -1463,7 +1463,7 @@ def args_blank_line_comment(*
     args): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def args_trailing_end_of_line_comment(
     # comment
     *args,
@@ -1489,7 +1489,7 @@ def args_with_leading_parameter_comment(
     args): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def args_with_leading_parameter_comment(
     # What comes next are arguments
     # with an inline comment
@@ -1510,7 +1510,7 @@ def kwargs_type_annotation(**
     kwargs: int): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def kargs_no_type_annotation(
     # comment
     **kwargs,
@@ -1538,7 +1538,7 @@ def args_many_comments(
     ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def args_many_comments(
     # before
     # between * and name
@@ -1565,7 +1565,7 @@ def args_many_comments_with_type_annotation(
     ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def args_many_comments_with_type_annotation(
     # before
     # between * and name
@@ -1597,7 +1597,7 @@ def args_with_type_annotations_no_after_colon_comment(
     ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def args_with_type_annotations_no_after_colon_comment(
     # before
     # between * and name

@@ -22,7 +22,7 @@ else:  # 12 trailing else condition
     # 15 `else` trailing comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # 1 leading if comment
 if x == y:  # 2 trailing if condition
     # 3 leading pass
@@ -70,7 +70,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if x == y:
     if y == z:
         pass
@@ -171,8 +171,8 @@ elif True: print("b") # 2
 else: print("c") # 3
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 def f():
     if True:
         pass
@@ -206,7 +206,7 @@ elif True:
 else:
     print("c")  # 3
 
---- preview
+# --- preview
 def f():
     if True:
         pass
@@ -328,7 +328,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     pass
 
@@ -368,7 +368,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if True:
         pass
@@ -465,7 +465,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if True:
         if True:
@@ -513,7 +513,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if True:
         if True:
@@ -566,7 +566,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if parent_body:
     if current_body:
         child_in_body()
@@ -600,7 +600,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     pass
     # 2
@@ -623,7 +623,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     pass
 # 3
@@ -648,7 +648,7 @@ def foo():
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo():
     if True:
         pass
@@ -668,7 +668,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     first
     second

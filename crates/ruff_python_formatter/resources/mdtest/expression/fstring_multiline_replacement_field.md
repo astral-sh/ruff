@@ -21,14 +21,14 @@ if f"aaaaaaaaaaa {[ttttteeeeeeeeest,]} more {
     pass
 ```
 
-```snapshot
---- py311
+```py {data-mdtest="snapshot"}
+# --- py311
 if f"aaaaaaaaaaa {[ttttteeeeeeeeest]} more {
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 }":
     pass
 
---- py312
+# --- py312
 if f"aaaaaaaaaaa {
     [
         ttttteeeeeeeeest,

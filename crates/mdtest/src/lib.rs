@@ -236,6 +236,7 @@ impl TestContext<'_> {
         SnapshotEntry {
             edits: UPDATE_SNAPSHOTS.then_some(&mut self.edits),
             block,
+            language: None,
         }
     }
 
@@ -281,13 +282,21 @@ pub struct TestFile<'a> {
 pub struct SnapshotEntry<'a> {
     edits: Option<&'a mut MarkdownEdits>,
     block: &'a CodeBlock<'a>,
+    language: Option<&'static str>,
 }
 
 impl SnapshotEntry<'_> {
+    /// Sets the language for syntax highlighting when writing the snapshot.
+    /// Assertions compare only the contents, regardless of the fence spelling.
+    pub fn with_language(mut self, language: &'static str) -> Self {
+        self.language = Some(language);
+        self
+    }
+
     /// Requires a snapshot containing exactly `actual`, inserting or replacing it in update mode.
     pub fn assert_matches(self, actual: &str) -> Result<(), SnapshotError> {
         if let Some(edits) = self.edits {
-            return edits.update(self.block, Some(actual));
+            return edits.update(self.block, Some(actual), self.language);
         }
 
         let Some(snapshot) = self.block.inline_snapshot_block() else {
@@ -307,7 +316,7 @@ impl SnapshotEntry<'_> {
     /// Requires the block to have no snapshot, removing an existing one in update mode.
     pub fn assert_absent(self) -> Result<(), SnapshotError> {
         if let Some(edits) = self.edits {
-            return edits.update(self.block, None);
+            return edits.update(self.block, None, self.language);
         }
         if let Some(snapshot) = self.block.inline_snapshot_block() {
             return Err(SnapshotError::Unexpected(UnexpectedSnapshot {
@@ -394,7 +403,12 @@ struct MarkdownEdits {
 
 impl MarkdownEdits {
     /// Records the requested snapshot for this block, rejecting conflicting updates.
-    fn update(&mut self, block: &CodeBlock<'_>, actual: Option<&str>) -> Result<(), SnapshotError> {
+    fn update(
+        &mut self,
+        block: &CodeBlock<'_>,
+        actual: Option<&str>,
+        language: Option<&'static str>,
+    ) -> Result<(), SnapshotError> {
         let snapshot = block.inline_snapshot_block();
         let range = snapshot.map_or_else(
             || TextRange::empty(block.backtick_offsets().end()),
@@ -403,12 +417,15 @@ impl MarkdownEdits {
 
         // Record matching expectations too, including an absent snapshot. Another
         // run of the same block might request a different update.
-        let edit = if snapshot.map(|snapshot| snapshot.expected) == actual {
+        let edit = if snapshot.map(|snapshot| snapshot.expected) == actual
+            && snapshot.is_none_or(|snapshot| snapshot.language == language)
+        {
             MarkdownEdit::Unchanged
         } else if let Some(content) = actual {
             MarkdownEdit::Write {
                 range,
                 content: content.to_owned(),
+                language,
             }
         } else {
             MarkdownEdit::Remove(range)
@@ -452,12 +469,16 @@ impl MarkdownEdits {
         for edit in self.by_start.into_values() {
             match edit {
                 MarkdownEdit::Unchanged => {}
-                MarkdownEdit::Write { range, content } => {
+                MarkdownEdit::Write {
+                    range,
+                    content,
+                    language,
+                } => {
                     updated.push_str(&source[cursor..range.start().to_usize()]);
                     if range.is_empty() {
                         updated.push_str("\n\n");
                     }
-                    render_snapshot(&mut updated, &content);
+                    render_snapshot(&mut updated, &content, language);
                     cursor = range.end().to_usize();
                 }
                 MarkdownEdit::Remove(range) => {
@@ -476,11 +497,15 @@ impl MarkdownEdits {
 #[derive(Debug, PartialEq, Eq)]
 enum MarkdownEdit {
     Unchanged,
-    Write { range: TextRange, content: String },
+    Write {
+        range: TextRange,
+        content: String,
+        language: Option<&'static str>,
+    },
     Remove(TextRange),
 }
 
-fn render_snapshot(output: &mut String, content: &str) {
+fn render_snapshot(output: &mut String, content: &str, language: Option<&str>) {
     // A snapshot can itself contain Markdown, for example in a docstring.
     let longest = content
         .universal_newlines()
@@ -488,16 +513,31 @@ fn render_snapshot(output: &mut String, content: &str) {
         .max()
         .unwrap_or(0);
     let fence = "`".repeat(3.max(longest + 1));
-    if content.is_empty() || content.ends_with(['\n', '\r']) {
-        let _ = write!(output, "{fence}snapshot\n{content}{fence}");
-    } else {
-        // The closing fence must start on its own line.
-        let attribute = parser::TRAILING_NEWLINE;
-        let _ = write!(
-            output,
-            "{fence}snapshot {{{attribute}=\"false\"}}\n{content}\n{fence}"
-        );
+    let needs_newline = !content.is_empty() && !content.ends_with(['\n', '\r']);
+
+    output.push_str(&fence);
+    output.push_str(language.unwrap_or("snapshot"));
+    if language.is_some() || needs_newline {
+        output.push_str(" {");
+        if language.is_some() {
+            output.push_str(r#"data-mdtest="snapshot""#);
+            if needs_newline {
+                output.push(' ');
+            }
+        }
+        if needs_newline {
+            let _ = write!(output, r#"{}="false""#, parser::TRAILING_NEWLINE);
+        }
+        output.push('}');
     }
+    output.push('\n');
+
+    output.push_str(content);
+    if needs_newline {
+        // The closing fence must start on its own line.
+        output.push('\n');
+    }
+    output.push_str(&fence);
 }
 
 /// Run a function over an embedded test file, catching any panics that occur in the process.
@@ -852,6 +892,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn snapshot_language_only_affects_the_fence() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            ```py
+            x=1
+            ```
+            ",
+        );
+        let plain = write_snapshot(&source, "x = 1")?;
+        let block = first_block(&plain)?;
+        snapshot(&block, None)
+            .with_language("py")
+            .assert_matches("x = 1")?;
+
+        let mut edits = MarkdownEdits::default();
+        snapshot(&block, Some(&mut edits))
+            .with_language("py")
+            .assert_matches("x = 1")?;
+        let highlighted = edits
+            .updated_source(&plain)
+            .context("expected a new fence")?;
+        assert!(
+            highlighted
+                .contains(r#"```py {data-mdtest="snapshot" data-mdtest-trailing-newline="false"}"#)
+        );
+        snapshot(&first_block(&highlighted)?, None).assert_matches("x = 1")?;
+        Ok(())
+    }
+
+    #[test]
     fn snapshot_updates_preserve_prose_and_neighboring_blocks() -> anyhow::Result<()> {
         let source = dedent(
             "
@@ -916,7 +986,11 @@ pub(crate) mod tests {
         block: &'a parser::CodeBlock<'_>,
         edits: Option<&'a mut MarkdownEdits>,
     ) -> SnapshotEntry<'a> {
-        SnapshotEntry { edits, block }
+        SnapshotEntry {
+            edits,
+            block,
+            language: None,
+        }
     }
 
     fn first_block(markdown: &str) -> anyhow::Result<parser::CodeBlock<'_>> {

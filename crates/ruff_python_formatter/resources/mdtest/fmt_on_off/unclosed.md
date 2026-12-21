@@ -46,7 +46,7 @@ def test():
 a   + b # formatted
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     # fmt: off
 
@@ -76,7 +76,7 @@ def test():
 a   + b
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     # fmt: off
     not   formatted

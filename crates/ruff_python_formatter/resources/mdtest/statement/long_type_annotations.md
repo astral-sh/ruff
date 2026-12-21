@@ -21,7 +21,7 @@ x6: VeryLongClassNameWithAwkwardGenericSubtype[
 ] = True
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x1: (
     A[b]
     | EventHandler
@@ -112,7 +112,7 @@ x12: None | [
     ] | Other = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x12: (
     None
     | [
@@ -137,7 +137,7 @@ x13: [
 ] | Other = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x13: [
     datasets.ImageDataset,
     datasets.TabularDataset,
@@ -163,7 +163,7 @@ x14: [
 ] = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x14: [
     datasets.ImageDataset,
     datasets.TabularDataset,
@@ -194,7 +194,7 @@ x15: [
 ] | Other = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x15: (
     [
         datasets.ImageDataset,
@@ -227,7 +227,7 @@ x16: None | Literal[
 ] = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x16: (
     None
     | Literal[
@@ -264,7 +264,7 @@ class Test:
     string_annotation: "Test"  # a long comment after a quoted, runtime-only type annotation
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test:
     safe_age: (
         Decimal  #  the user's age, used to determine if it's safe for them to use ruff
@@ -298,7 +298,7 @@ leading_with_value: (
 ) = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 leading_with_value: (
     #  Leading comment
     None | dataset.ImageDataset
@@ -320,7 +320,7 @@ leading_open_parentheses_with_value: ( #  Leading comment
 ) = None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 leading_open_parentheses: (  #  Leading comment
     None | dataset.ImageDataset
 )

@@ -31,7 +31,7 @@ class MyClass:
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class MyClass:
 
     # Range that falls entirely in a suppressed range
@@ -75,7 +75,7 @@ class Simple:
     x=3
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Simple:
     # Range comprises skip range
     x=1
@@ -96,7 +96,7 @@ class Semicolon:
     x=4
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Semicolon:
     # Range is part of skip range
     x=1
@@ -119,7 +119,7 @@ class FormatMiddle:
     x=5
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class FormatFirst:
     x=1
     x=2;x=3 # fmt: skip
@@ -142,7 +142,7 @@ class SemicolonNewLogicalLine:
     x=4
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class SemicolonNewLogicalLine:
     # Range overlaps on right side
     x = 1
@@ -166,7 +166,7 @@ class ManySemicolonOneLine:
     x=5
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class SemicolonNewLogicalLine:
     # Range overlaps on left side
     x=1;
@@ -197,7 +197,7 @@ class CompoundInSuiteNewline:
     x=2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class CompoundInSuite:
     x=1
     def foo(): y=1  # fmt: skip
@@ -226,7 +226,7 @@ class MultiLineSkip:
     ] # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class MultiLineSkip:
     # Range inside statement
     x=1
@@ -251,7 +251,7 @@ class LotsOfComments:
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class LotsOfComments:
     # 1
     x=[ # 2

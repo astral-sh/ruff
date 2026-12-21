@@ -17,7 +17,7 @@ x =    1  # fmt: skip - reason
 x =    1  # fmt: skip; noqa
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1  # fmt: skip reason
 x = 1  # fmt: skip - reason
 x = 1  # fmt: skip; noqa

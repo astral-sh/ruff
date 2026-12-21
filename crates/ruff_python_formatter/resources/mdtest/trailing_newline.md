@@ -6,6 +6,6 @@ Ruff adds a newline after the last statement, even when the rest of the file is 
 x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 ```

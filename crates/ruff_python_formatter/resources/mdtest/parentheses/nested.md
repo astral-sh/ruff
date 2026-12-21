@@ -33,7 +33,7 @@ call(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 call(
     a,
     b,
@@ -60,7 +60,7 @@ a = int(  # type: ignore
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = (
     a
     + b
@@ -98,7 +98,7 @@ b3 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b1 = (
     ()
     - (  #

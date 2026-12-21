@@ -165,7 +165,7 @@ class NewlinesBetweenInnerClasses:
         def a(self): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class NewlinesBetweenInnerClasses:
     class InnerClass1: ...
 
@@ -227,8 +227,8 @@ class ComplexStatements:
     def utcnow(cls) -> Self: ...
 ```
 
-```snapshot
---- preview
+```py {data-mdtest="snapshot"}
+# --- preview
 class ComplexStatements:
     # didn't match the name in the C implementation,
     # meaning it is only *safe* to pass it as a keyword argument on 3.12+
@@ -282,7 +282,7 @@ class OuterClassOrOtherSuite:
     def f2(self) -> str: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 import sys
 
 class OuterClassOrOtherSuite:

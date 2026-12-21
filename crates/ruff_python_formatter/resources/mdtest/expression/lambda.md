@@ -50,7 +50,7 @@ z)  # Trailing
 # Trailing
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Leading
 lambda x: lambda y: lambda z: (x, y, z)  # Trailing
 # Trailing
@@ -88,7 +88,7 @@ z)  # Trailing
 # Trailing
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Leading
 lambda x: (
     lambda y: (
@@ -113,7 +113,7 @@ a = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = lambda: (  # Dangling
     1
 )
@@ -138,7 +138,7 @@ def f(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  #
     ),
@@ -197,7 +197,7 @@ colon, we wrap the body and place the comment beside its opening parenthesis.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # 3
         None
@@ -215,7 +215,7 @@ A comment on its own line before the colon moves inside the body, just above `No
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (
         # 3
@@ -237,7 +237,7 @@ comment follows the closing parenthesis of the body.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # 1
         # 2
@@ -269,7 +269,7 @@ Both starred parameters fit on the same line below the comment.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment
@@ -299,7 +299,7 @@ The comment after the colon goes inside the parentheses around the body.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment 1
@@ -333,7 +333,7 @@ lambda *x\
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda *x: x
 
 (
@@ -356,7 +356,7 @@ lambda: ( # comment
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda: (  # comment
     x
 )
@@ -378,7 +378,7 @@ When the comment starts on its own line below the colon, we keep it on its own l
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (
         # comment
@@ -405,7 +405,7 @@ follows the opening parenthesis, while a comment on its own line stays above `x`
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # comment
         x
@@ -432,7 +432,7 @@ after the parenthesis in source order.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # comment  # comment
         x
@@ -455,7 +455,7 @@ next four comments inside the body’s parentheses.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda  # 1
     # 2
@@ -484,7 +484,7 @@ Adding a second parameter leaves `# 3` and `# 4` between the two parameters. Onl
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda  # 1
     # 2
@@ -510,7 +510,7 @@ and the body beside `y`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda x,
     # comment
@@ -552,7 +552,7 @@ lambda x: (
 )  # Trailing
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Leading
 lambda x: (
     lambda y: (
@@ -626,7 +626,7 @@ lambda x: lambda y: lambda z: [
 # Trailing
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Leading
 lambda x: (
     lambda y: (
@@ -675,7 +675,7 @@ when the default value makes that line too long, and wrap just the body.
 lambda self, araa, kkkwargs=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(*args, **kwargs), e=1, f=2, g=2: d
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda self, araa, kkkwargs=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(*args, **kwargs), e=1, f=2, g=2: (
     d
 )
@@ -695,7 +695,7 @@ def a():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def a():
     return b(
         c,
@@ -724,7 +724,7 @@ def a():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def a():
     return b(
         c,
@@ -752,7 +752,7 @@ def a():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def a():
     return b(
         c,
@@ -792,7 +792,7 @@ class C:
 	}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class C:
     function_dict: Dict[Text, Callable[[CRFToken], Any]] = {
         CRFEntityExtractorOptions.POS2: lambda crf_token: (
@@ -815,7 +815,7 @@ def foo():
             )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 name = re.sub(
     r"[^\x21\x23-\x5b\x5d-\x7e]...............", lambda m: f"\\{m.group(0)}", p["name"]
 )
@@ -839,7 +839,7 @@ class C:
     ) or isinstance(x, DatetimeTZDtype)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class C:
     _is_recognized_dtype: Callable[[DtypeObj], bool] = lambda x: (
         lib.is_np_dtype(x, "M") or isinstance(x, DatetimeTZDtype)
@@ -866,7 +866,7 @@ class C:
             )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class C:
     def foo():
         if True:
@@ -905,7 +905,7 @@ def ddb():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def ddb():
     sql = lambda var, table, n=N: (
         f"""
@@ -933,7 +933,7 @@ long_assignment_target.with_attribute.and_a_slice[with_an_index] = ( # 1
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 long_assignment_target.with_attribute.and_a_slice[with_an_index] = (  # 1
     # 2
     lambda x, y, z: (  # 3
@@ -954,7 +954,7 @@ long_assignment_target.with_attribute.and_a_slice[with_an_index] = (
 long_assignment_target.with_attribute.and_a_slice[with_an_index] = lambda x, y, z: x + y + z
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 long_assignment_target.with_attribute.and_a_slice[with_an_index] = lambda x, y, z: (
     x + y + z
 )
@@ -973,7 +973,7 @@ very_long_variable_name_x, very_long_variable_name_y = lambda a: a + some_very_l
 very_long_variable_name_for_result += lambda x: very_long_function_call_that_should_definitely_be_parenthesized_now(x, more_args, additional_parameters)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 very_long_variable_name_x, very_long_variable_name_y = (
     lambda a: a + some_very_long_expression,
     lambda b: b * another_very_long_expression_here,
@@ -1059,8 +1059,8 @@ break comes before `.timestamp`.
 def test_string_temporal_compare_between(con, op, left, right): ...
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 @pytest.mark.parametrize(
     "op",
     [
@@ -1098,7 +1098,7 @@ def test_string_temporal_compare_between(con, op, left, right): ...
 )
 def test_string_temporal_compare_between(con, op, left, right): ...
 
---- preview
+# --- preview
 @pytest.mark.parametrize(
     "op",
     [
@@ -1163,7 +1163,7 @@ lambda xxxxxxxxxxxxxxxxxxxx, yyyyyyyyyyyyyyyyyyyy, zzzzzzzzzzzzzzzzzzzz: [xxxxxx
 lambda xxxxxxxxxxxxxxxxxxxx, yyyyyyyyyyyyyyyyyyyy, zzzzzzzzzzzzzzzzzzzz: xxxxxxxxxxxxxxxxxxxx + yyyyyyyyyyyyyyyyyyyy + zzzzzzzzzzzzzzzzzzzz
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda xxxxxxxxxxxxxxxxxxxx, yyyyyyyyyyyyyyyyyyyy, zzzzzzzzzzzzzzzzzzzz: [
     xxxxxxxxxxxxxxxxxxxx,
     yyyyyyyyyyyyyyyyyyyy,
@@ -1188,7 +1188,7 @@ lambda x, y, z: (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda xxxxxxxxxxxxxxxxxxxx: xxxxxxxxxxxxxxxxxxxx + 1
 
 mapper = lambda x: dict_with_default[
@@ -1226,7 +1226,7 @@ lambda x, y, z: (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda x, y, z: x + y + z  # trailing lambda
 
 lambda x, y, z: (
@@ -1251,7 +1251,7 @@ lambda x, y, z: (  # leading eol body
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda x, y, z: (  # leading eol body
     x + y + z
 )
@@ -1278,7 +1278,7 @@ parentheses around the body.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda name: (
         # dangling header comment
@@ -1302,7 +1302,7 @@ x = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = lambda name: (
     # dangling header comment
     source_bucket
@@ -1325,7 +1325,7 @@ the comment.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda name: (  # dangling header comment
         source_bucket
@@ -1349,7 +1349,7 @@ the whole call to keep the comment beside the colon.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda from_ts, to_ts, _chain_id=chain_id: (  # dangling eol header comment
         db_evmtx.count_transactions_in_range(
@@ -1375,7 +1375,7 @@ If the comment starts on its own line, we indent it with the call inside the new
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda from_ts, to_ts, _chain_id=chain_id: (
         # dangling header comment before call
@@ -1399,7 +1399,7 @@ fit together.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda left, right: (
         # comment
@@ -1420,8 +1420,8 @@ break before `.timestamp`.
 )
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 (
     lambda left, right: (
         ibis.timestamp("2017-04-01")  # comment
@@ -1430,7 +1430,7 @@ break before `.timestamp`.
     )
 )
 
---- preview
+# --- preview
 (
     lambda left, right: (
         ibis
@@ -1452,7 +1452,7 @@ three elements still fit on one line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda xxxxxxxxxxxxxxxxxxxx, yyyyyyyyyyyyyyyyyyyy: (
         # comment
@@ -1474,7 +1474,7 @@ A dictionary with a trailing comma stays expanded inside the parentheses we add 
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda x, y: (
         # comment
@@ -1500,7 +1500,7 @@ We keep the comment outside the tuple’s own parentheses. The tuple itself fits
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda x, y: (
         # comment
@@ -1520,7 +1520,7 @@ fits between the brackets on the same line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda x: (
         # comment
@@ -1542,7 +1542,7 @@ the line with the lambda parameters.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda from_ts, to_ts, _chain_id=chain_id: db_evmtx.count_transactions_in_range[
         # comment
@@ -1569,7 +1569,7 @@ together, with the sum on the next line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment
@@ -1604,7 +1604,7 @@ opening parenthesis of the body, even when it's the only other comment.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda  # comment 1
     # comment 2
@@ -1636,7 +1636,7 @@ outside and break before `+ 1` inside.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda *args, **kwargs:
     # comment 1
@@ -1663,7 +1663,7 @@ first comment but leaving the last two outside.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda *brgs, **kwargs: (
         # comment 1
@@ -1695,7 +1695,7 @@ parenthesis or reuse an existing one.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda *crgs, **kwargs: (  # comment 1
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa(*crgs, **kwargs) + 1
@@ -1725,7 +1725,7 @@ either side of the colon end up together after the opening parenthesis.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment 1
@@ -1752,7 +1752,7 @@ comments introduce the body, where the entire chain fits on one line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda  # 1
     # 2
@@ -1782,7 +1782,7 @@ it introduces.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda x: (  # outer comment 1
         lambda y: (  # inner comment 1
@@ -1810,7 +1810,7 @@ foo(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo(
     lambda from_ts,  # comment prevents collapsing the parameters to one line
     to_ts,
@@ -1837,7 +1837,7 @@ foo(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo(
     lambda from_ts,  # but still wrap the body if it gets too long
     to_ts,
@@ -1863,7 +1863,7 @@ transform = lambda left, right: ibis.timestamp("2017-04-01").cast(dt.date).betwe
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 transform = lambda left, right: (
     ibis.timestamp("2017-04-01").cast(dt.date).between(left, right).between(left, right)
 )  # trailing comment
@@ -1886,7 +1886,7 @@ together and put the comment after the opening parenthesis.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # comment
         1
@@ -1911,7 +1911,7 @@ only that comment shares the line with `lambda`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (
         # comment
@@ -1940,7 +1940,7 @@ keep all four in order.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # comment 1
         # comment 2
@@ -1970,7 +1970,7 @@ would change its spacing on a second pass. A comment already beside `lambda` sta
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment 2
@@ -1996,7 +1996,7 @@ With an ordinary parameter first, the comment introducing `*x` goes below `y,`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda  # comment 1
     y,
@@ -2017,7 +2017,7 @@ The comment introduces `*x` without separating it from the following `**y`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment 2
@@ -2036,7 +2036,7 @@ We also move a comment after a double star above the parameter so we can write `
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda
     # comment 1
@@ -2057,7 +2057,7 @@ trailing comment.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda:  # dangling-end-of-line
     # dangling-own-line
@@ -2079,7 +2079,7 @@ after it.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     lambda: (  # dangling-end-of-line  # leading-body-end-of-line
         x
@@ -2101,7 +2101,7 @@ lambda x: (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lambda x: (x := 1)
 
 (
@@ -2123,7 +2123,7 @@ foo = lambda x: 'hello this is a really long string that then get concatenated '
 foo = lambda x: 'hello this is a really long string that then get concatenated ' 'with another string that prints {x!r}'[x]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo = lambda x: (
     "hello this is a really long string that then get concatenated "
     "with another string that prints {x!r}"
@@ -2152,7 +2152,7 @@ foo = lambda: (result := some_really_long_callable_expression)(extra_argument_on
 foo = lambda: (result := some_really_long_subscriptable_expression)[extra_long_index_expression]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo = lambda x: (
     "hello this is a really long string that then get concatenated "
     and "with another string that prints {x!r}"
@@ -2178,7 +2178,7 @@ foo = lambda: call()(extra_argument_one, extra_argument_two, extra_argument_thre
 foo = lambda: call()(extra_argument_one, extra_argument_twooooooooooooooooooo, extra_argument_threeeeeeeee)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo = lambda: (await some_coroutine)(
     extra_argument_one, extra_argument_two, extra_argument_three
 )
@@ -2205,7 +2205,7 @@ foo = lambda: call(argument_one, argument_two, argument_threeeeeeeeeeeeeeeeeeeee
 foo = lambda: callllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll(argument_one, argument_two, argument_threeeeeeeeeeeeeeeeeeeeeeeeeeee)(extra_argument_one, extra_argument_twooooooooooooooooooo, extra_argument_threeeeeeeee)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo = lambda: call(
     argument_one,
 )(extra_argument_one, extra_argument_twooooooooooooooooooo, extra_argument_threeeeeeeee)
@@ -2237,7 +2237,7 @@ def bar():
     ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo():
     subprocess.check_call(
         f"rm -rf {' '.join(map(lambda object_name: os.path.join(dest_path, object_name), objects_to_remove))}",
@@ -2264,7 +2264,7 @@ def foo():
     subprocess.check_call(f"rm -rf {' '.join(map(lambda object_name: max(candidate_paths, key=lambda candidate: os.path.join(dest_path, object_name, candidate)), objects_to_remove))}", shell=True)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 value = f"prefix {
     ' '.join(
         map(lambda object_name: os.path.join(dest_path, object_name), objects_to_remove)

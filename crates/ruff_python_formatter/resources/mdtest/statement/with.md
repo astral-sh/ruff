@@ -44,8 +44,8 @@ with (
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:
     pass
     # trailing
@@ -68,7 +68,7 @@ with (
 ):  # colon
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
@@ -113,7 +113,7 @@ with (
     # body trailing own
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     a as (  # a  # as
         # own line
@@ -137,7 +137,7 @@ with (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     a as (  # a  # as
         # own line
@@ -158,7 +158,7 @@ with (a):  # should remove brackets
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     a,
 ):  # magic trailing comma
@@ -177,14 +177,14 @@ with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as c:
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb as c
 ):
@@ -217,7 +217,7 @@ with (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     # leading comment
     a
@@ -248,8 +248,8 @@ with (
 ): pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     a as b
     # trailing comment
@@ -262,7 +262,7 @@ with a as (
 ):
     pass
 
---- py39
+# --- py39
 with (
     a as b
     # trailing comment
@@ -289,15 +289,15 @@ with (
 ): pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with a as (
     b
     # trailing comment
 ):
     pass
 
---- py39
+# --- py39
 with (
     a as (
         b
@@ -318,15 +318,15 @@ with (
 ): pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     a  # trailing same line comment
     # trailing own line comment
 ) as b:
     pass
 
---- py39
+# --- py39
 with (
     a as b  # trailing same line comment
     # trailing own line comment
@@ -351,7 +351,7 @@ with (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     a  # trailing same line comment
     # trailing own line comment
@@ -458,8 +458,8 @@ with [
     pass
 ```
 
-```snapshot
---- py39
+```py {data-mdtest="snapshot"}
+# --- py39
 with (
     [
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -519,8 +519,8 @@ with (  # outer comment
     pass
 ```
 
-```snapshot
---- py39
+```py {data-mdtest="snapshot"}
+# --- py39
 with (  # outer comment
     CtxManager()
 ) as example:
@@ -573,8 +573,8 @@ with (test  # bar
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     test  # bar
 ) as (  # foo
@@ -583,7 +583,7 @@ with (
 ):
     pass
 
---- py39
+# --- py39
 with (
     test as (  # bar  # foo
         # test
@@ -611,8 +611,8 @@ with (test  # bar
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with test as (
     # test
     foo
@@ -627,7 +627,7 @@ with (
 ):
     pass
 
---- py39
+# --- py39
 with (
     test as (
         # test
@@ -659,7 +659,7 @@ with (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with a as b, c as d:
     pass
 
@@ -683,8 +683,8 @@ with (
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with a as (  # foo
     b
 ):
@@ -704,7 +704,7 @@ with (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with f(
     a,
 ) as b:
@@ -722,7 +722,7 @@ with (x[1, 2,] as d):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (x := 1) as d:
     pass
 
@@ -744,8 +744,8 @@ with f(a, ) as b, c as d:
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     f(
         a,
@@ -759,7 +759,7 @@ with f(
 ) as b, c as d:
     pass
 
---- py39
+# --- py39
 with (
     f(
         a,
@@ -790,8 +790,8 @@ with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as b:
@@ -802,7 +802,7 @@ with (
 ) as b:
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as b:
@@ -830,8 +830,8 @@ with (
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ) as b, c as d:
@@ -844,7 +844,7 @@ with (
 ):
     pass
 
---- py39
+# --- py39
 with (
     (
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -874,7 +874,7 @@ with (foo() as bar, baz() as bop):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     (
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -912,7 +912,7 @@ if True:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -931,7 +931,7 @@ if True:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -953,8 +953,8 @@ with Child(aaaaaaaaa, bbbbbbbbbbbbbbb, cccccc), Document(aaaaa, bbbbbbbbbb, dddd
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -968,7 +968,7 @@ with Child(aaaaaaaaa, bbbbbbbbbbbbbbb, cccccc), Document(
 ):
     pass
 
---- py39
+# --- py39
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -999,7 +999,7 @@ with (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with open(
     "/etc/hosts"  # This is an incredibly long comment that has been replaced for sanitization
 ):
@@ -1017,8 +1017,8 @@ with aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ):
@@ -1029,7 +1029,7 @@ with (
 ) as b:
     pass
 
---- py39
+# --- py39
 with (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ):
@@ -1052,8 +1052,8 @@ if True:
         pass
 ```
 
-```snapshot
---- py38
+```py {data-mdtest="snapshot"}
+# --- py38
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -1062,7 +1062,7 @@ if True:
     ) as b:
         pass
 
---- py39
+# --- py39
 if True:
     with (
         anyio.CancelScope(shield=True)
@@ -1088,7 +1088,7 @@ with (((x := a), b)):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with ((a, b)):
     pass
 with a, b:
@@ -1113,7 +1113,7 @@ with (()):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (a, b) as pair:
     pass
 with (a, *b):
@@ -1176,7 +1176,7 @@ with (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (
     open(
         "some/path.txt",

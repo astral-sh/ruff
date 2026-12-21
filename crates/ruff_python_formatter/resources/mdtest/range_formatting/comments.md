@@ -13,7 +13,7 @@ def test  ():
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test  ():
     # Some leading comment
     # that spans multiple lines
@@ -41,7 +41,7 @@ def test ():
 print( "Hy" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test ():
     print( "hello" )
     # leading comment
@@ -72,7 +72,7 @@ def test2 ():
     print( "unformatted" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test2 ():
     print( "hello" )
     # The selection starts at the end of the first numbered comment.
@@ -101,7 +101,7 @@ def test3 ():
     print( "unformatted" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test3 ():
     print("hello")
     # leading comment 1
@@ -127,7 +127,7 @@ def test  ():
 print("Do not format this" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test  ():
     # Leading comments before the statements that should be formatted
     # Don't duplicate the comments
@@ -151,7 +151,7 @@ def test  ():
 print("Do not format this 2" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test  ():
     # Leading comments before the statements that should be formatted
     # Don't duplicate the comments
@@ -175,7 +175,7 @@ def test1 ():
     print ("world" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test1 ():
     print("hello" )
 
@@ -194,7 +194,7 @@ def test2 ():
     print ("world" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test2 ():
     print("hello" )
     # This time the selection includes the trailing comment.
@@ -225,7 +225,7 @@ def test3 ():
 print( "world" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test3 ():
     print("hellO" )
 

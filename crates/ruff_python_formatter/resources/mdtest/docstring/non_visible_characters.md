@@ -12,7 +12,7 @@ the character takes up no display width.
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Regression test for https://github.com/astral-sh/ruff/issues/11724
 
 """

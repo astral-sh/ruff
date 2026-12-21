@@ -6,7 +6,7 @@ Ruff normally inserts a space after the hash mark.
 #ordinary comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # ordinary comment
 ```
 

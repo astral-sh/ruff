@@ -12,7 +12,7 @@ False ** False
 None ** None
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 5**5
 5.0**5.0
 1e5**2e5

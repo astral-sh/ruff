@@ -78,7 +78,7 @@ def foo():
     yield aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb + ccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 l = [1, 2, 3, 4]
 
 
@@ -166,7 +166,7 @@ yield "Cache key will cause errors if used with memcached: %r " "(longer than %s
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 yield (
     "Cache key will cause errors if used with memcached: %r "
     "(longer than %s)"
@@ -205,7 +205,7 @@ yield (
 yield "#   * Make sure each ForeignKey and OneToOneField has `on_delete` set "    "to the desired behavior"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 yield ("Unnecessary")
 
 
@@ -235,7 +235,7 @@ yield "#   * Remove `managed = False` lines if you wish to allow " "Django to cr
 yield "# Feel free to rename the models, but don't rename db_table values or "    "field names."
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 yield (
     "#   * Remove `managed = False` lines if you wish to allow "
     "Django to create, modify, and delete the table"
@@ -267,7 +267,7 @@ result = (yield (1 + f(1, 2, 3,)))
 print((yield x))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 result = yield self.request(
     f"/applications/{int(application_id)}/guilds/{int(scope)}/commands/{int(command_id)}/permissions"
 )

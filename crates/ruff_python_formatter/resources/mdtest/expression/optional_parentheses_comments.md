@@ -16,7 +16,7 @@ ____aaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvv
 ____aaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvv  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 comment_string = "Long lines with inline comments should have their comments appended to the reformatted string's enclosing right parentheses."  # This comment gets thrown to the top.
 
 ____aaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvv  # c
@@ -44,7 +44,7 @@ ____aaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvv  # c
 ```
 
@@ -61,7 +61,7 @@ ____aaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvv  # c
 )
@@ -80,7 +80,7 @@ ____aaa = (
 )  # d
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbb  # c  # d
 ```
 
@@ -97,7 +97,7 @@ ____aaa = (
 )  # d
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvv  # c  # d
 )
@@ -116,7 +116,7 @@ ____aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvv
 ____aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvv"  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvv"  # c
 
 ____aaa = (
@@ -142,7 +142,7 @@ ____aaa = (
 )  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     "aaaaaaaaaaaaaaaaaaaaa"
     "aaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvv"
@@ -160,7 +160,7 @@ ____aaa = 1111111111111111111111111111111111111111111111111111111111111111111111
 ____aaa = 1111111111111111111111111111111111111111111111111111111111111111111111111111111  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = 1111111111111111111111111111111111111111111111111111111111111111111111111  # c
 
 ____aaa = (
@@ -189,7 +189,7 @@ ____[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____[a] = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # c
 )
@@ -238,7 +238,7 @@ def setUpTestData(cls):
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def setUpTestData(cls):
     cls.happening = (
         Happening.objects.create()
@@ -264,7 +264,7 @@ if True:
             )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if True:
         if True:
@@ -283,7 +283,7 @@ ____a: a = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbv
 ____a: a = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____a: a = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvv  # c
 
 ____a: a = (
@@ -302,7 +302,7 @@ ____a : a = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____a: a = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvv  # c
 
 ____a: a = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvv  # c
@@ -321,7 +321,7 @@ ____a: a = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____a: a = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # c
 )
@@ -349,7 +349,7 @@ ____aa += aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvv
 ____aa += aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvv  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aa += aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvv  # c
 
 ____aa += (
@@ -368,7 +368,7 @@ ____aa += (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aa += aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvv  # c
 
 ____aa += aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvv  # c
@@ -387,7 +387,7 @@ ____aa += (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aa += (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvv  # c
 )
@@ -416,7 +416,7 @@ def test3():
     return aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvv  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test2():
     # 88 characters
     return (
@@ -442,7 +442,7 @@ def test4():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test4():
     # 88 characters unparenthesized
     return aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvv  # c
@@ -473,7 +473,7 @@ def test6():
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test6():
     # 89 characters parenthesized (collapse)
     return aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvv  # c

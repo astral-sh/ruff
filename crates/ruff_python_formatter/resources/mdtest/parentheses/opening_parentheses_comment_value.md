@@ -17,7 +17,7 @@ a5: List(  # a 5
 x) = 5
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (  # a 1
     x
 )
@@ -52,7 +52,7 @@ x), (  #b 4
 x)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise (  # b 1a
     x
 )
@@ -88,7 +88,7 @@ async def h():
     x)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def g():
     """Statements that are only allowed in function bodies"""
     return (  # c 1
@@ -125,7 +125,7 @@ x):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (  # d 1
     x
 ):
@@ -168,7 +168,7 @@ except (  # d 9
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (  # d 5
     x
 ):
@@ -198,7 +198,7 @@ def e1(  # e 1
 x): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e1(  # e 1
     x,
 ):
@@ -220,7 +220,7 @@ def e3() -> (
 x): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e2() -> (  # e 2
     x
 ):
@@ -243,7 +243,7 @@ def e4() -> (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e4() -> (
     x
     # e 4
@@ -262,7 +262,7 @@ def e5() -> (  # e 5
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e5() -> (  # e 5
     # e 5
     x
@@ -282,7 +282,7 @@ def e6() -> (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e6() -> (
     # e 6
     x
@@ -301,7 +301,7 @@ def e7() -> (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e7() -> (
     x
     # e 7
@@ -321,7 +321,7 @@ def e8() -> (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e8() -> (
     x
     # e 8
@@ -349,7 +349,7 @@ x}
 x}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class E9(  # e 9
     x
 ):
@@ -395,7 +395,7 @@ f5 = {  # f5
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f1[  # f1
     T
 ]():

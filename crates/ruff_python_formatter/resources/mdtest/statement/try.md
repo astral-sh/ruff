@@ -27,7 +27,7 @@ except (KeyError):  # should remove brackets and be a single line
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:
     pass
 except:
@@ -85,7 +85,7 @@ finally:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:  # try
     pass
     # end of body
@@ -149,7 +149,7 @@ except (Exception, Exception, Exception, Exception, Exception, Exception, Except
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:
     pass
 except (
@@ -175,7 +175,7 @@ except:
     b = 11 # trailing comment2
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:
     pass
 except:
@@ -207,7 +207,7 @@ finally:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:  # try
     pass
     # end of body
@@ -274,8 +274,8 @@ finally:
         # d
 ```
 
-```snapshot
---- py313 (stable), py314 (stable)
+```py {data-mdtest="snapshot"}
+# --- py313 (stable), py314 (stable)
 try:
 
     def f():
@@ -297,7 +297,7 @@ finally:
         pass
         # d
 
---- py313 (preview), py314 (preview)
+# --- py313 (preview), py314 (preview)
 try:
 
     def f():
@@ -345,7 +345,7 @@ finally:  # 9 preceding: last in body, following: fist in alt body, enclosing: t
     print(3)  # 10 preceding: last in body, following: any, enclosing: try
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:
     pass  # a
 except ZeroDivisionError:
@@ -437,8 +437,8 @@ except (
     pass
 ```
 
-```snapshot
---- py313
+```py {data-mdtest="snapshot"}
+# --- py313
 try:
     pass
 # These parens can be removed on 3.14+ but not earlier
@@ -461,7 +461,7 @@ except (
 ):
     pass
 
---- py314
+# --- py314
 try:
     pass
 # These parens can be removed on 3.14+ but not earlier
@@ -496,8 +496,8 @@ except* (BaseException, Exception, ValueError):
     pass
 ```
 
-```snapshot
---- py314
+```py {data-mdtest="snapshot"}
+# --- py314
 try:
     pass
 # They can also be omitted for `except*`

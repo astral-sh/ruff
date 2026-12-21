@@ -84,8 +84,13 @@ Give each scenario a heading and explain what determines the layout. If the curr
 known limitation, say what should change.
 Keep that explanation outside the Python block so it can't affect comment placement or line breaks.
 
-Ruff formats each `py` or `pyi` block independently, even under the same heading.
-In [comments.md](resources/mdtest/comments.md), the first block has a `snapshot` showing the
+Ruff formats each `py` or `pyi` input block independently, even under the same heading.
+The generated output uses a `py {data-mdtest="snapshot"}` fence so Markdown can highlight it
+as Python. The attribute marks it as the expected output of the preceding example. A plain
+`snapshot` fence works too. If any case reports new unsupported syntax errors, the runner uses
+the plain fence for the whole snapshot so the diagnostic stays readable.
+
+In [comments.md](resources/mdtest/comments.md), the first block has a snapshot showing the
 space Ruff inserts after `#`. The second block has no snapshot because Ruff preserves prefixes
 like `#!`. **Only include a snapshot when the output differs from the input.** Updating
 snapshots removes any that repeat the input.
@@ -104,9 +109,9 @@ of a heading to run a single scenario.
     [lazy_imports.md](resources/mdtest/statement/lazy_imports.md) sets `target-version = "3.15"`
     to test lazy imports.
 - Ruff runs each example in both stable and preview mode by default. When they disagree,
-    the snapshot shows each changed output under `--- stable` or `--- preview`. For example,
+    the snapshot shows each changed output under `# --- stable` or `# --- preview`. For example,
     in [conditional method definitions](resources/mdtest/stub_files/suites.md#conditional-method-definitions),
-    only preview inserts a blank line before `else`, so only `--- preview` appears.
+    only preview inserts a blank line before `else`, so only `# --- preview` appears.
     Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.
@@ -140,10 +145,10 @@ line-width = 88
 Each example still has at most one snapshot. If all cases agree, the usual rules apply.
 When they differ, the snapshot groups identical outputs under their case names and omits
 cases that leave the input unchanged. For example, in [quote_style.md](resources/mdtest/expression/quote_style.md),
-`--- single, preserve` means both cases produce the code that follows.
+`# --- single, preserve` means both cases produce the code that follows.
 
 Each case can override the section's `preview` setting. When stable and preview produce
-different outputs for a case, the labels include the mode, as in `--- narrow (preview)`.
+different outputs for a case, the labels include the mode, as in `# --- narrow (preview)`.
 
 **Black compatibility tests** We also run the [fixtures imported from Black](resources/test/fixtures/black).
 We use [Insta](https://insta.rs/) to snapshot differences between Ruff’s output and Black’s

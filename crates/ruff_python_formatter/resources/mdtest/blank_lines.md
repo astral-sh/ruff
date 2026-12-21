@@ -12,7 +12,7 @@ x = 1
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 ```
 
@@ -42,7 +42,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 import sys
 
 x = 1
@@ -87,7 +87,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 
 
@@ -135,7 +135,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 
 # comment
@@ -200,7 +200,7 @@ def f():
 # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 
 
@@ -242,7 +242,7 @@ def f():
     import y
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     import x
 
@@ -281,7 +281,7 @@ def f():
     import y
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     import x
     # comment
@@ -300,7 +300,7 @@ def f():
     import y
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     import x
 
@@ -353,7 +353,7 @@ def f():
 x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     pass  # comment
 
@@ -419,7 +419,7 @@ def f():
     print("below nested functions")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     if True:
 
@@ -487,7 +487,7 @@ def outer():
 print("below nested functions")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
 
     def double(s):
@@ -527,7 +527,7 @@ class Path:
     def open(self): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Path:
     if sys.version_info >= (3, 11):
 
@@ -551,7 +551,7 @@ def fakehttp():
     FakeHTTPConnection.fakedata = fakedata
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def fakehttp():
 
     class FakeHTTPConnection:
@@ -576,7 +576,7 @@ if True:
     print()
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if False:
 
@@ -600,8 +600,8 @@ else:
     pass
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 if True:
 
     def a():
@@ -609,7 +609,7 @@ if True:
 else:
     pass
 
---- preview
+# --- preview
 if True:
 
     def a():
@@ -685,8 +685,8 @@ else:
     pass
 ```
 
-```snapshot
---- stable
+```py {data-mdtest="snapshot"}
+# --- stable
 match True:
     case 1:
 
@@ -750,7 +750,7 @@ if raw:
 else:
     pass
 
---- preview
+# --- preview
 match True:
     case 1:
 
@@ -832,7 +832,7 @@ if True:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
 
     def nested_trailing_function():
@@ -866,7 +866,7 @@ def overload4():
 def overload4(a: int): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def overload1(): ...  # trailing comment
 def overload1(a: int): ...
 
@@ -912,7 +912,7 @@ def preserved3():
     def inner(): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def preserved1():
 
     return 1
@@ -947,7 +947,7 @@ def preserved5():
     # trailing comment prevents collapsing the stub
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def preserved4():
 
     def inner():
@@ -1014,7 +1014,7 @@ def removed3():
     ...  # trailing same-line comment does not prevent collapsing the stub
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def removed1():
     "Docstring"
 
@@ -1038,7 +1038,7 @@ def partially_preserved1():
     return 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def partially_preserved1():
 
     return 1
