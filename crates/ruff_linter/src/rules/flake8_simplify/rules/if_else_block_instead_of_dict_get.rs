@@ -23,8 +23,8 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// the key is not found. When possible, using `dict.get` is more concise and
 /// more idiomatic.
 ///
-/// Under [preview mode](https://docs.astral.sh/ruff/preview), this rule will
-/// also suggest replacing `if`-`else` _expressions_ with `dict.get` calls.
+/// This rule also suggests replacing `if`-`else` _expressions_ with `dict.get`
+/// calls.
 ///
 /// ## Example
 /// ```python
@@ -41,13 +41,15 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// value = foo.get("bar", 0)
 /// ```
 ///
-/// If preview mode is enabled:
+/// Or with an `if`-`else` expression:
 /// ```python
+/// foo = {}
 /// value = foo["bar"] if "bar" in foo else 0
 /// ```
 ///
 /// Use instead:
 /// ```python
+/// foo = {}
 /// value = foo.get("bar", 0)
 /// ```
 ///
@@ -257,6 +259,13 @@ pub(crate) fn if_exp_instead_of_dict_get(
     let Some((test_key, op, test_dict)) = compare.as_single() else {
         return;
     };
+
+    if !test_dict
+        .as_name_expr()
+        .is_some_and(|dict_name| is_known_to_be_of_type_dict(checker.semantic(), dict_name))
+    {
+        return;
+    }
 
     let (body, default_value) = match op {
         CmpOp::In => (body, orelse),
