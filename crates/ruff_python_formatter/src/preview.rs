@@ -118,3 +118,12 @@ pub(crate) const fn is_pyi_blank_line_after_function_docstring_enabled(
 ) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`keep_commented_expressions_together`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_keep_commented_expressions_together_enabled(
+    context: &PyFormatContext,
+) -> bool {
+    context.is_preview()
+}

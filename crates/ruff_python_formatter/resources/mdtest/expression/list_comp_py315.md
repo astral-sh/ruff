@@ -17,12 +17,21 @@ Python 3.15 allows unpacking before the first `for` clause of a comprehension.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 [*x for x in y]
 
 [
     # comment between * and x
     *x
     for x in y
+]
+
+# --- preview
+[*x for x in y]
+
+[
+    # comment between * and x
+    *x for x in y
 ]
 ```
 
@@ -56,10 +65,17 @@ together.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 {
     # comment between * and x
     *x
     for x in y
+}
+
+# --- preview
+{
+    # comment between * and x
+    *x for x in y
 }
 ```
 

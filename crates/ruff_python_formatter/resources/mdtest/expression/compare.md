@@ -33,9 +33,22 @@ beside `a`, leaving `== b` together.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 (
     a
     ==
+    # comment
+    b
+)
+
+(
+    a  # comment
+    == b
+)
+
+# --- preview
+(
+    a ==
     # comment
     b
 )
