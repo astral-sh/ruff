@@ -302,6 +302,19 @@ fn generic_context_has_paramspec<'db>(
         .any(|typevar| typevar.is_paramspec(db))
 }
 
+fn paramspec_has_generic_signature<'db>(db: &'db dyn Db, binding: Type<'db>) -> bool {
+    match binding {
+        Type::Callable(callable) => callable
+            .signatures(db)
+            .iter()
+            .any(|signature| signature.generic_context.is_some()),
+        Type::Intersection(intersection) => intersection
+            .iter_positive(db)
+            .any(|member| paramspec_has_generic_signature(db, member)),
+        _ => false,
+    }
+}
+
 fn uses_legacy_inference<'db>(db: &'db dyn Db, generic_context: GenericContext<'db>) -> bool {
     generic_context
         .variables(db)
@@ -7775,6 +7788,23 @@ impl<'db> CallInference<'_, 'db> {
             });
         }
 
+        let bindings = |index: usize| {
+            validated
+                .iter()
+                .map(move |specialization| specialization.types(db)[index])
+        };
+
+        // TODO: Remove this fallback once callable subtyping checks every specialization
+        // of a generic target. The subtype check below can currently discard a generic
+        // signature in favor of one that accepts fewer calls.
+        if return_variables.iter().any(|&(index, variable)| {
+            variable.is_paramspec(db)
+                && !bindings(index).all_equal()
+                && bindings(index).any(|binding| paramspec_has_generic_signature(db, binding))
+        }) {
+            return None;
+        }
+
         // If one valid specialization's return type is a subtype of all the others, use it
         // directly. For example, `int` can be selected over `int | list[int]`, even though the
         // invariant-type check below would otherwise prevent intersecting them. Compare complete
@@ -7810,10 +7840,7 @@ impl<'db> CallInference<'_, 'db> {
         let invariant_visitor = PairVisitor::new(true);
         let mut remaining_comparisons = SolutionBudget::default().visits;
         let has_invariant_difference = return_variables.iter().any(|&(index, variable)| {
-            let types = validated
-                .iter()
-                .map(|specialization| specialization.types(db)[index])
-                .unique();
+            let types = bindings(index).unique();
             if types.clone().all_equal() {
                 return false;
             }
