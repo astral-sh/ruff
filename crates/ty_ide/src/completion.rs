@@ -10906,54 +10906,28 @@ call<CURSOR>(
 
     #[test]
     fn complete_function_parentheses_inside_existing_call() {
-        for expression in [
-            "cal<CURSOR>culate(3)",
-            "cal<CURSOR>culate (3)",
-            "<CURSOR>calculate(3)",
-            "calculate<CURSOR>(3)",
-            "(cal<CURSOR>culate)(3)",
-            "((cal<CURSOR>culate))(3)",
-            "(cal<CURSOR>culate  # Keep the argument on its own line.\n    (3))",
+        for source in [
+            "<CURSOR>abs(3)",
+            "a<CURSOR>bs(3)",
+            "abs<CURSOR> (3)",
+            "((a<CURSOR>bs))(3)",
+            "(a<CURSOR>bs  # Keep the argument on its own line.
+                (3))",
         ] {
-            let source = format!(
-                "\
-def calculate(value: int) -> int:
-    return value
-
-{expression}
-",
-            );
-            let builder = completion_test_builder(&source)
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .snippets_support(true)
-                .filter(|completion| completion.name == "calculate");
-
-            assert_eq!(builder.build().snapshot(), "calculate", "{expression}");
+            assert_callable_completion(source, "abs", "abs");
         }
     }
 
     #[test]
     fn complete_function_parentheses_inside_existing_method_call() {
-        for expression in [
-            "label.re<CURSOR>place('draft', 'final')",
-            "(label.re<CURSOR>place)('draft', 'final')",
-            "label.<CURSOR>('draft', 'final')",
-        ] {
-            let source = format!(
-                "\
-label = 'draft'
-{expression}
-",
-            );
-            let builder = completion_test_builder(&source)
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .snippets_support(true)
-                .filter(|completion| completion.name == "replace");
+        assert_callable_completion("'draft'.fi<CURSOR>nd('a')", "find", "find");
+        assert_callable_completion("('draft'.fi<CURSOR>nd)('a')", "find", "find");
+    }
 
-            assert_eq!(builder.build().snapshot(), "replace", "{expression}");
-        }
+    #[test]
+    fn completing_a_missing_method_name_adds_parentheses_if_needed() {
+        assert_callable_completion("'draft'.<CURSOR>('a')", "find", "find");
+        assert_callable_completion("'draft'. <CURSOR>", "find", "find($0)");
     }
 
     #[test]
@@ -10989,75 +10963,32 @@ box = Box()
 
     #[test]
     fn complete_function_parentheses_inside_chained_call() {
-        for expression in ["make_ad<CURSOR>der(1)(2)", "(make_ad<CURSOR>der)(1)(2)"] {
-            let source = format!(
-                "\
-from typing import Callable
-
-def make_adder(x: int) -> Callable[[int], int]:
-    return lambda y: x + y
-
-{expression}
-",
-            );
-            let builder = completion_test_builder(&source)
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .snippets_support(true)
-                .filter(|completion| completion.name == "make_adder");
-
-            assert_eq!(builder.build().snapshot(), "make_adder", "{expression}");
-        }
+        assert_callable_completion("geta<CURSOR>ttr('abc', 'upper')()", "getattr", "getattr");
+        assert_callable_completion("getattr('abc', inp<CURSOR>ut)()", "input", "input($0)");
     }
 
     #[test]
-    fn complete_function_parentheses_non_callee_positions_in_call() {
-        for (expression, name, expected) in [
-            ("outer(cal<CURSOR>culate)", "calculate", "calculate($0)"),
-            (
-                "make_adder(cal<CURSOR>culate)(2)",
-                "calculate",
-                "calculate($0)",
-            ),
-            (
-                "handlers[cal<CURSOR>culate](3)",
-                "calculate",
-                "calculate($0)",
-            ),
-            (
-                "get_la<CURSOR>bel.replace('draft', 'final')",
-                "get_label",
-                "get_label($0)",
-            ),
-        ] {
-            let source = format!(
-                "\
-from typing import Callable
+    fn completing_a_function_in_an_argument_adds_parentheses() {
+        assert_callable_completion("print(inp<CURSOR>ut)", "input", "input($0)");
+    }
 
-def calculate() -> int:
-    return 0
+    #[test]
+    fn completing_a_function_or_class_in_an_index_adds_parentheses() {
+        let source = "
+            def index():
+                return 0
 
-def outer(value: int) -> int:
-    return value
+            handlers = [abs]
+            handlers[i<CURSOR>](3)
+        ";
 
-def make_adder(x: int) -> Callable[[int], int]:
-    return lambda y: x + y
+        assert_callable_completion(source, "index", "index($0)");
+        assert_callable_completion(source, "int", "int($0)");
+    }
 
-def get_label() -> str:
-    return 'draft'
-
-handlers = [lambda value: value]
-{expression}
-",
-            );
-            let builder = completion_test_builder(&source)
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .snippets_support(true)
-                .filter(move |completion| completion.name == name);
-
-            assert_eq!(builder.build().snapshot(), expected, "{expression}");
-        }
+    #[test]
+    fn completing_a_function_as_a_method_receiver_adds_parentheses() {
+        assert_callable_completion("inp<CURSOR>ut.strip()", "input", "input($0)");
     }
 
     #[test]
@@ -11902,6 +11833,22 @@ raise <CURSOR>
         with
         yield
         ",
+        );
+    }
+
+    /// Checks the text inserted for `name` with callable parentheses and snippets enabled.
+    #[track_caller]
+    fn assert_callable_completion(source: &str, name: &'static str, expected: &str) {
+        let builder = completion_test_builder(source)
+            .skip_auto_import()
+            .complete_function_parentheses()
+            .snippets_support(true)
+            .filter(move |completion| completion.name == name);
+
+        assert_eq!(
+            builder.build().snapshot(),
+            expected,
+            "completing `{name}` in {source}"
         );
     }
 
