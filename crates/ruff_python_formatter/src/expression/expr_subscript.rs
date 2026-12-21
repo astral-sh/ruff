@@ -4,9 +4,7 @@ use ruff_python_ast::{Expr, ExprSubscript};
 
 use crate::expression::CallChainLayout;
 use crate::expression::expr_tuple::TupleParentheses;
-use crate::expression::parentheses::{
-    NeedsParentheses, OptionalParentheses, Parentheses, parenthesized,
-};
+use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses, parenthesized};
 use crate::prelude::*;
 
 #[derive(Default)]
@@ -43,19 +41,11 @@ impl FormatNodeRule<ExprSubscript> for FormatExprSubscript {
         );
 
         let format_inner = format_with(|f: &mut PyFormatter| {
-            if f.context().is_expression_parenthesized(value.into()) {
-                value.format().with_options(Parentheses::Always).fmt(f)
-            } else {
-                match value.as_ref() {
-                    Expr::Attribute(expr) => expr
-                        .format()
-                        .with_options(call_chain_layout.decrement_call_like_count())
-                        .fmt(f),
-                    Expr::Call(expr) => expr.format().with_options(call_chain_layout).fmt(f),
-                    Expr::Subscript(expr) => expr.format().with_options(call_chain_layout).fmt(f),
-                    _ => value.format().with_options(Parentheses::Never).fmt(f),
-                }
-            }?;
+            call_chain_layout.fmt_receiver(
+                value,
+                f.context().is_expression_parenthesized(value.into()),
+                f,
+            )?;
 
             let format_slice = format_with(|f: &mut PyFormatter| {
                 if let Expr::Tuple(tuple) = slice.as_ref() {
@@ -86,38 +76,23 @@ impl NeedsParentheses for ExprSubscript {
         parent: AnyNodeRef,
         context: &PyFormatContext,
     ) -> OptionalParentheses {
+        let needs = CallChainLayout::needs_parentheses(self.into(), &self.value, context);
+        if needs == OptionalParentheses::BestFit
+            && let Some(function) = parent.as_stmt_function_def()
+            && function
+                .returns
+                .as_deref()
+                .is_some_and(|returns| AnyNodeRef::ptr_eq(returns.into(), self.into()))
         {
-            if CallChainLayout::from_expression(self.into(), context).is_fluent() {
-                OptionalParentheses::Multiline
-            } else if context.is_expression_parenthesized(self.value.as_ref().into()) {
-                OptionalParentheses::Never
-            } else {
-                match self.value.needs_parentheses(self.into(), context) {
-                    OptionalParentheses::BestFit => {
-                        if let Some(function) = parent.as_stmt_function_def() {
-                            if function.returns.as_deref().is_some_and(|returns| {
-                                AnyNodeRef::ptr_eq(returns.into(), self.into())
-                            }) {
-                                if function.parameters.is_empty()
-                                    && !context.comments().has(&*function.parameters)
-                                {
-                                    // Apply the `optional_parentheses` layout when the subscript
-                                    // is in a return type position of a function without parameters.
-                                    // This ensures the subscript is parenthesized if it has a very
-                                    // long name that goes over the line length limit.
-                                    return OptionalParentheses::Multiline;
-                                }
-
-                                // Don't use the best fitting layout for return type annotation because it results in the
-                                // return type expanding before the parameters.
-                                return OptionalParentheses::Never;
-                            }
-                        }
-                        OptionalParentheses::BestFit
-                    }
-                    parentheses => parentheses,
-                }
+            if function.parameters.is_empty() && !context.comments().has(&*function.parameters) {
+                // Apply the optional parentheses layout so that we can parenthesize a return
+                // annotation with a very long name when there are no parameters to split.
+                return OptionalParentheses::Multiline;
             }
+
+            // Prefer splitting the parameters before the return annotation.
+            return OptionalParentheses::Never;
         }
+        needs
     }
 }

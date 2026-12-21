@@ -762,3 +762,56 @@ x = (
     .eeeeeeeeeeee
 )
 ```
+
+## Calling or indexing the parenthesized expression
+
+```toml
+line-width = 20
+```
+
+When the dot immediately follows `(obj)`, we break there and keep `.data.filter()` together.
+With a call or subscript after `(obj)`, preview also breaks before `.filter()`.
+
+```py
+x = (obj).data.filter().agg()
+x = (obj)().data.filter().agg()
+x = (obj)[0].data.filter().agg()
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+x = (
+    (obj)
+    .data.filter()
+    .agg()
+)
+x = (
+    (obj)()
+    .data.filter()
+    .agg()
+)
+x = (
+    (obj)[0]
+    .data.filter()
+    .agg()
+)
+
+# --- preview
+x = (
+    (obj)
+    .data.filter()
+    .agg()
+)
+x = (
+    (obj)()
+    .data
+    .filter()
+    .agg()
+)
+x = (
+    (obj)[0]
+    .data
+    .filter()
+    .agg()
+)
+```

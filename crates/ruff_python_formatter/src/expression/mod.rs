@@ -9,7 +9,7 @@ use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, walk_expr};
 use ruff_python_ast::{self as ast};
 use ruff_python_ast::{AnyNodeRef, Expr, ExprRef, Operator};
 use ruff_python_trivia::TriviaRanges;
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextSize};
 
 use crate::builders::parenthesize_if_expands;
 use crate::comments::{LeadingDanglingTrailingComments, leading_comments, trailing_comments};
@@ -831,17 +831,16 @@ impl<'a> First<'a> {
     }
 }
 
-/// A call chain consists only of attribute access (`.` operator), function/method calls and
-/// subscripts. We use fluent style for the call chain if there are at least two attribute dots
-/// after call parentheses or subscript brackets. In case of fluent style the parentheses/bracket
-/// will close on the previous line and the dot gets its own line, otherwise the line will start
-/// with the closing parentheses/bracket and the dot follows immediately after.
+/// The layout shared by the attribute accesses, calls, and subscripts in a call chain.
+///
+/// We use fluent style if at least two dots follow a call, a subscript, or a parenthesized
+/// expression. In fluent style we can break before these dots. Otherwise, the dot stays
+/// on the same line as the closing parenthesis or bracket.
 ///
 /// Below, the left hand side of the addition has only a single attribute access after a call, the
 /// second `.filter`. The first `.filter` is a call, but it doesn't follow a call. The right hand
 /// side has two, the `.limit_results` after the call and the `.filter` after the subscript, so it
-/// gets formatted in fluent style. The outer expression we assign to `blogs` has zero since the
-/// `.all` follows attribute parentheses and not call parentheses.
+/// gets formatted in fluent style. The outer chain has only one such dot, before `.all()`.
 ///
 /// ```python
 /// blogs = (
@@ -860,8 +859,8 @@ impl<'a> First<'a> {
 /// ).all()
 /// ```
 ///
-/// In [`preview`](crate::preview::is_fluent_layout_split_first_call_enabled), we also track the position of the leftmost call or
-/// subscript on an attribute in the chain and break just before the dot.
+/// In [`preview`](crate::preview::is_fluent_layout_split_first_call_enabled), if the leftmost
+/// call or subscript applies to an attribute, we also break before that attribute's dot.
 ///
 /// So, for example, the right-hand summand in the above expression
 /// would get formatted as:
@@ -877,241 +876,136 @@ impl<'a> First<'a> {
 /// ```
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub enum CallChainLayout {
-    /// The root of a call chain
+    /// The outermost expression determines the layout of the whole chain.
     #[default]
     Default,
 
-    /// A nested call chain element that uses fluent style.
-    Fluent(AttributeState),
+    Fluent {
+        /// Start of the attribute name where preview can insert an extra break.
+        /// In `a.b()[0].c().d` this is the start of `b`, even with the intervening subscript.
+        first_call_or_subscript: Option<TextSize>,
+    },
 
     /// A nested call chain element not using fluent style.
     NonFluent,
 }
 
-/// Records information about the current position within
-/// a call chain.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AttributeState {
-    /// Stores the number of calls or subscripts
-    /// to the left of the current position in a chain.
-    ///
-    /// Consecutive calls/subscripts on a single
-    /// object only count once. For example, if we are at
-    /// `c` in `a.b()[0]()().c()` then this number would be 1.
-    ///
-    /// Caveat: If the root of the chain is parenthesized,
-    /// it contributes +1 to this count, even if it is not
-    /// a call or subscript. But the name
-    /// `CallLikeOrParenthesizedRootPreceding`
-    /// is a tad unwieldy, and this also rarely occurs.
-    CallLikePreceding(u32),
-    /// Indicates that we are at the first called or
-    /// subscripted object in the chain
-    ///
-    /// For example, if we are at `b` in `a.b()[0]()().c()`
-    FirstCallLike,
-    /// Indicates that we are to the left of the first
-    /// called or subscripted object in the chain, and therefore
-    /// need not break.
-    ///
-    /// For example, if we are at `a` in `a.b()[0]()().c()`
-    BeforeFirstCallLike,
-}
-
 impl CallChainLayout {
-    /// Returns new state decreasing count of remaining calls/subscripts
-    /// to traverse, or the state `FirstCallOrSubscript`, as appropriate.
-    #[must_use]
-    fn decrement_call_like_count(self) -> Self {
-        match self {
-            Self::Fluent(AttributeState::CallLikePreceding(x)) => {
-                if x > 1 {
-                    // Recall that we traverse call chains from right to
-                    // left. So after moving from a call/subscript into
-                    // an attribute, we _decrease_ the count of
-                    // _remaining_ calls or subscripts to the left of our
-                    // current position.
-                    Self::Fluent(AttributeState::CallLikePreceding(x - 1))
-                } else {
-                    Self::Fluent(AttributeState::FirstCallLike)
-                }
-            }
-            _ => self,
-        }
-    }
-
-    /// Returns with state change
-    /// `FirstCallOrSubscript` -> `BeforeFirstCallOrSubscript`
-    /// and otherwise returns unchanged.
-    #[must_use]
-    fn transition_after_attribute(self) -> Self {
-        match self {
-            Self::Fluent(AttributeState::FirstCallLike) => {
-                Self::Fluent(AttributeState::BeforeFirstCallLike)
-            }
-            _ => self,
-        }
-    }
-
-    fn is_first_call_like(self) -> bool {
-        matches!(self, Self::Fluent(AttributeState::FirstCallLike))
-    }
-
-    /// Returns either `Fluent` or `NonFluent` depending on a
-    /// heuristic computed for the whole chain.
-    ///
-    /// Explicitly, the criterion to return `Fluent` is
-    /// as follows:
-    ///
-    /// 1. Beginning from the right (i.e. the `expr` itself),
-    ///    traverse inwards past calls, subscripts, and attribute
-    ///    expressions until we meet the first expression that is
-    ///    either none of these or else is parenthesized. This will
-    ///    be the _root_ of the call chain.
-    /// 2. Count the number of _attribute values_ that are _called
-    ///    or subscripted_ in the chain (note that this includes the
-    ///    root but excludes the rightmost attribute in the chain since
-    ///    it is not the _value_ of some attribute).
-    /// 3. If the root is parenthesized, add 1 to that value.
-    /// 4. If the total is at least 2, return `Fluent`. Otherwise
-    ///    return `NonFluent`
+    /// Walks the chain from right to left, stopping at explicit parentheses.
+    /// Count dots, so consecutive calls and subscripts count only once and a final
+    /// call contributes nothing. In `a.b()[0].c().d()` we count the dots before `c` and `d`.
     fn from_expression(mut expr: ExprRef, context: &PyFormatContext) -> Self {
-        // TODO(dylan): Once the fluent layout preview style is
-        // stabilized, see if it is possible to simplify some of
-        // the logic around parenthesized roots. (While supporting
-        // both styles it is more difficult to do this.)
+        let mut break_count = 0;
+        let mut first_call_or_subscript = None;
 
-        // Count of attribute _values_ which are called or
-        // subscripted, after the leftmost parenthesized
-        // value.
-        //
-        // Examples:
-        // ```
-        // # Count of 3 - notice that .d()
-        // # does not contribute
-        // a().b().c[0]()().d()
-        // # Count of 2 - notice that a()
-        // # does not contribute
-        // (a()).b().c[0].d
-        // ```
-        let mut computed_attribute_values_after_parentheses = 0;
-
-        // Similar to the above, but instead looks at all calls
-        // and subscripts rather than looking only at those on
-        // _attribute values_. So this count can differ from the
-        // above.
-        //
-        // Examples of `computed_attribute_values_after_parentheses` vs
-        // `call_like_count`:
-        //
-        // a().b --->  1 vs 1
-        // a.b().c --> 1 vs 1
-        // a.b() --->  0 vs 1
-        let mut call_like_count = 0;
-
-        // Going from right to left, we traverse calls, subscripts,
-        // and attributes until we get to an expression of a different
-        // kind _or_ to a parenthesized expression. This records
-        // the case where we end the traversal at a parenthesized expression.
-        //
-        // In these cases, the inferred semantics of the chain are different.
-        // We interpret this as the user indicating:
-        // "this parenthesized value is the object of interest and we are
-        // doing transformations on it". This increases our confidence that
-        // this should be fluently formatted, and also means we should make
-        // our first break after this value.
-        let mut root_value_parenthesized = false;
         loop {
-            match expr {
-                ExprRef::Attribute(ast::ExprAttribute { value, .. }) => {
-                    // ```
-                    // f().g
-                    // ^^^ value
-                    // data[:100].T
-                    // ^^^^^^^^^^ value
-                    // ```
+            let inner = match expr {
+                ExprRef::Attribute(attribute) => {
+                    let value = attribute.value.as_ref();
                     if context.is_expression_parenthesized(value.into()) {
-                        // `(a).b`. We preserve these parentheses so don't recurse
-                        root_value_parenthesized = true;
+                        // The parentheses tell us where to make the first break.
+                        // Even in preview, keep `.data.filter()` together in
+                        // `(obj).data.filter().agg()` and break before `.data`.
+                        break_count += 1;
+                        first_call_or_subscript = None;
                         break;
-                    } else if matches!(value.as_ref(), Expr::Call(_) | Expr::Subscript(_)) {
-                        computed_attribute_values_after_parentheses += 1;
                     }
-
-                    expr = ExprRef::from(value.as_ref());
+                    if matches!(value, Expr::Call(_) | Expr::Subscript(_)) {
+                        break_count += 1;
+                    }
+                    value
                 }
-                // ```
-                // f()
-                // ^^^ expr
-                // ^ func
-                // data[:100]
-                // ^^^^^^^^^^ expr
-                // ^^^^ value
-                // ```
                 ExprRef::Call(ast::ExprCall { func: inner, .. })
                 | ExprRef::Subscript(ast::ExprSubscript { value: inner, .. }) => {
-                    // We preserve these parentheses so don't recurse
-                    // e.g. (a)[0].x().y().z()
-                    //         ^stop here
                     if context.is_expression_parenthesized(inner.into()) {
+                        // In `(obj)[0].data.filter().agg()`, the subscript ends the
+                        // search, so preview still breaks before `.filter()`.
                         break;
                     }
-
-                    // Accumulate the `call_like_count`, but we only
-                    // want to count things like `a()[0]()()` once.
+                    // Skip consecutive calls and subscripts. If the first call
+                    // is a bare call like `a()`, there's no dot to break before.
                     if !inner.is_call_expr() && !inner.is_subscript_expr() {
-                        call_like_count += 1;
+                        first_call_or_subscript =
+                            inner.as_attribute_expr().map(|attr| attr.attr.start());
                     }
-
-                    expr = ExprRef::from(inner.as_ref());
+                    inner.as_ref()
                 }
-                _ => {
-                    break;
-                }
+                _ => break,
+            };
+            expr = inner.into();
+        }
+        if break_count >= 2 {
+            Self::Fluent {
+                first_call_or_subscript,
             }
+        } else {
+            Self::NonFluent
+        }
+    }
+
+    /// Formats a receiver using the layout of its chain. Parentheses start a new chain.
+    fn fmt_receiver(
+        self,
+        value: &Expr,
+        parenthesized: bool,
+        f: &mut PyFormatter,
+    ) -> FormatResult<()> {
+        if parenthesized {
+            return value.format().with_options(Parentheses::Always).fmt(f);
+        }
+        match value {
+            Expr::Attribute(expr) => expr.format().with_options(self).fmt(f),
+            Expr::Call(expr) => expr.format().with_options(self).fmt(f),
+            Expr::Subscript(expr) => expr.format().with_options(self).fmt(f),
+            _ => value.format().with_options(Parentheses::Never).fmt(f),
+        }
+    }
+
+    /// Determines whether the chain ending in `expr` needs parentheses.
+    /// `receiver` is the function being called or the value of the attribute or subscript.
+    fn needs_parentheses<'a>(
+        mut expr: ExprRef<'a>,
+        mut receiver: &'a Expr,
+        context: &PyFormatContext,
+    ) -> OptionalParentheses {
+        if Self::from_expression(expr, context).is_fluent() {
+            return OptionalParentheses::Multiline;
         }
 
-        if computed_attribute_values_after_parentheses + u32::from(root_value_parenthesized) < 2 {
-            CallChainLayout::NonFluent
-        } else {
-            CallChainLayout::Fluent(AttributeState::CallLikePreceding(
-                // We count a parenthesized root value as an extra
-                // call for the purposes of tracking state.
-                //
-                // The reason is that, in this case, we want the first
-                // "special" break to happen right after the root, as
-                // opposed to right after the first called/subscripted
-                // attribute.
-                //
-                // For example:
-                //
+        // Every unparenthesized prefix of a non-fluent chain is also non-fluent.
+        // Recomputing the layout at each step would take quadratic time.
+        loop {
+            // A subscript's dangling comment is already inside its brackets.
+            if !matches!(expr, ExprRef::Subscript(_)) && context.comments().has_dangling(expr) {
+                return OptionalParentheses::Always;
+            }
+            if context.is_expression_parenthesized(receiver.into()) {
+                // Without outer parentheses the dot would start a new statement:
+                // ```python
+                // variable = (something)  # trailing
+                // .my_attribute
                 // ```
-                // (object_of_interest)
-                // .data.filter()
-                // .agg()
-                // .etc()
-                // ```
-                //
-                // instead of (in preview):
-                //
-                // ```
-                // (object_of_interest)
-                // .data
-                // .filter()
-                // .etc()
-                // ```
-                //
-                // For comparison, if we didn't have parentheses around
-                // the root, we want (and get, in preview):
-                //
-                // ```
-                // object_of_interest.data
-                // .filter()
-                // .agg()
-                // .etc()
-                // ```
-                call_like_count + u32::from(root_value_parenthesized),
-            ))
+                // See https://github.com/astral-sh/ruff/issues/19350
+                if matches!(expr, ExprRef::Attribute(_))
+                    && context
+                        .comments()
+                        .trailing(receiver)
+                        .iter()
+                        .any(|comment| comment.line_position().is_end_of_line())
+                {
+                    return OptionalParentheses::Multiline;
+                }
+                return OptionalParentheses::Never;
+            }
+
+            let inner = match receiver {
+                Expr::Call(call) => &call.func,
+                Expr::Attribute(attribute) => &attribute.value,
+                Expr::Subscript(subscript) => &subscript.value,
+                _ => return receiver.needs_parentheses(expr.into(), context),
+            };
+            expr = receiver.into();
+            receiver = inner;
         }
     }
 
@@ -1130,12 +1024,12 @@ impl CallChainLayout {
                     CallChainLayout::NonFluent
                 }
             }
-            layout @ (CallChainLayout::Fluent(_) | CallChainLayout::NonFluent) => layout,
+            layout @ (CallChainLayout::Fluent { .. } | CallChainLayout::NonFluent) => layout,
         }
     }
 
     fn is_fluent(self) -> bool {
-        matches!(self, CallChainLayout::Fluent(_))
+        matches!(self, CallChainLayout::Fluent { .. })
     }
 }
 

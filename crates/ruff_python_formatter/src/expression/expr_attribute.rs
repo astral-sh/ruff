@@ -6,7 +6,7 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::comments::dangling_comments;
 use crate::expression::CallChainLayout;
-use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses, Parentheses};
+use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses};
 use crate::prelude::*;
 use crate::preview::is_fluent_layout_split_first_call_enabled;
 
@@ -50,42 +50,10 @@ impl FormatNodeRule<ExprAttribute> for FormatExprAttribute {
         }
 
         let format_inner = format_with(|f: &mut PyFormatter| {
-            let parenthesize_value =
-                is_base_ten_number_literal(value.as_ref(), f.context().source()) || {
-                    f.context().is_expression_parenthesized(value.into())
-                };
+            let parenthesize_value = is_base_ten_number_literal(value, f.context().source())
+                || f.context().is_expression_parenthesized(value.into());
 
-            if call_chain_layout.is_fluent() {
-                if parenthesize_value {
-                    // Don't propagate the call chain layout.
-                    value.format().with_options(Parentheses::Always).fmt(f)?;
-                } else {
-                    match value.as_ref() {
-                        Expr::Attribute(expr) => {
-                            expr.format()
-                                .with_options(call_chain_layout.transition_after_attribute())
-                                .fmt(f)?;
-                        }
-                        Expr::Call(expr) => {
-                            expr.format()
-                                .with_options(call_chain_layout.transition_after_attribute())
-                                .fmt(f)?;
-                        }
-                        Expr::Subscript(expr) => {
-                            expr.format()
-                                .with_options(call_chain_layout.transition_after_attribute())
-                                .fmt(f)?;
-                        }
-                        _ => {
-                            value.format().with_options(Parentheses::Never).fmt(f)?;
-                        }
-                    }
-                }
-            } else if parenthesize_value {
-                value.format().with_options(Parentheses::Always).fmt(f)?;
-            } else {
-                value.format().with_options(Parentheses::Never).fmt(f)?;
-            }
+            call_chain_layout.fmt_receiver(value, parenthesize_value, f)?;
 
             // Always add a line break if the value is parenthesized and there's an
             // end of line comment on the same line as the closing parenthesis.
@@ -132,19 +100,16 @@ impl FormatNodeRule<ExprAttribute> for FormatExprAttribute {
             //      .filter()
             //  )
             // ```
-            else if call_chain_layout.is_fluent() {
-                if parenthesize_value
+            else if let CallChainLayout::Fluent {
+                first_call_or_subscript,
+            } = call_chain_layout
+                && (parenthesize_value
                     || value.is_call_expr()
                     || value.is_subscript_expr()
-                    || (
-                        // Remember to update the doc-comment above when
-                        // stabilizing this behavior.
-                        is_fluent_layout_split_first_call_enabled(f.context())
-                            && call_chain_layout.is_first_call_like()
-                    )
-                {
-                    soft_line_break().fmt(f)?;
-                }
+                    || (first_call_or_subscript == Some(attr.start())
+                        && is_fluent_layout_split_first_call_enabled(f.context())))
+            {
+                soft_line_break().fmt(f)?;
             }
 
             // Identify dangling comments before and after the dot:
@@ -206,31 +171,7 @@ impl NeedsParentheses for ExprAttribute {
         _parent: AnyNodeRef,
         context: &PyFormatContext,
     ) -> OptionalParentheses {
-        // Checks if there are any own line comments in an attribute chain (a.b.c).
-        if CallChainLayout::from_expression(self.into(), context).is_fluent() {
-            OptionalParentheses::Multiline
-        } else if context.comments().has_dangling(self) {
-            OptionalParentheses::Always
-        } else if context.is_expression_parenthesized(self.value.as_ref().into()) {
-            // We have to avoid creating syntax errors like
-            // ```python
-            // variable = (something) # trailing
-            // .my_attribute
-            // ```
-            // See https://github.com/astral-sh/ruff/issues/19350
-            if context
-                .comments()
-                .trailing(self.value.as_ref())
-                .iter()
-                .any(|comment| comment.line_position().is_end_of_line())
-            {
-                OptionalParentheses::Multiline
-            } else {
-                OptionalParentheses::Never
-            }
-        } else {
-            self.value.needs_parentheses(self.into(), context)
-        }
+        CallChainLayout::needs_parentheses(self.into(), &self.value, context)
     }
 }
 
