@@ -4,13 +4,15 @@ use std::cell::RefCell;
 use std::fmt;
 
 use ruff_db::PythonFile;
-use ruff_db::diagnostic::{Diagnostic, Severity};
+use ruff_db::diagnostic::{
+    Annotation, Diagnostic, DiagnosticId, DiagnosticTag, IntoDiagnosticMessage, Severity, Span,
+};
 use ruff_db::files::File;
 use ruff_text_size::TextRange;
 use ty_python_core::ProgramFile;
 
 use crate::Db;
-use crate::lint::{LintId, LintMetadata, LintSource};
+use crate::lint::{LintId, LintMetadata, LintSource, lint_documentation_url};
 use crate::suppression::{FileSuppressionId, suppressions};
 use crate::types::TypeCheckDiagnostics;
 
@@ -101,11 +103,36 @@ impl<'db> LintContext<'db> {
         true
     }
 
+    /// Start a diagnostic for a selected lint. The caller is responsible for
+    /// checking suppressions and, during inference, reachability.
+    pub(crate) fn report_lint_unchecked(
+        &self,
+        id: LintId,
+        range: TextRange,
+        severity: Severity,
+        source: Option<LintSource>,
+    ) -> LintDiagnosticGuardBuilder<'_, 'db> {
+        LintDiagnosticGuardBuilder {
+            ctx: self,
+            id,
+            severity,
+            source,
+            primary_range: range,
+            message_override: None,
+        }
+    }
+
     pub(crate) fn has_diagnostics(&self) -> bool {
         !self.diagnostics.borrow().is_empty()
     }
 
-    pub(crate) fn push_diagnostic(&self, diagnostic: Diagnostic) {
+    pub(super) fn push_diagnostic(&self, mut diagnostic: Diagnostic) {
+        if let DiagnosticId::Lint(lint_name) = diagnostic.id()
+            && diagnostic.documentation_url().is_none()
+        {
+            diagnostic.set_documentation_url(Some(lint_documentation_url(lint_name)));
+        }
+
         self.diagnostics.borrow_mut().push(diagnostic);
     }
 
@@ -137,5 +164,245 @@ impl UsedSuppressions<'_> {
 
     pub(crate) fn len(&self) -> usize {
         self.0.borrow().used_len()
+    }
+}
+
+/// An abstraction for mutating a diagnostic through the lense of a lint.
+///
+/// Callers can build this guard by starting with `InferContext::report_lint`.
+///
+/// There are two primary functions of this guard, which mutably derefs to
+/// a `Diagnostic`:
+///
+/// * On `Drop`, the underlying diagnostic is added to the lint context.
+/// * Some convenience methods for mutating the underlying `Diagnostic`
+///   in lint context. For example, `LintDiagnosticGuard::set_primary_annotation_message`
+///   will attach a message to the primary span on the diagnostic.
+pub(crate) struct LintDiagnosticGuard<'ctx, 'db> {
+    /// The lint context.
+    ctx: &'ctx LintContext<'db>,
+    /// The diagnostic that we want to report.
+    ///
+    /// This is always `Some` until the `Drop` impl.
+    diag: Option<Diagnostic>,
+
+    source: Option<LintSource>,
+    message_override: Option<String>,
+}
+
+impl LintDiagnosticGuard<'_, '_> {
+    /// Set the message on the primary annotation for this diagnostic.
+    ///
+    /// If a message already exists on the primary annotation, then this
+    /// overwrites the existing message.
+    ///
+    /// This message is associated with the primary annotation created
+    /// for every `Diagnostic` that uses the `LintDiagnosticGuard` API.
+    /// Specifically, the annotation is derived from the `TextRange` given to
+    /// the lint when the diagnostic is built.
+    ///
+    /// Callers can add additional primary or secondary annotations via the
+    /// `DerefMut` trait implementation to a `Diagnostic`.
+    pub(crate) fn set_primary_annotation_message(&mut self, message: impl IntoDiagnosticMessage) {
+        // N.B. It is normally bad juju to define `self` methods
+        // on types that implement `Deref`. Instead, it's idiomatic
+        // to do `fn foo(this: &mut LintDiagnosticGuard)`, which in
+        // turn forces callers to use
+        // `LintDiagnosticGuard(&mut guard, message)`. But this is
+        // supremely annoying for what is expected to be a common
+        // case.
+        //
+        // Moreover, most of the downside that comes from these sorts
+        // of methods is a semver hazard. Because the deref target type
+        // could also define a method by the same name, and that leads
+        // to confusion. But we own all the code involved here and
+        // there is no semver boundary. So... ¯\_(ツ)_/¯ ---AG
+
+        // OK because we know the diagnostic was constructed with a single
+        // primary annotation that will always come before any other annotation
+        // in the diagnostic. (This relies on the `Diagnostic` API not exposing
+        // any methods for removing annotations or re-ordering them, which is
+        // true as of 2025-04-11.)
+        let ann = self.primary_annotation_mut().unwrap();
+        ann.set_message(message);
+    }
+
+    /// Adds a tag on the primary annotation for this diagnostic.
+    ///
+    /// This tag is associated with the primary annotation created
+    /// for every `Diagnostic` that uses the `LintDiagnosticGuard` API.
+    /// Specifically, the annotation is derived from the `TextRange` given to
+    /// the lint when the diagnostic is built.
+    ///
+    /// Callers can add additional primary or secondary annotations via the
+    /// `DerefMut` trait implementation to a `Diagnostic`.
+    pub(crate) fn add_primary_tag(&mut self, tag: DiagnosticTag) {
+        let ann = self.primary_annotation_mut().unwrap();
+        ann.push_tag(tag);
+    }
+}
+
+impl std::ops::Deref for LintDiagnosticGuard<'_, '_> {
+    type Target = Diagnostic;
+
+    fn deref(&self) -> &Diagnostic {
+        // OK because `self.diag` is only `None` within `Drop`.
+        self.diag.as_ref().unwrap()
+    }
+}
+
+/// Return a mutable borrow of the diagnostic in this guard.
+///
+/// Callers may mutate the diagnostic to add new sub-diagnostics
+/// or annotations.
+///
+/// The diagnostic is added to the lint context
+/// when this guard is dropped.
+impl std::ops::DerefMut for LintDiagnosticGuard<'_, '_> {
+    fn deref_mut(&mut self) -> &mut Diagnostic {
+        // OK because `self.diag` is only `None` within `Drop`.
+        self.diag.as_mut().unwrap()
+    }
+}
+
+/// Finishes use of this guard.
+///
+/// This will add the lint as a diagnostic to the lint context.
+impl Drop for LintDiagnosticGuard<'_, '_> {
+    fn drop(&mut self) {
+        // OK because the only way `self.diag` is `None`
+        // is via this impl, which can only run at most
+        // once.
+        let mut diag = self.diag.take().unwrap();
+
+        if let Some(message_override) = self.message_override.take() {
+            let primary_annotation_has_message = diag
+                .primary_annotation()
+                .and_then(Annotation::get_message)
+                .is_some_and(|message| !message.is_empty());
+            let original_message = diag.headline_message().to_string();
+            if primary_annotation_has_message {
+                diag.prepend_info(original_message);
+            } else if let Some(annotation) = diag.primary_annotation_mut() {
+                annotation.set_message(original_message);
+            }
+
+            diag.set_headline_message(message_override);
+            diag.clear_concise_message();
+        }
+
+        if let Some(source) = self.source
+            && self.ctx.db.verbose()
+        {
+            let rule = diag.id();
+
+            diag.info(match source {
+                LintSource::Default => {
+                    format!("rule `{rule}` is enabled by default")
+                }
+                LintSource::Cli => {
+                    format!("rule `{rule}` was selected on the command line")
+                }
+                LintSource::File => {
+                    format!("rule `{rule}` was selected in the configuration file")
+                }
+                LintSource::ScriptMetadata => {
+                    format!("rule `{rule}` was selected in script metadata")
+                }
+                LintSource::Editor => {
+                    format!("rule `{rule}` was selected in the editor settings")
+                }
+                LintSource::UvMetadata => {
+                    format!("rule `{rule}` was selected by uv metadata")
+                }
+            });
+        }
+
+        self.ctx.push_diagnostic(diag);
+    }
+}
+
+/// A builder for constructing a lint diagnostic guard.
+///
+/// This type exists to separate the phases of "check if a diagnostic should
+/// be reported" and "build the actual diagnostic." It's why, for example,
+/// `InferContext::report_lint` only requires a `LintMetadata` (and a range),
+/// but this builder further requires a message before one can mutate the
+/// diagnostic. This is because the `LintMetadata` can be used to derive
+/// the diagnostic ID and its severity (based on configuration). Combined
+/// with a message you get the minimum amount of data required to build a
+/// `Diagnostic`.
+///
+/// Additionally, the range is used to construct a primary annotation (without
+/// a message) using the file current being type checked. The range given to
+/// `InferContext::report_lint` must be from the file currently being type
+/// checked.
+///
+/// If callers need to report a diagnostic with an identifier type other
+/// than `DiagnosticId::Lint`, then they should use the more general
+/// `InferContext::report_diagnostic` API. But note that this API will not take
+/// rule selection or suppressions into account.
+///
+/// # When is the diagnostic added?
+///
+/// When a builder is not returned by `InferContext::report_lint`, then
+/// it is known that the diagnostic should not be reported. This can happen
+/// when the diagnostic is disabled or suppressed (among other reasons).
+///
+/// Dropping the builder alone does not report anything. Dropping the guard
+/// returned by [`Self::into_diagnostic`] adds the diagnostic to the context.
+pub(crate) struct LintDiagnosticGuardBuilder<'ctx, 'db> {
+    ctx: &'ctx LintContext<'db>,
+    id: LintId,
+    severity: Severity,
+    source: Option<LintSource>,
+    primary_range: TextRange,
+    message_override: Option<(String, String)>,
+}
+
+impl<'ctx, 'db> LintDiagnosticGuardBuilder<'ctx, 'db> {
+    /// Create a new lint diagnostic guard.
+    ///
+    /// This initializes a new diagnostic using the given message along with
+    /// the ID and severity derived from the `LintMetadata` used to create
+    /// this builder. The diagnostic also includes a primary annotation
+    /// without a message. To add a message to this primary annotation, use
+    /// `LintDiagnosticGuard::set_primary_annotation_message`.
+    ///
+    /// The diagnostic can be further mutated on the guard via its `DerefMut`
+    /// impl to `Diagnostic`.
+    ///
+    /// If a message override is present, it is applied when the diagnostic is finalized. `message`
+    /// is retained on the primary annotation if the annotation has no message, or as an info
+    /// sub-diagnostic otherwise. Any custom concise message is discarded.
+    pub(crate) fn into_diagnostic(
+        self,
+        message: impl IntoDiagnosticMessage,
+    ) -> LintDiagnosticGuard<'ctx, 'db> {
+        // This is why `LintDiagnosticGuard::set_primary_annotation_message` exists.
+        // We add the primary annotation here (because it's required). Without a message
+        // override, its optional message can be added later via `set_primary_annotation_message`.
+        let primary_span = Span::from(self.ctx.file).with_range(self.primary_range);
+        let mut diag = Diagnostic::new(DiagnosticId::Lint(self.id.name()), self.severity, message);
+        diag.annotate(Annotation::primary(primary_span));
+        let message_override = self.message_override.map(|(message, info)| {
+            diag.info(info);
+            message
+        });
+
+        LintDiagnosticGuard {
+            ctx: self.ctx,
+            source: self.source,
+            diag: Some(diag),
+            message_override,
+        }
+    }
+
+    /// Replace the headline message when the diagnostic is finalized and add an info
+    /// sub-diagnostic. The original message is retained on the primary annotation if it has no
+    /// message, or as an info sub-diagnostic otherwise.
+    pub(crate) fn with_message_override(mut self, message: String, info: &str) -> Self {
+        self.message_override = Some((message, info.to_string()));
+        self
     }
 }

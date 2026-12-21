@@ -123,7 +123,7 @@ impl LintMetadata {
         self.documentation_lines().join("\n")
     }
 
-    pub(crate) fn documentation_url(&self) -> String {
+    fn documentation_url(&self) -> String {
         lint_documentation_url(self.name())
     }
 

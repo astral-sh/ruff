@@ -1,7 +1,7 @@
-use crate::{Db, PythonVersionSource, PythonVersionWithSource, lint::lint_documentation_url};
+use crate::{Db, PythonVersionSource, PythonVersionWithSource};
 use levenshtein::{HideUnderscoredSuggestions, find_best_suggestion};
 use ruff_db::{
-    diagnostic::{Annotation, Diagnostic, DiagnosticId, SubDiagnostic, SubDiagnosticSeverity},
+    diagnostic::{Annotation, Diagnostic, SubDiagnostic, SubDiagnosticSeverity},
     files::File,
 };
 use std::fmt::Write;
@@ -9,7 +9,7 @@ use std::fmt::Write;
 mod context;
 mod levenshtein;
 
-pub(crate) use context::LintContext;
+pub(crate) use context::{LintContext, LintDiagnosticGuard, LintDiagnosticGuardBuilder};
 
 /// Suggest a name from `existing_names` that is similar to `wrong_name`.
 pub(crate) fn did_you_mean<'a, O, I>(options: O, typo: &str) -> Option<&'a str>
@@ -239,7 +239,7 @@ impl Drop for DiagnosticGuard<'_, '_> {
         // OK because the only way `self.diag` is `None`
         // is via this impl, which can only run at most
         // once.
-        let mut diag = self.diag.take().unwrap();
+        let diag = self.diag.take().unwrap();
 
         let Some(ann) = diag.primary_annotation() else {
             panic!(
@@ -260,12 +260,6 @@ impl Drop for DiagnosticGuard<'_, '_> {
              {got_file:?} and we expected {expected_file:?}",
             id = diag.id(),
         );
-
-        if let DiagnosticId::Lint(lint_name) = diag.id()
-            && diag.documentation_url().is_none()
-        {
-            diag.set_documentation_url(Some(lint_documentation_url(lint_name)));
-        }
 
         self.context.push_diagnostic(diag);
     }
