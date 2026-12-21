@@ -1,13 +1,14 @@
-use ruff_formatter::write;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::{Expr, ExprYield, ExprYieldFrom};
 use ruff_text_size::{Ranged, TextRange};
 
+use crate::expression::expr_tuple::TupleParentheses;
 use crate::expression::maybe_parenthesize_expression;
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, Parenthesize, is_type_annotation_of,
 };
 use crate::prelude::*;
+use crate::preview::is_parenthesize_tuple_in_yield_enabled;
 
 pub(super) enum AnyExpressionYield<'a> {
     Yield(&'a ExprYield),
@@ -104,18 +105,24 @@ impl Format<PyFormatContext<'_>> for AnyExpressionYield<'_> {
             "yield"
         };
 
+        token(keyword).fmt(f)?;
         if let Some(val) = self.value() {
-            write!(
-                f,
-                [
-                    token(keyword),
-                    space(),
-                    maybe_parenthesize_expression(val, self, Parenthesize::Optional)
-                ]
-            )?;
-        } else {
-            // ExprYieldFrom always has Some(value) so we should never get a bare `yield from`
-            write!(f, [token(keyword)])?;
+            space().fmt(f)?;
+            // A call in a pair can split its arguments without wrapping the
+            // entire yielded tuple. `yield from` requires a single expression.
+            if let Expr::Tuple(tuple) = val
+                && !self.is_yield_from()
+                && is_parenthesize_tuple_in_yield_enabled(f.context())
+                && !f.context().is_expression_parenthesized(val.into())
+                && !f.context().comments().has(val)
+            {
+                tuple
+                    .format()
+                    .with_options(TupleParentheses::OptionalParentheses)
+                    .fmt(f)?;
+            } else {
+                maybe_parenthesize_expression(val, self, Parenthesize::Optional).fmt(f)?;
+            }
         }
         Ok(())
     }
