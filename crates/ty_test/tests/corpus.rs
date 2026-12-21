@@ -8,7 +8,6 @@ use ruff_db::vendored::VendoredFileSystem;
 use ty_python_core::program::ProgramSettings;
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
-use ty_python_semantic::pull_types::pull_types;
 use ty_python_semantic::{
     AnalysisSettings, Db as _, PythonVersionWithSource, check_file_unwrap, default_lint_registry,
 };
@@ -16,6 +15,7 @@ use ty_python_semantic::{
 use ruff_db::diagnostic::Diagnostic;
 use test_case::test_case;
 use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
+use ty_test::pull_types;
 
 fn get_cargo_workspace_root() -> anyhow::Result<&'static SystemPath> {
     SystemPath::new(env!("CARGO_MANIFEST_DIR"))

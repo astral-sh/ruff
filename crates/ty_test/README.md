@@ -3,7 +3,7 @@
 Any Markdown file can be a test suite.
 
 In order for it to be run as one, `ty_test::run` must be called with its path; see
-`crates/ty_python_semantic/tests/mdtest.rs` for an example that treats all Markdown files
+`crates/ty_test/tests/mdtest.rs` for an example that treats all Markdown files
 under a certain directory as test suites.
 
 A Markdown test suite can contain any number of tests. A test consists of one or more embedded
@@ -333,7 +333,7 @@ This configuration will apply to all tests in the same section, and all nested s
 section. Nested sections can override configurations from their parent sections.
 
 To enable logging in an mdtest, set `log = true` at the top level of the TOML block.
-See [`MarkdownTestConfig`](https://github.com/astral-sh/ruff/blob/main/crates/ty_test/src/config.rs)
+See [`MarkdownTestConfig`](https://github.com/astral-sh/ruff/blob/main/crates/ty_test/src/mdtest/config.rs)
 for the full list of supported configuration options.
 
 ### Testing with external dependencies

@@ -1,4 +1,4 @@
-use crate::config::{Analysis, Rules, ScriptMetadata};
+use super::config::{Analysis, Rules, ScriptMetadata};
 use camino::{Utf8Component, Utf8PathBuf};
 use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::{Diagnostic, LintName, Severity};

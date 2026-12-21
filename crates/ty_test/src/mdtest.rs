@@ -1,0 +1,604 @@
+use self::config::{Log, MarkdownTestConfig, SystemKind};
+use crate::pull_types;
+use anyhow::{anyhow, bail};
+use camino::Utf8Path;
+pub use mdtest::RunOptions;
+use mdtest::parser;
+use mdtest::{DiagnosticAssertions, Failure, Fixture, TestContext, TestFile, attempt_test};
+use ruff_db::Db;
+use ruff_db::cancellation::CancellationTokenSource;
+use ruff_db::diagnostic::DiagnosticId;
+use ruff_db::files::{FileRootKind, system_path_to_file};
+use ruff_db::system::{DbWithWritableSystem as _, SystemPath, SystemPathBuf};
+use ruff_db::testing::{setup_logging, setup_logging_with_filter};
+use ruff_diagnostics::Applicability;
+use ruff_python_ast::PythonVersion;
+use ruff_source_file::OneIndexed;
+use std::assert_matches;
+use std::fmt::Write;
+use ty_module_resolver::{
+    Module, SearchPath, SearchPathSettings, list_modules, resolve_module_confident,
+};
+use ty_python_core::TestProgramDb as _;
+use ty_python_core::platform::PythonPlatform;
+use ty_python_core::program::{FallibleStrategy, ProgramSettings};
+use ty_python_semantic::{
+    Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
+    SysPrefixPathOrigin, fix_all_diagnostics,
+};
+
+mod config;
+mod db;
+mod external_dependencies;
+mod ruff;
+
+pub use ruff::run_ruff_pull_types;
+
+/// Set to "1" to run tests that include external dependencies.
+const MDTEST_EXTERNAL: &str = "MDTEST_EXTERNAL";
+
+/// Runs the selected Markdown sections and returns a report of any failures.
+pub fn run(
+    absolute_fixture_path: &Utf8Path,
+    relative_fixture_path: &Utf8Path,
+    source: &str,
+    short_title: &str,
+    test_name: &str,
+    options: RunOptions,
+) -> anyhow::Result<()> {
+    let mut db = db::Db::setup();
+    let fixture = Fixture {
+        path: absolute_fixture_path,
+        relative_path: relative_fixture_path,
+        test_name,
+        crate_name: "ty_python_semantic",
+    };
+    let suite =
+        parse(short_title, source).map_err(|err| anyhow!("Failed to parse fixture: {err}"))?;
+
+    suite.run(&fixture, |test, cx| {
+        run_test(&mut db, absolute_fixture_path, test, cx, options)
+    })
+}
+
+fn run_test(
+    db: &mut db::Db,
+    absolute_fixture_path: &Utf8Path,
+    test: &parser::MarkdownTest<'_, '_, MarkdownTestConfig>,
+    cx: &mut TestContext<'_>,
+    options: RunOptions,
+) -> anyhow::Result<()> {
+    let _tracing = test.configuration().log.as_ref().and_then(|log| match log {
+        Log::Bool(enabled) => enabled.then(setup_logging),
+        Log::Filter(filter) => setup_logging_with_filter(filter),
+    });
+
+    // Initialize the system and remove all files and directories to reset the system to a clean state.
+    match test.configuration().system.unwrap_or_default() {
+        SystemKind::InMemory => {
+            db.use_in_memory_system();
+        }
+        SystemKind::Os => {
+            let dir = tempfile::TempDir::new().expect("Creating a temporary directory to succeed");
+            let root_path = dir
+                .path()
+                .canonicalize()
+                .expect("Canonicalizing to succeed");
+            let root_path = SystemPathBuf::from_path_buf(root_path)
+                .expect("Temp directory to be a valid UTF8 path")
+                .simplified()
+                .to_path_buf();
+
+            db.use_os_system_with_temp_dir(root_path, dir);
+        }
+    }
+
+    let project_root = SystemPathBuf::from("/src");
+    db.create_directory_all(&project_root)
+        .expect("Creating the project root to succeed");
+    db.files()
+        .try_add_root(db, &project_root, FileRootKind::Project);
+
+    let src_path = project_root.clone();
+    let custom_typeshed_path = test.configuration().typeshed();
+    let python_version = test.configuration().python_version().unwrap_or_default();
+
+    // Setup virtual environment with dependencies if specified
+    let venv_for_external_dependencies = SystemPathBuf::from("/.venv");
+    if let Some(dependencies) = test.configuration().dependencies() {
+        if !std::env::var(MDTEST_EXTERNAL).is_ok_and(|v| v == "1") {
+            return cx.skip("External dependencies require MDTEST_EXTERNAL=1");
+        }
+
+        let python_platform = test.configuration().python_platform().expect(
+            "Tests with external dependencies must specify `python-platform` in the configuration",
+        );
+
+        let lockfile_path = absolute_fixture_path.with_extension("lock");
+
+        external_dependencies::setup_venv(
+            db,
+            dependencies,
+            python_version,
+            &python_platform,
+            &venv_for_external_dependencies,
+            &lockfile_path,
+        )
+        .expect("Failed to setup in-memory virtual environment with dependencies");
+    }
+
+    let mut typeshed_files = vec![];
+    let mut has_custom_versions_file = false;
+
+    let test_files: Vec<_> = test
+        .files()
+        .filter_map(|embedded| {
+            if embedded.lang == "ignore" {
+                return None;
+            }
+
+            assert_matches!(
+                embedded.lang,
+                "py" | "pyi" | "python" | "ipynb" | "text" | "cfg" | "pth",
+                "Supported file types are: py (or python), pyi, ipynb, text, cfg and ignore"
+            );
+
+            let mut full_path = embedded.full_path(&project_root);
+
+            if let Some(relative_path_to_custom_typeshed) = custom_typeshed_path
+                .and_then(|typeshed| full_path.strip_prefix(typeshed.join("stdlib")).ok())
+            {
+                if relative_path_to_custom_typeshed.as_str() == "VERSIONS" {
+                    has_custom_versions_file = true;
+                } else if relative_path_to_custom_typeshed
+                    .extension()
+                    .is_some_and(|ext| ext == "pyi")
+                {
+                    typeshed_files.push(relative_path_to_custom_typeshed.to_path_buf());
+                }
+            } else if let Some(site_packages_path) =
+                expand_site_packages_placeholder(&full_path, python_version)
+            {
+                full_path = site_packages_path;
+            }
+
+            let temp_string;
+            let to_write = if embedded.lang == "pth" && !embedded.code.starts_with('/') {
+                // Make any relative .pths be relative to src_path
+                temp_string = format!("{src_path}/{}", embedded.code);
+                &*temp_string
+            } else {
+                &*embedded.code
+            };
+
+            db.write_file(&full_path, to_write).unwrap();
+
+            if !(full_path.starts_with(&src_path)
+                && matches!(embedded.lang, "py" | "python" | "pyi" | "ipynb"))
+            {
+                // These files need to be written to the file system (above), but we don't run any checks on them.
+                return None;
+            }
+
+            let file = system_path_to_file(db, full_path).unwrap();
+
+            Some(TestFile {
+                file,
+                source: embedded,
+            })
+        })
+        .collect();
+
+    // Create a custom typeshed `VERSIONS` file if none was provided.
+    if let Some(typeshed_path) = custom_typeshed_path {
+        db.files()
+            .try_add_root(db, typeshed_path, FileRootKind::SearchPath);
+        if !has_custom_versions_file {
+            let versions_file = typeshed_path.join("stdlib/VERSIONS");
+            let contents = typeshed_files
+                .iter()
+                .fold(String::new(), |mut content, path| {
+                    // This is intentionally kept simple:
+                    let module_name = path
+                        .as_str()
+                        .trim_end_matches(".pyi")
+                        .trim_end_matches("/__init__")
+                        .replace('/', ".");
+                    let _ = writeln!(content, "{module_name}: 3.8-");
+                    content
+                });
+            db.write_file(&versions_file, contents).unwrap();
+        }
+    }
+
+    let configuration = test.configuration();
+
+    let python = if configuration.dependencies().is_some() {
+        // If dependencies were specified, use the venv we just set up
+        Some(venv_for_external_dependencies.as_path())
+    } else {
+        configuration.python()
+    };
+    let python_environment = python.map(|python| {
+        PythonEnvironment::new(python, SysPrefixPathOrigin::PythonCliFlag, db.system())
+            .expect("Python environment to point to a valid path")
+    });
+    let site_packages_paths = python_environment.as_ref().map_or_default(|environment| {
+        environment
+            .site_packages_paths(db.system())
+            .expect("Python environment to be valid")
+            .into_vec()
+    });
+
+    // Make any relative extra-paths be relative to src_path
+    let extra_paths = configuration
+        .extra_paths()
+        .unwrap_or_default()
+        .iter()
+        .map(|path| {
+            let path = if path.is_absolute() {
+                path.clone()
+            } else {
+                src_path.join(path)
+            };
+            expand_site_packages_placeholder(&path, python_version).unwrap_or(path)
+        })
+        .collect();
+
+    let settings = ProgramSettings {
+        python_environment: Ok(python_environment),
+        python_version: PythonVersionWithSource {
+            version: python_version,
+            source: PythonVersionSource::Cli,
+        },
+        python_platform: configuration
+            .python_platform()
+            .unwrap_or(PythonPlatform::Identifier("linux".to_string())),
+        search_paths: SearchPathSettings {
+            src_roots: vec![src_path],
+            extra_paths,
+            custom_typeshed: custom_typeshed_path.map(SystemPath::to_path_buf),
+            site_packages_paths,
+            real_stdlib_path: None,
+        }
+        .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
+        .expect("Failed to resolve search path settings"),
+    };
+
+    db.update_program(settings);
+    db.update_analysis_options(configuration.analysis.as_ref());
+    db.update_dependency_metadata(
+        configuration
+            .dependency_metadata
+            .as_ref()
+            .map(|fixture| &fixture.metadata),
+    );
+    db.update_mdtest_rule_selection(configuration.rules.as_ref(), options.default_error_rule);
+    db.set_verbosity(test.configuration().verbose());
+
+    let mut all_diagnostics = vec![];
+
+    let assertions = DiagnosticAssertions::new(db, "ty", options)
+        .with_snapshot_filter(normalize_site_packages_paths);
+    let mut any_pull_types_failures = false;
+    let mut panic_info = None;
+
+    for test_file in &test_files {
+        let diagnostics = match attempt_test(
+            |file| ty_python_semantic::Db::check_file(db, file),
+            test_file,
+        ) {
+            Ok(diagnostics) => diagnostics,
+            Err(error) => {
+                if test.should_expect_panic().is_ok() {
+                    panic_info = Some(error.info);
+                } else {
+                    error.report(db, cx, "run mdtest", None, options.qualifier);
+                }
+                continue;
+            }
+        };
+
+        assertions.check_file(cx, test_file, python_version, &diagnostics);
+        all_diagnostics.extend(diagnostics);
+
+        if let Err(error) = attempt_test(|file| pull_types(db, db.program_file(file)), test_file) {
+            any_pull_types_failures = true;
+            if !test.should_skip_pulling_types() {
+                error.report(
+                    db,
+                    cx,
+                    "\"pull types\"",
+                    Some(
+                        "Note: either fix the panic or add the `<!-- pull-types:skip -->` \
+                        directive to this test",
+                    ),
+                    options.qualifier,
+                );
+            }
+        }
+    }
+
+    mdtest::check_panic(test, panic_info);
+
+    if test.should_skip_pulling_types() && !any_pull_types_failures {
+        cx.fail_at(
+            test_files[0].source,
+            OneIndexed::MIN,
+            options.qualifier,
+            &Failure::new(
+                "Remove the `<!-- pull-types:skip -->` directive from this test: pulling types \
+                 succeeded for all files in the test.",
+            ),
+        );
+    }
+
+    // Test to fix all fixable diagnostics and verify that they don't introduce any syntax errors.
+    // But don't try to run fixes for tests that are expected to panic.
+    if test.should_expect_panic().is_err() {
+        let token_source = CancellationTokenSource::new();
+        let result = fix_all_diagnostics(
+            db,
+            all_diagnostics,
+            Applicability::Unsafe,
+            &token_source.token(),
+            None,
+        )
+        .expect("to succeed because fixing is never cancelled");
+
+        let mut fatals = match result {
+            FixAllResult::Unchanged(diagnostics) => diagnostics,
+            FixAllResult::Fixed { count, errors } => {
+                tracing::debug!("Fixed {count} diagnostics");
+                errors
+            }
+        };
+
+        fatals.retain(|diagnostic| diagnostic.id() == DiagnosticId::InternalError);
+
+        for diagnostic in fatals {
+            let ty_file = diagnostic.expect_primary_span().expect_ty_file();
+
+            let test_file = test_files
+                .iter()
+                .find(|test_file| test_file.file == ty_file)
+                .unwrap_or(&test_files[0]);
+
+            cx.fail_at(
+                test_file.source,
+                OneIndexed::MIN,
+                options.qualifier,
+                &Failure::new(format_args!(
+                    "Fixing the diagnostics caused a fatal error:\n{}",
+                    mdtest::render_diagnostic(db, "ty", &diagnostic)
+                )),
+            );
+        }
+    }
+
+    if let Err(inconsistencies) = run_module_resolution_consistency_test(db) {
+        for inconsistency in inconsistencies {
+            cx.fail(inconsistency);
+        }
+    }
+
+    Ok(())
+}
+
+/// Reports an inconsistency between "list modules" and "resolve module."
+///
+/// Values of this type are only constructed when `from_list` and
+/// `from_resolve` are not equivalent.
+struct ModuleInconsistency<'db> {
+    db: &'db db::Db,
+    /// The module returned from `list_module`.
+    from_list: Module<'db>,
+    /// The module returned, if any, from `resolve_module`.
+    from_resolve: Option<Module<'db>>,
+}
+
+/// Tests that "list modules" is consistent with "resolve module."
+///
+/// This only checks that everything returned by `list_module` is the
+/// identical module we get back from `resolve_module`. It does not
+/// check that all possible outputs of `resolve_module` are captured by
+/// `list_module`.
+fn run_module_resolution_consistency_test(db: &db::Db) -> Result<(), Vec<ModuleInconsistency<'_>>> {
+    let mut errs = vec![];
+    let environment = db.program().resolver_environment(db);
+    for from_list in list_modules(db, environment).iter().copied() {
+        // TODO: For now list_modules does not partake in desperate module resolution so
+        // only compare against confident module resolution.
+        errs.push(
+            match resolve_module_confident(db, environment, from_list.name(db)) {
+                None => ModuleInconsistency {
+                    db,
+                    from_list,
+                    from_resolve: None,
+                },
+                Some(from_resolve) if from_list != from_resolve => ModuleInconsistency {
+                    db,
+                    from_list,
+                    from_resolve: Some(from_resolve),
+                },
+                _ => continue,
+            },
+        );
+    }
+    errs.is_empty().ok_or(errs)
+}
+
+impl std::fmt::Display for ModuleInconsistency<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        fn fmt_module(
+            db: &db::Db,
+            f: &mut std::fmt::Formatter,
+            module: &Module<'_>,
+        ) -> std::fmt::Result {
+            let name = module.name(db);
+            let path = module
+                .file(db)
+                .map(|file| file.path(db).to_string())
+                .unwrap_or_else(|| "N/A".to_string());
+            let search_path = module
+                .search_path(db)
+                .map(SearchPath::to_string)
+                .unwrap_or_else(|| "N/A".to_string());
+            let known = module
+                .known(db)
+                .map(|known| known.to_string())
+                .unwrap_or_else(|| "N/A".to_string());
+            write!(
+                f,
+                "Module(\
+                   name={name}, \
+                   file={path}, \
+                   kind={kind:?}, \
+                   search_path={search_path}, \
+                   known={known}\
+                 )",
+                kind = module.kind(db),
+            )
+        }
+        write!(f, "Found ")?;
+        fmt_module(self.db, f, &self.from_list)?;
+        match self.from_resolve {
+            None => write!(
+                f,
+                " when listing modules, but `resolve_module` returned `None`",
+            )?,
+            Some(ref got) => {
+                write!(f, " when listing modules, but `resolve_module` returned ")?;
+                fmt_module(self.db, f, got)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+// Site-packages placeholders are specific to ty's fixtures. Keeping their normalization outside
+// the shared mdtest crate avoids rewriting Ruff snapshots or paths in displayed source and messages.
+fn normalize_site_packages_paths(rendered: &str, python_version: PythonVersion) -> String {
+    let unix_site_packages_path = format!("/lib/python{python_version}/site-packages/");
+    let mut normalized = String::with_capacity(rendered.len());
+
+    for line in rendered.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+
+        if trimmed.starts_with("--> ") || trimmed.starts_with("::: ") {
+            let line = line
+                .replace(&unix_site_packages_path, "/<path-to-site-packages>/")
+                .replace("/Lib/site-packages/", "/<path-to-site-packages>/");
+            normalized.push_str(&line);
+        } else {
+            normalized.push_str(line);
+        }
+    }
+
+    normalized
+}
+
+fn expand_site_packages_placeholder(
+    path: &SystemPath,
+    python_version: PythonVersion,
+) -> Option<SystemPathBuf> {
+    let component_index = path
+        .components()
+        .position(|component| component.as_str() == "<path-to-site-packages>")?;
+
+    let mut components = path.components();
+    let mut expanded: SystemPathBuf = components.by_ref().take(component_index).collect();
+    if cfg!(target_os = "windows") {
+        expanded.extend(["Lib", "site-packages"]);
+    } else {
+        expanded.push("lib");
+        expanded.push(format!("python{python_version}"));
+        expanded.push("site-packages");
+    }
+    expanded.extend(components.skip(1));
+
+    Some(expanded)
+}
+
+fn parse<'s>(
+    short_title: &'s str,
+    source: &'s str,
+) -> anyhow::Result<parser::MarkdownTestSuite<'s, MarkdownTestConfig>> {
+    let mut file_has_dependencies = false;
+    parser::parse::<MarkdownTestConfig>(short_title, source, |config| {
+        if config.dependencies().is_some() {
+            if file_has_dependencies {
+                bail!(
+                    "Multiple sections with `[project]` dependencies in the same file are not allowed. \
+                     External dependencies must be specified in a single top-level configuration block."
+                );
+            }
+            file_has_dependencies = true;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_python_ast::PythonVersion;
+    use ruff_python_trivia::textwrap::dedent;
+
+    #[test]
+    fn normalizes_site_packages_paths_only_in_diagnostic_locations() {
+        let rendered = "warning[example]: Invalid value\n\
+             --> .venv/lib/python3.10/site-packages/dependency.py:1:5\n\
+              |\n\
+            1 | path = \".venv/lib/python3.10/site-packages/dependency.py\"\n\
+              |\n\
+             ::: .venv/Lib/site-packages/other.py:2:1\n\
+            help: Inspect .venv/lib/python3.10/site-packages/dependency.py";
+        let expected = "warning[example]: Invalid value\n\
+             --> .venv/<path-to-site-packages>/dependency.py:1:5\n\
+              |\n\
+            1 | path = \".venv/lib/python3.10/site-packages/dependency.py\"\n\
+              |\n\
+             ::: .venv/<path-to-site-packages>/other.py:2:1\n\
+            help: Inspect .venv/lib/python3.10/site-packages/dependency.py";
+
+        assert_eq!(
+            super::normalize_site_packages_paths(rendered, PythonVersion::PY310),
+            expected,
+        );
+    }
+
+    #[test]
+    fn multiple_sections_with_dependencies_not_allowed() {
+        let source = dedent(
+            r#"
+            # First section
+
+            ```toml
+            [project]
+            dependencies = ["pydantic==2.12.2"]
+            ```
+
+            ```py
+            x = 1
+            ```
+
+            # Second section
+
+            ```toml
+            [project]
+            dependencies = ["numpy==2.0.0"]
+            ```
+
+            ```py
+            y = 2
+            ```
+            "#,
+        );
+        let err = super::parse("file.md", &source).expect_err("Should fail to parse");
+        assert_eq!(
+            err.to_string(),
+            "Multiple sections with `[project]` dependencies in the same file are not allowed. \
+             External dependencies must be specified in a single top-level configuration block."
+        );
+    }
+}
