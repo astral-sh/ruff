@@ -35,17 +35,18 @@ impl FormatNodeRule<StmtIf> for FormatStmtIf {
                 ],
                 trailing_colon_comment,
                 body,
-                SuiteKind::other(elif_else_clauses.is_empty()),
+                SuiteKind::if_branch(body, elif_else_clauses.first(), f.context()),
             )]
         )?;
 
         let mut last_node = body.last().unwrap().into();
-        for clause in elif_else_clauses {
+        let mut clauses = elif_else_clauses.iter().peekable();
+        while let Some(clause) = clauses.next() {
             format_elif_else_clause(
                 clause,
                 f,
                 Some(last_node),
-                SuiteKind::other(clause == elif_else_clauses.last().unwrap()),
+                SuiteKind::if_branch(&clause.body, clauses.peek().copied(), f.context()),
             )?;
             last_node = clause.body.last().unwrap().into();
         }
