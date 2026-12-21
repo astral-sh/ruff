@@ -1,5 +1,7 @@
 # Spaces around exponentiation
 
+## Single-line expressions
+
 We treat `True`, `False` and `None` like numbers when deciding whether to put spaces around
 `**`.
 
@@ -25,4 +27,27 @@ When the operands are strings, we keep the spaces around `**`.
 
 ```py
 "a" ** "b"
+```
+
+## Line breaks before `**`
+
+When both operands are simple, preview keeps `**` next to the exponent across a line break.
+
+```toml
+line-width = 16
+```
+
+```py
+result = (
+    base
+    ** exponent
+)
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+result = (
+    base
+    **exponent
+)
 ```
