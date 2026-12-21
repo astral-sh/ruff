@@ -1,5 +1,21 @@
 # Redundant parentheses
 
+## Subscripts
+
+The brackets can replace the outer parentheses in a tuple index. A nested
+tuple still needs its own parentheses, as does a `yield` expression.
+
+```py
+def lookup(data):
+    return data[((1, 2), 3)], data[(yield 1)]
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+def lookup(data):
+    return data[(1, 2), 3], data[(yield 1)]
+```
+
 ## Generators
 
 Only a call can use a generator without its own parentheses. The base list

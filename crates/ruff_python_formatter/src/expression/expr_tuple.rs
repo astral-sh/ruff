@@ -1,6 +1,6 @@
 use ruff_formatter::{FormatRuleWithOptions, format_args};
 use ruff_python_ast::AnyNodeRef;
-use ruff_python_ast::ExprTuple;
+use ruff_python_ast::{Expr, ExprTuple};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::builders::parenthesize_if_expands;
@@ -9,6 +9,7 @@ use crate::expression::parentheses::{
 };
 use crate::other::commas::has_trailing_comma;
 use crate::prelude::*;
+use crate::preview::is_remove_redundant_subscript_parentheses_enabled;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
 pub enum TupleParentheses {
@@ -19,10 +20,7 @@ pub enum TupleParentheses {
     #[default]
     Default,
 
-    /// Handle special cases where parentheses are to be preserved.
-    ///
-    /// Black omits parentheses for tuples inside subscripts except if the tuple is already
-    /// parenthesized in the source code.
+    /// Format a tuple that is the entire index of a subscript.
     /// ```python
     /// x[a, :]
     /// x[a, b:]
@@ -123,6 +121,17 @@ impl FormatNodeRule<ExprTuple> for FormatExprTuple {
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
 
+        // Only the outer tuple can omit its parentheses in `a[(1, 2), 3]`.
+        // Starred and named expressions require newer Python versions in an index
+        // than they do in an ordinary tuple.
+        let is_parenthesized = *is_parenthesized
+            && !(self.parentheses == TupleParentheses::Preserve
+                && is_remove_redundant_subscript_parentheses_enabled(f.context())
+                && dangling.is_empty()
+                && !elts
+                    .iter()
+                    .any(|elt| matches!(elt, Expr::Named(_) | Expr::Starred(_))));
+
         // Handle the edge cases of an empty tuple and a tuple with one element
         //
         // there can be dangling comments, and they can be in two
@@ -172,7 +181,7 @@ impl FormatNodeRule<ExprTuple> for FormatExprTuple {
             //
             // Unlike other expression parentheses, tuple parentheses are part of the range of the
             // tuple itself.
-            _ if *is_parenthesized
+            _ if is_parenthesized
                 && !(self.parentheses == TupleParentheses::NeverPreserve
                     && dangling.is_empty()) =>
             {
