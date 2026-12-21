@@ -127,3 +127,10 @@ pub(crate) const fn is_keep_commented_expressions_together_enabled(
 ) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`symmetric_collection_operations`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_symmetric_collection_operations_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
