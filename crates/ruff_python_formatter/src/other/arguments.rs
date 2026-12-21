@@ -11,7 +11,7 @@ use crate::other::commas;
 use crate::other::comprehension::group_comprehension;
 use crate::prelude::*;
 use crate::preview::{
-    is_keep_commented_expressions_together_enabled,
+    is_end_fmt_off_at_closing_bracket_enabled, is_keep_commented_expressions_together_enabled,
     is_remove_redundant_generator_parentheses_enabled,
 };
 use crate::string::StringLikeExtensions;
@@ -79,13 +79,20 @@ impl FormatNodeRule<Arguments> for FormatArguments {
                     TextRange::new(generator.end(), range.end()),
                     f.context(),
                 );
+            // A verbatim generator owns its parentheses and all the comments
+            // inside them, including those on its first element.
+            let suppressed = is_end_fmt_off_at_closing_bracket_enabled(f.context())
+                && crate::verbatim::is_suppressed_bracketed_node(generator.into(), f.context());
+            // Otherwise the comment moves to the generator, which can make the
+            // element's parentheses redundant on the next pass.
+            let keep_element_comment = comments.has_leading(generator.elt.as_ref())
+                && f.context()
+                    .is_expression_parenthesized(generator.elt.as_ref().into());
             if !generator.parenthesized
                 || (is_remove_redundant_generator_parentheses_enabled(f.context())
                     && !keep_comma
-                    // Otherwise the comment moves to the generator, which can
-                    // make the element's parentheses redundant on the next pass.
-                    && !(comments.has_leading(generator.elt.as_ref())
-                        && f.context().is_expression_parenthesized(generator.elt.as_ref().into()))
+                    && !suppressed
+                    && !keep_element_comment
                     && (inner.is_empty() || (outer.is_empty() && !comments.has_leading(generator))))
             {
                 let content = generator

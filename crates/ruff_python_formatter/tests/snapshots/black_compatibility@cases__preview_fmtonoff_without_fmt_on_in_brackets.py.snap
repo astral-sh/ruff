@@ -64,26 +64,6 @@ class D(
 ```diff
 --- Black
 +++ Ruff
-@@ -11,8 +11,8 @@
- 
- f(
-     # fmt: off
--    'a'
--      # comment
-+    "a"
-+    # comment
- )
- 
- 
-@@ -25,7 +25,7 @@
- 
- def f(
-     # fmt: off
--    a
-+    a,
- ):
-     return None
- 
 @@ -33,20 +33,20 @@
  # With `# fmt: skip` on the closing bracket
  
@@ -126,8 +106,8 @@ y = 1
 
 f(
     # fmt: off
-    "a"
-    # comment
+    'a'
+      # comment
 )
 
 
@@ -140,7 +120,7 @@ class A(
 
 def f(
     # fmt: off
-    a,
+    a
 ):
     return None
 

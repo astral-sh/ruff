@@ -320,7 +320,7 @@ To *disable* formatting of Markdown files, add them to
 Like Black, Ruff supports `# fmt: on`, `# fmt: off`, and `# fmt: skip` pragma comments, which can
 be used to temporarily disable formatting for a given code block.
 
-`# fmt: on` and `# fmt: off` comments are enforced at the statement level:
+By default, `# fmt: on` and `# fmt: off` comments apply to whole statements.
 
 ```python
 # fmt: off
@@ -329,8 +329,8 @@ also_not_formatted=4
 # fmt: on
 ```
 
-As such, adding `# fmt: on` and `# fmt: off` comments within expressions will have no effect. In
-the following example, both list entries will be formatted, despite the `# fmt: off`:
+A pair of `# fmt: off` and `# fmt: on` comments within an expression has no effect. Ruff formats
+both entries in this list.
 
 ```python
 [
@@ -341,7 +341,7 @@ the following example, both list entries will be formatted, despite the `# fmt: 
 ]
 ```
 
-Instead, apply the `# fmt: off` comment to the entire statement:
+To preserve the entire list, apply the `# fmt: off` comment to the statement.
 
 ```python
 # fmt: off
@@ -350,6 +350,20 @@ Instead, apply the `# fmt: off` comment to the entire statement:
     '2',
 ]
 # fmt: on
+```
+
+In [preview](preview.md), an unmatched `# fmt: off` on its own line before the first item in a
+collection, subscript, import list, argument list, parameter list, or type parameter list
+suppresses formatting until the closing bracket. For example, Ruff preserves the spacing
+inside `values` and formats the call to `print` as `print(values)`.
+
+```python
+values = [
+    # fmt: off
+    1,  2,  3,
+    4,  5,  6,
+]
+print( values )
 ```
 
 Like Black, Ruff will _also_ recognize [YAPF](https://github.com/google/yapf)'s `# yapf: disable` and `# yapf: enable` pragma

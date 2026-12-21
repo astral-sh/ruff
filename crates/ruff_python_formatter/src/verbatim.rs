@@ -6,8 +6,8 @@ use itertools::PeekingNext;
 use ruff_formatter::{FormatError, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::Stmt;
-use ruff_python_ast::token::{Token as AstToken, TokenKind};
-use ruff_python_trivia::lines_before;
+use ruff_python_ast::token::{Token as AstToken, TokenIterWithContext, TokenKind};
+use ruff_python_trivia::{CommentLinePosition, SuppressionKind, lines_before};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -17,6 +17,81 @@ use crate::prelude::*;
 use crate::statement::clause::ClauseHeader;
 use crate::statement::suite::SuiteChildStatement;
 use crate::statement::trailing_semicolon;
+
+/// Returns whether an unmatched `# fmt: off` precedes the first item inside the brackets.
+pub(crate) fn is_suppressed_bracketed_node(node: AnyNodeRef, context: &PyFormatContext) -> bool {
+    // The node must span exactly one pair of matching brackets. In particular, a tuple
+    // without parentheses can start and end with brackets belonging to different elements.
+    match node {
+        AnyNodeRef::Arguments(_)
+        | AnyNodeRef::Parameters(_)
+        | AnyNodeRef::TypeParams(_)
+        | AnyNodeRef::ExprList(_)
+        | AnyNodeRef::ExprSet(_)
+        | AnyNodeRef::ExprDict(_)
+        | AnyNodeRef::ExprListComp(_)
+        | AnyNodeRef::ExprSetComp(_)
+        | AnyNodeRef::ExprDictComp(_) => {}
+        AnyNodeRef::ExprTuple(tuple) if tuple.parenthesized => {}
+        AnyNodeRef::ExprGenerator(generator) if generator.parenthesized => {}
+        _ => return false,
+    }
+
+    has_unmatched_fmt_off(node.range(), context)
+}
+
+/// Finds the suppressed import list or index at the end of a statement or expression.
+pub(crate) fn suppressed_bracketed_suffix(
+    range: TextRange,
+    opener: TokenKind,
+    context: &PyFormatContext,
+) -> Option<TextRange> {
+    if !crate::preview::is_end_fmt_off_at_closing_bracket_enabled(context) {
+        return None;
+    }
+    let open = context
+        .tokens()
+        .in_range(range)
+        .iter()
+        .find(|token| token.kind() == opener)?;
+    let brackets = TextRange::new(open.start(), range.end());
+    has_unmatched_fmt_off(brackets, context).then_some(brackets)
+}
+
+fn has_unmatched_fmt_off(range: TextRange, context: &PyFormatContext) -> bool {
+    // Avoid searching the token stream unless there's a comment after the opening bracket.
+    let source = context.source();
+    if !source[range]
+        .strip_prefix(['(', '[', '{'])
+        .is_some_and(|rest| rest.trim_ascii_start().starts_with('#'))
+    {
+        return false;
+    }
+
+    let [_, inner @ .., _] = context.tokens().in_range(range) else {
+        return false;
+    };
+    let mut suppressed = false;
+    let mut tokens = TokenIterWithContext::new(inner);
+    while let Some(token) = tokens.next() {
+        if !token.kind().is_trivia() && !suppressed {
+            return false;
+        }
+
+        // A nested group has its own suppression scope.
+        if token.kind().is_comment()
+            && !tokens.in_parenthesized_context()
+            && CommentLinePosition::for_range(token.range(), source).is_own_line()
+        {
+            match SuppressionKind::from_comment(&source[token.range()]) {
+                Some(SuppressionKind::Off) => suppressed = true,
+                Some(SuppressionKind::On) if suppressed => return false,
+                _ => {}
+            }
+        }
+    }
+    suppressed
+}
 
 /// Returns `true` if the statements coming after `leading_or_trailing_comments` are suppressed.
 ///

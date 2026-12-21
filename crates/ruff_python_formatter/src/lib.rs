@@ -58,7 +58,12 @@ where
     fn fmt(&self, node: &N, f: &mut PyFormatter) -> FormatResult<()> {
         let node_ref = AnyNodeRef::from(node);
         let comments = f.context().comments();
-        if !f.options().source_map_generation().is_enabled() && !comments.may_have_comment(node_ref)
+        // A suppression inside brackets usually belongs to the first child.
+        let suppressed = preview::is_end_fmt_off_at_closing_bracket_enabled(f.context())
+            && verbatim::is_suppressed_bracketed_node(node_ref, f.context());
+        if !suppressed
+            && !f.options().source_map_generation().is_enabled()
+            && !comments.may_have_comment(node_ref)
         {
             return self.fmt_fields(node, f);
         }
@@ -78,7 +83,12 @@ where
             .then_some(source_position(node.start()))
             .fmt(f)?;
 
-        self.fmt_fields(node, f)?;
+        if suppressed {
+            comments.mark_verbatim_node_comments_formatted(node_ref);
+            verbatim::verbatim_text(node.range()).fmt(f)?;
+        } else {
+            self.fmt_fields(node, f)?;
+        }
 
         debug_assert!(
             node_comments
