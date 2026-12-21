@@ -13,6 +13,7 @@ use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::{self as ast, AnyNodeRef, StringFlags};
 use ruff_python_literal::escape::{Escape, UnicodeEscape};
+use ruff_python_trivia::PythonWhitespace;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
@@ -1090,12 +1091,18 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn suppress_callable_parentheses(&self, target: &CompletionTargetAst<'_>) -> bool {
-        self.is_completing_callee(target) || self.is_in_decorator_name()
+        self.is_completing_callee(target)
+            || self.is_in_decorator_name()
+            || self.next_token_is_open_parenthesis()
     }
 
     fn is_completing_callee(&self, target: &CompletionTargetAst<'_>) -> bool {
         self.covering_node.ancestors().any(|node| match node {
             ast::AnyNodeRef::ExprCall(call) => self.is_completing_name_of(&call.func, target),
+            // Treat the class name in `case Point(x, y)` like the name in a call.
+            ast::AnyNodeRef::PatternMatchClass(pattern) => {
+                self.is_completing_name_of(&pattern.cls, target)
+            }
             _ => false,
         })
     }
@@ -1138,6 +1145,14 @@ impl<'m> ContextCursor<'m> {
                 !matches!(node, ast::AnyNodeRef::Arguments(_)) && !node.is_statement()
             })
             .any(|node| matches!(node, ast::AnyNodeRef::Decorator(_)))
+    }
+
+    fn next_token_is_open_parenthesis(&self) -> bool {
+        // Preserve the parentheses in `<CURSOR>(3)` and `not<CURSOR> (3)` even though
+        // neither parses as a call.
+        self.source
+            .get(self.offset.to_usize()..)
+            .is_some_and(|rest| rest.trim_whitespace_start().starts_with('('))
     }
 
     fn suppress_class_parentheses(
@@ -10945,6 +10960,63 @@ call<CURSOR>(
     }
 
     #[test]
+    fn completing_an_incomplete_call_preserves_existing_arguments() {
+        for statement in [
+            "result = <CURSOR>\t(3)",
+            "<CURSOR>(3)",
+            "not<CURSOR>(3)",
+            "not<CURSOR> (3)",
+        ] {
+            let source = format!(
+                "
+                def notify(user_id: int):
+                    print(user_id)
+
+                {statement}
+                ",
+            );
+
+            assert_callable_completion(&source, "notify", "notify");
+        }
+    }
+
+    #[test]
+    fn completing_before_a_parenthesized_statement_adds_parentheses() {
+        let source = "
+            inp<CURSOR>
+            (3)
+        ";
+
+        assert_callable_completion(source, "input", "input($0)");
+    }
+
+    #[test]
+    fn completing_a_class_pattern_preserves_existing_parentheses() {
+        for pattern in ["i<CURSOR>nt()", "builtins.i<CURSOR>nt()"] {
+            let source = format!(
+                "
+                import builtins
+
+                match 3:
+                    case {pattern}: pass
+                ",
+            );
+
+            assert_callable_completion(&source, "int", "int");
+        }
+    }
+
+    #[test]
+    fn completing_a_function_in_a_match_guard_adds_parentheses() {
+        let source = "
+            match 3:
+                case int() if inp<CURSOR>ut: pass
+        ";
+
+        assert_callable_completion(source, "input", "input($0)");
+    }
+
+    #[test]
     fn complete_function_parentheses_inside_existing_method_call() {
         assert_callable_completion("'draft'.fi<CURSOR>nd('a')", "find", "find");
         assert_callable_completion("('draft'.fi<CURSOR>nd)('a')", "find", "find");
@@ -10996,6 +11068,7 @@ call<CURSOR>(
     #[test]
     fn completing_a_function_in_an_argument_adds_parentheses() {
         assert_callable_completion("print(inp<CURSOR>ut)", "input", "input($0)");
+        assert_callable_completion("print(<CURSOR> )", "input", "input($0)");
     }
 
     #[test]
