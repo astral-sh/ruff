@@ -1,5 +1,7 @@
 # Range formatting
 
+## Selection ending inside an `elif` clause
+
 The selection ends after the first call in the `elif` suite. Ruff formats the two selected
 calls and leaves the function header and the two calls outside the selection untouched.
 
@@ -23,4 +25,61 @@ def test ():
         print("not this"   )
 
     print("nor this" )
+```
+
+## Selecting an ellipsis in a stub
+
+If we select only the ellipsis, it stays on its own line.
+
+```pyi
+class Test:
+    <RANGE_START>...<RANGE_END>
+```
+
+```snapshot
+class Test:
+    ...
+```
+
+Here the first selection leaves the surrounding comments in place. The second includes
+the indentation, so we can move the ellipsis onto the class header. The two blank lines
+between the classes are outside both selections.
+
+```pyi
+class Test4:
+    # leading comment
+    <RANGE_START>...<RANGE_END>
+    # trailing comment
+
+
+class Test4:
+<RANGE_START>    ...<RANGE_END>
+```
+
+```snapshot
+class Test4:
+    # leading comment
+    ...
+    # trailing comment
+
+
+class Test4: ...
+```
+
+## Single-line class definitions in stubs
+
+When the body is already on the header line, we expand `pass` onto the next line and
+leave an ellipsis on the header line.
+
+```pyi
+class Test2: <RANGE_START>pass<RANGE_END>
+
+class Test3:    <RANGE_START>...<RANGE_END>
+```
+
+```snapshot
+class Test2:
+    pass
+
+class Test3: ...
 ```

@@ -1,0 +1,4 @@
+# Whitespace in formatter inputs and preview diffs is significant.
+[*.md]
+trim_trailing_whitespace = false
+ij_formatter_enabled = false
