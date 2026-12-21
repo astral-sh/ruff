@@ -553,10 +553,6 @@ jobs:
           cache-python: true
       - name: "Run tests"
         run: uv run --locked --only-dev cargo nextest run --cargo-profile profiling --all-features
-        env:
-          # The ruff_annotate_snippets snapshots build each example with cargo build --release.
-          # Skip fat LTO when linking those examples.
-          CARGO_PROFILE_RELEASE_LTO: "off"
       - name: "Run doctests"
         run: cargo test --doc --profile profiling --all-features
 
