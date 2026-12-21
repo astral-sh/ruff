@@ -54,3 +54,10 @@ pub(crate) const fn is_remove_redundant_top_level_parentheses_enabled(
 ) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`parenthesize_tuple_in_yield`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_parenthesize_tuple_in_yield_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
