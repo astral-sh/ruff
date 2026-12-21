@@ -13,6 +13,7 @@ crates/ruff_python_formatter/tests/snapshots/format@docstring_code_examples_crlf
 
 # These examples contain blank lines with intentional spaces.
 crates/ruff_python_formatter/resources/mdtest/range_formatting/docstring_code_examples.md whitespace=-blank-at-eol
+crates/ruff_python_formatter/resources/mdtest/statement/raise.md whitespace=-blank-at-eol
 
 # These inputs mix spaces and tabs in the indentation.
 crates/ruff_python_formatter/resources/mdtest/docstring/formatting.md whitespace=-space-before-tab
