@@ -14,6 +14,7 @@ use ruff_text_size::Ranged;
 use crate::builders::parenthesize_if_expands;
 use crate::comments::{LeadingDanglingTrailingComments, leading_comments, trailing_comments};
 use crate::context::{NodeLevel, WithNodeLevel};
+use crate::expression::expr_compare::strip_comparison_parentheses;
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, Parentheses, Parenthesize, optional_parentheses,
     parenthesized,
@@ -733,12 +734,33 @@ impl<'input> CanOmitOptionalParenthesesVisitor<'input> {
                 range: _,
                 node_index: _,
                 ops,
-                operands: _,
+                operands,
             }) => {
                 self.update_max_precedence_with_count(
                     OperatorPrecedence::Comparator,
                     ops.len() as u32,
                 );
+                for operand in operands {
+                    if !strip_comparison_parentheses(operand, self.context) {
+                        self.visit_expr(operand);
+                        continue;
+                    }
+
+                    // The first and last operands determine where we can break.
+                    // Don't use parentheses that will disappear on this pass.
+                    self.last = Some(operand);
+                    self.visit_subexpression(operand);
+                    if has_own_parentheses(operand, self.context) == Some(OwnParentheses::NonEmpty)
+                    {
+                        self.first.set_if_none(First::Expression(operand));
+                    } else {
+                        self.first.set_if_none(First::Token);
+                        if self.last.is_some_and(|last| std::ptr::eq(last, operand)) {
+                            self.last = None;
+                        }
+                    }
+                }
+                return;
             }
             Expr::Call(ast::ExprCall {
                 range_start: _,
