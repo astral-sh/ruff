@@ -102,3 +102,10 @@ pub(crate) const fn is_hug_comparator_enabled(context: &PyFormatContext) -> bool
 pub(crate) const fn is_keep_dict_keys_with_operators_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`pyi_overload_group_blank_lines`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_pyi_overload_group_blank_lines_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}

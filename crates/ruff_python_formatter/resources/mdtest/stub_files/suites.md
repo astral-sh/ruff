@@ -198,8 +198,8 @@ class NewlinesBetweenInnerClasses:
 
 ## Conditional method definitions
 
-In preview, we insert a blank line before `else` when the `if` branch ends with a method
-definition. This applies to both `fromtimestamp` and `now`.
+The `if` and `else` branches define the same decorated method. We keep the definitions
+together without a blank line before `else` for both `fromtimestamp` and `now`.
 
 ```pyi
 class ComplexStatements:
@@ -217,35 +217,6 @@ class ComplexStatements:
     if sys.version_info >= (3, 8):
         @classmethod
         def now(cls, tz: float | None = None) -> Self: ...
-    else:
-        @classmethod
-        def now(cls, tz: None = None) -> Self: ...
-        @classmethod
-        def now2(cls, tz: float) -> Self: ...
-
-    @classmethod
-    def utcnow(cls) -> Self: ...
-```
-
-```py {data-mdtest="snapshot"}
-# --- preview
-class ComplexStatements:
-    # didn't match the name in the C implementation,
-    # meaning it is only *safe* to pass it as a keyword argument on 3.12+
-    if sys.version_info >= (3, 12):
-        @classmethod
-        def fromtimestamp(cls, timestamp: float, tz: float | None = ...) -> Self: ...
-
-    else:
-        @classmethod
-        def fromtimestamp(cls, __timestamp: float, tz: float | None = ...) -> Self: ...
-
-    @classmethod
-    def utcfromtimestamp(cls, __t: float) -> Self: ...
-    if sys.version_info >= (3, 8):
-        @classmethod
-        def now(cls, tz: float | None = None) -> Self: ...
-
     else:
         @classmethod
         def now(cls, tz: None = None) -> Self: ...
