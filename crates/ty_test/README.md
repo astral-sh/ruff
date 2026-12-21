@@ -191,13 +191,13 @@ containing snapshot assertions, or updates the existing block for that code. The
 `crates/ty_python_semantic/resources/mdtest`. For example:
 
 ```sh
-MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic --test mdtest -- diagnostics/missing_argument.md
+MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_test --test mdtest -- diagnostics/missing_argument.md
 ```
 
 Or with a test-name filter:
 
 ```sh
-MDTEST_UPDATE_SNAPSHOTS=1 MDTEST_TEST_FILTER="Missing argument diagnostics" cargo test -p ty_python_semantic --test mdtest
+MDTEST_UPDATE_SNAPSHOTS=1 MDTEST_TEST_FILTER="Missing argument diagnostics" cargo test -p ty_test --test mdtest
 ```
 
 ## Expected panics
@@ -391,7 +391,7 @@ with either of the following commands:
 uv run crates/ty_python_semantic/mdtest.py -e external/
 
 # Using `cargo`:
-MDTEST_EXTERNAL=1 MDTEST_UPGRADE_LOCKFILES=1 cargo test -p ty_python_semantic --test mdtest mdtest__external
+MDTEST_EXTERNAL=1 MDTEST_UPGRADE_LOCKFILES=1 cargo test -p ty_test --test mdtest mdtest__external
 ```
 
 After regenerating, commit the updated lockfiles to the repository.
@@ -531,11 +531,12 @@ x: int = "foo"  # error: [invalid-assignment]
 
 ## Running the tests
 
-All Markdown-based tests are executed in a normal `cargo test` / `cargo nextest run` invocation. If you want to run the Markdown tests
-*only*, you can filter the tests using `mdtest`:
+Workspace test runs include all Markdown tests. The Markdown files live in
+`crates/ty_python_semantic/resources/mdtest`, and the `ty_test` package builds
+the Markdown and corpus test binaries. To run just the Markdown tests, use
 
 ```bash
-cargo test -p ty_python_semantic -- mdtest
+cargo test -p ty_test --test mdtest
 ```
 
 Alternatively, you can use the `mdtest.py` runner which has a watch mode that will re-run corresponding tests when Markdown files change, and recompile automatically when Rust code changes:

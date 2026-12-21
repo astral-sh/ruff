@@ -27,7 +27,7 @@ fn get_cargo_workspace_root() -> anyhow::Result<&'static SystemPath> {
 /// Test that all snippets in testcorpus can be checked without panic.
 #[test]
 fn corpus_no_panic() -> anyhow::Result<()> {
-    let crate_root = String::from(env!("CARGO_MANIFEST_DIR"));
+    let crate_root = get_cargo_workspace_root()?.join("crates/ty_python_semantic");
     run_corpus_tests(&format!("{crate_root}/resources/corpus/**/*.py"))
 }
 

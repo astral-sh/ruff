@@ -25,7 +25,6 @@ from typing import Final, Literal, assert_never
 from rich.console import Console
 from watchfiles import Change, watch
 
-CRATE_NAME: Final = "ty_python_semantic"
 CRATE_ROOT: Final = Path(__file__).resolve().parent
 TY_VENDORED: Final = CRATE_ROOT.parent / "ty_vendored"
 DIRS_TO_WATCH: Final = (
@@ -71,7 +70,7 @@ class MDTestRunner:
                 "cargo",
                 "test",
                 "--package",
-                CRATE_NAME,
+                "ty_test",
                 "--no-run",
                 "--color=always",
                 "--test=mdtest",

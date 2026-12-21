@@ -84,13 +84,13 @@ INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest r
 Run a single mdtest file. The path to the mdtest file should be relative to the `crates/ty_python_semantic/resources/mdtest` folder. Include `--test mdtest` to avoid building unrelated test binaries:
 
 ```sh
-MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_python_semantic --test mdtest -- mdtest::<path/to/mdtest_file.md>
+MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_test --test mdtest -- mdtest::<path/to/mdtest_file.md>
 ```
 
 To run a specific mdtest within a file, use a substring of the Markdown header text as `MDTEST_TEST_FILTER`. Only use this if it's necessary to isolate a single test case:
 
 ```sh
-MDTEST_TEST_FILTER="<filter>" MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_python_semantic --test mdtest -- mdtest::<path/to/mdtest_file.md>
+MDTEST_TEST_FILTER="<filter>" MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_test --test mdtest -- mdtest::<path/to/mdtest_file.md>
 ```
 
 ### Fallback without nextest
@@ -112,10 +112,10 @@ To run tests for one crate, use the `ty` command above for `ty`; for other crate
 INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic
 
 # Run a single mdtest file.
-MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic --test mdtest -- <path/to/mdtest_file.md>
+MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_test --test mdtest -- <path/to/mdtest_file.md>
 
 # Run a specific mdtest within a file.
-MDTEST_TEST_FILTER="<filter>" MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic --test mdtest -- <path/to/mdtest_file.md>
+MDTEST_TEST_FILTER="<filter>" MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_test --test mdtest -- <path/to/mdtest_file.md>
 ```
 
 ### Snapshot updates

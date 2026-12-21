@@ -62,7 +62,6 @@ ty_python_core = { version = "0.0.25", path = "crates/ty_python_core" }
 ty_server = { path = "crates/ty_server" }
 ty_site_packages = { version = "0.0.25", path = "crates/ty_site_packages" }
 ty_static = { version = "0.0.25", path = "crates/ty_static" }
-ty_test = { path = "crates/ty_test" }
 ty_vendored = { version = "0.0.25", path = "crates/ty_vendored" }
 
 mdtest = { path = "crates/mdtest" }

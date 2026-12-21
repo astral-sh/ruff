@@ -10,6 +10,10 @@ documentation = { workspace = true }
 repository = { workspace = true }
 license = { workspace = true }
 
+# Register integration tests from tests/ in ty_test/Cargo.toml. Depending on
+# ty_test here would make our unit tests wait for this library to compile.
+autotests = false
+
 [dependencies]
 ruff_db = { workspace = true }
 ruff_diagnostics = { workspace = true }
@@ -56,13 +60,10 @@ tracing = { workspace = true }
 [dev-dependencies]
 ruff_db = { workspace = true, features = ["testing"] }
 test-case = { workspace = true }
-ty_test = { workspace = true }
+ty_python_core = { workspace = true, features = ["testing"] }
 ty_vendored = { workspace = true }
 
 anyhow = { workspace = true }
-camino = { workspace = true }
-datatest-stable = { workspace = true }
-glob = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }
 pretty_assertions = { workspace = true }
@@ -78,10 +79,6 @@ serde = [
     "ty_python_core/serde",
 ]
 testing = ["ty_python_core/testing"]
-
-[[test]]
-name = "mdtest"
-harness = false
 
 [lints]
 workspace = true
