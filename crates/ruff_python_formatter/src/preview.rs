@@ -29,3 +29,10 @@ pub(crate) const fn is_split_standalone_boolean_expressions_enabled(
 ) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`hug_comparator`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_hug_comparator_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
