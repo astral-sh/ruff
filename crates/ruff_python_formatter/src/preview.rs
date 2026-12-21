@@ -109,3 +109,12 @@ pub(crate) const fn is_keep_dict_keys_with_operators_enabled(context: &PyFormatC
 pub(crate) const fn is_pyi_overload_group_blank_lines_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`pyi_blank_line_after_function_docstring`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_pyi_blank_line_after_function_docstring_enabled(
+    context: &PyFormatContext,
+) -> bool {
+    context.is_preview()
+}

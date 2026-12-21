@@ -475,19 +475,7 @@ class Outer:
 ```diff
 --- Black
 +++ Ruff
-@@ -112,11 +112,9 @@
-     @property
-     def prop10_with_docstring(self) -> int:
-         """Prop with docstring."""
--
-     @property
-     def prop11_with_docstring(self) -> int:
-         """Another prop with docstring."""
--
-     @property
-     def prop12(self) -> int: ...
-     @classmethod
-@@ -324,6 +322,7 @@
+@@ -324,6 +324,7 @@
  
  @overload
  def commented_gap_below(x: int) -> int: ...
@@ -495,7 +483,7 @@ class Outer:
  # comment with gap below that is removed
  @overload
  def commented_gap_below(x: str) -> str: ...
-@@ -357,14 +356,11 @@
+@@ -357,14 +358,11 @@
  def conditional_commented(x: int) -> int: ...
  
  # comment
@@ -510,7 +498,7 @@ class Outer:
      # comment
      @overload
      def conditional_commented(x: str) -> str: ...
-@@ -388,7 +384,6 @@
+@@ -388,7 +386,6 @@
      else:
          @overload
          def conditional(self, x: str) -> str: ...
@@ -518,21 +506,21 @@ class Outer:
      @overload
      def conditional(self, x: bytes) -> bytes: ...
  
-@@ -396,15 +391,14 @@
+@@ -396,15 +393,14 @@
      def conditional_commented(self, x: int) -> int: ...
  
      # comment
 -
      if sys.version_info >= (3, 10):
-+        # comment
- 
--        # comment
-         @overload
-         def conditional_commented(self, x: str) -> str: ...
-     else:
 -
          # comment
 +
+         @overload
+         def conditional_commented(self, x: str) -> str: ...
+     else:
++        # comment
+ 
+-        # comment
          @overload
          def conditional_commented(self, x: str) -> str: ...
  
@@ -655,9 +643,11 @@ class MyClass:
     @property
     def prop10_with_docstring(self) -> int:
         """Prop with docstring."""
+
     @property
     def prop11_with_docstring(self) -> int:
         """Another prop with docstring."""
+
     @property
     def prop12(self) -> int: ...
     @classmethod

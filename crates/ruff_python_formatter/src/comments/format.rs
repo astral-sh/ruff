@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use ruff_formatter::{FormatError, FormatOptions, SourceCode, format_args, write};
-use ruff_python_ast::{AnyNodeRef, NodeKind, PySourceType};
+use ruff_python_ast::{AnyNodeRef, PySourceType};
 use ruff_python_trivia::{
     CommentLinePosition, find_trailing_pragma_offset, lines_after, lines_after_ignoring_trivia,
     lines_before,
@@ -11,7 +11,10 @@ use ruff_text_size::{Ranged, TextLen, TextRange};
 use crate::comments::SourceComment;
 use crate::context::NodeLevel;
 use crate::prelude::*;
-use crate::statement::suite::should_insert_blank_line_after_class_in_stub_file;
+use crate::preview::is_pyi_blank_line_after_function_docstring_enabled;
+use crate::statement::suite::{
+    is_documented_stub, should_insert_blank_line_after_class_in_stub_file,
+};
 
 /// Formats the leading comments of a node.
 pub(crate) fn leading_node_comments<'a, T>(node: T) -> FormatLeadingComments<'a>
@@ -540,21 +543,18 @@ fn strip_comment_prefix(comment_text: &str) -> FormatResult<&str> {
 /// ```
 ///
 /// This builder will insert a single empty line before the comment.
-pub(crate) fn empty_lines_before_trailing_comments(
-    comments: &[SourceComment],
-    node_kind: NodeKind,
-) -> FormatEmptyLinesBeforeTrailingComments<'_> {
-    FormatEmptyLinesBeforeTrailingComments {
-        comments,
-        node_kind,
-    }
+pub(crate) fn empty_lines_before_trailing_comments<'a>(
+    comments: &'a [SourceComment],
+    node: AnyNodeRef<'a>,
+) -> FormatEmptyLinesBeforeTrailingComments<'a> {
+    FormatEmptyLinesBeforeTrailingComments { comments, node }
 }
 
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct FormatEmptyLinesBeforeTrailingComments<'a> {
     /// The trailing comments of the node.
     comments: &'a [SourceComment],
-    node_kind: NodeKind,
+    node: AnyNodeRef<'a>,
 }
 
 impl Format<PyFormatContext<'_>> for FormatEmptyLinesBeforeTrailingComments<'_> {
@@ -567,7 +567,11 @@ impl Format<PyFormatContext<'_>> for FormatEmptyLinesBeforeTrailingComments<'_> 
             // Black has different rules for stub vs. non-stub and top level vs. indented
             let empty_lines = match (f.options().source_type(), f.context().node_level()) {
                 (PySourceType::Stub, NodeLevel::TopLevel(_)) => 1,
-                (PySourceType::Stub, _) => u32::from(self.node_kind == NodeKind::StmtClassDef),
+                (PySourceType::Stub, _) => u32::from(
+                    self.node.is_stmt_class_def()
+                        || (is_pyi_blank_line_after_function_docstring_enabled(f.context())
+                            && is_documented_stub(self.node, f.context())),
+                ),
                 (_, NodeLevel::TopLevel(_)) => 2,
                 (_, _) => 1,
             };
