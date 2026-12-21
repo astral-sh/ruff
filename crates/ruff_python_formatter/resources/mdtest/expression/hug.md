@@ -221,8 +221,8 @@ func({
 })
 ```
 
-The same preview layout applies without a call. A comment on the outer opening parenthesis
-forces the list onto the next line.
+Without a call, preview drops the outer parentheses around the uncommented list. A comment on
+the opening parenthesis keeps the parentheses and forces the list onto the next line.
 
 ```py
 ([1, 2, 3,])
@@ -250,11 +250,11 @@ forces the list onto the next line.
 )
 
 # --- preview
-([
+[
     1,
     2,
     3,
-])
+]
 
 (  # comment
     [

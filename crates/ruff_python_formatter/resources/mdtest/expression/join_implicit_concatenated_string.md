@@ -16,9 +16,15 @@ A leading `...` keeps the following string from being treated as a module docstr
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 "aaaaaaaaabbbbbbbbbbbbbbbbbbbb"  # Join
 
 ("aaaaaaaaaaabbbbbbbbbbbbbbbb")  # join
+
+# --- preview
+"aaaaaaaaabbbbbbbbbbbbbbbbbbbb"  # Join
+
+"aaaaaaaaaaabbbbbbbbbbbbbbbb"  # join
 ```
 
 Different delimiters don’t prevent us from joining the shorter pair. With single quotes we only
@@ -99,7 +105,17 @@ keeps its own prefix.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 (b"aaaaaaaaaaabbbbbbbbbbbbbbbb")  # join
+
+
+(
+    b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)  # too long to join
+
+# --- preview
+b"aaaaaaaaaaabbbbbbbbbbbbbbbb"  # join
 
 
 (

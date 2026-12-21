@@ -669,15 +669,27 @@ r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- double
+# --- double (stable)
 ...
 (r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb")
 
 r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
 
-# --- single
+# --- double (preview)
+...
+r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
+
+r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
+
+# --- single (stable)
 ...
 (r'aaaaaaaaa' r'bbbbbbbbbbbbbbbbbbbb')
+
+r'aaaaaaaaa' r'bbbbbbbbbbbbbbbbbbbb'
+
+# --- single (preview)
+...
+r'aaaaaaaaa' r'bbbbbbbbbbbbbbbbbbbb'
 
 r'aaaaaaaaa' r'bbbbbbbbbbbbbbbbbbbb'
 ```
@@ -697,15 +709,25 @@ between the braces, both parts fit on one line.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- double
+# --- double (stable)
 (f"aaaa{10}aaaaa" rf"bbbbbbbbbbbbbbbbbbbb")
 
 (r"""aaaaaaaaa""" r"""bbbbbbbbbbbbbbbbbbbb""")
 
-# --- single
+# --- double (preview)
+f"aaaa{10}aaaaa" rf"bbbbbbbbbbbbbbbbbbbb"
+
+r"""aaaaaaaaa""" r"""bbbbbbbbbbbbbbbbbbbb"""
+
+# --- single (stable)
 (f'aaaa{10}aaaaa' rf'bbbbbbbbbbbbbbbbbbbb')
 
 (r"""aaaaaaaaa""" r"""bbbbbbbbbbbbbbbbbbbb""")
+
+# --- single (preview)
+f'aaaa{10}aaaaa' rf'bbbbbbbbbbbbbbbbbbbb'
+
+r"""aaaaaaaaa""" r"""bbbbbbbbbbbbbbbbbbbb"""
 ```
 
 The same applies with triple quotes. Both parts keep their triple double quotes even when the
@@ -719,7 +741,11 @@ preferred style is single.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- double (stable), single (stable)
 (f"""aaaa{10}aaaaa""" rf"""bbbbbbbbbbbbbbbbbbbb""")
+
+# --- double (preview), single (preview)
+f"""aaaa{10}aaaaa""" rf"""bbbbbbbbbbbbbbbbbbbb"""
 ```
 
 ## Docstrings

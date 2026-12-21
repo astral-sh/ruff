@@ -39,8 +39,11 @@ impl NeedsParentheses for ExprAwait {
     ) -> OptionalParentheses {
         if parent.is_expr_await() || is_type_annotation_of(self.range(), parent) {
             OptionalParentheses::Always
-        } else if context.is_expression_parenthesized(self.value.as_ref().into()) {
-            // Prefer splitting the value if it is parenthesized.
+        } else if parent.is_stmt_expr()
+            || context.is_expression_parenthesized(self.value.as_ref().into())
+        {
+            // Prefer splitting the operand when `await` stands alone or the operand
+            // is already parenthesized.
             OptionalParentheses::Never
         } else {
             self.value.needs_parentheses(self.into(), context)
