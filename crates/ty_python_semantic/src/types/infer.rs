@@ -66,7 +66,7 @@ pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::expression::{Expression, ExpressionKind};
+use ty_python_core::expression::{Expression, ExpressionContext, ExpressionKind};
 use ty_python_core::scope::ScopeId;
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
@@ -572,15 +572,19 @@ pub(crate) fn infer_expression_types<'db>(
     infer_expression_types_impl(db, InferExpression::new(db, expression, tcx))
 }
 
-/// A loop predicate can depend on bindings it guards in the previous iteration.
-/// Evaluate it in the caller's query to keep an extra query out of that cycle.
+/// Infers a predicate's truthiness, evaluating loop predicates in the caller's query.
+///
+/// A loop predicate can depend on bindings it guards in the previous iteration. Even the
+/// first test of an inner loop can depend on earlier iterations of an outer loop. Adding a
+/// separate truthiness query to that cycle can cause cycle recovery to retain both outcomes
+/// of the test, making an unreachable branch appear reachable.
 pub(crate) fn infer_predicate_truthiness<'db>(
     db: &'db dyn Db,
     expression: Expression<'db>,
 ) -> Truthiness {
     if matches!(
         expression.kind(db),
-        ExpressionKind::Predicate { in_loop: true, .. }
+        ExpressionKind::Predicate { in_loop: true, .. } | ExpressionKind::WhileConditionOnEntry
     ) {
         evaluate_predicate_truthiness(db, expression)
     } else {
@@ -610,8 +614,10 @@ fn cached_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>
 /// A widened operand can require a new metaclass lookup, so evaluate truthiness after
 /// expression inference has normalized the operand types.
 fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
-    let ExpressionKind::Predicate { context, .. } = expression.kind(db) else {
-        return Truthiness::Ambiguous;
+    let context = match expression.kind(db) {
+        ExpressionKind::Predicate { context, .. } => context,
+        ExpressionKind::WhileConditionOnEntry => ExpressionContext::Condition,
+        _ => return Truthiness::Ambiguous,
     };
     let inference = infer_expression_types(db, expression, TypeContext::default());
     let env = ProgramEnvironment::from_scope(expression.scope(db));

@@ -1922,6 +1922,64 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         (loop_header_id, bound_place_ids, loop_min_definition_id)
     }
 
+    /// Adds a predicate for the first evaluation of a `while` condition. Returns `None` unless
+    /// the loop rebinds a name in the test and we can evaluate every operand using the bindings
+    /// at loop entry.
+    fn add_while_entry_predicate(
+        &mut self,
+        test: &ast::Expr,
+        bound_places: &FxHashSet<ScopedPlaceId>,
+    ) -> Option<ScopedPredicateId> {
+        let mut condition = test;
+        while let ast::Expr::UnaryOp(unary) = condition
+            && unary.op == ast::UnaryOp::Not
+        {
+            condition = &unary.operand;
+        }
+
+        // In a chain like `lo < x < hi`, we can read all three names from the entry state.
+        // More complex conditions can change the bindings we need as we evaluate them.
+        // A walrus can rebind a name, and an earlier operand of `and` or `or` can narrow it.
+        let operands = match condition {
+            ast::Expr::Compare(compare) => compare.operands.as_ref(),
+            _ => std::slice::from_ref(condition),
+        };
+        let mut reads_loop_binding = false;
+        for operand in operands {
+            match operand {
+                ast::Expr::Name(name) => {
+                    reads_loop_binding |= self
+                        .current_place_table()
+                        .symbol_id(&name.id)
+                        .is_some_and(|id| bound_places.contains(&ScopedPlaceId::from(id)));
+                }
+                ast::Expr::UnaryOp(unary)
+                    if matches!(unary.op, ast::UnaryOp::USub | ast::UnaryOp::UAdd)
+                        && unary.operand.is_number_literal_expr() => {}
+                _ if operand.is_literal_expr() => {}
+                _ => return None,
+            }
+        }
+        if !reads_loop_binding {
+            return None;
+        }
+
+        // Call `Expression::new` directly to keep the first test out of `expressions_by_node`.
+        // Registering it there would replace the ordinary condition used for diagnostics and
+        // editor queries.
+        let entry = Expression::new(
+            self.db,
+            self.current_scope_id(),
+            AstNodeRef::new(self.module, test),
+            None,
+            ExpressionKind::WhileConditionOnEntry,
+        );
+        Some(self.add_predicate(PredicateOrLiteral::Predicate(Predicate {
+            node: PredicateNode::Expression(entry),
+            is_positive: true,
+        })))
+    }
+
     /// Build a `LoopHeader` that tracks all the variables bound in a loop, which will be visible
     /// to uses in the same loop via "loop header definitions". We call this after merging control
     /// flow from all the loop-back edges, most importantly at the end of the loop body, and also
@@ -4938,7 +4996,17 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.flow_restore(truthy);
                 }
                 let (predicate, predicate_id) = self.record_expression_narrowing_constraint(test);
-                let initial_test = self.record_reachability_constraint_id(predicate_id);
+
+                // Reachability of the body depends on the first test. Narrowing inside it
+                // must still account for values from every iteration.
+                let entry_predicate = match (&maybe_loop_header_info, predicate) {
+                    (Some((_, places, _)), PredicateOrLiteral::Predicate(_)) => {
+                        self.add_while_entry_predicate(test, places)
+                    }
+                    _ => None,
+                };
+                let initial_test =
+                    self.record_reachability_constraint_id(entry_predicate.unwrap_or(predicate_id));
 
                 self.visit_body(body);
                 let this_loop = self.pop_loop(outer_loop);
@@ -4962,30 +5030,33 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     test,
                 ));
 
-                // The loop can reach `else` either because the first test was false or because
-                // a later test was false after the body ran. Use distinct predicates so that
-                // entering the body and eventually leaving it aren't contradictory.
-                let later_predicate_id = self.current_use_def_map_mut().add_predicate(predicate);
-                let later_test = self
-                    .current_reachability_constraints_mut()
-                    .add_atom(later_predicate_id);
+                // Give the failed test a fresh predicate ID for both reachability and narrowing.
+                // Reusing the ID from the body would make the two outcomes contradictory, even
+                // though in `while x == y: y += 1` the same binding of `x` can reach both tests.
+                let exit_predicate = self.add_negated_predicate(predicate);
 
-                if self.current_scope().is_global() {
+                if entry_predicate.is_some() || self.current_scope().is_global() {
+                    // Keep the zero-iteration path conditional on the first test so we can
+                    // discard it when the body is guaranteed to execute.
+                    //
+                    // Module scope needs this distinction even with the ordinary predicate.
                     // Importers assume the module finished initializing. Knowing that the loop
-                    // exited doesn't tell them whether a name assigned in the body was ever
-                    // bound, so keep the zero-iteration path conditional on the first test.
-                    self.record_negated_reachability_constraint(later_test);
+                    // exited doesn't tell them whether a name assigned in the body was ever bound.
+                    self.record_reachability_constraint_id(exit_predicate);
                     let after_body = self.flow_restore(pre_loop);
+
+                    // On this path the failed test was the first test.
                     self.record_negated_reachability_constraint(initial_test);
                     let no_iteration = self.flow_restore(after_body);
                     self.flow_merge(no_iteration);
                 } else {
                     // Merge before testing for loop exit to keep local reachability graphs small.
                     self.flow_merge(pre_loop);
-                    self.record_negated_reachability_constraint(later_test);
+                    self.record_reachability_constraint_id(exit_predicate);
                 }
 
-                self.record_negated_narrowing_constraint(predicate, predicate_id);
+                let places = self.compute_possibly_narrowed_places(&predicate);
+                self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
 
                 self.visit_body(orelse);
 

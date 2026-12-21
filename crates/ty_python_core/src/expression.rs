@@ -96,6 +96,9 @@ pub enum ExpressionKind {
         context: ExpressionContext,
         in_loop: bool,
     },
+    /// The first evaluation of a `while` condition, before any bindings from this loop
+    /// can reach it. The ordinary predicate also sees bindings from previous iterations.
+    WhileConditionOnEntry,
     /// The callable part of a call, such as `list[T]` in `list[T]()`.
     ///
     /// Type variables used to specialize the callable must already be bound. A constructor call

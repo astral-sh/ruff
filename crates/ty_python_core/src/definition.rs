@@ -1612,6 +1612,11 @@ impl LoopHeaderDefinitionKind {
         self.loop_header_id
     }
 
+    pub(crate) fn has_while_test(&self, module: &ParsedModuleRef, test: ast::NodeIndex) -> bool {
+        matches!(&self.loop_stmt, LoopStmtKind::While(stmt)
+            if stmt.node(module).test.node_index().load() == test)
+    }
+
     pub fn place(&self) -> ScopedPlaceId {
         self.place
     }

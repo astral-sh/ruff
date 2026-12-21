@@ -254,6 +254,7 @@ use std::ops::Index;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
+use ruff_db::parsed::ParsedModuleRef;
 use ruff_index::{FrozenIndexVec, Idx, IndexSlice, IndexVec, newtype_index};
 use ruff_python_ast::NodeIndex;
 use ruff_text_size::TextRange;
@@ -262,7 +263,7 @@ use smallvec::SmallVec;
 use thin_vec::ThinVec;
 
 use crate::ast_ids::ScopedUseId;
-use crate::definition::{Definition, DefinitionCategory, DefinitionState};
+use crate::definition::{Definition, DefinitionCategory, DefinitionKind, DefinitionState};
 use crate::frozen::{FrozenMap, PackedIds};
 use crate::interned_nodes::ConstraintRestriction;
 use crate::member::ScopedMemberId;
@@ -328,9 +329,10 @@ pub struct LoopHeaderId;
 #[derive(get_size2::GetSize, salsa::SalsaValue)]
 struct InternedBindingsId;
 
-/// A retained set of bindings and constraints at a point in one scope's control flow.
+/// Identifies the bindings and constraints for one place at a point in control flow.
+/// An absent table ID represents an unbound place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BindingsSnapshotId(InternedBindingsId);
+pub struct BindingsSnapshotId(Option<InternedBindingsId>);
 
 /// Uniquely identifies an interned [`Declarations`] entry in [`UseDefMap::interned_declarations`].
 #[newtype_index]
@@ -1372,17 +1374,46 @@ impl<'db> UseDefMap<'db> {
             .if_chain_start_by_use
             .get(&use_id)
             .copied()
-            .map(BindingsSnapshotId)
+            .map(|id| BindingsSnapshotId(Some(id)))
+    }
+
+    /// Returns the bindings that reach a name on the first evaluation of a `while` condition.
+    /// `test` identifies the entire condition in `module`, and `use_id` identifies the name.
+    ///
+    /// If the loop rebinds the name, we return a snapshot even when the name is initially
+    /// unbound. Otherwise, we return `None` because the bindings at the use already describe
+    /// the first read.
+    pub fn loop_entry_for_use(
+        &self,
+        db: &'db dyn Db,
+        use_id: ScopedUseId,
+        module: &ParsedModuleRef,
+        test: NodeIndex,
+    ) -> Option<BindingsSnapshotId> {
+        self.bindings_at_use(use_id).find_map(|binding| {
+            if binding.kind == BindingKind::LoopHeader
+                && let Some(definition) = binding.binding.definition()
+                && let DefinitionKind::LoopHeader(kind) = definition.kind(db)
+                && kind.has_while_test(module, test)
+            {
+                // The first test of an inner loop can still see assignments from earlier
+                // iterations of an enclosing loop, so only look past this loop's header.
+                Some(self.snapshot_before_definition(definition))
+            } else {
+                None
+            }
+        })
     }
 
     pub fn bindings_at_snapshot(
         &self,
         snapshot: BindingsSnapshotId,
     ) -> BindingWithConstraintsIterator<'_, 'db> {
-        self.bindings_iterator(
-            &self.interned_bindings[snapshot.0],
-            BoundnessAnalysis::BasedOnUnboundVisibility,
-        )
+        let bindings = snapshot.0.map_or_else(
+            || ALWAYS_UNBOUND_BINDINGS.as_slice(),
+            |id| &self.interned_bindings[id],
+        );
+        self.bindings_iterator(bindings, BoundnessAnalysis::BasedOnUnboundVisibility)
     }
 
     pub fn multi_bindings_at_use(
@@ -1577,15 +1608,21 @@ impl<'db> UseDefMap<'db> {
         }
     }
 
+    /// Returns the bindings immediately before this definition, including the implicit unbound
+    /// state when the map has no entry for the definition.
+    fn snapshot_before_definition(&self, definition: Definition<'db>) -> BindingsSnapshotId {
+        BindingsSnapshotId(
+            self.definitions_by_definition
+                .get(&definition)
+                .map(|state| state.bindings),
+        )
+    }
+
     pub fn bindings_at_definition(
         &self,
         definition: Definition<'db>,
     ) -> BindingWithConstraintsIterator<'_, 'db> {
-        let bindings = self.definitions_by_definition.get(&definition).map_or_else(
-            || ALWAYS_UNBOUND_BINDINGS.as_slice(),
-            |definitions| &self.interned_bindings[definitions.bindings],
-        );
-        self.bindings_iterator(bindings, BoundnessAnalysis::BasedOnUnboundVisibility)
+        self.bindings_at_snapshot(self.snapshot_before_definition(definition))
     }
 
     pub fn declarations_at_binding(
