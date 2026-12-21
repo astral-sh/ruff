@@ -1107,7 +1107,7 @@ pub(crate) fn check_file_impl(
                 return Ok(script.settings_diagnostics(*db).to_vec().into_boxed_slice());
             }
 
-            let diagnostics = ty_python_semantic::check_file(*db, file)?;
+            let diagnostics = ty_lint_rules::SOURCE_RULES.check_file(*db, file)?;
             let Some(script) = script else {
                 return Ok(diagnostics);
             };

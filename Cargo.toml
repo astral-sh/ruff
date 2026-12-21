@@ -55,6 +55,8 @@ ruff_workspace = { version = "0.0.25", path = "crates/ruff_workspace" }
 ty = { path = "crates/ty" }
 ty_combine = { version = "0.0.25", path = "crates/ty_combine" }
 ty_ide = { path = "crates/ty_ide" }
+ty_lint_rules = { path = "crates/ty_lint_rules" }
+ty_linter = { path = "crates/ty_linter" }
 ty_module_resolver = { version = "0.0.25", path = "crates/ty_module_resolver" }
 ty_project = { path = "crates/ty_project", default-features = false }
 ty_python_semantic = { version = "0.0.25", path = "crates/ty_python_semantic" }

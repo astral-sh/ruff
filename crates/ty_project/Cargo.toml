@@ -27,6 +27,7 @@ ruff_ranged_value = { workspace = true, features = ["get-size"] }
 ruff_source_file = { workspace = true }
 ruff_text_size = { workspace = true }
 ty_combine = { workspace = true }
+ty_lint_rules = { workspace = true }
 ty_module_resolver = { workspace = true }
 ty_python_semantic = { workspace = true, features = ["serde"] }
 ty_static = { workspace = true }

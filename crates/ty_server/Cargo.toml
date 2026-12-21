@@ -26,6 +26,7 @@ ty_python_core = { workspace = true }
 
 ty_combine = { workspace = true }
 ty_ide = { workspace = true }
+ty_lint_rules = { workspace = true }
 ty_module_resolver = { workspace = true }
 ty_project = { workspace = true }
 ty_python_semantic = { workspace = true }

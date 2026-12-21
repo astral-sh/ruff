@@ -20,8 +20,7 @@ use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, LintRegistryBuilder, LintStatus, RuleSelection};
 use ty_python_semantic::{
-    AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, check_file_unwrap, declare_lint,
-    register_lints,
+    AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, declare_lint,
 };
 
 #[salsa::db]
@@ -148,7 +147,10 @@ impl SemanticDb for Db {
             return Vec::new();
         }
 
-        check_file_unwrap(self, self.program_file(file))
+        ty_lint_rules::SOURCE_RULES
+            .check_file(self, self.program_file(file))
+            .map(<[Diagnostic]>::into_vec)
+            .unwrap_or_else(|error| vec![error])
     }
 
     fn program_file(&self, file: File) -> ProgramFile<'_> {
@@ -356,19 +358,19 @@ fn mdtest_analysis_settings(options: Option<&Analysis>) -> AnalysisSettings {
     }
 }
 
+declare_lint! {
+    /// A placeholder for renamed rules in mdtests.
+    static NEW_RULE_NAME = {
+        summary: "example of a renamed rule",
+        status: LintStatus::stable("0.0.0"),
+    }
+}
+
 /// Includes a no-op rule for testing renamed rules in suppression comments.
 fn mdtest_lint_registry() -> &'static LintRegistry {
-    declare_lint! {
-        /// A rule that never emits a diagnostic.
-        static NEW_RULE_NAME = {
-            summary: "example of a renamed rule",
-            status: LintStatus::stable("0.0.0"),
-        }
-    }
-
     static REGISTRY: LazyLock<LintRegistry> = LazyLock::new(|| {
         let mut registry = LintRegistryBuilder::default();
-        register_lints(&mut registry);
+        ty_lint_rules::register_lints(&mut registry);
         registry.register_lint(&NEW_RULE_NAME);
         registry.register_alias(LintName::of("old-rule-name"), &NEW_RULE_NAME);
         registry.build()
@@ -639,5 +641,98 @@ impl WritableSystem for MdtestSystem {
 
     fn dyn_clone(&self) -> Box<dyn WritableSystem> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_db::diagnostic::Diagnostic;
+    use ruff_db::files::system_path_to_file;
+    use ruff_db::system::DbWithWritableSystem as _;
+    use ruff_python_ast::{AnyNodeRef, ExprCall};
+    use ruff_text_size::Ranged as _;
+    use ty_linter::{Lint, Rule, RuleRegistry, SemanticContext};
+    use ty_python_semantic::lint::Level;
+    use ty_python_semantic::types::Type;
+    use ty_python_semantic::{Db as _, HasType as _, SemanticModel};
+
+    use super::{Db, NEW_RULE_NAME, Rules};
+
+    struct ReturnsNone<'db> {
+        none: Type<'db>,
+    }
+
+    impl<'db> Lint<'db> for ReturnsNone<'db> {
+        type Node = ExprCall;
+
+        fn prepare(model: &'db SemanticModel<'db>) -> Option<Self> {
+            Some(Self {
+                none: Type::none(model.db(), &model.program_environment()),
+            })
+        }
+
+        fn check(&self, ctx: &SemanticContext<'_>, call: &ExprCall) {
+            assert!(matches!(
+                ctx.ancestors.last(),
+                Some(AnyNodeRef::StmtExpr(_))
+            ));
+            if call.inferred_type(ctx.model) == Some(self.none) {
+                ctx.report(call.range(), "call returning None");
+            }
+        }
+    }
+
+    #[test]
+    fn source_and_type_checks_share_suppressions() -> anyhow::Result<()> {
+        static RULES: RuleRegistry = RuleRegistry::new(&[Rule {
+            lint: &NEW_RULE_NAME,
+            register: |registration| {
+                registration.tokens(|ctx| {
+                    ctx.report(ctx.tokens()[0].range(), "token");
+                });
+                registration.stmt_function_def().syntax(|ctx, function| {
+                    ctx.report(function.name.range(), "function");
+                });
+                registration.expr_call().prepare::<ReturnsNone<'_>>();
+            },
+        }]);
+
+        let mut db = Db::setup();
+        db.write_file(
+            "/src/test.py",
+            "\
+def f() -> None: pass
+len([])
+f()
+f()  # ty: ignore[new-rule-name]
+missing  # ty: ignore[unresolved-reference]
+",
+        )?;
+        let file = system_path_to_file(&db, "/src/test.py")?;
+        let diagnostics = RULES.check_file(&db, db.program_file(file)).unwrap();
+        let messages: Vec<_> = diagnostics
+            .iter()
+            .map(Diagnostic::headline_message)
+            .collect();
+        assert_eq!(messages, ["token", "function", "call returning None"]);
+        Ok(())
+    }
+
+    #[test]
+    fn disabled_source_lints_do_not_register() -> anyhow::Result<()> {
+        static RULES: RuleRegistry = RuleRegistry::new(&[Rule {
+            lint: &NEW_RULE_NAME,
+            register: |_| panic!("disabled lint registered a callback"),
+        }]);
+
+        let mut db = Db::setup();
+        let selection = Rules::from([("new-rule-name".to_string(), Level::Ignore)]);
+        db.update_mdtest_rule_selection(Some(&selection), None);
+        db.write_file("/src/test.py", "f()\n")?;
+        let file = system_path_to_file(&db, "/src/test.py")?;
+        let diagnostics = RULES.check_file(&db, db.program_file(file)).unwrap();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id().as_str(), "unresolved-reference");
+        Ok(())
     }
 }

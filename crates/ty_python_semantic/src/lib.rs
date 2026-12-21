@@ -7,8 +7,9 @@ use crate::suppression::{
     BLANKET_IGNORE_COMMENT, INVALID_IGNORE_COMMENT, RENAMED_RULE_IN_IGNORE_COMMENT,
     UNKNOWN_RULE_IN_IGNORE_COMMENT, UNUSED_TYPE_IGNORE_COMMENT,
 };
-use crate::types::check_types;
+use crate::types::collect_type_diagnostics;
 pub use db::Db;
+pub use diagnostic::DiagnosticGuard;
 pub(crate) use diagnostic::add_inferred_python_version_hint_to_diagnostic;
 pub use diagnostic::inferred_python_version_source_annotation;
 pub use fixes::{FixAllResult, FixProgress, fix_all_diagnostics, suppress_all_diagnostics};
@@ -16,7 +17,7 @@ pub use place::definitions::DefinitionResolution;
 use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, LintName, Severity, Span};
 use ruff_db::files::File;
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::{SourceTextError, source_text};
 use ruff_python_codegen::Stylist;
 use rustc_hash::FxHasher;
@@ -24,7 +25,7 @@ pub use semantic_model::{
     Completion, ExpectedStringLiteralCompletion, HasDefinition, HasType, NameKind, SemanticModel,
 };
 use std::hash::BuildHasherDefault;
-pub use suppression::suppress_single;
+pub use suppression::{FileLintDiagnostics, suppress_single};
 pub(crate) use suppression::{
     SuppressFix, UNUSED_IGNORE_COMMENT, is_unused_ignore_comment_lint, suppress_all,
 };
@@ -245,6 +246,16 @@ pub fn check_file_unwrap(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> 
 }
 
 pub fn check_file(db: &dyn Db, file: ProgramFile<'_>) -> Result<Box<[Diagnostic]>, Diagnostic> {
+    check_file_with(db, file, |_, _, _| {})
+}
+
+/// Collects source and type diagnostics while the same parsed module is loaded.
+/// Both passes must mark suppressions before we check for unused ignore comments.
+pub fn check_file_with(
+    db: &dyn Db,
+    file: ProgramFile<'_>,
+    lint: impl FnOnce(&str, &ParsedModuleRef, &FileLintDiagnostics<'_>),
+) -> Result<Box<[Diagnostic]>, Diagnostic> {
     let source_file = file.file(db);
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
 
@@ -280,7 +291,9 @@ pub fn check_file(db: &dyn Db, file: ProgramFile<'_>) -> Result<Box<[Diagnostic]
         error
     }));
 
-    diagnostics.extend(check_types(db, file));
+    let checks = collect_type_diagnostics(db, file);
+    lint(&source, &parsed_ref, &checks);
+    diagnostics.extend(checks.finish());
 
     let resolver: &dyn ruff_db::Db = db;
     diagnostics.sort_unstable_by(|a, b| {
