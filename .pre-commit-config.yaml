@@ -108,9 +108,11 @@ repos:
         additional_dependencies:
           - mdformat-mkdocs==5.3.0
           - mdformat-footnote==0.1.3
+        # mdformat normalizes literal CRLF in fenced code blocks to LF.
         exclude: |
           (?x)^(
             \.agents/skills/.*
+            | crates/ruff_linter/resources/mdtest/[^/]+/[^/]+-crlf\.md
             | docs/formatter/black\.md
             | docs/\w+\.md
           )$
