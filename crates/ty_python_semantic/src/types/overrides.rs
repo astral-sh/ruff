@@ -945,7 +945,7 @@ fn check_class_declaration<'db>(
     // Hashability may change in either direction across subclasses. Only the hash protocol's
     // signature constrains each definition; finality and override decorators are checked below.
     if member.name == "__hash__"
-        && context.is_lint_enabled(&INCOMPATIBLE_METHOD_OVERRIDE)
+        && let Some(lint) = context.enabled_lint(&INCOMPATIBLE_METHOD_OVERRIDE)
         && let Some(type_on_subclass_instance) =
             subclass_instance_member.place.ignore_possibly_undefined()
         && let Some(object_hash) = Type::object()
@@ -965,8 +965,8 @@ fn check_class_declaration<'db>(
             ],
         );
         if !type_on_subclass_instance.is_assignable_to(db, env, expected)
-            && let Some(builder) = context.report_lint(
-                &INCOMPATIBLE_METHOD_OVERRIDE,
+            && let Some(builder) = context.report_enabled_lint(
+                lint,
                 first_reachable_definition.focus_range(db, context.module()),
             )
         {
@@ -1359,14 +1359,17 @@ fn check_class_declaration<'db>(
                 ) {
                     attributes::OverrideCheck::Callable => {}
                     attributes::OverrideCheck::Attribute(Some(violation)) => {
-                        violation.report(
-                            context,
-                            superclass,
-                            &member.name,
-                            *first_reachable_definition,
-                            target.definition(db),
-                        );
-                        liskov_check_complete = context.is_lint_enabled(violation.rule());
+                        if let Some(lint) = context.enabled_lint(violation.rule()) {
+                            violation.report(
+                                context,
+                                lint,
+                                superclass,
+                                &member.name,
+                                *first_reachable_definition,
+                                target.definition(db),
+                            );
+                            liskov_check_complete = true;
+                        }
                         continue;
                     }
                     attributes::OverrideCheck::Attribute(None)

@@ -16,8 +16,8 @@ use crate::{
         diagnostic::{
             ABSTRACT_AND_FINAL_METHOD, ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST,
             FINAL_ON_NON_METHOD, INVALID_ARGUMENT_TYPE, INVALID_PARAMETER_DEFAULT,
-            INVALID_PARAMSPEC, INVALID_TYPE_FORM, REDUNDANT_CAST, STATIC_ASSERT_ERROR,
-            TYPE_ASSERTION_FAILURE, UNSOUND_RETURN, USELESS_OVERLOAD_BODY,
+            INVALID_PARAMSPEC, INVALID_TYPE_FORM, REDUNDANT_CAST, SHADOWED_TYPE_VARIABLE,
+            STATIC_ASSERT_ERROR, TYPE_ASSERTION_FAILURE, UNSOUND_RETURN, USELESS_OVERLOAD_BODY,
             add_type_expression_reference_link, is_invalid_typed_dict_literal,
             report_bad_argument_to_get_protocol_members, report_bad_argument_to_protocol_interface,
             report_implicit_return_type, report_invalid_explicit_return,
@@ -605,9 +605,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             for type_param in type_params.iter() {
                 let param_name = type_param.name();
                 for enclosing in enclosing_generic_contexts(self.db(), self.index, current_scope) {
-                    if let Some(other_typevar) = enclosing.binds_named_typevar(db, &param_name.id) {
+                    if let Some(other_typevar) = enclosing.binds_named_typevar(db, &param_name.id)
+                        && let Some(lint) = self.context.enabled_lint(&SHADOWED_TYPE_VARIABLE)
+                    {
                         report_shadowed_type_variable(
                             &self.context,
+                            lint,
                             &param_name.id,
                             "function",
                             &function.name.id,

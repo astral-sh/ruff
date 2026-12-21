@@ -315,9 +315,14 @@ pub(crate) fn check_static_class_definitions<'db>(
     //     - If the class is a NamedTuple class: check for multiple inheritance that isn't `Generic[]`
     let expanded_base_entries =
         expanded_class_base_entries(db, class.known(db), class_node, class_definition);
-    let check_explicit_base_variance = context.is_lint_enabled(&INVALID_GENERIC_CLASS);
-    let check_ordered_dataclass_bases = !expanded_base_entries.is_empty()
-        && context.is_lint_enabled(&SUBCLASS_OF_DATACLASS_WITH_ORDER);
+
+    let invalid_generic = context.enabled_lint(&INVALID_GENERIC_CLASS);
+    let ordered_dataclass = if expanded_base_entries.is_empty() {
+        None
+    } else {
+        context.enabled_lint(&SUBCLASS_OF_DATACLASS_WITH_ORDER)
+    };
+
     for (i, entry) in expanded_base_entries.iter().enumerate() {
         let source_node = entry.source_node();
         let base_class = entry.ty();
@@ -351,7 +356,8 @@ pub(crate) fn check_static_class_definitions<'db>(
                 else {
                     continue;
                 };
-                let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, previous_node)
+                let Some(builder) = invalid_generic
+                    .and_then(|lint| context.report_enabled_lint(lint, previous_node))
                 else {
                     continue;
                 };
@@ -376,7 +382,9 @@ pub(crate) fn check_static_class_definitions<'db>(
             Type::KnownInstance(KnownInstanceType::SubscriptedProtocol(generic_context)) => {
                 if let Some(type_params) = class_node.type_params.as_deref() {
                     let node = source_node;
-                    let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, node) else {
+                    let Some(builder) =
+                        invalid_generic.and_then(|lint| context.report_enabled_lint(lint, node))
+                    else {
                         continue;
                     };
                     let mut diagnostic = builder.into_diagnostic(
@@ -403,7 +411,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             }
             Type::ClassLiteral(class) => ClassType::NonGeneric(class),
             Type::GenericAlias(base_alias) => {
-                if check_explicit_base_variance
+                if let Some(lint) = invalid_generic
                     && let Some(generic_context) = class.generic_context(db)
                     && let Some((typevar, declared_variance, required_variance)) =
                         generic_context.variables(db).find_map(|typevar| {
@@ -420,7 +428,7 @@ pub(crate) fn check_static_class_definitions<'db>(
                                 None
                             }
                         })
-                    && let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, source_node)
+                    && let Some(builder) = context.report_enabled_lint(lint, source_node)
                 {
                     let mut diagnostic = builder.into_diagnostic(format_args!(
                         "Variance of type variable `{}` is incompatible with base class `{}`",
@@ -505,14 +513,13 @@ pub(crate) fn check_static_class_definitions<'db>(
             );
         }
 
-        if check_ordered_dataclass_bases
+        if let Some(lint) = ordered_dataclass
             && let Some(ordered_base_class) = ordered_dataclass_base_class(db, base_class)
         {
             // Suppress the diagnostic if the child class manually overrides all comparison
             // methods, since the user has explicitly fixed the LSP violation.
             if !class.has_own_comparison_methods(db)
-                && let Some(builder) =
-                    context.report_lint(&SUBCLASS_OF_DATACLASS_WITH_ORDER, source_node)
+                && let Some(builder) = context.report_enabled_lint(lint, source_node)
             {
                 let mut diagnostic = builder.into_diagnostic(format_args!(
                     "Class `{}` inherits from dataclass `{}` which has `order=True`",
@@ -597,7 +604,9 @@ pub(crate) fn check_static_class_definitions<'db>(
                 }
             }
             StaticMroErrorKind::Pep695ClassWithGenericInheritance => {
-                if let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, class_node) {
+                if let Some(builder) =
+                    invalid_generic.and_then(|lint| context.report_enabled_lint(lint, class_node))
+                {
                     builder.into_diagnostic(
                         "Cannot both inherit from `typing.Generic` \
                             and use PEP 695 type variables",
@@ -859,7 +868,8 @@ pub(crate) fn check_static_class_definitions<'db>(
         && let Some(typevar) = generic_context
             .variables(db)
             .find(|typevar| !typevar.typevar(db).is_self(db))
-        && let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, class_node)
+        && let Some(builder) =
+            invalid_generic.and_then(|lint| context.report_enabled_lint(lint, class_node))
     {
         builder.into_diagnostic(format_args!(
             "Legacy type variable `{}` cannot be used in a PEP 695 class base",
@@ -872,7 +882,8 @@ pub(crate) fn check_static_class_definitions<'db>(
         && class
             .legacy_generic_context(db)
             .is_none_or(|legacy| !inherited.is_subset_of(db, legacy))
-        && let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, class_node)
+        && let Some(builder) =
+            invalid_generic.and_then(|lint| context.report_enabled_lint(lint, class_node))
     {
         builder.into_diagnostic(
             "`Generic` base class must include all type \
@@ -895,7 +906,7 @@ pub(crate) fn check_static_class_definitions<'db>(
         );
     }
 
-    if context.is_lint_enabled(&INVALID_GENERIC_CLASS) {
+    if let Some(lint) = invalid_generic {
         if !class.has_pep_695_type_params(db)
             && let Some(generic_context) = class.legacy_generic_context(db)
         {
@@ -927,6 +938,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             {
                 report_invalid_type_param_order(
                     context,
+                    lint,
                     &expanded_base_entries,
                     state.typevar_with_default,
                     &state.invalid_later_tvars,
@@ -965,6 +977,7 @@ pub(crate) fn check_static_class_definitions<'db>(
                     let is_later_in_list = typevars.clone().skip(i).contains(&bad_typevar);
                     report_invalid_typevar_default_reference(
                         context,
+                        lint,
                         class,
                         typevar,
                         bad_typevar,
@@ -975,7 +988,7 @@ pub(crate) fn check_static_class_definitions<'db>(
         }
     }
 
-    if context.is_lint_enabled(&SHADOWED_TYPE_VARIABLE)
+    if let Some(lint) = context.enabled_lint(&SHADOWED_TYPE_VARIABLE)
         && let Some(parent) = class.body_scope(db).scope(db).parent()
     {
         // Check that the class's own type parameters don't shadow
@@ -987,6 +1000,7 @@ pub(crate) fn check_static_class_definitions<'db>(
                     if let Some(other_typevar) = enclosing.binds_named_typevar(db, name) {
                         report_shadowed_type_variable(
                             context,
+                            lint,
                             name,
                             "class",
                             &class_node.name.id,
@@ -1007,6 +1021,7 @@ pub(crate) fn check_static_class_definitions<'db>(
                 if let Some(other_typevar) = enclosing.binds_typevar(db, typevar) {
                     report_shadowed_type_variable(
                         context,
+                        lint,
                         typevar.name(db),
                         "class",
                         &class_node.name.id,
@@ -1147,8 +1162,8 @@ pub(crate) fn check_static_class_definitions<'db>(
     if let Some(protocol) = class.into_protocol_class(db) {
         protocol.validate_members(context);
         protocol.validate_type_parameter_variance(context);
-    } else {
-        super::function::check_class_method_typevar_variance(context, class);
+    } else if let Some(lint) = invalid_generic {
+        super::function::check_class_method_typevar_variance(context, lint, class);
     }
 
     if class.is_typed_dict(db) {
@@ -1166,9 +1181,9 @@ fn check_inferred_classvars<'db>(
     index: &SemanticIndex<'db>,
 ) {
     let db = context.db();
-    if !context.is_lint_enabled(&INVALID_TYPE_FORM) {
+    let Some(lint) = context.enabled_lint(&INVALID_TYPE_FORM) else {
         return;
-    }
+    };
     let Some(generic_context) = class.generic_context(db) else {
         return;
     };
@@ -1218,10 +1233,8 @@ fn check_inferred_classvars<'db>(
                 prior.first_declaration.is_none() || prior.has_qualifier_only_declaration
             };
             if is_inferred
-                && let Some(builder) = context.report_lint(
-                    &INVALID_TYPE_FORM,
-                    definition.focus_range(db, context.module()),
-                )
+                && let Some(builder) =
+                    context.report_enabled_lint(lint, definition.focus_range(db, context.module()))
             {
                 builder.into_diagnostic(format_args!(
                     "Inferred `ClassVar` type `{}` depends on a type parameter of `{}`",

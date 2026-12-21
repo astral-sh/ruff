@@ -5204,6 +5204,7 @@ pub(crate) fn report_cannot_delete_typed_dict_key<'db>(
 
 pub(crate) fn report_invalid_type_param_order<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     bases: &[ExpandedClassBaseEntry<'_, 'db>],
     typevar_with_default: TypeVarInstance<'db>,
     invalid_later_typevars: &[TypeVarInstance<'db>],
@@ -5234,8 +5235,7 @@ pub(crate) fn report_invalid_type_param_order<'db>(
         .unwrap_or(base_node)
         .range();
 
-    let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, primary_diagnostic_range)
-    else {
+    let Some(builder) = context.report_enabled_lint(lint, primary_diagnostic_range) else {
         return;
     };
 
@@ -5285,6 +5285,7 @@ pub(crate) fn report_invalid_type_param_order<'db>(
 
 pub(crate) fn report_invalid_typevar_default_reference<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     class: StaticClassLiteral<'db>,
     typevar_with_bad_default: TypeVarInstance<'db>,
     referenced_typevar: TypeVarInstance<'db>,
@@ -5292,7 +5293,7 @@ pub(crate) fn report_invalid_typevar_default_reference<'db>(
 ) {
     let db = context.db();
 
-    let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, class.header_range(db)) else {
+    let Some(builder) = context.report_enabled_lint(lint, class.header_range(db)) else {
         return;
     };
 
@@ -5476,8 +5477,10 @@ pub(crate) fn report_inconsistent_generic_bases<'db>(
     false
 }
 
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn report_shadowed_type_variable<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     typevar_name: &ast::name::Name,
     kind: &str,
     name: &ast::name::Name,
@@ -5486,7 +5489,7 @@ pub(crate) fn report_shadowed_type_variable<'db>(
     other_typevar: BoundTypeVarInstance<'db>,
 ) {
     let db = context.db();
-    let Some(builder) = context.report_lint(&SHADOWED_TYPE_VARIABLE, range) else {
+    let Some(builder) = context.report_enabled_lint(lint, range) else {
         return;
     };
     let typevar_kind = match type_var_kind {

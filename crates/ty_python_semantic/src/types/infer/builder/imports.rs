@@ -7,6 +7,7 @@ use ty_module_resolver::{
 use crate::{
     TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
     dependency::{DependencyProjectKind, missing_direct_dependency},
+    diagnostic::LintEnabled,
     place::{
         Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
         module_may_define_getattr,
@@ -74,9 +75,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    fn check_direct_dependency(&self, module: Module<'db>, range: TextRange) {
-        if !self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
-            || self.in_stub()
+    fn check_direct_dependency(&self, lint: LintEnabled, module: Module<'db>, range: TextRange) {
+        if self.in_stub()
             || self.is_in_type_checking_block(self.scope(), range)
             || self
                 .settings()
@@ -92,7 +92,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        let Some(builder) = self.context.report_lint(&MISSING_DIRECT_DEPENDENCY, range) else {
+        let Some(builder) = self.context.report_enabled_lint(lint, range) else {
             return;
         };
 
@@ -286,8 +286,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        if let Type::ModuleLiteral(module) = full_module_ty {
-            self.check_direct_dependency(module.module(self.db()), alias.range());
+        if let Type::ModuleLiteral(module) = full_module_ty
+            && let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY)
+        {
+            self.check_direct_dependency(lint, module.module(self.db()), alias.range());
         }
 
         let binding_ty = if asname.is_some() {
@@ -334,7 +336,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 if let Some(module) = module {
                     self.infer_star_import(alias, module);
                     // The dependency matters even when the module exports no names.
-                    self.check_direct_dependency(module, import_range);
+                    if let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY) {
+                        self.check_direct_dependency(lint, module, import_range);
+                    }
                 }
                 continue;
             }
@@ -517,20 +521,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Check the imported value before assignment recovery can replace its type.
         if star_import.is_none() {
-            // A re-exported submodule may already be `Any`. For the dependency check,
-            // match the imported name without tracing the re-export.
-            let skip_dependency_check = ty == Type::any()
-                && self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
-                && ModuleName::new(name).is_some_and(|name| {
-                    replacements.matches(&module_name.join(&name)).is_include()
-                });
-            if !skip_dependency_check {
-                // A namespace's children can come from different distributions.
-                let range = import_from
-                    .module
-                    .as_ref()
-                    .map_or(import_from.range(), Ranged::range);
-                self.check_direct_dependency(imported_module, range);
+            if let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY) {
+                // A re-exported submodule may already be `Any`. For the dependency check,
+                // match the imported name without tracing the re-export.
+                let skip_dependency_check = ty == Type::any()
+                    && ModuleName::new(name).is_some_and(|name| {
+                        replacements.matches(&module_name.join(&name)).is_include()
+                    });
+                if !skip_dependency_check {
+                    // A namespace's children can come from different distributions.
+                    let range = import_from
+                        .module
+                        .as_ref()
+                        .map_or(import_from.range(), Ranged::range);
+                    self.check_direct_dependency(lint, imported_module, range);
+                }
             }
 
             // TODO: Consider loading _both_ the attribute and any submodule and unioning them
