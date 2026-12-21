@@ -17,6 +17,7 @@ use crate::comments::{
 use crate::context::{NodeLevel, TopLevelStatementPosition, WithIndentLevel, WithNodeLevel};
 use crate::other::string_literal::StringLiteralKind;
 use crate::prelude::*;
+use crate::preview::is_pyi_blank_line_before_decorated_class_enabled;
 use crate::statement::trailing_semicolon;
 use crate::verbatim::{
     write_skipped_statements, write_suppressed_statements_starting_with_leading_comment,
@@ -582,7 +583,10 @@ fn stub_file_empty_lines(
         preceding.into(),
         Some(following.into()),
         f.context(),
-    );
+    ) || (is_pyi_blank_line_before_decorated_class_enabled(f.context())
+        && following
+            .as_class_def_stmt()
+            .is_some_and(|class| !class.decorator_list.is_empty()));
     match kind {
         SuiteKind::TopLevel => {
             if empty_line_condition || require_empty_line {
