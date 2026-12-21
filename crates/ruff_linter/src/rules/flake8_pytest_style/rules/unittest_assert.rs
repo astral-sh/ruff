@@ -3,8 +3,12 @@ use ruff_python_ast::name::Name;
 use ruff_python_ast::{
     self as ast, Arguments, CmpOp, Expr, ExprContext, Identifier, Keyword, Stmt, UnaryOp,
 };
-use ruff_text_size::TextRange;
+use ruff_text_size::{TextRange, TextSize};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+
+use crate::Edit;
+use crate::checkers::ast::Checker;
+use crate::importer::ImportRequest;
 
 /// An enum to represent the different types of assertions present in the
 /// `unittest` module. Note: any variants that can't be replaced with plain
@@ -277,7 +281,13 @@ impl UnittestAssert {
         Ok(args_map)
     }
 
-    pub(crate) fn generate_assert(self, args: &[Expr], keywords: &[Keyword]) -> Result<Stmt> {
+    pub(crate) fn generate_assert(
+        self,
+        args: &[Expr],
+        keywords: &[Keyword],
+        checker: &Checker,
+        at: TextSize,
+    ) -> Result<(Stmt, Option<Edit>)> {
         let args = self.args_map(args, keywords)?;
         match self {
             UnittestAssert::True
@@ -288,7 +298,7 @@ impl UnittestAssert {
                     .get("expr")
                     .ok_or_else(|| anyhow!("Missing argument `expr`"))?;
                 let msg = args.get("msg").copied();
-                Ok(
+                Ok((
                     if matches!(self, UnittestAssert::False | UnittestAssert::FailIf) {
                         assert(
                             &Expr::UnaryOp(ast::ExprUnaryOp {
@@ -302,7 +312,8 @@ impl UnittestAssert {
                     } else {
                         assert(expr, msg)
                     },
-                )
+                    None,
+                ))
             }
             UnittestAssert::Equal
             | UnittestAssert::Equals
@@ -339,7 +350,7 @@ impl UnittestAssert {
                     _ => unreachable!(),
                 };
                 let expr = compare(first, cmp_op, second);
-                Ok(assert(&expr, msg))
+                Ok((assert(&expr, msg), None))
             }
             UnittestAssert::In | UnittestAssert::NotIn => {
                 let member = args
@@ -355,7 +366,7 @@ impl UnittestAssert {
                     CmpOp::NotIn
                 };
                 let expr = compare(member, cmp_op, container);
-                Ok(assert(&expr, msg))
+                Ok((assert(&expr, msg), None))
             }
             UnittestAssert::IsNone | UnittestAssert::IsNotNone => {
                 let expr = args
@@ -372,7 +383,7 @@ impl UnittestAssert {
                     node_index: ruff_python_ast::AtomicNodeIndex::NONE,
                 });
                 let expr = compare(expr, cmp_op, &node);
-                Ok(assert(&expr, msg))
+                Ok((assert(&expr, msg), None))
             }
             UnittestAssert::IsInstance | UnittestAssert::NotIsInstance => {
                 let obj = args
@@ -401,7 +412,7 @@ impl UnittestAssert {
                 };
                 let isinstance = node1.into();
                 if matches!(self, UnittestAssert::IsInstance) {
-                    Ok(assert(&isinstance, msg))
+                    Ok((assert(&isinstance, msg), None))
                 } else {
                     let node = ast::ExprUnaryOp {
                         op: UnaryOp::Not,
@@ -410,7 +421,7 @@ impl UnittestAssert {
                         node_index: ruff_python_ast::AtomicNodeIndex::NONE,
                     };
                     let expr = node.into();
-                    Ok(assert(&expr, msg))
+                    Ok((assert(&expr, msg), None))
                 }
             }
             UnittestAssert::Regex
@@ -424,21 +435,14 @@ impl UnittestAssert {
                     .get("regex")
                     .ok_or_else(|| anyhow!("Missing argument `regex`"))?;
                 let msg = args.get("msg").copied();
-                let node = ast::ExprName {
-                    id: Name::new_static("re"),
-                    ctx: ExprContext::Load,
-                    range: TextRange::default(),
-                    node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-                };
-                let node1 = ast::ExprAttribute {
-                    value: Box::new(node.into()),
-                    attr: Identifier::new("search".to_string(), TextRange::default()),
-                    ctx: ExprContext::Load,
-                    range: TextRange::default(),
-                    node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-                };
+                let (import_edit, binding) = checker.importer().get_or_import_symbol(
+                    &ImportRequest::import("re", "search"),
+                    at,
+                    checker.semantic(),
+                )?;
+                let search = qualified_name_expr(&binding);
                 let node2 = ast::ExprCall {
-                    func: Box::new(node1.into()),
+                    func: Box::new(search),
                     arguments: Arguments {
                         args: [(**regex).clone(), (**text).clone()].into(),
                         keywords: std::iter::empty().collect(),
@@ -450,7 +454,7 @@ impl UnittestAssert {
                 };
                 let re_search = node2.into();
                 if matches!(self, UnittestAssert::Regex | UnittestAssert::RegexpMatches) {
-                    Ok(assert(&re_search, msg))
+                    Ok((assert(&re_search, msg), Some(import_edit)))
                 } else {
                     let node = ast::ExprUnaryOp {
                         op: UnaryOp::Not,
@@ -458,10 +462,33 @@ impl UnittestAssert {
                         range: TextRange::default(),
                         node_index: ruff_python_ast::AtomicNodeIndex::NONE,
                     };
-                    Ok(assert(&node.into(), msg))
+                    Ok((assert(&node.into(), msg), Some(import_edit)))
                 }
             }
             _ => bail!("Cannot fix `{self}`"),
         }
+    }
+}
+
+fn qualified_name_expr(name: &str) -> Expr {
+    let (module, member) = name
+        .split_once('.')
+        .map_or((None, name), |(module, member)| (Some(module), member));
+    let expr = Expr::Name(ast::ExprName {
+        id: Name::new(module.unwrap_or(name)),
+        ctx: ExprContext::Load,
+        range: TextRange::default(),
+        node_index: ruff_python_ast::AtomicNodeIndex::NONE,
+    });
+
+    match module {
+        None => expr,
+        Some(_) => Expr::Attribute(ast::ExprAttribute {
+            value: Box::new(expr),
+            attr: Identifier::new(member.to_string(), TextRange::default()),
+            ctx: ExprContext::Load,
+            range: TextRange::default(),
+            node_index: ruff_python_ast::AtomicNodeIndex::NONE,
+        }),
     }
 }

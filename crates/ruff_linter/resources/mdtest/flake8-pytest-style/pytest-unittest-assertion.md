@@ -484,10 +484,14 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
     |         ^^^^^^^^^^^^^^^^
 help: Replace `assertRegex(...)` with `assert ...`
     |
-100 |         # snapshot: pytest-unittest-assertion
+1   | import unittest
+2   + import re
+3   |
+--------------------------------------------------------------------------------
+101 |         # snapshot: pytest-unittest-assertion
     -         self.assertRegex("abc", r"def")  # Error
-101 +         assert re.search(r"def", "abc")  # Error
-102 |
+102 +         assert re.search(r"def", "abc")  # Error
+103 |
     |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -498,10 +502,14 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
     |         ^^^^^^^^^^^^^^^^^^^
 help: Replace `assertNotRegex(...)` with `assert ...`
     |
-104 |         # snapshot: pytest-unittest-assertion
+1   | import unittest
+2   + import re
+3   |
+--------------------------------------------------------------------------------
+105 |         # snapshot: pytest-unittest-assertion
     -         self.assertNotRegex("abc", r"abc")  # Error
-105 +         assert not re.search(r"abc", "abc")  # Error
-106 |
+106 +         assert not re.search(r"abc", "abc")  # Error
+107 |
     |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -512,10 +520,14 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertRegexpMatc
     |         ^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace `assertRegexpMatches(...)` with `assert ...`
     |
-108 |         # snapshot: pytest-unittest-assertion
+1   | import unittest
+2   + import re
+3   |
+--------------------------------------------------------------------------------
+109 |         # snapshot: pytest-unittest-assertion
     -         self.assertRegexpMatches("abc", r"def")  # Error
-109 +         assert re.search(r"def", "abc")  # Error
-110 |
+110 +         assert re.search(r"def", "abc")  # Error
+111 |
     |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -526,10 +538,14 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
     |         ^^^^^^^^^^^^^^^^^^^
 help: Replace `assertNotRegex(...)` with `assert ...`
     |
-112 |         # snapshot: pytest-unittest-assertion
+1   | import unittest
+2   + import re
+3   |
+--------------------------------------------------------------------------------
+113 |         # snapshot: pytest-unittest-assertion
     -         self.assertNotRegex("abc", r"abc")  # Error
-113 +         assert not re.search(r"abc", "abc")  # Error
-114 |
+114 +         assert not re.search(r"abc", "abc")  # Error
+115 |
     |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -619,3 +635,73 @@ note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
+
+## Regex assertions reuse a module alias
+
+```py
+import re as rx
+
+class RegexAssertions:
+    def check(self):
+        # snapshot: pytest-unittest-assertion
+        self.assertRegex("abc", "a")
+```
+
+```snapshot
+error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
+ --> src/mdtest_snippet.py:6:9
+  |
+6 |         self.assertRegex("abc", "a")
+  |         ^^^^^^^^^^^^^^^^
+help: Replace `assertRegex(...)` with `assert ...`
+  |
+5 |         # snapshot: pytest-unittest-assertion
+  -         self.assertRegex("abc", "a")
+6 +         assert rx.search("a", "abc")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+## Regex assertions reuse a function alias
+
+```py
+from re import search as find
+
+class FunctionRegexImport:
+    def check(self):
+        # snapshot: pytest-unittest-assertion
+        self.assertRegex("abc", "a")
+```
+
+```snapshot
+error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
+ --> src/mdtest_snippet.py:6:9
+  |
+6 |         self.assertRegex("abc", "a")
+  |         ^^^^^^^^^^^^^^^^
+help: Replace `assertRegex(...)` with `assert ...`
+  |
+5 |         # snapshot: pytest-unittest-assertion
+  -         self.assertRegex("abc", "a")
+6 +         assert find("a", "abc")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+## Regex assertions with a conflicting name
+
+```py
+class ConflictingRegexName:
+    def check(self, re):
+        # snapshot: pytest-unittest-assertion
+        self.assertNotRegex("abc", "z")
+```
+
+```snapshot
+error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
+ --> src/mdtest_snippet.py:4:9
+  |
+4 |         self.assertNotRegex("abc", "z")
+  |         ^^^^^^^^^^^^^^^^^^^
+help: Replace `assertNotRegex(...)` with `assert ...`
+```

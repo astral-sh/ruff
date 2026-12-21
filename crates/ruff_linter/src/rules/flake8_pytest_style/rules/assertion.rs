@@ -322,8 +322,10 @@ pub(crate) fn unittest_assertion(
         && checker.semantic().current_expression_parent().is_none()
         && !checker.comment_ranges().intersects(expr.range())
     {
-        if let Ok(stmt) = unittest_assert.generate_assert(args, keywords) {
-            diagnostic.set_fix(Fix::unsafe_edit(Edit::range_replacement(
+        diagnostic.try_set_fix(|| {
+            let (stmt, import_edit) =
+                unittest_assert.generate_assert(args, keywords, checker, expr.start())?;
+            let replacement = Edit::range_replacement(
                 checker.generator().stmt(&stmt),
                 parenthesized_range(
                     expr.into(),
@@ -331,8 +333,10 @@ pub(crate) fn unittest_assertion(
                     checker.tokens(),
                 )
                 .unwrap_or(expr.range()),
-            )));
-        }
+            );
+
+            Ok(Fix::unsafe_edits(replacement, import_edit))
+        });
     }
 }
 
