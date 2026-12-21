@@ -328,7 +328,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
         report_missing_type_arguments(&self.context, ty, annotation);
         let result_ty = result.unwrap_or_else(|error| {
-            let causes = self.find_non_alias_diagnostics(ty, definition);
+            let mut causes = None;
             for invalid in error.invalid_expressions {
                 if matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_)) {
                     self.store_type_expression_flags(
@@ -341,6 +341,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 };
                 let flags = self.inference_flags();
                 let reason = invalid.reason(db, env, flags);
+
+                // Only explain the original assignment if a diagnostic survives suppression.
+                let causes =
+                    *causes.get_or_insert_with(|| self.find_non_alias_diagnostics(ty, definition));
+
                 let diagnostic = if let Some(causes) = causes {
                     let mut diagnostic = builder
                         .with_message_override(
@@ -409,9 +414,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<&'db TypeCheckDiagnostics> {
         // Explain the original definition once, without recursively expanding errors from
         // other variables mentioned in its right-hand side.
-        if self.context.is_type_expression_explanation()
-            || !self.context.is_lint_enabled(&INVALID_TYPE_FORM)
-        {
+        if self.context.is_type_expression_explanation() {
             return None;
         }
         let definition = non_alias_assignment(self.db(), definition?, ty)?;
