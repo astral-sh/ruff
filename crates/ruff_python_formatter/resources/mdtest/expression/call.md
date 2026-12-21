@@ -336,8 +336,8 @@ f(
 )
 ```
 
-The argument to `timedelta` starts below the comment on the opening parenthesis. In `func`, both
-pairs of parentheses fit on one line with the generator.
+The argument to `timedelta` starts below the comment on the opening parenthesis. The call to
+`func` fits on one line. In preview the generator shares the parentheses of the call.
 
 ```py
 threshold_date = datetime.datetime.now() - datetime.timedelta(  # comment
@@ -350,11 +350,19 @@ func(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 threshold_date = datetime.datetime.now() - datetime.timedelta(  # comment
     days=threshold_days_threshold_days
 )
 
 func((x for x in y))
+
+# --- preview
+threshold_date = datetime.datetime.now() - datetime.timedelta(  # comment
+    days=threshold_days_threshold_days
+)
+
+func(x for x in y)
 ```
 
 A comment on the call's opening parenthesis leaves the generator on one line. A comment on the
@@ -373,6 +381,7 @@ func(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 func(  # outer comment
     (x for x in y)
 )
@@ -381,6 +390,15 @@ func(
     (  # inner comment
         x for x in y
     )
+)
+
+# --- preview
+func(  # outer comment
+    x for x in y
+)
+
+func(  # inner comment
+    x for x in y
 )
 ```
 
@@ -397,12 +415,20 @@ func(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 func(
     (
         # inner comment
         x
         for x in y
     )
+)
+
+# --- preview
+func(
+    # inner comment
+    x
+    for x in y
 )
 ```
 

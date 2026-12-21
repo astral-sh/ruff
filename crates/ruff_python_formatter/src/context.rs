@@ -11,7 +11,9 @@ use ruff_text_size::Ranged;
 use crate::PyFormatOptions;
 use crate::comments::Comments;
 use crate::other::interpolated_string::InterpolatedStringContext;
-use crate::preview::is_remove_redundant_list_parentheses_enabled;
+use crate::preview::{
+    is_remove_redundant_generator_parentheses_enabled, is_remove_redundant_list_parentheses_enabled,
+};
 
 pub struct PyFormatContext<'a> {
     options: PyFormatOptions,
@@ -95,14 +97,23 @@ impl<'a> PyFormatContext<'a> {
             return false;
         }
 
-        if matches!(expression, ExprRef::List(_) | ExprRef::ListComp(_))
-            && is_remove_redundant_list_parentheses_enabled(self)
-        {
+        if self.can_drop_parentheses_without_comments(expression) {
             let comments = self.comments.leading_dangling_trailing(expression);
             return comments.has_leading() || comments.has_trailing();
         }
 
         true
+    }
+
+    /// Returns whether only a leading or trailing comment can require extra parentheses.
+    pub(crate) fn can_drop_parentheses_without_comments(&self, expression: ExprRef) -> bool {
+        match expression {
+            ExprRef::List(_) | ExprRef::ListComp(_) => {
+                is_remove_redundant_list_parentheses_enabled(self)
+            }
+            ExprRef::Generator(_) => is_remove_redundant_generator_parentheses_enabled(self),
+            _ => false,
+        }
     }
 
     /// Returns a non-None value only if the formatter is running on a code

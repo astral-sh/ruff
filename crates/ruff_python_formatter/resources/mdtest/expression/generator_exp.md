@@ -11,11 +11,19 @@ len(a for b in c)
 sum((a for b in c), start=0)
 ```
 
-We [preserve the extra pair](https://github.com/psf/black/issues/2943) around the generator
-in the first call. In the second call, the parentheses belong to the element and the iterable.
+In preview we drop the [extra pair](https://github.com/psf/black/issues/2943) around the
+generator in the first call. In the second call, the parentheses belong to the element and
+the iterable.
 
 ```py
 f((1 for _ in a))
+
+f((1) for _ in (a))
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+f(1 for _ in a)
 
 f((1) for _ in (a))
 ```
@@ -33,7 +41,16 @@ bases = tuple(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 f(((1) for _ in (a)))
+
+bases = tuple(
+    (base._meta.label_lower if hasattr(base, "_meta") else base)
+    for base in flattened_bases
+)
+
+# --- preview
+f((1) for _ in (a))
 
 bases = tuple(
     (base._meta.label_lower if hasattr(base, "_meta") else base)
@@ -41,8 +58,8 @@ bases = tuple(
 )
 ```
 
-The generator's own parentheses hold the leading and trailing comments. We retain them even
-though the generator is the only argument to `len`.
+Stable keeps the generator's parentheses around the comments. In preview, the leading comment
+moves to the opening parenthesis of `len` and the trailing comment stays below the generator.
 
 ```py
 len(
@@ -54,12 +71,20 @@ len(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 len(
     (  # leading
         a
         for b in c
         # trailing
     )
+)
+
+# --- preview
+len(  # leading
+    a
+    for b in c
+    # trailing
 )
 ```
 
@@ -152,6 +177,7 @@ tuple(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 tuple(
     (
         0  # comment
@@ -163,5 +189,15 @@ tuple(
     (  # comment
         0 for x in y
     )
+)
+
+# --- preview
+tuple(
+    0  # comment
+    for x in y
+)
+
+tuple(  # comment
+    0 for x in y
 )
 ```
