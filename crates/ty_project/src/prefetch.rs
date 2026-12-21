@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::iter::ParallelIterator;
 use ruff_db::diagnostic::Diagnostic;
@@ -46,6 +47,16 @@ pub(super) fn prefetch_shared_stub(db: &dyn Db, module: KnownModule) {
 /// for a file to be eligible for prefetching.
 const MIN_INNER_SCOPES: usize = 4;
 
+/// Whether to prefetch scopes for this version of the file.
+///
+/// A source change resets the flag. Keeping it separate from the semantic index lets us
+/// skip prefetching without rebuilding an evicted index. Only read or update the flag
+/// outside tracked queries because Salsa doesn't track mutations to it.
+#[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
+fn scope_prefetch_pending(db: &dyn Db, file: ProgramFile<'_>) -> AtomicBool {
+    AtomicBool::new(source_text(db, file.file(db)).read_error().is_none())
+}
+
 pub(super) fn prefetch_scopes(db: &dyn Db, file: ProgramFile<'_>) -> Result<(), Diagnostic> {
     if rayon::current_num_threads() == 1 {
         return Ok(());
@@ -53,22 +64,22 @@ pub(super) fn prefetch_scopes(db: &dyn Db, file: ProgramFile<'_>) -> Result<(), 
 
     let source = file.file(db);
     let prefetch = || {
-        if !should_check_semantics(db, source) || source_text(db, source).read_error().is_some() {
+        if !should_check_semantics(db, source) {
+            return Ok(());
+        }
+
+        let pending = scope_prefetch_pending(db, file);
+        if !pending.load(Ordering::Relaxed) {
             return Ok(());
         }
 
         let index = semantic_index(db, file);
-        if index.prefetching_completed() {
-            // Prefetching has already completed.
-            return Ok(());
-        }
-
         // Only perform prefetching if we have a sufficient number of scopes within the module.
         if index.independent_scopes().nth(MIN_INNER_SCOPES).is_some() {
             prefetch_root(db, source, index, FileScopeId::global())?;
         }
 
-        index.set_prefetching_completed();
+        pending.store(false, Ordering::Relaxed);
         Ok(())
     };
 
@@ -118,4 +129,57 @@ fn prefetch_root(
             catch(db, file, AssertUnwindSafe(prefetch))?
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use ruff_db::files::system_path_to_file;
+    use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf};
+    use ruff_db::testing::assert_function_query_was_not_run;
+    use ty_python_core::semantic_index;
+    use ty_python_semantic::Db as _;
+
+    use super::scope_prefetch_pending;
+    use crate::ProjectMetadata;
+    use crate::db::testing::TestDb;
+
+    #[test]
+    fn scope_prefetch_tracks_direct_edits() -> anyhow::Result<()> {
+        // Scope prefetching requires more than one worker.
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
+        pool.install(|| {
+            let root = SystemPathBuf::from("/project");
+            let path = root.join("main.py");
+            let library = root.join("library.py");
+            let mut db = TestDb::new(ProjectMetadata::new("test", root));
+            db.write_file(&library, "value = 1")?;
+            db.write_file(&path, "from library import value\nx: int = value")?;
+            let file = system_path_to_file(&db, &path)?;
+            let pending = |db: &TestDb| {
+                scope_prefetch_pending(db, db.program_file(file)).load(Ordering::Relaxed)
+            };
+
+            assert!(db.check_file(file).is_empty());
+            assert!(!pending(&db));
+
+            // Changing a dependency can invalidate diagnostics without resetting prefetching.
+            db.write_file(&library, "value = 'oops'")?;
+            assert!(!pending(&db));
+            let diagnostics = db.check_file(file);
+            assert_eq!(diagnostics.len(), 1);
+            assert_eq!(diagnostics[0].id().as_str(), "invalid-assignment");
+
+            // The scheduler can decide to prefetch again before building the new index.
+            db.write_file(&path, "from library import value\nx: str = value")?;
+            db.take_salsa_events();
+            assert!(pending(&db));
+            let events = db.take_salsa_events();
+            assert_function_query_was_not_run(&db, semantic_index, db.program_file(file), &events);
+            assert!(db.check_file(file).is_empty());
+            assert!(!pending(&db));
+            Ok(())
+        })
+    }
 }

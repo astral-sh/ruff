@@ -1,7 +1,6 @@
 use std::cell::{OnceCell, RefCell};
 use std::hash::BuildHasher;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 
 use except_handlers::{ExceptionContextStackManager, Jump};
 use itertools::Itertools;
@@ -3693,7 +3692,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             deferred_parameters: FrozenMap::from_entries(self.deferred_parameters),
             place_tables,
             scopes: self.scopes.into(),
-            prefetching_completed: AtomicBool::new(false),
             expressions_by_node: self.expressions_by_node,
             match_patterns_by_subject: FrozenMap::from(self.match_patterns_by_subject),
             match_guard_subjects: FrozenMap::from_entries(self.match_guard_subjects),

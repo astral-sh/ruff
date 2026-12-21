@@ -6,7 +6,6 @@ use ruff_python_ast as ast;
 use std::iter::{FusedIterator, once};
 use std::ops::Range;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::{PythonFile, files::File};
@@ -304,9 +303,6 @@ pub struct SemanticIndex<'db> {
     /// List of all scopes in this file.
     scopes: FrozenIndexVec<FileScopeId, Scope>,
 
-    /// Whether we've finished prefetching scopes for this file.
-    prefetching_completed: AtomicBool,
-
     /// Map from a standalone expression to its [`Expression`] ingredient.
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
 
@@ -547,14 +543,6 @@ impl<'db> SemanticIndex<'db> {
         self.child_scopes(scope)
             .filter(|(_, child)| !child.accepts_type_context())
             .map(|(id, _)| id)
-    }
-
-    pub fn prefetching_completed(&self) -> bool {
-        self.prefetching_completed.load(Ordering::Relaxed)
-    }
-
-    pub fn set_prefetching_completed(&self) {
-        self.prefetching_completed.store(true, Ordering::Relaxed);
     }
 
     pub fn symbol_is_global_in_scope(&self, symbol: ScopedSymbolId, scope: FileScopeId) -> bool {
