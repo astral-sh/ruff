@@ -36,3 +36,12 @@ pub(crate) const fn is_split_standalone_boolean_expressions_enabled(
 ) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`avoid_parens_for_unbreakable_rhs_in_assignments`](https://github.com/astral-sh/ruff/pull/TODO)
+/// preview style is enabled.
+pub(crate) const fn is_avoid_parens_for_unbreakable_rhs_in_assignments_enabled(
+    context: &PyFormatContext,
+) -> bool {
+    context.is_preview()
+}

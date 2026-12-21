@@ -864,9 +864,9 @@ aaaaaaaaaaaaaaaaaa, bbbbbbbbbbb = (
 )
 ```
 
-Here the interpolation starts on one line, so we keep it on one line. With or without
-parentheses in the input, we wrap the template to keep the target together, even though the
-indented line takes 89 columns.
+Here the interpolation starts on one line, so we keep it on one line. The template takes
+89 columns on an indented line. In preview we leave it next to `=` whether or not the input
+includes parentheses.
 
 ```py
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
@@ -876,12 +876,17 @@ aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbb
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
     t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 )
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
     t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 )
+
+# --- preview
+aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
+aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 ```
 
 A line break inside the interpolation lets us drop the outer parentheses and break at the

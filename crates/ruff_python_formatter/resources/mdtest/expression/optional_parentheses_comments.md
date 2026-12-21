@@ -176,8 +176,8 @@ ____aaa = 1111111111111111111111111111111111111111111111111111111111111111111111
 
 ## A subscript as the target
 
-With a subscript as the target, we keep `____[a]` together and wrap the value instead. We do
-this even when `# cc` pushes the indented line to 89 columns.
+With `# c` the value fits on an indented line and we keep `____[a]` together. With `# cc` the
+indented line takes 89 columns, so in preview we split the subscript instead.
 
 ```py
 ____[a] = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # c
@@ -190,6 +190,7 @@ ____[
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 ____[a] = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # c
 )
@@ -197,6 +198,15 @@ ____[a] = (
 ____[a] = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # cc
 )
+
+# --- preview
+____[a] = (
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # c
+)
+
+____[
+    a
+] = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv  # cc
 ```
 
 Comments inside the target's parentheses keep them in place. The value and its comment fit
@@ -329,13 +339,20 @@ ____a: a = (
 ____a: a = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvv  # c
 ```
 
-A subscript in the annotation has the same effect as one in the target. We keep `a[b]` together
-and retain the parentheses around the value even though the indented line takes 89 columns.
+A subscript in the annotation has the same effect as one in the target. The indented value and
+comment take 89 columns, so in preview we split `a[b]` and drop the parentheses around the value.
 
 ```py
 _a: a[b] = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvv  # c
 )
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+_a: a[
+    b
+] = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvv  # c
 ```
 
 ## Augmented assignments

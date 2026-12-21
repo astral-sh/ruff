@@ -439,10 +439,6 @@ x = {
 -    "A long and ridiculous {}".format(string_key): (
 -        "This is a really really really long string that has to go i,side of a"
 -        " dictionary. It is soooo bad."
--    ),
--    some_func("calling", "some", "stuff"): (
--        "This is a really really really long string that has to go inside of a"
--        " dictionary. It is {soooo} bad (#{x}).".format(sooo="soooo", x=2)
 +    "A long and ridiculous {}".format(
 +        string_key
 +    ): "This is a really really really long string that has to go i,side of a dictionary. It is soooo bad.",
@@ -451,6 +447,10 @@ x = {
 +    ): "This is a really really really long string that has to go inside of a dictionary. It is {soooo} bad (#{x}).".format(
 +        sooo="soooo", x=2
      ),
+-    some_func("calling", "some", "stuff"): (
+-        "This is a really really really long string that has to go inside of a"
+-        " dictionary. It is {soooo} bad (#{x}).".format(sooo="soooo", x=2)
+-    ),
 -    "A %s %s" % ("formatted", "string"): (
 -        "This is a really really really long string that has to go inside of a"
 -        " dictionary. It is %s bad (#%d)." % ("soooo", 2)
@@ -807,7 +807,7 @@ x = {
      z,
  )
  
-@@ -414,50 +326,27 @@
+@@ -414,50 +326,25 @@
      + CONCATENATED
      + "using the '+' operator."
  )
@@ -815,12 +815,12 @@ x = {
 -    "This is a large string that has a type annotation attached to it. A type"
 -    " annotation should NOT stop a long string from being wrapped."
 -)
-+annotated_variable: Final = "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
- annotated_variable: Literal["fakse_literal"] = (
+-annotated_variable: Literal["fakse_literal"] = (
 -    "This is a large string that has a type annotation attached to it. A type"
 -    " annotation should NOT stop a long string from being wrapped."
-+    "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
- )
+-)
++annotated_variable: Final = "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
++annotated_variable: Literal["fakse_literal"] = "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
  
 -backslashes = (
 -    "This is a really long string with \"embedded\" double quotes and 'single' quotes"
@@ -866,7 +866,7 @@ x = {
  
  long_unmergable_string_with_pragma = (
      "This is a really long string that can't be merged because it has a likely pragma at the end"  # type: ignore
-@@ -474,49 +363,24 @@
+@@ -474,49 +361,24 @@
      " of it."
  )
  
@@ -925,7 +925,7 @@ x = {
  )
  
  dict_with_lambda_values = {
-@@ -528,65 +392,58 @@
+@@ -528,65 +390,58 @@
  
  # Complex string concatenations with a method call in the middle.
  code = (
@@ -1009,7 +1009,7 @@ x = {
  )
  
  log.info(
-@@ -594,7 +451,7 @@
+@@ -594,7 +449,7 @@
  )
  
  log.info(
@@ -1018,7 +1018,7 @@ x = {
  )
  
  x = {
-@@ -606,5 +463,7 @@
+@@ -606,5 +461,7 @@
      "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx",
  }
  x = {
@@ -1361,9 +1361,7 @@ annotated_variable: Final = (
     + "using the '+' operator."
 )
 annotated_variable: Final = "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
-annotated_variable: Literal["fakse_literal"] = (
-    "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
-)
+annotated_variable: Literal["fakse_literal"] = "This is a large string that has a type annotation attached to it. A type annotation should NOT stop a long string from being wrapped."
 
 backslashes = "This is a really long string with \"embedded\" double quotes and 'single' quotes that also handles checking for an even number of backslashes \\"
 backslashes = "This is a really long string with \"embedded\" double quotes and 'single' quotes that also handles checking for an even number of backslashes \\\\"

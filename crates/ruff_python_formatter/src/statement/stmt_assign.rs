@@ -19,6 +19,7 @@ use crate::expression::{
 };
 use crate::other::interpolated_string::InterpolatedStringLayout;
 use crate::prelude::*;
+use crate::preview::is_avoid_parens_for_unbreakable_rhs_in_assignments_enabled;
 use crate::statement::trailing_semicolon;
 use crate::string::StringLikeExtensions;
 use crate::string::implicit::{
@@ -1029,6 +1030,32 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .with_mode(BestFittingMode::AllLines)
                         .fmt(f)
                     }
+                } else if is_avoid_parens_for_unbreakable_rhs_in_assignments_enabled(f.context())
+                    && (statement
+                        .as_stmt_assign()
+                        .is_some_and(|assign| assign.targets.len() == 1)
+                        || statement.is_stmt_ann_assign()
+                        || statement.is_stmt_aug_assign())
+                {
+                    // Measuring only the opening line would accept `target = (` even
+                    // when the value overflows on a line of its own. If neither
+                    // split helps, allow the value to overflow while still
+                    // respecting line breaks in the target.
+                    best_fitting![
+                        single_line,
+                        flat_target_parenthesize_value,
+                        split_target_flat_value,
+                        format_args![
+                            last_target,
+                            space(),
+                            operator,
+                            space(),
+                            fits_expanded(&format_args![format_value, inline_comments])
+                        ],
+                        single_line
+                    ]
+                    .with_mode(BestFittingMode::AllLines)
+                    .fmt(f)
                 } else {
                     best_fitting![
                         single_line,
