@@ -1049,51 +1049,45 @@ def assert_on_error_message():
      f"<<{author.display_name}>>\n"
  )
  
--assert (
+ assert (
 -    str(suffix_arr)
 -    == "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
-+assert str(suffix_arr) == (
-+    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
++    str(suffix_arr) == "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
      "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
      "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
  )
--assert (
+ assert (
 -    str(suffix_arr)
 -    != "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
-+assert str(suffix_arr) != (
-+    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
++    str(suffix_arr) != "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
      "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
      "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
  )
--assert (
+ assert (
 -    str(suffix_arr)
 -    <= "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
-+assert str(suffix_arr) <= (
-+    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
++    str(suffix_arr) <= "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
      "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
      "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
  )
--assert (
+ assert (
 -    str(suffix_arr)
 -    >= "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
-+assert str(suffix_arr) >= (
-+    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
++    str(suffix_arr) >= "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
      "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
      "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
  )
--assert (
+ assert (
 -    str(suffix_arr)
 -    < "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
-+assert str(suffix_arr) < (
-+    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
++    str(suffix_arr) < "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
      "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
      "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
  )
--assert (
+ assert (
 -    str(suffix_arr)
 -    > "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
-+assert str(suffix_arr) > (
-+    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
++    str(suffix_arr) > "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
      "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
      "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
  )
@@ -1306,31 +1300,33 @@ def assert_on_error_message():
  )
  # If the first string already fits, split at the concatenation without parens.
  some_function_name(
-@@ -761,7 +694,7 @@
-         "error: not checking stubs due to mypy build errors in this module: "
+@@ -753,17 +686,20 @@
+ # Keep the parens around a long implicit concatenation used as a comparison
+ # operand so it stays splittable, but strip them when the result fits.
+ def assert_on_error_message():
+-    assert remove_color_code(output) == (
+-        "error: not checking stubs due to mypy build errors:\n{}.pyi:2: "
++    assert (
++        remove_color_code(output)
++        == "error: not checking stubs due to mypy build errors:\n{}.pyi:2: "
+         'error: Name "f" already defined'.format(TEST_MODULE_NAME)
+     )
+-    assert remove_color_code(output) != (
+-        "error: not checking stubs due to mypy build errors in this module: "
++    assert (
++        remove_color_code(output)
++        != "error: not checking stubs due to mypy build errors in this module: "
          'error: Name "f" already defined and more: {}'.format(TEST_MODULE_NAME)
      )
--    assert remove_color_code(output) == "short string".format(TEST_MODULE_NAME)
-+    assert remove_color_code(output) == ("short string".format(TEST_MODULE_NAME))
+     assert remove_color_code(output) == "short string".format(TEST_MODULE_NAME)
+-    assert get_the_current_value() == (
+-        "error: not checking stubs due to mypy build errors in this module: "
++    assert (
++        get_the_current_value()
++        == "error: not checking stubs due to mypy build errors in this module: "
+         'error: Name "f" already defined and more: {}'.format(TEST_MODULE_NAME)
+     )
      assert get_the_current_value() == (
-         "error: not checking stubs due to mypy build errors in this module: "
-         'error: Name "f" already defined and more: {}'.format(TEST_MODULE_NAME)
-@@ -770,11 +703,10 @@
-         "error: not checking stubs due to mypy build errors in this module: "
-         'error: Name "%s" already defined and more: %s' % (first, second)
-     )
--    assert (
--        get_the_current_value()
--        == "error: not checking stubs due to mypy build errors in this module: "
-+    assert get_the_current_value() == (
-+        "error: not checking stubs due to mypy build errors in this module: "
-         'error: Name "f" already defined and more'.upper()
-     )
--    assert get_the_current_value() == "hello world {}".format(
--        compute_text(first_argument, second_argument)
-+    assert get_the_current_value() == (
-+        "hello world {}".format(compute_text(first_argument, second_argument))
-     )
 ```
 
 ## Ruff Output
@@ -1830,33 +1826,33 @@ temp_msg = (
     f"<<{author.display_name}>>\n"
 )
 
-assert str(suffix_arr) == (
-    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
+assert (
+    str(suffix_arr) == "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
     "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
     "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
 )
-assert str(suffix_arr) != (
-    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
+assert (
+    str(suffix_arr) != "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
     "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
     "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
 )
-assert str(suffix_arr) <= (
-    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
+assert (
+    str(suffix_arr) <= "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
     "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
     "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
 )
-assert str(suffix_arr) >= (
-    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
+assert (
+    str(suffix_arr) >= "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
     "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
     "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
 )
-assert str(suffix_arr) < (
-    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
+assert (
+    str(suffix_arr) < "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
     "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
     "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
 )
-assert str(suffix_arr) > (
-    "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
+assert (
+    str(suffix_arr) > "['$', 'angaroo$', 'angrykangaroo$', 'aroo$', 'garoo$', "
     "'grykangaroo$', 'kangaroo$', 'ngaroo$', 'ngrykangaroo$', "
     "'o$', 'oo$', 'roo$', 'rykangaroo$', 'ykangaroo$']"
 )
@@ -2024,29 +2020,33 @@ def open_file_from_long_file_path(
 # Keep the parens around a long implicit concatenation used as a comparison
 # operand so it stays splittable, but strip them when the result fits.
 def assert_on_error_message():
-    assert remove_color_code(output) == (
-        "error: not checking stubs due to mypy build errors:\n{}.pyi:2: "
+    assert (
+        remove_color_code(output)
+        == "error: not checking stubs due to mypy build errors:\n{}.pyi:2: "
         'error: Name "f" already defined'.format(TEST_MODULE_NAME)
     )
-    assert remove_color_code(output) != (
-        "error: not checking stubs due to mypy build errors in this module: "
+    assert (
+        remove_color_code(output)
+        != "error: not checking stubs due to mypy build errors in this module: "
         'error: Name "f" already defined and more: {}'.format(TEST_MODULE_NAME)
     )
-    assert remove_color_code(output) == ("short string".format(TEST_MODULE_NAME))
-    assert get_the_current_value() == (
-        "error: not checking stubs due to mypy build errors in this module: "
+    assert remove_color_code(output) == "short string".format(TEST_MODULE_NAME)
+    assert (
+        get_the_current_value()
+        == "error: not checking stubs due to mypy build errors in this module: "
         'error: Name "f" already defined and more: {}'.format(TEST_MODULE_NAME)
     )
     assert get_the_current_value() == (
         "error: not checking stubs due to mypy build errors in this module: "
         'error: Name "%s" already defined and more: %s' % (first, second)
     )
-    assert get_the_current_value() == (
-        "error: not checking stubs due to mypy build errors in this module: "
+    assert (
+        get_the_current_value()
+        == "error: not checking stubs due to mypy build errors in this module: "
         'error: Name "f" already defined and more'.upper()
     )
-    assert get_the_current_value() == (
-        "hello world {}".format(compute_text(first_argument, second_argument))
+    assert get_the_current_value() == "hello world {}".format(
+        compute_text(first_argument, second_argument)
     )
 ```
 

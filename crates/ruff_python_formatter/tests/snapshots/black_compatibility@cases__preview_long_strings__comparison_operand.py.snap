@@ -28,12 +28,26 @@ def check_short():
 ```diff
 --- Black
 +++ Ruff
-@@ -13,4 +13,4 @@
+@@ -1,15 +1,15 @@
+ def check_member():
+     assert (
+         b"RuntimeError: zasnvkdifnb2rnf cannot be abcdefgh with a "
+-        b"bjbkjdf dfsdf of asdfasdfs"
+-    ) in proc.stderr
++        b"bjbkjdf dfsdf of asdfasdfs" in proc.stderr
++    )
+ 
+ 
+ def check_nonmember():
+     assert (
+         "the process could not open the requested file because "
+-        "the parent directory does not exist"
+-    ) not in message
++        "the parent directory does not exist" not in message
++    )
  
  
  def check_short():
--    assert "not found" in message
-+    assert ("not found") in message
 ```
 
 ## Ruff Output
@@ -42,19 +56,19 @@ def check_short():
 def check_member():
     assert (
         b"RuntimeError: zasnvkdifnb2rnf cannot be abcdefgh with a "
-        b"bjbkjdf dfsdf of asdfasdfs"
-    ) in proc.stderr
+        b"bjbkjdf dfsdf of asdfasdfs" in proc.stderr
+    )
 
 
 def check_nonmember():
     assert (
         "the process could not open the requested file because "
-        "the parent directory does not exist"
-    ) not in message
+        "the parent directory does not exist" not in message
+    )
 
 
 def check_short():
-    assert ("not found") in message
+    assert "not found" in message
 ```
 
 ## Black Output
