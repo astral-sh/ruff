@@ -908,9 +908,9 @@ aaaaaaaaaaaaaaaaaa, bbbbbbbbbbb = (
 )
 ```
 
-Here the replacement field starts on one line, so we keep it on one line. With or without
-parentheses in the input, we wrap the f-string to keep the target together, even though the
-indented line takes 89 columns.
+Here the replacement field starts on one line, so we keep it on one line. The f-string takes
+89 columns on an indented line. In preview we leave it next to `=` whether or not the input
+includes parentheses.
 
 ```py
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
@@ -920,12 +920,17 @@ aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = f"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbb
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
     f"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 )
 aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
     f"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 )
+
+# --- preview
+aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = f"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
+aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = f"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
 ```
 
 A line break inside the field gives us another option. We drop the outer parentheses and break

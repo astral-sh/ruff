@@ -53,9 +53,8 @@ though we can break inside an index and keep `= dst` on the last line.
 ) = dst
 ```
 
-An augmented assignment can break inside its target too. In the annotated assignment, we keep
-the annotation together and wrap the value, even though the indented line is still one column
-too long.
+An augmented assignment can break inside its target too. In the annotated assignment the
+indented value is still one column too long, so in preview we leave it next to `=`.
 
 ```py
 req["ticket"]["steps"]["step"][0]["tasks"]["task"]["fields"]["field"][
@@ -65,6 +64,15 @@ req["ticket"]["steps"]["step"][0]["tasks"]["task"]["fields"]["field"][
 _a: a[aaaa] = (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvvvv
 )
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+req["ticket"]["steps"]["step"][0]["tasks"]["task"]["fields"]["field"][
+    "access_request"
+] += dst
+
+_a: a[aaaa] = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvvvv
 ```
 
 ## Assignments inside a function
@@ -379,13 +387,22 @@ a[
 ] = cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  # comment
 ```
 
-Without the trailing comma the target stays flat. We move the longer value and its comment
-together to the next line.
+Without the trailing comma, stable keeps the target together and wraps the longer value and its
+comment. In preview we split the target because the indented value and comment still overflow.
 
 ```py
 a[aaaaaaa, b] = (
     cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  # comment
 )
+
+a[aaaaaaa, b] = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  # comment
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+a[
+    aaaaaaa, b
+] = cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  # comment
 
 a[aaaaaaa, b] = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  # comment
 ```
