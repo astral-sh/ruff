@@ -90,7 +90,7 @@ jobs:
 
             echo "new commit"
             git rev-list --format=%s --max-count=1 "$GITHUB_SHA"
-            cargo build --bin ty
+            cargo build --package ty
             mv target/debug/ty ty-new
 
             # The first parent contains any preceding layers in a stacked pull request.
@@ -98,7 +98,7 @@ jobs:
             git checkout -b old_commit "$MERGE_BASE"
             echo "old commit (merge base)"
             git rev-list --format=%s --max-count=1 old_commit
-            cargo build --bin ty
+            cargo build --package ty
             mv target/debug/ty ty-old
           )
 
