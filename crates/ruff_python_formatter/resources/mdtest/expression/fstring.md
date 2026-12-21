@@ -13,7 +13,11 @@ inside a single pair of quotes.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 (f"{one}{two}")
+
+# --- preview
+f"{one}{two}"
 ```
 
 In a raw f-string the backslash before a quote is part of the value. We keep it when choosing

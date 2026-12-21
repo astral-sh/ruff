@@ -93,28 +93,8 @@ foo(([1, 2],))
 ```diff
 --- Black
 +++ Ruff
-@@ -1,39 +1,39 @@
- # Simple list literals
--[]
--[1]
--[1, 2]
--[1, 2, 3]
-+([])
-+([1])
-+([1, 2])
-+([1, 2, 3])
- 
- # Nested parentheses
--[]
--[1, 2]
-+([])
-+([1, 2])
- 
- # List comprehensions
--[x for x in items]
--[x for x in items]
-+([x for x in items])
-+([x for x in items])
+@@ -13,27 +13,27 @@
+ [x for x in items]
  
  # Function call arguments
 -foo([1, 2])
@@ -152,7 +132,7 @@ foo(([1, 2],))
  
  # Statements
  if [1, 2]:
-@@ -54,28 +54,28 @@
+@@ -54,14 +54,14 @@
  
  
  def g():
@@ -170,44 +150,25 @@ foo(([1, 2],))
 +{"key": ([1, 2])}
  
  # Multiline list
--[
-+([
-     1,
-     2,
--]
-+])
- 
- # Comments
- # leading comment
--[1, 2]
--[1, 2]  # trailing comment
-+([1, 2])
-+([1, 2])  # trailing comment
- 
- # Parentheses required for tuples containing lists
- ([1, 2],)
- ([1, 2], 3)
--([1, 2],)
-+(([1, 2],))
- foo(([1, 2],))
+ [
 ```
 
 ## Ruff Output
 
 ```python
 # Simple list literals
-([])
-([1])
-([1, 2])
-([1, 2, 3])
+[]
+[1]
+[1, 2]
+[1, 2, 3]
 
 # Nested parentheses
-([])
-([1, 2])
+[]
+[1, 2]
 
 # List comprehensions
-([x for x in items])
-([x for x in items])
+[x for x in items]
+[x for x in items]
 
 # Function call arguments
 foo(([1, 2]))
@@ -261,20 +222,20 @@ f = lambda: ([1, 2])
 {"key": ([1, 2])}
 
 # Multiline list
-([
+[
     1,
     2,
-])
+]
 
 # Comments
 # leading comment
-([1, 2])
-([1, 2])  # trailing comment
+[1, 2]
+[1, 2]  # trailing comment
 
 # Parentheses required for tuples containing lists
 ([1, 2],)
 ([1, 2], 3)
-(([1, 2],))
+([1, 2],)
 foo(([1, 2],))
 ```
 

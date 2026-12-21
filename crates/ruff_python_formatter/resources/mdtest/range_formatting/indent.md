@@ -75,7 +75,8 @@ print("not formatted" )
 ```
 
 The line containing `3 + 2` starts in column zero, but it belongs to a parenthesized expression
-in the function body. We can put `(3 + 2)` back on one line in all three styles.
+in the function body. All three styles put the expression back on one indented line. In preview,
+we also drop the parentheses.
 
 ```py
 def test2  ():
@@ -92,7 +93,7 @@ print("not formatted" )
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- four-spaces
+# --- four-spaces (stable)
 def test2  ():
     print("before")
     1 + 2
@@ -103,7 +104,18 @@ def test2  ():
 
 print("not formatted" )
 
-# --- tabs
+# --- four-spaces (preview)
+def test2  ():
+    print("before")
+    1 + 2
+    3 + 2
+    print("Done")
+
+    print("formatted")
+
+print("not formatted" )
+
+# --- tabs (stable)
 def test2  ():
 	print("before")
 	1 + 2
@@ -114,11 +126,33 @@ def test2  ():
 
 print("not formatted" )
 
-# --- two-spaces
+# --- tabs (preview)
+def test2  ():
+	print("before")
+	1 + 2
+	3 + 2
+	print("Done")
+
+	print("formatted")
+
+print("not formatted" )
+
+# --- two-spaces (stable)
 def test2  ():
   print("before" )
   1 + 2
   (3 + 2)
+  print("Done")
+
+  print("formatted" )
+
+print("not formatted" )
+
+# --- two-spaces (preview)
+def test2  ():
+  print("before" )
+  1 + 2
+  3 + 2
   print("Done")
 
   print("formatted" )
