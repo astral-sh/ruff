@@ -79,6 +79,7 @@ impl<'db> LintContext<'db> {
         self.program_file.python_file(self.db)
     }
 
+    #[inline]
     pub(crate) fn severity_and_source(&self, id: LintId) -> Option<(Severity, LintSource)> {
         self.db.rule_selection(self.file).get(id)
     }

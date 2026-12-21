@@ -365,6 +365,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     /// Look up `lint` once for this inference region, returning `None` if it's disabled.
     ///
     /// Pass the returned lint to `report_enabled_lint` for each violation.
+    #[inline]
     pub(super) fn enabled_lint(&self, lint: &'static LintMetadata) -> Option<LintEnabled> {
         let id = LintId::of(lint);
         let (severity, source) = self.severity_and_source(id)?;
@@ -421,6 +422,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
     }
 
     /// Start a diagnostic unless this particular occurrence is suppressed or unreachable.
+    #[inline]
     pub(super) fn report_enabled_lint(
         &self,
         lint: LintEnabled,
