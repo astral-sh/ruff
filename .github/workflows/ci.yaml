@@ -674,7 +674,9 @@ jobs:
       - uses: $/.github/actions/setup-ruff-workspace
         with:
           enable-cache: auto
-      - run: uv run --only-dev cargo fuzz build -s none
+      - run: uv run --only-dev cargo fuzz build --dev -s none
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
   fuzz-parser:
     name: "fuzz parser"
