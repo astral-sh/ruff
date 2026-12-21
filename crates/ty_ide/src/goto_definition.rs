@@ -385,7 +385,10 @@ def outer(items):
         let test = CursorTest::builder()
             .source(
                 "main.py",
-                "import mypackage.module_a\nx = mypackage.module_a<CURSOR>",
+                "
+                import mypackage.module_a
+                x = mypackage.module_a<CURSOR>
+                ",
             )
             .source("mypackage/__init__.py", "")
             .source("mypackage/module_a.py", "class Test: ...")
@@ -393,9 +396,9 @@ def outer(items):
 
         assert_snapshot!(test.goto_definition(), @"
         info[goto-definition]: Go to definition
-         --> main.py:2:15
+         --> main.py:3:15
           |
-        2 | x = mypackage.module_a
+        3 | x = mypackage.module_a
           |               ^^^^^^^^ Clicking here
         info: Found 1 definition
          --> mypackage/module_a.py:1:1
@@ -412,7 +415,10 @@ def outer(items):
         let test = CursorTest::builder()
             .source(
                 "main.py",
-                "import mypackage.module_a\nx = mypackage.module_a<CURSOR>",
+                "
+                import mypackage.module_a
+                x = mypackage.module_a<CURSOR>
+                ",
             )
             .source("mypackage/__init__.py", "module_a = 1")
             .source("mypackage/module_a.py", "class Test: ...")
@@ -420,9 +426,9 @@ def outer(items):
 
         assert_snapshot!(test.goto_definition(), @"
         info[goto-definition]: Go to definition
-         --> main.py:2:15
+         --> main.py:3:15
           |
-        2 | x = mypackage.module_a
+        3 | x = mypackage.module_a
           |               ^^^^^^^^ Clicking here
         info: Found 1 definition
          --> mypackage/module_a.py:1:1
@@ -438,7 +444,10 @@ def outer(items):
         let test = CursorTest::builder()
             .source(
                 "main.py",
-                "import mypackage.subpackage.module_a\nx = mypackage.subpackage.module_a<CURSOR>",
+                "
+                import mypackage.subpackage.module_a
+                x = mypackage.subpackage.module_a<CURSOR>
+                ",
             )
             .source("mypackage/__init__.py", "")
             .source("mypackage/subpackage/__init__.py", "")
@@ -447,9 +456,9 @@ def outer(items):
 
         assert_snapshot!(test.goto_definition(), @"
         info[goto-definition]: Go to definition
-         --> main.py:2:26
+         --> main.py:3:26
           |
-        2 | x = mypackage.subpackage.module_a
+        3 | x = mypackage.subpackage.module_a
           |                          ^^^^^^^^ Clicking here
         info: Found 1 definition
          --> mypackage/subpackage/module_a.py:1:1
