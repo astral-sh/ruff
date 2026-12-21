@@ -1,5 +1,7 @@
 # Boolean expressions
 
+## Conditions and return values
+
 A chain of `and` or `or` expressions can break before the operator. Parentheses around part of
 the chain can also provide a place to break.
 
@@ -362,4 +364,29 @@ if (
     + self._proc.poll()
 ):
     pass
+```
+
+## Standalone expressions
+
+In preview, we add parentheses so we can break before `and` or `or`.
+
+```toml
+line-width = 24
+```
+
+```py
+is_ready and process_item()
+is_connected or reconnect()
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+(
+    is_ready
+    and process_item()
+)
+(
+    is_connected
+    or reconnect()
+)
 ```
