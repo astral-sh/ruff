@@ -55,6 +55,11 @@ impl DocstringFragment {
         Self(documentation_fragment_trim(raw).into_boxed_str())
     }
 
+    /// Remove the surrounding indentation from a `Doc` string literal to create a fragment.
+    pub(crate) fn from_literal(text: &str) -> Self {
+        Self(documentation_trim(text).into_boxed_str())
+    }
+
     /// Render the fragment as plain text or Markdown, preserving relative indentation.
     pub fn render(&self, kind: MarkupKind) -> String {
         match kind {
