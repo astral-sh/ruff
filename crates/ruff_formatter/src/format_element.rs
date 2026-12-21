@@ -33,8 +33,11 @@ pub enum FormatElement {
     /// formatted position.
     SourcePosition(TextSize),
 
-    /// A ASCII only Token that contains no line breaks or tab characters.
+    /// An ASCII token that contains no line breaks or tab characters.
     Token { text: &'static str },
+
+    /// A [`Token`](Self::Token) printed only in expanded mode.
+    TokenIfBreaks { text: &'static str },
 
     /// An arbitrary text that can contain tabs, newlines, and unicode characters.
     Text {
@@ -85,6 +88,9 @@ impl std::fmt::Debug for FormatElement {
             FormatElement::Line(mode) => fmt.debug_tuple("Line").field(mode).finish(),
             FormatElement::ExpandParent => write!(fmt, "ExpandParent"),
             FormatElement::Token { text } => fmt.debug_tuple("Token").field(text).finish(),
+            FormatElement::TokenIfBreaks { text } => {
+                fmt.debug_tuple("TokenIfBreaks").field(text).finish()
+            }
             FormatElement::Text { text, .. } => fmt.debug_tuple("DynamicText").field(text).finish(),
             FormatElement::SourceCodeSlice { slice, text_width } => fmt
                 .debug_tuple("Text")
@@ -274,6 +280,7 @@ impl FormatElements for FormatElement {
             | FormatElement::Space
             | FormatElement::Tag(_)
             | FormatElement::Token { .. }
+            | FormatElement::TokenIfBreaks { .. }
             | FormatElement::SourcePosition(_) => false,
         }
     }

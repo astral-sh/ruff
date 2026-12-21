@@ -229,13 +229,13 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatOptionalParentheses<'_, 'ast>
         write!(
             f,
             [group(&format_args![
-                if_group_breaks(&token("(")),
+                token_if_breaks("("),
                 indent_if_group_breaks(
                     &format_args![soft_line_break(), Arguments::from(&self.content)],
                     parens_id
                 ),
                 soft_line_break(),
-                if_group_breaks(&token(")"))
+                token_if_breaks(")")
             ])
             .with_id(Some(parens_id))]
         )

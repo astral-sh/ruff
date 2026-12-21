@@ -105,6 +105,11 @@ impl<'a> Printer<'a> {
         match element {
             FormatElement::Space => self.print_text(Text::Token(" ")),
             FormatElement::Token { text } => self.print_text(Text::Token(text)),
+            FormatElement::TokenIfBreaks { text } => {
+                if args.mode().is_expanded() {
+                    self.print_text(Text::Token(text));
+                }
+            }
             FormatElement::Text { text, text_width } => self.print_text(Text::Text {
                 text,
                 text_width: *text_width,
@@ -1205,6 +1210,11 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Token { text } => return Ok(self.fits_text(Text::Token(text), args)),
+            FormatElement::TokenIfBreaks { text } => {
+                if args.mode().is_expanded() {
+                    return Ok(self.fits_text(Text::Token(text), args));
+                }
+            }
             FormatElement::Text { text, text_width } => {
                 return Ok(self.fits_text(
                     Text::Text {
@@ -2011,6 +2021,27 @@ two lines`,
             "[\n  1, 2, 3\n]; // Using reserved width causes this content \
             to not fit even though it's a line suffix element"
         );
+    }
+
+    #[test]
+    fn token_if_breaks_uses_the_enclosing_group_when_measuring_and_printing() {
+        // The outer comma always prints, so the inner group needs four columns to stay flat.
+        for (width, expected) in [(4, "a b,"), (3, "a\nb!,")] {
+            let printed = format_with_options(
+                &group(&format_args![
+                    group(&format_args![
+                        token("a"),
+                        soft_line_break_or_space(),
+                        token("b"),
+                        token_if_breaks("!")
+                    ]),
+                    token_if_breaks(",")
+                ])
+                .should_expand(true),
+                PrinterOptions::default().with_line_width(LineWidth::try_from(width).unwrap()),
+            );
+            assert_eq!(printed.as_code(), expected);
+        }
     }
 
     #[test]

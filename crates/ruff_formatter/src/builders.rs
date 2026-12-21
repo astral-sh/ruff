@@ -279,6 +279,25 @@ impl std::fmt::Debug for Token {
     }
 }
 
+/// Prints a [`token`] only when the enclosing group breaks.
+///
+/// This is equivalent to `if_group_breaks(&token(text))` but emits a single element.
+/// Use [`if_group_breaks`] to test a specific group by ID.
+#[inline]
+pub fn token_if_breaks(text: &'static str) -> TokenIfBreaks {
+    TokenIfBreaks(token(text))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TokenIfBreaks(Token);
+
+impl<Context> Format<Context> for TokenIfBreaks {
+    fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
+        f.write_element(FormatElement::TokenIfBreaks { text: self.0.text });
+        Ok(())
+    }
+}
+
 /// Creates a source map entry from the passed source `position` to the position in the formatted output.
 ///
 /// ## Examples
