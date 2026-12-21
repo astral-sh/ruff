@@ -33,6 +33,9 @@ pub enum KnownClass {
     /// `abc.ABCMeta`
     ABCMeta,
 
+    /// `annotated_doc.main.Doc`
+    AnnotatedDoc,
+
     /// `builtins.BaseException`
     BaseException,
     /// `builtins.BaseExceptionGroup`
@@ -303,6 +306,8 @@ pub enum KnownClass {
     ParamSpecArgs,
     /// `typing_extensions.ParamSpecKwargs`
     ParamSpecKwargs,
+    /// `typing_extensions.Doc`
+    ExtensionsDoc,
     /// `typing_extensions.TypeAliasType`, which can be distinct from `typing.TypeAliasType`.
     ExtensionsTypeAliasType,
     /// `typing_extensions._TypedDict`
@@ -451,6 +456,8 @@ impl KnownClass {
             | Self::TyExtensionsIterable
             | Self::TyExtensionsIterator
             | Self::UnittestTestCase
+            | Self::AnnotatedDoc
+            | Self::ExtensionsDoc
             | Self::DjangoModel
             | Self::DjangoField
             | Self::DjangoDateField
@@ -602,6 +609,8 @@ impl KnownClass {
             | Self::ExtensionTypedDictFallback
             | Self::TypedDictFallback
             | Self::UnittestTestCase
+            | Self::AnnotatedDoc
+            | Self::ExtensionsDoc
             | Self::DjangoModel
             | Self::DjangoField
             | Self::DjangoDateField
@@ -676,6 +685,7 @@ impl KnownClass {
 
             Self::ABCMeta => Properties::empty(),
             Self::AbstractSet => Properties::empty(),
+            Self::AnnotatedDoc => Properties::empty(),
             Self::AsyncGeneratorType => Properties::empty(),
             Self::Auto => Properties::empty(),
             Self::BaseException => Properties::empty(),
@@ -706,6 +716,7 @@ impl KnownClass {
             Self::EnumType => Properties::empty(),
             Self::Exception => Properties::empty(),
             Self::ExceptionGroup => Properties::empty(),
+            Self::ExtensionsDoc => Properties::empty(),
             Self::ExtensionsParamSpec => Properties::empty(),
             Self::ExtensionsTypeAliasType => Properties::empty(),
             Self::ExtensionsTypeVar => Properties::empty(),
@@ -944,6 +955,7 @@ impl KnownClass {
             Self::FunctoolsPartial => "partial",
             Self::ProtocolMeta => "_ProtocolMeta",
             Self::UnittestTestCase => "TestCase",
+            Self::AnnotatedDoc | Self::ExtensionsDoc => "Doc",
             Self::DjangoModel => "Model",
             Self::DjangoField => "Field",
             Self::DjangoDateField => "DateField",
@@ -1343,7 +1355,8 @@ impl KnownClass {
             | Self::ParamSpec
             | Self::Hashable
             | Self::SupportsIndex => KnownModule::Typing,
-            Self::ExtensionsTypeAliasType
+            Self::ExtensionsDoc
+            | Self::ExtensionsTypeAliasType
             | Self::ExtensionsTypeVar
             | Self::ExtensionsTypeVarTuple
             | Self::ExtensionsParamSpec
@@ -1403,6 +1416,7 @@ impl KnownClass {
             Self::Path => KnownModule::Pathlib,
             Self::FunctoolsPartial => KnownModule::Functools,
             Self::UnittestTestCase => KnownModule::UnittestCase,
+            Self::AnnotatedDoc => KnownModule::AnnotatedDocMain,
             Self::DjangoModel => KnownModule::DjangoDbModelsBase,
             Self::DjangoField | Self::DjangoDateField => KnownModule::DjangoDbModelsFields,
             Self::DjangoForeignKey => KnownModule::DjangoDbModelsFieldsRelated,
@@ -1546,6 +1560,7 @@ impl KnownClass {
             "_ProtocolMeta" => &[Self::ProtocolMeta],
             "_TypedDict" => &[Self::ExtensionTypedDictFallback],
             "TestCase" => &[Self::UnittestTestCase],
+            "Doc" => &[Self::AnnotatedDoc, Self::ExtensionsDoc],
             "Model" => &[Self::DjangoModel],
             "ModelForm" => &[Self::DjangoModelForm],
             "ModelSerializer" => &[Self::DjangoModelSerializer],
@@ -1663,6 +1678,8 @@ impl KnownClass {
             | Self::Path
             | Self::FunctoolsPartial
             | Self::UnittestTestCase
+            | Self::AnnotatedDoc
+            | Self::ExtensionsDoc
             | Self::DjangoModel
             | Self::DjangoField
             | Self::DjangoDateField
