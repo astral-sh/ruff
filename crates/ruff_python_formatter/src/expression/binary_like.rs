@@ -19,7 +19,7 @@ use crate::expression::parentheses::{
 };
 use crate::expression::{OperatorPrecedence, OwnParentheses, has_parentheses};
 use crate::prelude::*;
-use crate::preview::is_hug_comparator_enabled;
+use crate::preview::{is_hug_comparator_enabled, is_keep_dict_keys_with_operators_enabled};
 use crate::string::implicit::FormatImplicitConcatenatedString;
 
 #[derive(Copy, Clone, Debug)]
@@ -667,15 +667,14 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                     leading_comments(leading).fmt(f)?;
                 }
 
-                // Group `x not in` separately so the right operand can break first.
+                // Group `x not in` or `message %` separately so the right operand can break first.
                 // Keep a chain like `a < b < c` in a single group.
                 let hug_operator = self.0.len() == 3
-                    && matches!(operator_part.symbol, OperatorSymbol::Comparator(_))
-                    && is_hug_comparator_enabled(f.context())
-                    && has_parentheses(left.last_operand().expression(), f.context()).is_none()
-                    && !right.first_operand().expression().is_subscript_expr()
-                    && has_parentheses(right.first_operand().expression(), f.context())
-                        == Some(OwnParentheses::NonEmpty);
+                    && operator_part.symbol.hug_left_operand(
+                        left.last_operand().expression(),
+                        right.first_operand().expression(),
+                        f.context(),
+                    );
                 if hug_operator {
                     write_in_parentheses_only_group_start_tag(f);
                 }
@@ -1052,6 +1051,22 @@ enum OperatorSymbol {
 }
 
 impl OperatorSymbol {
+    fn hug_left_operand(self, left: &Expr, right: &Expr, context: &PyFormatContext) -> bool {
+        match self {
+            Self::Comparator(_) => {
+                is_hug_comparator_enabled(context)
+                    && has_parentheses(left, context).is_none()
+                    && !right.is_subscript_expr()
+                    && has_parentheses(right, context) == Some(OwnParentheses::NonEmpty)
+            }
+            Self::Binary(ruff_python_ast::Operator::Mod) => {
+                is_keep_dict_keys_with_operators_enabled(context)
+                    && matches!(right, Expr::Dict(_) | Expr::DictComp(_))
+            }
+            _ => false,
+        }
+    }
+
     const fn is_pow(self) -> bool {
         matches!(self, OperatorSymbol::Binary(ruff_python_ast::Operator::Pow))
     }
