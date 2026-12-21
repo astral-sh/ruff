@@ -22,8 +22,10 @@ redundant-condition-strict = "error"
 ### A missing case
 
 Here, if `value` is `"green"`, the function falls through the `match` without running any `case`
-body. The file ends immediately after `pass`, so the fix has to insert a newline before
-`case "green":`.
+body.
+
+We normally insert a new `case` at the start of the next line. Here the Python file ends immediately
+after `pass`, so the fix must insert a newline before `case "green":`.
 
 ```py {data-mdtest-trailing-newline="false"}
 from typing import Literal

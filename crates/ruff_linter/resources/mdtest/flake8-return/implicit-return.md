@@ -728,7 +728,6 @@ def foo() -> int:
 
 Ruff currently reports an implicit return when the final call is to a nested function annotated
 with `NoReturn`. The nested declaration has not been visited when the enclosing function is checked.
-Since the file ends immediately after `bar()`, the fix must insert a newline before `return None`.
 
 ```py {data-mdtest-trailing-newline="false"}
 from posix import abort
