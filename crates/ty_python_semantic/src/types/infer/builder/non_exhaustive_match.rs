@@ -18,7 +18,7 @@ use ty_python_core::predicate::PatternPredicate;
 use ty_python_core::symbol::Symbol;
 use ty_python_core::{PlaceExprRef, place_table, use_def_map};
 
-use crate::diagnostic::format_enumeration;
+use crate::diagnostic::{LintEnabled, format_enumeration};
 use crate::importer::ImportRequest;
 use crate::types::class::{ClassLiteral, DynamicEnumLiteral};
 use crate::types::diagnostic::branch_insertion::append_branches;
@@ -29,8 +29,8 @@ use crate::types::literal::LiteralValueTypeKind;
 use crate::types::match_pattern::value_pattern_fallthrough_type;
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
-    CycleDetector, IntersectionType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH,
-    infer_predicate_truthiness, pattern_binding_fallthrough_type,
+    CycleDetector, IntersectionType, KnownClass, Type, infer_predicate_truthiness,
+    pattern_binding_fallthrough_type,
 };
 use crate::{Db, FxIndexMap, ProgramEnvironment, SemanticModel};
 
@@ -47,6 +47,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// after the final case, whose pattern is `last_pattern`.
     pub(super) fn report_non_exhaustive_match(
         &self,
+        lint: LintEnabled,
         match_statement: &ast::StmtMatch,
         subject_type: Type<'db>,
         last_pattern: PatternPredicate<'db>,
@@ -57,7 +58,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let Some(builder) = self
             .context
-            .report_lint(&NON_EXHAUSTIVE_MATCH, &*match_statement.subject)
+            .report_enabled_lint(lint, &*match_statement.subject)
         else {
             return;
         };

@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     Db,
+    diagnostic::LintEnabled,
     place::{DefinedPlace, Definedness, Place, place_from_bindings},
     types::{
         CallableType, KnownClass, Type,
@@ -107,11 +108,12 @@ pub(crate) fn check_overloaded_function<'db>(
 
     if let Some(implementation) = implementation
         && binding_decorator_inconsistencies.is_empty()
-        && context.is_lint_enabled(&INCONSISTENT_OVERLOAD_IMPLEMENTATION)
+        && let Some(lint) = context.enabled_lint(&INCONSISTENT_OVERLOAD_IMPLEMENTATION)
     {
         let implementation_callables = function.implementation_callables(db);
         check_non_generic_overload_implementation_consistency(
             context,
+            lint,
             overloads,
             implementation,
             &implementation_callables,
@@ -304,6 +306,7 @@ pub(crate) fn check_overloaded_function<'db>(
 /// alternative of the implementation must contain a signature consistent with each overload.
 fn check_non_generic_overload_implementation_consistency<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     overloads: &'db [OverloadLiteral<'db>],
     implementation: OverloadLiteral<'db>,
     implementation_callables: &[CallableType<'db>],
@@ -316,9 +319,7 @@ fn check_non_generic_overload_implementation_consistency<'db>(
             .any(|callable| callable.signatures(db).overloads.is_empty())
     {
         let function_node = implementation.node(db, context.file(), context.module());
-        if let Some(builder) =
-            context.report_lint(&INCONSISTENT_OVERLOAD_IMPLEMENTATION, &function_node.name)
-        {
+        if let Some(builder) = context.report_enabled_lint(lint, &function_node.name) {
             builder.into_diagnostic(format_args!(
                 "Overload implementation is not callable after applying decorators"
             ));
@@ -417,9 +418,7 @@ fn check_non_generic_overload_implementation_consistency<'db>(
                 ),
             };
 
-        let Some(builder) =
-            context.report_lint(&INCONSISTENT_OVERLOAD_IMPLEMENTATION, &function_node.name)
-        else {
+        let Some(builder) = context.report_enabled_lint(lint, &function_node.name) else {
             continue;
         };
         let mut diagnostic = builder.into_diagnostic(format_args!("{message}"));
