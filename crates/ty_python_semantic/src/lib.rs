@@ -73,8 +73,6 @@ mod suppression;
 pub mod types;
 
 mod diagnostic;
-#[cfg(feature = "testing")]
-pub mod pull_types;
 
 type FxOrderMap<K, V> = ordermap::map::OrderMap<K, V, BuildHasherDefault<FxHasher>>;
 type FxOrderSet<V> = ordermap::set::OrderSet<V, BuildHasherDefault<FxHasher>>;

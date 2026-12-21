@@ -21,7 +21,6 @@ use ty_module_resolver::{
 use ty_python_core::TestProgramDb as _;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
-use ty_python_semantic::pull_types::pull_types;
 use ty_python_semantic::{
     Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
     SysPrefixPathOrigin, fix_all_diagnostics,
@@ -32,6 +31,8 @@ mod corpus;
 pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
+mod pull_types;
+pub use pull_types::pull_types;
 
 /// Set to "1" to run tests that include external dependencies.
 const MDTEST_EXTERNAL: &str = "MDTEST_EXTERNAL";
