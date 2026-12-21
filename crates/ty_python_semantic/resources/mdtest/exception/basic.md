@@ -474,6 +474,23 @@ def f(x: type[Exception]):
     reveal_type(e)  # revealed: None
 ```
 
+Even if we break out of a retry loop from inside the handler, Python clears `exc` before control
+reaches the `raise`.
+
+```py
+def read_number() -> int:
+    attempts = 3
+    while attempts:
+        try:
+            return int(input())
+        except ValueError as exc:
+            attempts -= 1
+            if not attempts:
+                break
+    # error: [unresolved-reference]
+    raise exc
+```
+
 ## Special-cased diagnostics for `NotImplemented`
 
 ```py

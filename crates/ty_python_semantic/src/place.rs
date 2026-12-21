@@ -2115,6 +2115,10 @@ fn place_from_bindings_impl<'db>(
                     .with_provenance(provenance),
             ),
             Truthiness::AlwaysTrue => Place::Undefined,
+            // An unreachable binding can contribute `Never` above without setting `first_definition`.
+            // For example, a loop header can do this even when the only path out of the loop
+            // clears an exception target. In that case no reachable definition supplies a value.
+            Truthiness::Ambiguous if first_definition.is_none() => Place::Undefined,
             Truthiness::Ambiguous => Place::Defined(
                 DefinedPlace::new(ty)
                     .with_definedness(Definedness::PossiblyUndefined)
