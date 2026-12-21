@@ -543,7 +543,6 @@ impl Project {
         reporter.report_diagnostics(db, diagnostics);
 
         let reporter: &dyn ProgressReporter = reporter;
-        let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
         let initial_full_check =
             matches!(files, ProjectFiles::Indexed(_)) && !db.has_completed_full_check();
@@ -568,23 +567,10 @@ impl Project {
                 Ok(diagnostics) => {
                     reporter.report_checked_file(db, file, diagnostics);
 
-                    // This is outside `check_file_impl` to avoid that opening or closing
-                    // a file invalidates the `check_file_impl` query of every file!
-                    // Scripts with invalid settings are never parsed by `check_file_impl`, so
-                    // they have no AST to clear.
-                    if !open_files.contains(&file)
-                        && Script::for_file(db, file)
-                            .is_none_or(|script| script.has_valid_settings(db))
+                    // Scripts with invalid settings are never parsed by `check_file_impl`.
+                    if Script::for_file(db, file).is_none_or(|script| script.has_valid_settings(db))
                     {
-                        let python_file = program_file.python_file(db);
-                        // The module has already been parsed by `check_file_impl`.
-                        // We only retrieve it here so that we can call `clear` on it.
-                        let parsed = parsed_module(db, python_file);
-
-                        // Drop the AST now that we are done checking this file. It is not currently open,
-                        // so it is unlikely to be accessed again soon. If any queries need to access the AST
-                        // from across files, it will be re-parsed.
-                        parsed.clear();
+                        clear_closed_file_ast(db, program_file);
                     }
                 }
                 Err(diagnostic) => {
@@ -1069,6 +1055,18 @@ pub enum ProjectReloadResult {
     },
 }
 
+/// Releases a closed file's AST after the reporter has finished using it.
+///
+/// On a cold check, clear each AST as we go to limit peak memory. On subsequent checks,
+/// Salsa can validate this query without fetching an evicted `parsed_module` just to clear it.
+/// If another query reloads the AST in the meantime, we leave it to normal cache eviction.
+#[salsa::tracked(returns(copy))]
+fn clear_closed_file_ast(db: &dyn Db, file: ProgramFile<'_>) {
+    if !db.is_open_file(file.file(db)) {
+        parsed_module(db, file.python_file(db)).clear();
+    }
+}
+
 fn check_program_file<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
@@ -1324,21 +1322,58 @@ where
 
 #[cfg(test)]
 mod tests {
-    use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
     use crate::watch::{ChangeEvent, CreatedKind};
     use crate::{IncludeResult, ProjectDatabase, ProjectIndexing, ProjectMetadata};
+    use crate::{check_file_impl, clear_closed_file_ast};
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
     use ruff_db::system::{
         DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf, TestSystem,
     };
-    use ruff_db::testing::assert_function_query_was_not_run;
+    use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};
+    use salsa::Database as _;
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
+
+    #[test]
+    fn clearing_a_closed_file_does_not_reparse_an_evicted_module() -> anyhow::Result<()> {
+        let root = SystemPathBuf::from("/project");
+        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
+        let path = root.join("main.py");
+        db.write_file(&path, "x = 1")?;
+        let file = system_path_to_file(&db, &path)?;
+
+        clear_closed_file_ast(&db, db.program_file(file));
+        let events = db.take_salsa_events();
+        let python_file = db.program_file(file).python_file(&db);
+        assert_function_query_was_run(&db, parsed_module, python_file, &events);
+
+        // Fill all 200 slots in the parsed module cache with other files.
+        for i in 0..200 {
+            let path = root.join(format!("other_{i}.py"));
+            db.write_file(&path, "")?;
+            let other = system_path_to_file(&db, &path)?;
+            parsed_module(&db, db.program_file(other).python_file(&db));
+        }
+        db.trigger_eviction();
+        db.take_salsa_events();
+
+        clear_closed_file_ast(&db, db.program_file(file));
+        let events = db.take_salsa_events();
+        let python_file = db.program_file(file).python_file(&db);
+        assert_function_query_was_not_run(&db, parsed_module, python_file, &events);
+
+        // A real request for the AST should still have to parse it.
+        parsed_module(&db, python_file);
+        let events = db.take_salsa_events();
+        let python_file = db.program_file(file).python_file(&db);
+        assert_function_query_was_run(&db, parsed_module, python_file, &events);
+        Ok(())
+    }
 
     #[test]
     fn check_file_skips_type_checking_when_file_cant_be_read() -> ruff_db::system::Result<()> {
