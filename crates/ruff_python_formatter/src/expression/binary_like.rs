@@ -3,10 +3,11 @@ use std::ops::{Deref, Index};
 
 use smallvec::SmallVec;
 
-use ruff_formatter::write;
+use ruff_formatter::{format_args, write};
 use ruff_python_ast::token::parentheses_iterator;
 use ruff_python_ast::{
-    Expr, ExprAttribute, ExprBinOp, ExprBoolOp, ExprCompare, ExprUnaryOp, StringLike, UnaryOp,
+    CmpOp, Expr, ExprAttribute, ExprBinOp, ExprBoolOp, ExprCompare, ExprUnaryOp, StringLike,
+    UnaryOp,
 };
 use ruff_python_trivia::{SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRanges};
 use ruff_text_size::{Ranged, TextRange};
@@ -462,6 +463,102 @@ impl Format<PyFormatContext<'_>> for BinaryLike<'_> {
         }
 
         Ok(())
+    }
+}
+
+/// A binary operation or symbolic comparison between two collection displays.
+pub(super) struct CollectionOperation<'a> {
+    left: &'a Expr,
+    operator: OperatorSymbol,
+    right: &'a Expr,
+}
+
+impl<'a> CollectionOperation<'a> {
+    pub(super) fn new(expression: &'a Expr, context: &PyFormatContext) -> Option<Self> {
+        let (left, operator, right) = match expression {
+            Expr::BinOp(binary) => (
+                binary.left.as_ref(),
+                OperatorSymbol::Binary(binary.op),
+                binary.right.as_ref(),
+            ),
+            Expr::Compare(compare)
+                if let [op] = &*compare.ops
+                    && !matches!(op, CmpOp::Is | CmpOp::IsNot | CmpOp::In | CmpOp::NotIn) =>
+            {
+                (
+                    compare.first_operand(),
+                    OperatorSymbol::Comparator(*op),
+                    compare.second_operand(),
+                )
+            }
+            _ => return None,
+        };
+        let is_collection = |expr: &Expr| {
+            matches!(
+                expr,
+                Expr::List(_)
+                    | Expr::Tuple(_)
+                    | Expr::Dict(_)
+                    | Expr::Set(_)
+                    | Expr::ListComp(_)
+                    | Expr::DictComp(_)
+                    | Expr::SetComp(_)
+            )
+        };
+
+        // Leave comments between the operands to the normal binary expression layout.
+        let comments = context.comments();
+        if !is_collection(left)
+            || !is_collection(right)
+            || comments.has(expression)
+            || comments.has(left)
+            || comments.has(right)
+        {
+            return None;
+        }
+
+        Some(Self {
+            left,
+            operator,
+            right,
+        })
+    }
+}
+
+impl Format<PyFormatContext<'_>> for CollectionOperation<'_> {
+    fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
+        let left = self.left.format().memoized();
+        let right = self.right.format().memoized();
+        let inline = format_with(|f| write!(f, [left, space(), self.operator, space(), right]));
+
+        // A magic trailing comma or a comment inside either collection already forces it to expand.
+        if left.inspect(f)?.will_break() || right.inspect(f)?.will_break() {
+            return inline.fmt(f);
+        }
+
+        // Measure each operand flat. Only the three line breaks around them are
+        // forced, so we fall back to splitting the collections if either is too wide.
+        let line = soft_line_break();
+        let newline = group(&line).should_expand(true);
+        best_fitting![
+            inline,
+            format_args![
+                token("("),
+                indent(&format_args![
+                    newline,
+                    left,
+                    newline,
+                    self.operator,
+                    space(),
+                    right
+                ]),
+                newline,
+                token(")")
+            ],
+            inline
+        ]
+        .with_mode(BestFittingMode::AllLines)
+        .fmt(f)
     }
 }
 
