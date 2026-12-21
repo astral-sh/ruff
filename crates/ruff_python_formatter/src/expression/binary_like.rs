@@ -19,7 +19,10 @@ use crate::expression::parentheses::{
 };
 use crate::expression::{OperatorPrecedence, OwnParentheses, has_parentheses};
 use crate::prelude::*;
-use crate::preview::{is_hug_comparator_enabled, is_keep_dict_keys_with_operators_enabled};
+use crate::preview::{
+    is_hug_comparator_enabled, is_keep_commented_expressions_together_enabled,
+    is_keep_dict_keys_with_operators_enabled,
+};
 use crate::string::implicit::FormatImplicitConcatenatedString;
 
 #[derive(Copy, Clone, Debug)]
@@ -667,14 +670,21 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                     leading_comments(leading).fmt(f)?;
                 }
 
+                let break_after_operator = operator_part.has_trailing_comments()
+                    || right
+                        .first_operand()
+                        .has_unparenthesized_leading_comments(f.context());
+
                 // Group `x not in` or `message %` separately so the right operand can break first.
                 // Keep a chain like `a < b < c` in a single group.
                 let hug_operator = self.0.len() == 3
-                    && operator_part.symbol.hug_left_operand(
-                        left.last_operand().expression(),
-                        right.first_operand().expression(),
-                        f.context(),
-                    );
+                    && ((break_after_operator
+                        && is_keep_commented_expressions_together_enabled(f.context()))
+                        || operator_part.symbol.hug_left_operand(
+                            left.last_operand().expression(),
+                            right.first_operand().expression(),
+                            f.context(),
+                        ));
                 if hug_operator {
                     write_in_parentheses_only_group_start_tag(f);
                 }
@@ -700,12 +710,7 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                     write_in_parentheses_only_group_end_tag(f);
                 }
 
-                // Format the operator on its own line if the right side has any leading comments.
-                if operator_part.has_trailing_comments()
-                    || right
-                        .first_operand()
-                        .has_unparenthesized_leading_comments(f.context())
-                {
+                if break_after_operator {
                     hard_line_break().fmt(f)?;
                 } else if is_pow {
                     in_parentheses_only_if_group_breaks(&space()).fmt(f)?;

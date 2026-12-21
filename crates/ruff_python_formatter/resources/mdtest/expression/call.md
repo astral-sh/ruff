@@ -402,8 +402,8 @@ func(  # inner comment
 )
 ```
 
-When the inner comment occupies its own line, the generator's element and `for` clause also get
-separate lines.
+When the inner comment occupies its own line, stable puts the element and `for` clause on
+separate lines. Preview keeps them together below the comment.
 
 ```py
 func(
@@ -427,8 +427,7 @@ func(
 # --- preview
 func(
     # inner comment
-    x
-    for x in y
+    x for x in y
 )
 ```
 

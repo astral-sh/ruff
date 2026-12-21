@@ -854,9 +854,21 @@ z = (
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 z = (
     a
     +
+    # a: extracts this comment
+    # b: and this comment
+    (
+        # c: formats it as part of the expression
+        x and y
+    )
+)
+
+# --- preview
+z = (
+    a +
     # a: extracts this comment
     # b: and this comment
     (
