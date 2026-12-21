@@ -101,9 +101,11 @@ impl CliTest {
             &tempdir_filter(Self::crate_root().to_str().unwrap()),
             "CRATE_ROOT/",
         );
+        #[cfg(windows)]
         settings.add_filter(r#"\\([\w&&[^nr"]]\w|\s|\.)"#, "/$1");
         settings.add_filter(r"(Panicked at) [^:]+:\d+:\d+", "$1 <location>");
         settings.add_filter(ruff_linter::VERSION, "[VERSION]");
+        #[cfg(windows)]
         settings.add_filter(
             r#"The system cannot find the file specified."#,
             "No such file or directory",

@@ -39,8 +39,11 @@ impl CliTest {
 
         let mut settings = insta::Settings::clone_current();
         settings.add_filter(&tempdir_filter(&project_dir), "<temp_dir>/");
-        settings.add_filter(r"\bty\.exe\b", "ty");
-        settings.add_filter(r#"\\(\w\w|\s|\.|")"#, "/$1");
+        #[cfg(windows)]
+        {
+            settings.add_filter(r"\bty\.exe\b", "ty");
+            settings.add_filter(r#"\\(\w\w|\s|\.|")"#, "/$1");
+        }
         // 0.003s
         settings.add_filter(r"\d.\d\d\ds", "0.000s");
         settings.add_filter(
@@ -49,6 +52,7 @@ impl CliTest {
         );
         settings.add_filter("INFO Defaulting to python-platform `[^`]+`\n", "");
         settings.add_filter("INFO Python version: [^,]+, platform: [a-z0-9_]+\n", "");
+        #[cfg(windows)]
         settings.add_filter(
             r#"The system cannot find the file specified."#,
             "No such file or directory",
