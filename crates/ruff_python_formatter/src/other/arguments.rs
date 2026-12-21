@@ -49,7 +49,7 @@ impl FormatNodeRule<Arguments> for FormatArguments {
                         other => {
                             let parentheses =
                                 if is_single_argument_parenthesized(arg, range.end(), source) {
-                                    Parentheses::Always
+                                    Parentheses::Preserve
                                 } else {
                                     // Note: no need to handle opening-parenthesis comments, since
                                     // an opening-parenthesis comment implies that the argument is
