@@ -110,8 +110,8 @@ of a heading to run a single scenario.
     to test lazy imports.
 - Ruff runs each example in both stable and preview mode by default. When they disagree,
     the snapshot shows each changed output under `# --- stable` or `# --- preview`. For example,
-    in [conditional method definitions](resources/mdtest/stub_files/suites.md#conditional-method-definitions),
-    only preview inserts a blank line before `else`, so only `# --- preview` appears.
+    in [groups of decorated definitions](resources/mdtest/stub_files/overloads.md), only preview
+    adds blank lines around the groups, so only `# --- preview` appears.
     Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.

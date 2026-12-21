@@ -17,6 +17,7 @@ use crate::comments::{
 use crate::context::{NodeLevel, TopLevelStatementPosition, WithIndentLevel, WithNodeLevel};
 use crate::other::string_literal::StringLiteralKind;
 use crate::prelude::*;
+use crate::preview::is_pyi_overload_group_blank_lines_enabled;
 use crate::statement::trailing_semicolon;
 use crate::verbatim::{
     write_skipped_statements, write_suppressed_statements_starting_with_leading_comment,
@@ -70,6 +71,30 @@ impl Default for SuiteKind {
 }
 
 impl SuiteKind {
+    /// A group of overloads can span multiple branches. Treat each branch in
+    /// the group like the last one so the enclosing suite controls spacing.
+    pub(super) fn if_branch(
+        body: &[Stmt],
+        next: Option<&ast::ElifElseClause>,
+        context: &PyFormatContext,
+    ) -> Self {
+        let Some(next) = next else {
+            return Self::other(true);
+        };
+        let continues_group = context.options().source_type().is_stub()
+            && is_pyi_overload_group_blank_lines_enabled(context)
+            && body
+                .last()
+                .and_then(|stmt| decorated_stub_name(stmt, context))
+                .is_some_and(|name| {
+                    next.body
+                        .first()
+                        .and_then(|stmt| decorated_stub_name(stmt, context))
+                        == Some(name)
+                });
+        Self::other(continues_group)
+    }
+
     /// See [`SuiteKind::Other`].
     pub fn other(last_suite_in_statement: bool) -> Self {
         Self::Other {
@@ -238,7 +263,29 @@ impl FormatRule<Suite, PyFormatContext<'_>> for FormatSuite {
             // Add empty lines before and after a function or class definition. If the preceding
             // node is a function or class, and contains trailing comments, then the statement
             // itself will add the requisite empty lines when formatting its comments.
-            if needs_empty_lines {
+            let group_spacing = if source_type.is_stub()
+                && is_pyi_overload_group_blank_lines_enabled(f.context())
+            {
+                let (before, after) = statements.split_at(statements.len() - iter.len() - 1);
+                stub_group_spacing(before, after, f.context())
+            } else {
+                None
+            };
+
+            if let Some(spacing) = group_spacing {
+                match spacing {
+                    StubGroupSpacing::Separate => empty_line().fmt(f)?,
+                    // Keep a blank line above a comment that introduces an overload.
+                    StubGroupSpacing::Together
+                        if following_comments.has_leading()
+                            && lines_after_ignoring_end_of_line_trivia(preceding.end(), source)
+                                > 1 =>
+                    {
+                        empty_line().fmt(f)?;
+                    }
+                    StubGroupSpacing::Together => hard_line_break().fmt(f)?,
+                }
+            } else if needs_empty_lines {
                 if source_type.is_stub() {
                     stub_file_empty_lines(
                         self.kind,
@@ -559,6 +606,57 @@ fn trailing_function_or_class_def<'a>(
             AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::StmtClassDef(_)
         )
     })
+}
+
+#[derive(Clone, Copy)]
+enum StubGroupSpacing {
+    Together,
+    Separate,
+}
+
+/// Returns the spacing at a boundary inside or adjacent to a group of decorated
+/// definitions. Overloads and property accessors both use the same name.
+fn stub_group_spacing<'a>(
+    before: &'a [Stmt],
+    after: &'a [Stmt],
+    context: &PyFormatContext,
+) -> Option<StubGroupSpacing> {
+    let starts_with_name = |stmt: &'a Stmt| {
+        let first = match stmt {
+            Stmt::If(condition) => condition.body.first()?,
+            _ => stmt,
+        };
+        decorated_stub_name(first, context)
+    };
+    let (previous, earlier) = before.split_last()?;
+    let (next, later) = after.split_first()?;
+    if let Some(name) = decorated_stub_name(previous, context) {
+        if starts_with_name(next) == Some(name) {
+            return Some(StubGroupSpacing::Together);
+        }
+        if earlier.last().and_then(starts_with_name) == Some(name) {
+            return Some(StubGroupSpacing::Separate);
+        }
+    }
+    if let Some(name) = starts_with_name(next)
+        && later.first().and_then(starts_with_name) == Some(name)
+    {
+        return Some(StubGroupSpacing::Separate);
+    }
+    None
+}
+
+fn decorated_stub_name<'a>(stmt: &'a Stmt, context: &PyFormatContext) -> Option<&'a str> {
+    let function = stmt.as_function_def_stmt()?;
+    if function.decorator_list.is_empty()
+        || has_skip_comment(
+            context.comments().trailing(function.body.last()?),
+            context.source(),
+        )
+    {
+        return None;
+    }
+    Some(function.name.as_str())
 }
 
 /// Stub files have bespoke rules for empty lines.

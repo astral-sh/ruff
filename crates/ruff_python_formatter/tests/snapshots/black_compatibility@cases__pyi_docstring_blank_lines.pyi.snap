@@ -126,22 +126,7 @@ class EndsWithDecoratedDocstringAndComment:
      # leading comment for the next attribute
      decorated_attr: int
  
-@@ -54,14 +48,12 @@
-         """Int overload."""
-     @overload
-     def overloaded(self, value: str) -> str: ...
--
-     @overload
-     def overloaded_with_comment(self, value: int) -> int:
-         """Int overload."""
-     # comment inside the overload group
-     @overload
-     def overloaded_with_comment(self, value: str) -> str: ...
--
-     @overload
-     def overloaded_with_commented_if(self, value: int) -> int:
-         """Int overload."""
-@@ -80,5 +72,4 @@
+@@ -80,5 +74,4 @@
      @decorator
      def method(self) -> None:
          """docs"""
@@ -202,12 +187,14 @@ class C:
         """Int overload."""
     @overload
     def overloaded(self, value: str) -> str: ...
+
     @overload
     def overloaded_with_comment(self, value: int) -> int:
         """Int overload."""
     # comment inside the overload group
     @overload
     def overloaded_with_comment(self, value: str) -> str: ...
+
     @overload
     def overloaded_with_commented_if(self, value: int) -> int:
         """Int overload."""
