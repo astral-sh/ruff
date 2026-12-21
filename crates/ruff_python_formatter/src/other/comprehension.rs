@@ -1,12 +1,16 @@
 use ruff_formatter::{Buffer, FormatResult, format_args, write};
 use ruff_python_ast::token::parentheses_iterator;
-use ruff_python_ast::{Comprehension, Expr};
+use ruff_python_ast::{Comprehension, Expr, StringLike};
 use ruff_text_size::Ranged;
 
+use crate::builders::{parenthesize_if_expands, parenthesize_if_fits_on_own_line};
 use crate::comments::{leading_comments, leading_node_comments, trailing_comments};
 use crate::expression::expr_tuple::TupleParentheses;
+use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses, Parentheses};
 use crate::prelude::*;
-use crate::preview::is_keep_commented_expressions_together_enabled;
+use crate::preview::{
+    is_keep_commented_expressions_together_enabled, is_wrap_comprehension_in_enabled,
+};
 
 #[derive(Default)]
 pub struct FormatComprehension;
@@ -95,11 +99,22 @@ impl FormatNodeRule<Comprehension> for FormatComprehension {
                 leading_comments(before_in_comments),
                 token("in"),
                 trailing_comments(trailing_in_comments),
-                Spacer {
-                    expression: iter,
-                    preserve_parentheses: true
-                },
-                iter.format(),
+                format_with(|f: &mut PyFormatter| {
+                    // Keep an end-of-line comment attached to `in` when the
+                    // iterable acquires its own parentheses.
+                    if !trailing_in_comments.is_empty()
+                        && is_wrap_comprehension_in_enabled(f.context())
+                    {
+                        hard_line_break().fmt(f)
+                    } else {
+                        Spacer {
+                            expression: iter,
+                            preserve_parentheses: true,
+                        }
+                        .fmt(f)
+                    }
+                }),
+                FormatIterable(item),
             ]
         )?;
 
@@ -144,11 +159,69 @@ impl FormatNodeRule<Comprehension> for FormatComprehension {
     }
 }
 
+struct FormatIterable<'a>(&'a Comprehension);
+
+impl Format<PyFormatContext<'_>> for FormatIterable<'_> {
+    fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
+        let iter = &self.0.iter;
+        let context = f.context();
+
+        // The grammar after `in` requires a disjunction. In particular, dropping the
+        // parentheses in `[x for x in (lambda: items) if x]` would change how `if` parses.
+        if !is_wrap_comprehension_in_enabled(context)
+            || matches!(iter, Expr::If(_) | Expr::Lambda(_) | Expr::Named(_))
+        {
+            return iter.format().fmt(f);
+        }
+
+        let bare = iter.format().with_options(Parentheses::Never);
+        match iter.needs_parentheses(self.0.into(), context) {
+            OptionalParentheses::Always | OptionalParentheses::Never => iter.format().fmt(f),
+            // Keep explicit grouping around operators even when the iterable fits.
+            OptionalParentheses::Multiline
+                if context.is_expression_parenthesized(iter.into())
+                    && StringLike::try_from(iter).is_err() =>
+            {
+                iter.format().fmt(f)
+            }
+            _ if context.comments().has_leading(iter) || context.comments().has_trailing(iter) => {
+                if let Some(range) =
+                    parentheses_iterator(iter.into(), None, context.tokens()).last()
+                    && context
+                        .comments()
+                        .leading_trailing(iter)
+                        .any(|comment| range.contains_range(comment.range()))
+                {
+                    iter.format().fmt(f)
+                } else {
+                    bare.fmt(f)
+                }
+            }
+            // An implicit concatenation may format as one literal. Apply the
+            // same wrapping rules that will apply to that literal.
+            OptionalParentheses::BestFit if StringLike::try_from(iter).is_ok() => {
+                parenthesize_if_expands(&bare).fmt(f)
+            }
+            OptionalParentheses::Multiline => parenthesize_if_expands(&bare).fmt(f),
+            // Don't split after `in` if the iterable is still too wide on its own.
+            OptionalParentheses::BestFit => parenthesize_if_fits_on_own_line(&bare).fmt(f),
+        }
+    }
+}
+
 struct ExprTupleWithoutParentheses<'a>(&'a Expr);
 
 impl Format<PyFormatContext<'_>> for ExprTupleWithoutParentheses<'_> {
     fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
         match self.0 {
+            Expr::Tuple(tuple)
+                if tuple.parenthesized
+                    && is_wrap_comprehension_in_enabled(f.context())
+                    && (f.context().comments().has_leading(tuple)
+                        || f.context().comments().has_trailing(tuple)) =>
+            {
+                self.0.format().fmt(f)
+            }
             Expr::Tuple(expr_tuple) => expr_tuple
                 .format()
                 .with_options(TupleParentheses::Never)
