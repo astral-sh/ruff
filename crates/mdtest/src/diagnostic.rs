@@ -107,9 +107,10 @@ impl<'db> DiagnosticAssertions<'db> {
         let rendered = FullRenderer::new(&self.db, &config)
             .display(diagnostics)
             .to_string();
-        // FullRenderer ends with "\n\n". The snapshot has no final blank line,
-        // and the parser strips the newline before the closing fence.
-        let normalized = apply_snapshot_filters(rendered.trim_end_matches('\n'));
+        // FullRenderer leaves a blank line after each diagnostic. Keep the newline
+        // before the closing fence, but drop the final blank line.
+        let rendered = rendered.strip_suffix('\n').unwrap_or(&rendered);
+        let normalized = apply_snapshot_filters(rendered);
         match self.snapshot_filter {
             Some(filter) => filter(&normalized, python_version),
             None => normalized.into_owned(),

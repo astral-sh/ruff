@@ -365,7 +365,6 @@ with A() as a:
         f" something { my_dict["key"] } something else "
 
         f"foo {f"bar {x}"} baz"
-
 ```
 
 <!-- fmt:on -->

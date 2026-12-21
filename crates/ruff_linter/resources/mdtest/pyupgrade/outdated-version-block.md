@@ -2142,7 +2142,6 @@ note: This is an unsafe fix and may change runtime behavior
 # snapshot: outdated-version-block
 if            sys.version_info < (3,0): print("PY2!")
 else                               : print("PY3!")
-
 ```
 
 ```snapshot

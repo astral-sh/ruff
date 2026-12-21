@@ -55,7 +55,6 @@ regex = '''
 
 # snapshot: invalid-escape-sequence
 regex = '\\\_'
-
 ```
 
 ```snapshot
@@ -79,7 +78,6 @@ For a Unicode-prefixed string, the raw-string fix replaces the prefix.
 ```py
 # snapshot: invalid-escape-sequence
 u'foo\ bar'
-
 ```
 
 ```snapshot

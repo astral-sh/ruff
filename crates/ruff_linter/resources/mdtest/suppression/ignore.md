@@ -47,7 +47,7 @@ Diagnostics with empty ranges should also be suppressible, as with `noqa`.
 select = ["W292"]
 ```
 
-```py
+```py {data-mdtest-trailing-newline="false"}
 suppressed = 1  # ruff:ignore[W292]
 ```
 

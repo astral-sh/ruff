@@ -14,7 +14,6 @@ Converting a module docstring to triple double quotes keeps the UTF-8 byte order
 
 ```py
 ﻿''' SAM macro definitions '''  # snapshot: unconventional-docstring-quotes
-
 ```
 
 ```snapshot

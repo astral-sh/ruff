@@ -24,7 +24,10 @@ redundant-condition-strict = "error"
 Here, if `value` is `"green"`, the function falls through the `match` without running any `case`
 body.
 
-```py
+We normally insert a new `case` at the start of the next line. Here the Python file ends immediately
+after `pass`, so the fix must insert a newline before `case "green":`.
+
+```py {data-mdtest-trailing-newline="false"}
 from typing import Literal
 
 def describe(value: Literal["red", "green"]) -> None:
@@ -229,9 +232,7 @@ error[non-exhaustive-match]: Match is not exhaustive: values `False` and `0` are
    |           ^^^^^ Subject has type `Literal[False, 0, 2]`
 help: Add a `case` branch for the remaining values
    |
-22 |         case 2:
-   -             pass
-23 +             pass
+23 |             pass
 24 +         case 0:
 25 +             raise NotImplementedError("TODO")
    |
@@ -301,9 +302,7 @@ error[non-exhaustive-match]: Match is not exhaustive: values `"red"` and `Color.
    |           ^^^^^ Subject has type `Literal["red"] | Color | None`
 help: Add a `case` branch for the remaining values
    |
-16 |         case None:
-   -             pass
-17 +             pass
+17 |             pass
 18 +         case "red":
 19 +             raise NotImplementedError("TODO")
    |
@@ -344,9 +343,7 @@ error[non-exhaustive-match]: Match is not exhaustive: values `1` and `Code.ONE` 
    |     --- enum variant `Code.ONE` is not covered
 help: Add a `case` branch for the remaining values
    |
-12 |         case Code.TWO:
-   -             pass
-13 +             pass
+13 |             pass
 14 +         case _:
 15 +             raise NotImplementedError("TODO")
    |
@@ -390,9 +387,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `E.A` and `E
    |     - enum variant `E.B` is not covered
 help: Add a `case` branch for the remaining values
    |
-12 |         case None:
-   -             pass
-13 +             pass
+13 |             pass
 14 +         case _:
 15 +             raise NotImplementedError("TODO")
    |
@@ -860,9 +855,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Direction.S
 info: Use `--verbose` to see all 4 uncovered values
 help: Add a `case` branch for the remaining values
    |
-12 |         case Direction.NORTH:
-   -             pass
-13 +             pass
+13 |             pass
 14 +         case Direction.SOUTH | Direction.EAST | Direction.WEST | Direction.UP:
 15 +             raise NotImplementedError("TODO")
    |
@@ -919,9 +912,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Direction.S
 help: Add a `case` branch for the remaining values
 info: rule `non-exhaustive-match` was selected in the configuration file
    |
-12 |         case Direction.NORTH:
-   -             pass
-13 +             pass
+13 |             pass
 14 +         case Direction.SOUTH | Direction.EAST | Direction.WEST | Direction.UP:
 15 +             raise NotImplementedError("TODO")
    |
@@ -964,9 +955,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.BLUE`
    |     ----- enum variant `GREEN` is not covered
 help: Add `case` branches for the remaining values
    |
-12 |         case Color.RED:
-   -             pass
-13 +             pass
+13 |             pass
 14 +         case Color.BLUE:
 15 +             raise NotImplementedError("TODO")
 16 +         case Color.GREEN:
@@ -1011,9 +1000,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.GREEN
    |               ^^^^^ Subject has type `Literal[Color.BLUE, Color.GREEN, Color.YELLOW]`
 help: Add `case` branches for the remaining values
    |
-12 |             case Color.BLUE:
-   -                 pass
-13 +                 pass
+13 |                 pass
 14 +             case Color.GREEN:
 15 +                 raise NotImplementedError("TODO")
 16 +             case Color.YELLOW:
@@ -1132,9 +1119,7 @@ error[non-exhaustive-match]: Match is not exhaustive: values `Color.RED`, `Color
    |     ----- enum variant `Color.GREEN` is not covered
 help: Add `case` branches for the remaining values
    |
-26 |             case Color.BLUE:
-   -                 pass
-27 +                 pass
+27 |                 pass
 28 +             case Color.RED:
 29 +                 raise NotImplementedError("TODO")
 30 +             case Color.GREEN:
@@ -1257,9 +1242,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
    |     ----- enum variant `GREEN` is not covered
 help: Add `case` branches for the remaining values
    |
-28 |         case Color.BLUE:
-   -             pass
-29 +             pass
+29 |             pass
 30 +         case Color.RED:
 31 +             raise NotImplementedError("TODO")
 32 +         case Color.GREEN:
@@ -1359,9 +1342,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Status["cla
    |           ^^^^^ Subject has type `Status`
 help: Add a `case` branch for the remaining values
    |
-20 |         case Status.OK:
-   -             pass
-21 +             pass
+21 |             pass
 22 +         case _:
 23 +             raise NotImplementedError("TODO")
    |
@@ -1400,9 +1381,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.GREEN
   |           ^^^^^ Subject has type `Color | Direction`
 help: Add `case` branches for the remaining values
    |
-8  |         case Color.RED | Direction.NORTH:
-   -             pass
-9  +             pass
+9  |             pass
 10 +         case Color.GREEN:
 11 +             raise NotImplementedError("TODO")
 12 +         case Color.BLUE:
@@ -1630,9 +1609,7 @@ error[non-exhaustive-match]: Match is not exhaustive: objects of type `Wide@wide
    |           ^^^^^ Subject has type `Wide@wide`
 help: Add a `case` branch for the remaining values
    |
-55 |         case Color.RED:
-   -             pass
-56 +             pass
+56 |             pass
 57 +         case _:
 58 +             raise NotImplementedError("TODO")
    |
@@ -1751,9 +1728,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.BLUE`
    |     ----- enum variant `Color.GREEN` is not covered
 help: Add `case` branches for the remaining values
    |
-28 |         case None:
-   -             pass
-29 +             pass
+29 |             pass
 30 +         case Color.BLUE:
 31 +             raise NotImplementedError("TODO")
 32 +         case Color.RED:
@@ -2050,9 +2025,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Permission.W
    |     ----- enum variant `WRITE` is not covered
 help: Add a `case` branch for the remaining value
    |
-19 |         case Permission.READ:
-   -             pass
-20 +             pass
+20 |             pass
 21 +         case Permission.WRITE:
 22 +             raise NotImplementedError("TODO")
    |
@@ -2111,9 +2084,7 @@ error[non-exhaustive-match]: Match is not exhaustive: objects of type `str` are 
    |           ^^^^^ Subject has type `Permission | str`
 help: Add a `case` branch for the remaining values
    |
-13 |         case Permission():
-   -             pass
-14 +             pass
+14 |             pass
 15 +         case _:
 16 +             raise NotImplementedError("TODO")
    |
@@ -2232,9 +2203,7 @@ error[non-exhaustive-match]: Match is not exhaustive: objects of type `Member@li
    |           ^^^^^ Subject has type `Member@literal_bound_or_string | str | None`
 help: Add a `case` branch for the remaining values
    |
-28 |         case None:
-   -             pass
-29 +             pass
+29 |             pass
 30 +         case _:
 31 +             raise NotImplementedError("TODO")
    |
@@ -2757,9 +2726,7 @@ error[non-exhaustive-match]: Match is not exhaustive: value `False` is not cover
     |           ^^^^^ Subject has type `bool`
 help: Add a `case` branch for the remaining value
     |
-105 |         case True:
-    -             pass
-106 +             pass
+106 |             pass
 107 +         case False:
 108 +             raise NotImplementedError("TODO")
     |
@@ -2837,9 +2804,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
    |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
    |
-15 |         case "stop":
-   -             pass
-16 +             pass
+16 |             pass
 17 +         case _:
 18 +             raise NotImplementedError("TODO")
    |
@@ -2879,9 +2844,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
    |           ^^^^^^^^ Subject has type `Color | Literal["stop"]`
 help: Add `case` branches for the remaining values
    |
-11 |         case "stop":
-   -             pass
-12 +             pass
+12 |             pass
 13 +         case Color.RED:
 14 +             raise NotImplementedError("TODO")
 15 +         case Color.BLUE:
@@ -2920,9 +2883,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.BLUE` 
   |               ^^^^ Subject has type `Self@describe`
 help: Add a `case` branch for the remaining value
    |
-9  |             case Color.RED:
-   -                 print("red")
-10 +                 print("red")
+10 |                 print("red")
 11 +             case Color.BLUE:
 12 +                 raise NotImplementedError("TODO")
    |
@@ -3044,9 +3005,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `_.RED` is no
   |           ^^^^^ Subject has type `_ | None`
 help: Add a `case` branch for the remaining value
    |
-8  |         case None:
-   -             pass
-9  +             pass
+9  |             pass
 10 +         case _:
 11 +             raise NotImplementedError("TODO")
    |
@@ -3173,9 +3132,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
    |     ---- enum variant `Color.BLUE` is not covered
 help: Add `case` branches for the remaining values
    |
-11 |         case "stop":
-   -             pass
-12 +             pass
+12 |             pass
 13 +         case Hue.RED:
 14 +             raise NotImplementedError("TODO")
 15 +         case Hue.BLUE:
@@ -3214,9 +3171,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
   |
-6 |         case "stop":
-  -             pass
-7 +             pass
+7 |             pass
 8 +         case _:
 9 +             raise NotImplementedError("TODO")
   |
@@ -3256,9 +3211,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
    |
-9  |         case "stop":
-   -             pass
-10 +             pass
+10 |             pass
 11 +         case _:
 12 +             raise NotImplementedError("TODO")
    |
@@ -3296,9 +3249,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add `case` branches for the remaining values
    |
-7  |         case "stop":
-   -             pass
-8  +             pass
+8  |             pass
 9  +         case palette.Color.RED:
 10 +             raise NotImplementedError("TODO")
 11 +         case palette.Color.BLUE:
@@ -3336,9 +3287,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
   |
-5 |         case None:
-  -             pass
-6 +             pass
+6 |             pass
 7 +         case _:
 8 +             raise NotImplementedError("TODO")
   |
@@ -3423,9 +3372,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` i
   |     --- enum variant `Color.RED` is not covered
 help: Add a `case` branch for the remaining value
   |
-5 |         case None:
-  -             pass
-6 +             pass
+6 |             pass
 7 +         case _:
 8 +             raise NotImplementedError("TODO")
   |
@@ -3463,9 +3410,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
    |
-7  |         case "stop":
-   -             pass
-8  +             pass
+8  |             pass
 9  +         case _:
 10 +             raise NotImplementedError("TODO")
    |
@@ -3514,9 +3459,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` i
   |     --- enum variant `Color.RED` is not covered
 help: Add a `case` branch for the remaining value
   |
-6 |         case None:
-  -             pass
-7 +             pass
+7 |             pass
 8 +         case _:
 9 +             raise NotImplementedError("TODO")
   |
@@ -3551,9 +3494,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` i
   |     --- enum variant `Color.RED` is not covered
 help: Add a `case` branch for the remaining value
   |
-6 |         case None:
-  -             pass
-7 +             pass
+7 |             pass
 8 +         case _:
 9 +             raise NotImplementedError("TODO")
   |
@@ -3597,9 +3538,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
    |
-12 |         case "stop":
-   -             pass
-13 +             pass
+13 |             pass
 14 +         case _:
 15 +             raise NotImplementedError("TODO")
    |
@@ -3676,9 +3615,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `colors.Color
    |     ---- enum variant `colors.Color.BLUE` is not covered
 help: Add a `case` branch for the remaining value
    |
-11 |         case colors.Color.RED | other_colors.Color():
-   -             pass
-12 +             pass
+12 |             pass
 13 +         case colors.Color.BLUE:
 14 +             raise NotImplementedError("TODO")
    |
@@ -3801,9 +3738,7 @@ error[non-exhaustive-match]: Match is not exhaustive: value `2` is not covered
   |               ^^^^^ Subject has type `Literal[1, 2]`
 help: Add a `case` branch for the remaining value
    |
-11 |                 pass
-   -                 # This comment belongs to the existing `case`.
-12 +                 # This comment belongs to the existing `case`.
+12 |                 # This comment belongs to the existing `case`.
 13 +             case 2:
 14 +                 raise NotImplementedError("TODO")
    |
@@ -3896,9 +3831,7 @@ error[non-exhaustive-match]: Match is not exhaustive: value `False` is not cover
   |           ^^^^^ Subject has type `bool`
 help: Add a `case` branch for the remaining value
    |
-9  |         case True: \
-   -         pass
-10 +         pass
+10 |         pass
 11 +         case False:
 12 +             raise NotImplementedError("TODO")
    |

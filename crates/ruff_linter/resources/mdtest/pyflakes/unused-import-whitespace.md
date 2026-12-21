@@ -16,7 +16,6 @@ Removing an unused import after a semicolon leaves the preceding statement and i
 if True:
     # snapshot: unused-import
     x = 1; import foo5
-
 ```
 
 ```snapshot

@@ -312,7 +312,6 @@ def elif2(x, y, w, z):
             # snapshot: unnecessary-else-after-break
             else:
                 a = z
-
 ```
 
 ```snapshot

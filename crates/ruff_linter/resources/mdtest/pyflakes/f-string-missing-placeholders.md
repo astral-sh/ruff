@@ -548,7 +548,6 @@ removed.
 f"{v:{f"0.2f"}}"
 # snapshot: f-string-missing-placeholders
 f"\{{x}}"
-
 ```
 
 ```snapshot
