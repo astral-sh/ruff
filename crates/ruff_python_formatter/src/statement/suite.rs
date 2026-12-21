@@ -17,7 +17,9 @@ use crate::comments::{
 use crate::context::{NodeLevel, TopLevelStatementPosition, WithIndentLevel, WithNodeLevel};
 use crate::other::string_literal::StringLiteralKind;
 use crate::prelude::*;
-use crate::preview::is_pyi_overload_group_blank_lines_enabled;
+use crate::preview::{
+    is_pyi_blank_line_after_function_docstring_enabled, is_pyi_overload_group_blank_lines_enabled,
+};
 use crate::statement::trailing_semicolon;
 use crate::verbatim::{
     write_skipped_statements, write_suppressed_statements_starting_with_leading_comment,
@@ -676,11 +678,15 @@ fn stub_file_empty_lines(
     let empty_line_condition = preceding_comments.has_trailing()
         || following_comments.has_leading()
         || !stub_suite_can_omit_empty_line(preceding, following, f);
-    let require_empty_line = should_insert_blank_line_after_class_in_stub_file(
-        preceding.into(),
-        Some(following.into()),
-        f.context(),
-    );
+    let after_docstring = is_pyi_blank_line_after_function_docstring_enabled(f.context())
+        && trailing_function_or_class_def(Some(preceding), f.context().comments())
+            .is_some_and(|node| is_documented_stub(node, f.context()));
+    let require_empty_line = after_docstring
+        || should_insert_blank_line_after_class_in_stub_file(
+            preceding.into(),
+            Some(following.into()),
+            f.context(),
+        );
     match kind {
         SuiteKind::TopLevel => {
             if empty_line_condition || require_empty_line {
@@ -700,6 +706,14 @@ fn stub_file_empty_lines(
             }
         }
     }
+}
+
+/// Returns whether a stub function ends with its docstring.
+pub(crate) fn is_documented_stub(node: AnyNodeRef, context: &PyFormatContext) -> bool {
+    let AnyNodeRef::StmtFunctionDef(function) = node else {
+        return false;
+    };
+    matches!(function.body.as_slice(), [Stmt::Expr(statement)] if DocstringStmt::is_docstring_statement(statement, context))
 }
 
 /// Checks if an empty line should be inserted after a class definition.
