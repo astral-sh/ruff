@@ -495,12 +495,14 @@ jobs:
       # A workspace build enables stacker through the CLI crates' dependencies.
       - name: "Check parser without stacker"
         run: cargo check --locked -p ruff_python_parser --no-default-features --all-targets
+      # Reuse the ty binary built by nextest. Running Cargo with the default
+      # features here would recompile ty and its dependencies.
       # Use the pinned Python version so py-fuzzer's locked dependencies have
       # wheels available; source builds are disabled.
       - name: Dogfood ty on py-fuzzer
-        run: uv run --quiet --python="${PYTHON_VERSION}" --project=./python/py-fuzzer cargo run --quiet -p ty check --project=./python/py-fuzzer --color=always
+        run: uv run --quiet --python="${PYTHON_VERSION}" --project=./python/py-fuzzer ./target/debug/ty check --project=./python/py-fuzzer --color=always
       - name: Dogfood ty on ty_benchmark
-        run: uv run --quiet --project=./scripts/ty_benchmark cargo run --quiet -p ty check --project=./scripts/ty_benchmark --color=always
+        run: uv run --quiet --project=./scripts/ty_benchmark ./target/debug/ty check --project=./scripts/ty_benchmark --color=always
       - name: Dogfood ty on scripts
         env:
           UV_LOCKED: "true"
@@ -511,7 +513,7 @@ jobs:
           UV_PYTHON: ${{ env.PYTHON_VERSION }}
         run: |
           uv run --locked scripts/check-scripts.py --write-ty-args-file "$RUNNER_TEMP/script-paths.txt"
-          cargo run --quiet -p ty check "@$RUNNER_TEMP/script-paths.txt" --color=always
+          ./target/debug/ty check "@$RUNNER_TEMP/script-paths.txt" --color=always
       # Check for broken links in the documentation.
       - run: cargo doc --all --no-deps
         env:
