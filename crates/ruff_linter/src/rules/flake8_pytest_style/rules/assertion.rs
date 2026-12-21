@@ -323,24 +323,8 @@ pub(crate) fn unittest_assertion(
         && !checker.comment_ranges().intersects(expr.range())
     {
         diagnostic.try_set_fix(|| {
-            let (import_edit, regex_binding) = if matches!(
-                unittest_assert,
-                UnittestAssert::Regex
-                    | UnittestAssert::RegexpMatches
-                    | UnittestAssert::NotRegex
-                    | UnittestAssert::NotRegexpMatches
-            ) {
-                let (import_edit, binding) = checker.importer().get_or_import_symbol(
-                    &ImportRequest::import("re", "search"),
-                    expr.start(),
-                    checker.semantic(),
-                )?;
-                (Some(import_edit), Some(binding))
-            } else {
-                (None, None)
-            };
-
-            let stmt = unittest_assert.generate_assert(args, keywords, regex_binding.as_deref())?;
+            let (stmt, import_edit) =
+                unittest_assert.generate_assert(args, keywords, checker, expr.start())?;
             let replacement = Edit::range_replacement(
                 checker.generator().stmt(&stmt),
                 parenthesized_range(
@@ -351,10 +335,7 @@ pub(crate) fn unittest_assertion(
                 .unwrap_or(expr.range()),
             );
 
-            Ok(match import_edit {
-                Some(import_edit) => Fix::unsafe_edits(import_edit, [replacement]),
-                None => Fix::unsafe_edit(replacement),
-            })
+            Ok(Fix::unsafe_edits(replacement, import_edit))
         });
     }
 }

@@ -670,55 +670,12 @@ note: This is an unsafe fix and may change runtime behavior
 
 <!-- fmt:on -->
 
-## Regex assertions import their dependency
-
-Regex assertions add `import re` to the fix when the name is available. If the
-name is bound incompatibly, Ruff reports the diagnostic without offering a fix.
+## Regex assertions reuse a module alias
 
 ```py
+import re as rx
+
 class RegexAssertions:
-    def missing_import(self):
-        # snapshot: pytest-unittest-assertion
-        self.assertRegex("abc", "a")
-
-    def conflicting_name(self, re):
-        # snapshot: pytest-unittest-assertion
-        self.assertNotRegex("abc", "z")
-```
-
-```snapshot
-error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
- --> src/mdtest_snippet.py:4:9
-  |
-4 |         self.assertRegex("abc", "a")
-  |         ^^^^^^^^^^^^^^^^
-help: Replace `assertRegex(...)` with `assert ...`
-  |
-1 + import re
-2 | class RegexAssertions:
-3 |     def missing_import(self):
-4 |         # snapshot: pytest-unittest-assertion
-  -         self.assertRegex("abc", "a")
-5 +         assert re.search("a", "abc")
-6 |
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
- --> src/mdtest_snippet.py:8:9
-  |
-8 |         self.assertNotRegex("abc", "z")
-  |         ^^^^^^^^^^^^^^^^^^^
-help: Replace `assertNotRegex(...)` with `assert ...`
-```
-
-## Regex assertions reuse an existing module import
-
-```py
-import re
-
-class ExistingRegexImport:
     def check(self):
         # snapshot: pytest-unittest-assertion
         self.assertRegex("abc", "a")
@@ -731,7 +688,15 @@ error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
 6 |         self.assertRegex("abc", "a")
   |         ^^^^^^^^^^^^^^^^
 help: Replace `assertRegex(...)` with `assert ...`
+  |
+5 |         # snapshot: pytest-unittest-assertion
+  -         self.assertRegex("abc", "a")
+6 +         assert rx.search("a", "abc")
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Regex assertions reuse a function alias
 
 ```py
 from re import search as find
@@ -744,15 +709,33 @@ class FunctionRegexImport:
 
 ```snapshot
 error[PT009]: Use a regular `assert` instead of unittest-style `assertRegex`
-  --> src/mdtest_snippet.py:12:9
-   |
-12 |         self.assertRegex("abc", "a")
-   |         ^^^^^^^^^^^^^^^^
+ --> src/mdtest_snippet.py:6:9
+  |
+6 |         self.assertRegex("abc", "a")
+  |         ^^^^^^^^^^^^^^^^
 help: Replace `assertRegex(...)` with `assert ...`
-   |
-11 |         # snapshot: pytest-unittest-assertion
-   -         self.assertRegex("abc", "a")
-12 +         assert find("a", "abc")
-   |
+  |
+5 |         # snapshot: pytest-unittest-assertion
+  -         self.assertRegex("abc", "a")
+6 +         assert find("a", "abc")
+  |
 note: This is an unsafe fix and may change runtime behavior
+```
+
+## Regex assertions with a conflicting name
+
+```py
+class ConflictingRegexName:
+    def check(self, re):
+        # snapshot: pytest-unittest-assertion
+        self.assertNotRegex("abc", "z")
+```
+
+```snapshot
+error[PT009]: Use a regular `assert` instead of unittest-style `assertNotRegex`
+ --> src/mdtest_snippet.py:4:9
+  |
+4 |         self.assertNotRegex("abc", "z")
+  |         ^^^^^^^^^^^^^^^^^^^
+help: Replace `assertNotRegex(...)` with `assert ...`
 ```
