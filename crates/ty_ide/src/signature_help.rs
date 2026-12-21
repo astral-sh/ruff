@@ -38,15 +38,25 @@ pub struct ParameterDetails<'db> {
     pub label: String,
     /// The annotated type of the parameter. If no annotation was provided, this is `Unknown`.
     pub ty: Type<'db>,
-    /// Documentation specific to the parameter, typically extracted from the
-    /// function's docstring
+    /// Documentation for the parameter, ready to display as plain text.
     pub documentation: Option<String>,
+    /// Whether to render the text as a parameter description or a full docstring.
+    pub(crate) documentation_kind: ParameterDocumentationKind,
     /// True if the parameter is positional-only.
     pub is_positional_only: bool,
     /// True if the parameter can absorb arbitrarily many positional arguments.
     pub is_variadic: bool,
     /// True if the parameter can absorb arbitrarily many keyword arguments.
     pub is_keyword_variadic: bool,
+}
+
+/// Whether the parameter documentation is a description or a complete docstring.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParameterDocumentationKind {
+    /// A description from `Doc` metadata or the callable's docstring.
+    Description,
+    /// A field's full docstring, inherited by a generated constructor parameter.
+    FieldDocstring,
 }
 
 /// Information about a function signature
@@ -265,6 +275,7 @@ fn create_parameters<'db>(
     parameters
         .into_iter()
         .map(|parameter| {
+            let annotated_doc = parameter.annotated_doc(db);
             let CallSignatureParameter {
                 definition,
                 label,
@@ -274,16 +285,26 @@ fn create_parameters<'db>(
                 is_variadic,
                 is_keyword_variadic,
             } = parameter;
-            let documentation = param_docs.get(name.as_str()).cloned().or_else(|| {
-                docstring_for_parameter_field(db, definition)
-                    .map(|docstring| docstring.render(MarkupKind::PlainText))
-            });
+            let description = annotated_doc
+                .map(|text| Docstring::new(text).render(MarkupKind::PlainText))
+                .or_else(|| param_docs.get(name.as_str()).cloned());
+            let (documentation, documentation_kind) = if description.is_none()
+                && let Some(field) = docstring_for_parameter_field(db, definition)
+            {
+                (
+                    Some(field.render(MarkupKind::PlainText)),
+                    ParameterDocumentationKind::FieldDocstring,
+                )
+            } else {
+                (description, ParameterDocumentationKind::Description)
+            };
 
             ParameterDetails {
                 name,
                 label,
                 ty,
                 documentation,
+                documentation_kind,
                 is_positional_only,
                 is_variadic,
                 is_keyword_variadic,
@@ -1378,6 +1399,41 @@ def ab(a: int, *, c: int):
         assert_eq!(
             param2.documentation,
             Some("The second parameter description".to_string())
+        );
+    }
+
+    #[test]
+    fn signature_help_prefers_doc_and_falls_back_to_args() {
+        let test = cursor_test(
+            r#"
+            from typing import Annotated
+            from typing_extensions import Doc
+
+            def transfer(source: Annotated[str, Doc("Account to debit.")], destination: str):
+                """Transfer funds.
+
+                Args:
+                    source: Overridden by the annotation.
+                    destination: Account to credit.
+                """
+
+            transfer(<CURSOR>)
+            "#,
+        );
+
+        let result = test
+            .signature_help()
+            .expect("Expected signature help for transfer");
+        let parameters = &result.signatures[0].parameters;
+
+        assert_eq!(parameters[0].label, "source: str");
+        assert_eq!(
+            parameters[0].documentation.as_deref(),
+            Some("Account to debit.\n")
+        );
+        assert_eq!(
+            parameters[1].documentation.as_deref(),
+            Some("Account to credit.")
         );
     }
 

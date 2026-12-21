@@ -42,20 +42,23 @@ impl Docstring {
     }
 }
 
-/// Text extracted from within a larger docstring.
+/// A piece of documentation, such as a parameter description.
 ///
 /// Unlike a complete docstring, a fragment has already had its surrounding indentation removed.
+/// The renderer preserves relative indentation so Markdown can recognize nested lists.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct DocstringFragment(String);
+pub struct DocstringFragment(Box<str>);
 
 impl DocstringFragment {
+    /// Create a fragment from text whose surrounding indentation has already been removed.
     pub fn new(raw: &str) -> Self {
-        Self(documentation_fragment_trim(raw))
+        Self(documentation_fragment_trim(raw).into_boxed_str())
     }
 
+    /// Render the fragment as plain text or Markdown, preserving relative indentation.
     pub fn render(&self, kind: MarkupKind) -> String {
         match kind {
-            MarkupKind::PlainText => self.0.clone(),
+            MarkupKind::PlainText => self.0.to_string(),
             MarkupKind::Markdown => self.render_markdown(),
         }
     }
@@ -64,11 +67,13 @@ impl DocstringFragment {
 /// Normalizes an extracted docstring fragment without removing meaningful relative indentation.
 fn documentation_fragment_trim(docs: &str) -> String {
     let expanded = expand_tabs(docs.trim_end());
-    let mut output = String::with_capacity(expanded.len());
+    let mut output = String::with_capacity(expanded.len() + 1);
+
     for line in expanded.universal_newlines() {
         output.push_str(line.as_str().trim_whitespace_end());
         output.push('\n');
     }
+
     output
 }
 

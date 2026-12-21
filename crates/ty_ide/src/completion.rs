@@ -28,10 +28,11 @@ use ty_python_semantic::{
 };
 
 use crate::annotation_expression::is_in_annotation_expression;
-use crate::docstring::Docstring;
+use crate::docstring::{Docstring, DocstringFragment};
 use crate::goto::Definitions;
+use crate::signature_help::ParameterDocumentationKind;
 use crate::symbols::QueryPattern;
-use crate::{Db, all_symbols, signature_help};
+use crate::{Db, MarkupKind, ParameterDetails, all_symbols, signature_help};
 
 pub fn completion<'db>(
     db: &'db dyn Db,
@@ -366,7 +367,7 @@ pub struct Completion<'db> {
     pub is_context_specific: bool,
     /// The documentation associated with this item, if
     /// available.
-    pub documentation: Option<Docstring>,
+    pub documentation: Option<CompletionDocumentation>,
     /// Information used to sort this completion relative to others
     /// in the same collection.
     relevance: Relevance,
@@ -385,6 +386,39 @@ impl<'db> Completion<'db> {
     }
 }
 
+/// Documentation shown alongside a completion.
+#[derive(Clone, Debug)]
+pub enum CompletionDocumentation {
+    /// A symbol's full docstring, which can contain sections such as `Args:`.
+    Docstring(Docstring),
+    /// A keyword parameter's description with its surrounding indentation already
+    /// removed. Rendering it as a full docstring can flatten nested Markdown lists.
+    Parameter(DocstringFragment),
+}
+
+impl CompletionDocumentation {
+    fn for_parameter(parameter: &ParameterDetails<'_>) -> Option<Self> {
+        let text = parameter.documentation.as_ref()?;
+
+        Some(match parameter.documentation_kind {
+            ParameterDocumentationKind::Description => {
+                Self::Parameter(DocstringFragment::new(text))
+            }
+            ParameterDocumentationKind::FieldDocstring => {
+                Self::Docstring(Docstring::new(text.clone()))
+            }
+        })
+    }
+
+    /// Render the documentation in the requested format.
+    pub fn render(&self, kind: MarkupKind) -> String {
+        match self {
+            Self::Docstring(docstring) => docstring.render(kind),
+            Self::Parameter(fragment) => fragment.render(kind),
+        }
+    }
+}
+
 /// A builder for construction a `Completion`.
 #[derive(Debug)]
 #[expect(clippy::struct_excessive_bools)]
@@ -400,7 +434,7 @@ struct CompletionBuilder<'db> {
     builtin: bool,
     is_context_specific: bool,
     is_type_check_only: bool,
-    documentation: Option<Docstring>,
+    documentation: Option<CompletionDocumentation>,
     module_dependency_kind: Option<ModuleDependencyKind>,
     deprecated: bool,
 }
@@ -436,11 +470,12 @@ impl<'db> CompletionBuilder<'db> {
     ) -> CompletionBuilder<'db> {
         let definition = semantic.ty.and_then(|ty| Definitions::from_ty(db, env, ty));
         let documentation = definition.and_then(|def| def.docstring(db));
+
         Completion::builder(semantic.name)
             .ty(semantic.ty)
             .builtin(semantic.builtin)
             .type_check_only(semantic.is_type_check_only)
-            .docstring(documentation)
+            .documentation(documentation.map(CompletionDocumentation::Docstring))
     }
 
     /// A convenience constructor for a "keyword" completion.
@@ -608,12 +643,9 @@ impl<'db> CompletionBuilder<'db> {
         self
     }
 
-    fn documentation(self, docs: impl Into<String>) -> CompletionBuilder<'db> {
-        self.docstring(Docstring::new(docs.into()))
-    }
+    fn documentation(mut self, docs: Option<CompletionDocumentation>) -> CompletionBuilder<'db> {
+        self.documentation = docs;
 
-    fn docstring(mut self, docs: impl Into<Option<Docstring>>) -> CompletionBuilder<'db> {
-        self.documentation = docs.into();
         self
     }
 
@@ -2175,6 +2207,7 @@ fn add_function_arg_completions<'db>(
     let Some(sig_help) = signature_help(db, file, cursor.offset) else {
         return;
     };
+
     let mut set_function_args = detect_set_function_args(cursor);
 
     for sig in &sig_help.signatures {
@@ -2186,11 +2219,12 @@ fn add_function_arg_completions<'db>(
             {
                 continue;
             }
-            let mut builder = CompletionBuilder::argument(&p.name).ty(p.ty);
-            if let Some(ref docs) = p.documentation {
-                builder = builder.documentation(docs);
-            }
-            completions.add(builder);
+
+            completions.add(
+                CompletionBuilder::argument(&p.name)
+                    .ty(p.ty)
+                    .documentation(CompletionDocumentation::for_parameter(p)),
+            );
         }
     }
 }
@@ -3366,9 +3400,9 @@ mod tests {
     use ruff_python_trivia::textwrap::dedent;
     use ty_module_resolver::ModuleName;
 
-    use crate::CompletionCapabilities;
     use crate::completion::{Completion, completion};
     use crate::tests::{CursorTest, CursorTestBuilder, SitePackagesCursorTestBuilder};
+    use crate::{CompletionCapabilities, MarkupKind};
 
     use super::{CompletionKind, CompletionSettings, token_suffix_by_kinds};
 
@@ -5415,6 +5449,94 @@ bar(o<CURSOR>
         okay=
         foo
         "
+        );
+    }
+
+    #[test]
+    fn keyword_completion_reads_reexported_doc_on_a_bound_method() {
+        let builder = CursorTest::builder()
+            .with_site_packages()
+            .site_packages("annotated_doc/__init__.py", "from .main import Doc as Doc")
+            .site_packages(
+                "annotated_doc/main.py",
+                "
+                class Doc:
+                    def __init__(self, text: str): ...
+                ",
+            )
+            .source(
+                "api.py",
+                r#"
+                from typing import Annotated as A
+                from annotated_doc import Doc as D
+
+                class App:
+                    def get(self, *, path: A[str, D(
+                        "\n    - URL " "path\n        - Nested"
+                    )]): ...
+                "#,
+            )
+            .source(
+                "main.py",
+                "
+                from api import App
+                App().get(<CURSOR>)
+                ",
+            )
+            .completion_test_builder()
+            .skip_auto_import();
+
+        let result = builder.build();
+        let path = result
+            .completions()
+            .iter()
+            .find(|item| item.insert.as_deref() == Some("path="))
+            .expect("Expected a path= completion");
+
+        let docs = path
+            .documentation
+            .as_ref()
+            .expect("Expected path documentation");
+
+        assert_eq!(
+            docs.render(MarkupKind::PlainText),
+            "- URL path\n    - Nested\n"
+        );
+        assert_eq!(
+            docs.render(MarkupKind::Markdown),
+            "- URL path  \n    - Nested"
+        );
+    }
+
+    #[test]
+    fn keyword_completion_renders_named_tuple_field_docstring() {
+        let builder = completion_test_builder(
+            r#"
+            from typing import Callable, NamedTuple
+
+            class Record(NamedTuple):
+                check: Callable[[int], bool]
+                """Check the value.
+
+                :param value: Candidate to check.
+                """
+
+            Record(ch<CURSOR>)
+            "#,
+        )
+        .skip_auto_import();
+
+        let result = builder.build();
+        let docs = result
+            .completions()
+            .iter()
+            .find(|item| item.insert.as_deref() == Some("check="))
+            .and_then(|item| item.documentation.as_ref())
+            .expect("Expected documentation for check=");
+
+        assert_eq!(
+            docs.render(MarkupKind::Markdown),
+            "Check the value.\n\n## Parameters\n**value**  \nCandidate to check."
         );
     }
 
