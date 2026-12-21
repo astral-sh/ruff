@@ -27,3 +27,12 @@ pub(crate) const fn is_fluent_layout_split_first_call_enabled(context: &PyFormat
 pub(crate) const fn is_simplify_power_operator_hugging_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`split_standalone_boolean_expressions`](https://github.com/astral-sh/ruff/pull/32149) preview
+/// style is enabled.
+pub(crate) const fn is_split_standalone_boolean_expressions_enabled(
+    context: &PyFormatContext,
+) -> bool {
+    context.is_preview()
+}
