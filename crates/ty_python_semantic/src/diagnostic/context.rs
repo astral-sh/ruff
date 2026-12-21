@@ -103,6 +103,21 @@ impl<'db> LintContext<'db> {
         true
     }
 
+    pub(crate) fn report_lint(
+        &self,
+        lint: &'static LintMetadata,
+        range: TextRange,
+    ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
+        let id = LintId::of(lint);
+        let (severity, source) = self.severity_and_source(id)?;
+
+        if self.is_suppressed(id, range) {
+            return None;
+        }
+
+        Some(self.report_lint_unchecked(id, range, severity, Some(source)))
+    }
+
     /// Start a diagnostic for a selected lint. The caller is responsible for
     /// checking suppressions and, during inference, reachability.
     pub(crate) fn report_lint_unchecked(
@@ -404,5 +419,53 @@ impl<'ctx, 'db> LintDiagnosticGuardBuilder<'ctx, 'db> {
     pub(crate) fn with_message_override(mut self, message: String, info: &str) -> Self {
         self.message_override = Some((message, info.to_string()));
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_db::files::system_path_to_file;
+    use ruff_text_size::TextLen;
+
+    use super::*;
+    use crate::db::tests::TestDbBuilder;
+    use crate::diagnostic::DiagnosticGuard;
+    use crate::types::UNDEFINED_REVEAL;
+
+    #[test]
+    fn diagnostic_guards_can_overlap() -> anyhow::Result<()> {
+        let path = "src/main.py";
+        let source = "reveal_type(1)";
+        let db = TestDbBuilder::new().with_file(path, source).build()?;
+
+        let file = system_path_to_file(&db, path)?;
+        let program_file = db.program_file(file);
+        let context = LintContext::new(&db, file, program_file, TypeCheckDiagnostics::default());
+        let range = TextRange::up_to(source.text_len());
+
+        let mut reveal = DiagnosticGuard::new(
+            &context,
+            Diagnostic::new(DiagnosticId::RevealedType, Severity::Info, "revealed type"),
+        );
+        reveal.annotate(Annotation::primary(Span::from(file).with_range(range)));
+
+        let lint = context
+            .report_lint(&UNDEFINED_REVEAL, range)
+            .unwrap()
+            .into_diagnostic("undefined reveal");
+
+        assert!(!context.has_diagnostics());
+
+        drop(lint);
+        assert!(context.has_diagnostics());
+
+        drop(reveal);
+
+        let diagnostics = context.finish().into_diagnostics();
+        assert_eq!(diagnostics.len(), 2);
+        assert_eq!(diagnostics[0].headline_message(), "undefined reveal");
+        assert_eq!(diagnostics[1].headline_message(), "revealed type");
+
+        Ok(())
     }
 }
