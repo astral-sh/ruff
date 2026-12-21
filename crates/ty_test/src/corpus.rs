@@ -6,7 +6,7 @@ use ruff_db::files::system_path_to_file;
 use ruff_db::system::{DbWithWritableSystem, SystemPath};
 use ty_python_semantic::Db as _;
 
-use super::db::Db;
+use crate::db::Db;
 use crate::pull_types;
 
 /// Pull types from Ruff's embedded Python examples before checking the file, including as stubs.

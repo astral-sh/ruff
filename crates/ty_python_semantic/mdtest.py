@@ -25,12 +25,13 @@ from typing import Final, Literal, assert_never
 from rich.console import Console
 from watchfiles import Change, watch
 
+CRATE_NAME: Final = "ty_test"
 CRATE_ROOT: Final = Path(__file__).resolve().parent
 TY_VENDORED: Final = CRATE_ROOT.parent / "ty_vendored"
 DIRS_TO_WATCH: Final = (
     CRATE_ROOT,
     TY_VENDORED,
-    CRATE_ROOT.parent / "ty_test",
+    CRATE_ROOT.parent / CRATE_NAME,
     CRATE_ROOT.parent / "mdtest/src",
 )
 MDTEST_DIR: Final = CRATE_ROOT / "resources" / "mdtest"
@@ -70,7 +71,7 @@ class MDTestRunner:
                 "cargo",
                 "test",
                 "--package",
-                "ty_test",
+                CRATE_NAME,
                 "--no-run",
                 "--color=always",
                 "--test=mdtest",

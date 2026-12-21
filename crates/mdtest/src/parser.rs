@@ -1090,7 +1090,7 @@ mod tests {
 
     use crate::parser::EmbeddedFilePath;
 
-    /// A minimal copy of `ty_test::mdtest::config::MarkdownTestConfig` for testing the
+    /// A minimal copy of `ty_test::config::MarkdownTestConfig` for testing the
     /// parser.
     ///
     /// Supports the following options:

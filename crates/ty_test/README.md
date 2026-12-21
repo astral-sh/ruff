@@ -333,7 +333,7 @@ This configuration will apply to all tests in the same section, and all nested s
 section. Nested sections can override configurations from their parent sections.
 
 To enable logging in an mdtest, set `log = true` at the top level of the TOML block.
-See [`MarkdownTestConfig`](https://github.com/astral-sh/ruff/blob/main/crates/ty_test/src/mdtest/config.rs)
+See [`MarkdownTestConfig`](https://github.com/astral-sh/ruff/blob/main/crates/ty_test/src/config.rs)
 for the full list of supported configuration options.
 
 ### Testing with external dependencies
