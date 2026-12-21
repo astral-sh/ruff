@@ -59,7 +59,26 @@ pub enum ReferencesMode {
 }
 
 impl ReferencesMode {
-    pub(super) fn to_import_alias_resolution(self) -> ImportAliasResolution {
+    /// Resolves the declarations to search for in this mode.
+    pub(crate) fn target_definitions<'db>(
+        self,
+        model: &SemanticModel<'db>,
+        goto_target: &GotoTarget<'_>,
+    ) -> Option<Definitions<'db>> {
+        let mut definitions = goto_target.definitions(model, self.to_import_alias_resolution())?;
+        match self {
+            Self::Rename | Self::RenameMultiFile => {
+                // A module file has no symbol name to edit.
+                definitions
+                    .retain(|definition| !matches!(definition, ResolvedDefinition::Module(_)));
+            }
+            Self::References | Self::ReferencesSkipDeclaration | Self::DocumentHighlights => {}
+        }
+
+        definitions.goto_declaration(model, goto_target)
+    }
+
+    fn to_import_alias_resolution(self) -> ImportAliasResolution {
         match self {
             // Resolve import aliases for find references:
             // ```py
@@ -101,10 +120,9 @@ pub(crate) fn references(
     let model = SemanticModel::new(db, file);
     let target_text = goto_target.to_string()?;
 
-    let target_definitions = goto_target
-        .definitions(&model, mode.to_import_alias_resolution())?
-        .goto_declaration(&model, goto_target)?;
+    let target_definitions = mode.target_definitions(&model, goto_target)?;
     let import_alias_resolution = mode.to_import_alias_resolution();
+
     // An identifier can have both ordinary Python references and pytest fixture references.
     // Keep its Python definitions alongside any fixture roots used for the same search.
     let fixture_target = matches!(

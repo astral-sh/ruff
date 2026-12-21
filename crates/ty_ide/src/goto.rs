@@ -467,6 +467,11 @@ impl<'db> Definitions<'db> {
         self.iter().any(|definition| other.0.contains(definition))
     }
 
+    /// Retains the definitions that match the predicate, preserving their order.
+    pub(crate) fn retain(&mut self, predicate: impl FnMut(&ResolvedDefinition<'db>) -> bool) {
+        self.0.retain(predicate);
+    }
+
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, ResolvedDefinition<'db>> {
         self.0.iter()
     }

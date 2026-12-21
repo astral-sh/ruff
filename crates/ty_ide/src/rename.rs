@@ -30,9 +30,8 @@ pub fn can_rename(
 
     let current_file_in_project = is_file_in_project(db, source_file);
 
-    let declaration_targets = goto_target
-        .definitions(&model, ReferencesMode::Rename.to_import_alias_resolution())?
-        .goto_declaration(&model, &goto_target)?
+    let declaration_targets = ReferencesMode::Rename
+        .target_definitions(&model, &goto_target)?
         .into_navigation_targets(model.db());
 
     for target in &declaration_targets {
@@ -1052,6 +1051,31 @@ instance = ExampleClass(old_name="test")
         2 | type Alias3[*AB = ()] = tuple[tuple[*AB], tuple[*AB]]
           |              ^^                      --          --
         ");
+    }
+
+    #[test]
+    fn cannot_rename_an_imported_submodule_through_an_attribute() {
+        for source in [
+            "
+            import pkg.sub
+            value = pkg.su<CURSOR>b
+            ",
+            r#"
+            import pkg.sub
+            value: "pkg.su<CURSOR>b.T"
+            "#,
+        ] {
+            let test = CursorTest::builder()
+                .source("main.py", source)
+                .source("pkg/__init__.py", "")
+                .source("pkg/sub.py", "class T: ...")
+                .build();
+            let file = test.program_file(test.cursor.file);
+            let offset = test.cursor.offset;
+
+            assert_eq!(can_rename(&test.db, file, offset), None, "{source}");
+            assert_eq!(rename(&test.db, file, offset, "other"), None, "{source}");
+        }
     }
 
     #[test]
