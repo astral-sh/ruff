@@ -91,7 +91,15 @@ impl Cell {
 
     /// Returns `true` if a cell should be ignored due to the use of cell magics.
     fn is_magic_cell<'a>(lines: impl Iterator<Item = Line<'a>>) -> bool {
-        let mut lines = lines.map(|line| line.as_str()).peekable();
+        // IPython uses Python's `str.splitlines()`, which recognizes these additional
+        // line breaks. For example, a form feed can separate `%%capture` from `%%bash`.
+        const EXTRA_LINE_BREAKS: [char; 8] = [
+            '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+        ];
+        let mut lines = lines
+            .flat_map(|line| line.as_str().split(EXTRA_LINE_BREAKS))
+            .skip_while(|line| line.trim().is_empty())
+            .peekable();
 
         // Detect automatic line magics (automagic), which aren't supported by the parser. If a line
         // magic uses automagic, Jupyter doesn't allow following it with non-magic lines anyway, so
@@ -196,17 +204,16 @@ impl Cell {
                         | "xmode"
                 )
             }) {
-                // The second token must _not_ be an operator, like `=` (to avoid false positives).
-                // The assignment operators can never follow an automagic. Some binary operators
-                // _can_, though (e.g., `cd -` is valid), so we omit them.
-                if !tokens.next().is_some_and(|token| {
-                    matches!(
-                        token,
-                        "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**=" | "&=" | "|=" | "^="
-                    )
-                }) {
-                    return true;
-                }
+                // An assignment like `colors =6` is Python. Some binary operators
+                // can follow an automagic (e.g., `cd -` is valid).
+                return !tokens.next().is_some_and(|token| {
+                    [
+                        "=", "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", "@=",
+                        "<<=", ">>=",
+                    ]
+                    .iter()
+                    .any(|op| token.starts_with(op))
+                });
             }
         }
 
