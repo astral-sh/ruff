@@ -446,6 +446,18 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                     }
 
                     match tag {
+                        StartSoftBlock => {
+                            write!(
+                                f,
+                                [
+                                    token("indent("),
+                                    ContentArrayStart,
+                                    token("soft_line_break")
+                                ]
+                            )?;
+                            first_element = false;
+                            continue;
+                        }
                         StartIndent => {
                             write!(f, [token("indent(")])?;
                         }
@@ -615,6 +627,16 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         }
                         EndEntry | EndBestFittingEntry => write!(f, [ContentArrayEnd])?,
 
+                        EndSoftBlock => write!(
+                            f,
+                            [
+                                ContentArrayEnd,
+                                token(")"),
+                                token(","),
+                                soft_line_break_or_space(),
+                                token("soft_line_break")
+                            ]
+                        )?,
                         EndFill
                         | EndLabelled
                         | EndConditionalContent

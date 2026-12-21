@@ -411,7 +411,8 @@ fn clean_interned(
                         Some((cleaned, &interned[index + 1..]))
                     }
                 }
-                FormatElement::BestFitting { .. } => {
+                FormatElement::Tag(Tag::StartSoftBlock | Tag::EndSoftBlock)
+                | FormatElement::BestFitting { .. } => {
                     let mut cleaned = Vec::new();
                     cleaned.extend_from_slice(&interned[..index]);
                     Some((cleaned, &interned[index..]))
@@ -439,6 +440,12 @@ fn clean_interned(
                     }
 
                     match element {
+                        FormatElement::Tag(Tag::StartSoftBlock) => {
+                            cleaned.push(FormatElement::Tag(Tag::StartIndent));
+                        }
+                        FormatElement::Tag(Tag::EndSoftBlock) => {
+                            cleaned.push(FormatElement::Tag(Tag::EndIndent));
+                        }
                         FormatElement::Line(LineMode::SoftOrSpace) => {
                             cleaned.push(FormatElement::Space);
                         }
@@ -476,6 +483,8 @@ impl<Context> Buffer for RemoveSoftLinesBuffer<'_, Context> {
         }
 
         let element = match element {
+            FormatElement::Tag(Tag::StartSoftBlock) => FormatElement::Tag(Tag::StartIndent),
+            FormatElement::Tag(Tag::EndSoftBlock) => FormatElement::Tag(Tag::EndIndent),
             FormatElement::Line(LineMode::SoftOrSpace) => FormatElement::Space,
             FormatElement::Interned(interned) => {
                 FormatElement::Interned(self.clean_interned(&interned))

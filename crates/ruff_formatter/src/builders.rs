@@ -9,7 +9,7 @@ use ruff_text_size::TextRange;
 use crate::format_element::tag::{Condition, Tag};
 use crate::prelude::tag::{DedentMode, GroupMode, LabelId};
 use crate::prelude::*;
-use crate::{Argument, Arguments, FormatContext, FormatOptions, GroupId, TextSize, write};
+use crate::{Argument, Arguments, FormatContext, FormatOptions, GroupId, TextSize};
 use crate::{Buffer, VecBuffer};
 
 /// A line break that only gets printed if the enclosing `Group` doesn't fit on a single line.
@@ -1214,14 +1214,16 @@ impl<Context> Format<Context> for BlockIndent<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
         let snapshot = f.snapshot();
 
-        f.write_element(FormatElement::Tag(StartIndent));
-
         match self.mode {
-            IndentMode::Soft => write!(f, [soft_line_break()])?,
-            IndentMode::Block => write!(f, [hard_line_break()])?,
-            IndentMode::SoftLineOrSpace | IndentMode::SoftSpace => {
-                write!(f, [soft_line_break_or_space()])?;
-            }
+            IndentMode::Soft => f.write_element(FormatElement::Tag(StartSoftBlock)),
+            IndentMode::Block => f.write_elements([
+                FormatElement::Tag(StartIndent),
+                FormatElement::Line(LineMode::Hard),
+            ]),
+            IndentMode::SoftLineOrSpace | IndentMode::SoftSpace => f.write_elements([
+                FormatElement::Tag(StartIndent),
+                FormatElement::Line(LineMode::SoftOrSpace),
+            ]),
         }
 
         let is_empty = {
@@ -1235,14 +1237,20 @@ impl<Context> Format<Context> for BlockIndent<'_, Context> {
             return Ok(());
         }
 
-        f.write_element(FormatElement::Tag(EndIndent));
-
         match self.mode {
-            IndentMode::Soft => write!(f, [soft_line_break()]),
-            IndentMode::Block => write!(f, [hard_line_break()]),
-            IndentMode::SoftSpace => write!(f, [soft_line_break_or_space()]),
-            IndentMode::SoftLineOrSpace => Ok(()),
+            IndentMode::Soft => f.write_element(FormatElement::Tag(EndSoftBlock)),
+            IndentMode::Block => f.write_elements([
+                FormatElement::Tag(EndIndent),
+                FormatElement::Line(LineMode::Hard),
+            ]),
+            IndentMode::SoftSpace => f.write_elements([
+                FormatElement::Tag(EndIndent),
+                FormatElement::Line(LineMode::SoftOrSpace),
+            ]),
+            IndentMode::SoftLineOrSpace => f.write_element(FormatElement::Tag(EndIndent)),
         }
+
+        Ok(())
     }
 }
 

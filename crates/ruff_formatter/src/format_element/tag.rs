@@ -13,6 +13,12 @@ pub enum Tag {
     StartIndent,
     EndIndent,
 
+    /// Indents the content and inserts a soft line break after each tag.
+    /// The opening break uses the inner indentation and the closing break uses the outer one.
+    /// See [`crate::builders::soft_block_indent`].
+    StartSoftBlock,
+    EndSoftBlock,
+
     /// Variant of [`TagKind::Indent`] that indents content by a number of spaces. For example, `Align(2)`
     /// indents any content following a line break by an additional two spaces.
     ///
@@ -104,6 +110,7 @@ impl Tag {
         matches!(
             self,
             Tag::StartIndent
+                | Tag::StartSoftBlock
                 | Tag::StartAlign(_)
                 | Tag::StartDedent(_)
                 | Tag::StartGroup(_)
@@ -132,6 +139,7 @@ impl Tag {
 
         match self {
             StartIndent | EndIndent => TagKind::Indent,
+            StartSoftBlock | EndSoftBlock => TagKind::SoftBlock,
             StartAlign(_) | EndAlign => TagKind::Align,
             StartDedent(_) | EndDedent => TagKind::Dedent,
             StartGroup(_) | EndGroup => TagKind::Group,
@@ -159,6 +167,7 @@ impl Tag {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TagKind {
     Indent,
+    SoftBlock,
     Align,
     Dedent,
     Group,
