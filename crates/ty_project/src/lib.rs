@@ -1057,15 +1057,16 @@ pub enum ProjectReloadResult {
 
 /// Releases a closed file's AST after the reporter has finished using it.
 ///
-/// On a cold check, clear each AST as we go to limit peak memory. On subsequent checks,
-/// Salsa can validate this query without fetching an evicted `parsed_module` just to clear it.
-/// If another query reloads the AST in the meantime, we leave it to normal cache eviction.
+/// Clear ASTs as we go during a cold check or a rule change to limit peak memory.
+/// On subsequent checks, Salsa can validate this query without fetching an evicted
+/// `parsed_module` just to clear it. If a change in another file causes us to reload
+/// this AST, leave it to normal cache eviction.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn clear_closed_file_ast(db: &dyn Db, file: ProgramFile<'_>) {
-    if !db.is_open_file(file.file(db)) {
-        // The check has already completed. Track it so that we also clear ASTs
-        // reloaded by a recheck, for example after changing a diagnostic rule.
-        let _ = check_file_impl(db, file);
+    let source_file = file.file(db);
+    if !db.is_open_file(source_file) {
+        // Changing the rules can reload every AST in the project even when no source changed.
+        let _ = db.rule_selection(source_file);
         parsed_module(db, file.python_file(db)).clear();
     }
 }
@@ -1092,9 +1093,7 @@ fn check_program_file<'db>(
     result
 }
 
-// Rechecking a file reloads its AST even if the diagnostics are identical.
-// Let `clear_closed_file_ast` observe those rechecks after reporting.
-#[salsa::tracked(returns(as_deref), no_eq, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn check_file_impl(
     db: &dyn Db,
     file: ProgramFile<'_>,
@@ -1389,6 +1388,31 @@ mod tests {
     }
 
     #[test]
+    fn leave_ast_to_eviction_after_dependency_change() -> anyhow::Result<()> {
+        let root = SystemPathBuf::from("/project");
+        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
+        let dependency = root.join("dependency.py");
+        let path = root.join("main.py");
+        db.write_file(&dependency, "value: int = 1\n")?;
+        db.write_file(&path, "from dependency import value\nx: int = value\n")?;
+        let file = system_path_to_file(&db, &path)?;
+
+        assert!(db.check_file(file).is_empty());
+        clear_closed_file_ast(&db, db.program_file(file));
+        db.take_salsa_events();
+
+        // The importer needs new diagnostics, but its source and rules haven't changed.
+        db.write_file(&dependency, "value: str = 's'\n")?;
+        assert_eq!(db.check_file(file).len(), 1);
+        clear_closed_file_ast(&db, db.program_file(file));
+        let events = db.take_salsa_events();
+        let program_file = db.program_file(file);
+        assert_function_query_was_run(&db, check_file_impl, program_file, &events);
+        assert_function_query_was_not_run(&db, clear_closed_file_ast, program_file, &events);
+        Ok(())
+    }
+
+    #[test]
     fn clearing_a_closed_file_does_not_reparse_an_evicted_module() -> anyhow::Result<()> {
         let root = SystemPathBuf::from("/project");
         let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
@@ -1401,16 +1425,12 @@ mod tests {
         let python_file = db.program_file(file).python_file(&db);
         assert_function_query_was_run(&db, parsed_module, python_file, &events);
 
-        // The check reads the module multiple times. Also mark each other module
-        // visited so SIEVE cycles back to the first module instead of protecting
-        // it from a scan of single-use entries.
+        // Fill all 200 slots in the parsed module cache with other files.
         for i in 0..200 {
             let path = root.join(format!("other_{i}.py"));
             db.write_file(&path, "")?;
             let other = system_path_to_file(&db, &path)?;
-            let other_module = db.program_file(other).python_file(&db);
-            parsed_module(&db, other_module);
-            parsed_module(&db, other_module);
+            parsed_module(&db, db.program_file(other).python_file(&db));
         }
         db.trigger_eviction();
         db.take_salsa_events();
