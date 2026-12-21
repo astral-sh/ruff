@@ -14,9 +14,9 @@ name = "eight"
 indent-width = 8
 ```
 
-Each expression fills exactly 88 columns at the tab width in its comment. Increasing
-`indent-width` makes the literal tab wider, so the first expression breaks at width four and
-the first two break at width eight.
+Each parenthesized expression fills exactly 88 columns at the tab width in its comment. At
+width four, stable breaks the first expression. In preview, dropping the parentheses saves two
+columns, so it still fits. At width eight, both modes break the first two expressions.
 
 ```py
 # Fits with tab width 2
@@ -30,7 +30,17 @@ the first two break at width eight.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- four
+# --- two (preview), four (preview)
+# Fits with tab width 2
+1 + "	012345678901234567890123456789012345678901234567890123456789012345678901234567"
+
+# Fits with tab width 4
+1 + "	0123456789012345678901234567890123456789012345678901234567890123456789012345"
+
+# Fits with tab width 8
+1 + "	012345678901234567890123456789012345678901234567890123456789012345678901"
+
+# --- four (stable)
 # Fits with tab width 2
 (
     1
@@ -43,7 +53,7 @@ the first two break at width eight.
 # Fits with tab width 8
 (1 + "	012345678901234567890123456789012345678901234567890123456789012345678901")
 
-# --- eight
+# --- eight (stable)
 # Fits with tab width 2
 (
         1
@@ -58,4 +68,20 @@ the first two break at width eight.
 
 # Fits with tab width 8
 (1 + "	012345678901234567890123456789012345678901234567890123456789012345678901")
+
+# --- eight (preview)
+# Fits with tab width 2
+(
+        1
+        + "	012345678901234567890123456789012345678901234567890123456789012345678901234567"
+)
+
+# Fits with tab width 4
+(
+        1
+        + "	0123456789012345678901234567890123456789012345678901234567890123456789012345"
+)
+
+# Fits with tab width 8
+1 + "	012345678901234567890123456789012345678901234567890123456789012345678901"
 ```

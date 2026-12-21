@@ -46,47 +46,15 @@ async def kept_async():
 ```diff
 --- Black
 +++ Ruff
-@@ -1,27 +1,35 @@
- def redundant():
--    yield a, b
--    yield a, b
--    yield a, b  # comment
--    yield (
--        a,
--        b,
-+    (yield a, b)
-+    (yield a, b)
-+    (yield a, b)  # comment
-+    (
-+        yield (
-+            a,
-+            b,
-+        )
-     )
--    yield a, *b
-+    (yield a, *b)
-     x = yield a, b
-     x = y = yield a, b
-     x += yield a, b
- 
- 
- def too_long():
--    yield (
--        abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
--        abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
-+    (
-+        yield (
-+            abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
-+            abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
-+        )
+@@ -17,11 +17,13 @@
+         abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
+         abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
      )
 -    yield get_first.asynq(first_argument), get_second.asynq(
 -        second_argument_name_that_is_long
-+    (
-+        yield (
-+            get_first.asynq(first_argument),
-+            get_second.asynq(second_argument_name_that_is_long),
-+        )
++    yield (
++        get_first.asynq(first_argument),
++        get_second.asynq(second_argument_name_that_is_long),
      )
 -    first, second = yield get_first.asynq(first_argument), get_second.asynq(
 -        second_argument
@@ -96,7 +64,7 @@ async def kept_async():
      )
      yield (
          already_formatted_first_element,
-@@ -36,7 +44,7 @@
+@@ -36,7 +38,7 @@
      )
      print((yield a, b))
      x = (yield a, b), c
@@ -111,33 +79,27 @@ async def kept_async():
 
 ```python
 def redundant():
-    (yield a, b)
-    (yield a, b)
-    (yield a, b)  # comment
-    (
-        yield (
-            a,
-            b,
-        )
+    yield a, b
+    yield a, b
+    yield a, b  # comment
+    yield (
+        a,
+        b,
     )
-    (yield a, *b)
+    yield a, *b
     x = yield a, b
     x = y = yield a, b
     x += yield a, b
 
 
 def too_long():
-    (
-        yield (
-            abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
-            abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
-        )
+    yield (
+        abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
+        abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
     )
-    (
-        yield (
-            get_first.asynq(first_argument),
-            get_second.asynq(second_argument_name_that_is_long),
-        )
+    yield (
+        get_first.asynq(first_argument),
+        get_second.asynq(second_argument_name_that_is_long),
     )
     first, second = yield (
         get_first.asynq(first_argument),

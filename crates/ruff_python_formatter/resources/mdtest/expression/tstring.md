@@ -8,8 +8,8 @@ The spelling of an interpolation is observable through its `expression` attribut
 
 ## Adjacent strings and comments
 
-Joining two adjacent template strings preserves the two interpolations in order. The parentheses
-still surround the result.
+Joining two adjacent template strings preserves the two interpolations in order. In preview we
+drop the parentheses around the result.
 
 ```py
 (
@@ -19,7 +19,11 @@ still surround the result.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 (t"{one}{two}")
+
+# --- preview
+t"{one}{two}"
 ```
 
 The escaped quote in this raw template string contributes a literal backslash to the value.

@@ -50,8 +50,11 @@ impl NeedsParentheses for AnyExpressionYield<'_> {
         // where we do not want to always parenthesize a yield expression:
         //  1. Right hand side of an assignment, e.g. `x = yield y`
         //  2. Yield statement, e.g. `def foo(): yield y`
-        // We catch situation 1 below. Situation 2 does not need to be handled here as
-        // FormatStmtExpr, does not add parenthesis
+        // A yield statement can always split inside its value.
+        if parent.is_stmt_expr() {
+            return OptionalParentheses::Never;
+        }
+
         if parent.is_stmt_assign() || parent.is_stmt_ann_assign() || parent.is_stmt_aug_assign() {
             if let Some(value) = self.value() {
                 if context.is_expression_parenthesized(value.into()) {

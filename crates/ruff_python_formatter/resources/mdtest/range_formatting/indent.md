@@ -92,7 +92,7 @@ print("not formatted" )
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- four-spaces
+# --- four-spaces (stable)
 def test2  ():
     print("before")
     1 + 2
@@ -103,7 +103,18 @@ def test2  ():
 
 print("not formatted" )
 
-# --- tabs
+# --- four-spaces (preview)
+def test2  ():
+    print("before")
+    1 + 2
+    3 + 2
+    print("Done")
+
+    print("formatted")
+
+print("not formatted" )
+
+# --- tabs (stable)
 def test2  ():
 	print("before")
 	1 + 2
@@ -114,11 +125,33 @@ def test2  ():
 
 print("not formatted" )
 
-# --- two-spaces
+# --- tabs (preview)
+def test2  ():
+	print("before")
+	1 + 2
+	3 + 2
+	print("Done")
+
+	print("formatted")
+
+print("not formatted" )
+
+# --- two-spaces (stable)
 def test2  ():
   print("before" )
   1 + 2
   (3 + 2)
+  print("Done")
+
+  print("formatted" )
+
+print("not formatted" )
+
+# --- two-spaces (preview)
+def test2  ():
+  print("before" )
+  1 + 2
+  3 + 2
   print("Done")
 
   print("formatted" )

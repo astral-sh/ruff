@@ -93,6 +93,7 @@ tuples have to meet on the same line.
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 (
     name,
     description,
@@ -133,6 +134,46 @@ tuples have to meet on the same line.
         othr_meta_data,
         othr_schedule,
     )
+)
+
+# --- preview
+(
+    name,
+    description,
+    self_default,
+    self_selected,
+    self_auto_generated,
+    self_parameters,
+    self_meta_data,
+    self_schedule,
+) == (
+    name,
+    description,
+    other_default,
+    othr_selected,
+    othr_auto_generated,
+    othr_parameters,
+    othr_meta_data,
+    othr_schedule,
+)
+(
+    name,
+    description,
+    self_default,
+    self_selected,
+    self_auto_generated,
+    self_parameters,
+    self_meta_data,
+    self_schedule,
+) == (
+    name,
+    description,
+    other_default,
+    othr_selected,
+    othr_auto_generated,
+    othr_parameters,
+    othr_meta_data,
+    othr_schedule,
 )
 ```
 

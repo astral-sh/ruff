@@ -127,120 +127,20 @@ f((yield 42))
 ```diff
 --- Black
 +++ Ruff
-@@ -1,52 +1,52 @@
- # Simple top-level expressions
--x
--1
--None
--...
--"hello"
--b"hello"
--f"hello {x}"
--[]
--{}
--{1, 2}
--a + b
--x.y
--x[0]
--x()
-+(x)
-+(1)
-+(None)
-+(...)
-+("hello")
-+(b"hello")
-+(f"hello {x}")
-+([])
-+({})
-+({1, 2})
-+(a + b)
-+(x.y)
-+(x[0])
-+(x())
- 
- # Nested redundant parentheses
--x
--x
--1 + 2
-+(x)
-+(x)
-+(1 + 2)
- 
- # Semicolon-separated statements
--x
--y
--1
--2
--3
-+(x)
-+(y)
-+(1)
-+(2)
-+(3)
- 
- 
- # Inside blocks
- def func():
--    x
--    1
--    yield
--    yield 42
--    yield from x
--    yield 42
-+    (x)
-+    (1)
-+    (yield)
-+    (yield 42)
-+    (yield from x)
-+    (yield 42)
- 
- 
- if True:
--    x
-+    (x)
- 
- # Function call arguments must retain parentheses around yield
- f((yield 42))
- 
- # Single-line ternary, lambda, await
--a if b else c
--lambda x: x
--await x
-+(a if b else c)
-+(lambda x: x)
-+(await x)
- 
- # Walrus assignment expressions must retain statement-level parentheses
- (x := 1)
-@@ -54,20 +54,20 @@
- 
- # Tuples must retain parentheses
- ()
--()
--(x,)
-+(())
- (x,)
-+((x,))
- (a, b)
--(a, b)
-+((a, b))
- 
- # Generator expressions must retain parentheses at statement level
--(x for x in y)
+@@ -65,9 +65,9 @@
  (x for x in y)
-+((x for x in y))
  
  # Implicit string concatenation
 -("a" "b")
 -(f"{a}" "b")
 -("a" "b")
-+("ab")
-+(f"{a}b")
-+("ab")
++"ab"
++f"{a}b"
++"ab"
  
  # Standalone comment inside parentheses preserves parentheses
  (
-@@ -76,14 +76,20 @@
+@@ -76,9 +76,15 @@
  )
  
  # Inline comments become trailing comments when collapsed onto one line
@@ -259,67 +159,60 @@ f((yield 42))
  
  # Comments outside parentheses
  # leading comment
--x
--x  # trailing comment
-+(x)
-+(x)  # trailing comment
- 
- # Multiline ternary split across lines retains parentheses
- (
 ```
 
 ## Ruff Output
 
 ```python
 # Simple top-level expressions
-(x)
-(1)
-(None)
-(...)
-("hello")
-(b"hello")
-(f"hello {x}")
-([])
-({})
-({1, 2})
-(a + b)
-(x.y)
-(x[0])
-(x())
+x
+1
+None
+...
+"hello"
+b"hello"
+f"hello {x}"
+[]
+{}
+{1, 2}
+a + b
+x.y
+x[0]
+x()
 
 # Nested redundant parentheses
-(x)
-(x)
-(1 + 2)
+x
+x
+1 + 2
 
 # Semicolon-separated statements
-(x)
-(y)
-(1)
-(2)
-(3)
+x
+y
+1
+2
+3
 
 
 # Inside blocks
 def func():
-    (x)
-    (1)
-    (yield)
-    (yield 42)
-    (yield from x)
-    (yield 42)
+    x
+    1
+    yield
+    yield 42
+    yield from x
+    yield 42
 
 
 if True:
-    (x)
+    x
 
 # Function call arguments must retain parentheses around yield
 f((yield 42))
 
 # Single-line ternary, lambda, await
-(a if b else c)
-(lambda x: x)
-(await x)
+a if b else c
+lambda x: x
+await x
 
 # Walrus assignment expressions must retain statement-level parentheses
 (x := 1)
@@ -327,20 +220,20 @@ f((yield 42))
 
 # Tuples must retain parentheses
 ()
-(())
+()
 (x,)
-((x,))
+(x,)
 (a, b)
-((a, b))
+(a, b)
 
 # Generator expressions must retain parentheses at statement level
 (x for x in y)
-((x for x in y))
+(x for x in y)
 
 # Implicit string concatenation
-("ab")
-(f"{a}b")
-("ab")
+"ab"
+f"{a}b"
+"ab"
 
 # Standalone comment inside parentheses preserves parentheses
 (
@@ -361,8 +254,8 @@ f((yield 42))
 
 # Comments outside parentheses
 # leading comment
-(x)
-(x)  # trailing comment
+x
+x  # trailing comment
 
 # Multiline ternary split across lines retains parentheses
 (
