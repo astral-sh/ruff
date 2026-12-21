@@ -45,3 +45,10 @@ pub(crate) const fn is_pyi_blank_line_before_decorated_class_enabled(
 ) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`keep_long_single_imports`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_keep_long_single_imports_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
