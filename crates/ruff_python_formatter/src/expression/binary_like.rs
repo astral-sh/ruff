@@ -12,14 +12,14 @@ use ruff_python_trivia::{SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRa
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{Comments, SourceComment, leading_comments, trailing_comments};
-use crate::expression::OperatorPrecedence;
 use crate::expression::parentheses::{
     Parentheses, in_parentheses_only_group, in_parentheses_only_if_group_breaks,
     in_parentheses_only_soft_line_break, in_parentheses_only_soft_line_break_or_space,
     write_in_parentheses_only_group_end_tag, write_in_parentheses_only_group_start_tag,
 };
+use crate::expression::{OperatorPrecedence, OwnParentheses, has_parentheses};
 use crate::prelude::*;
-use crate::preview::is_simplify_power_operator_hugging_enabled;
+use crate::preview::{is_hug_comparator_enabled, is_simplify_power_operator_hugging_enabled};
 use crate::string::implicit::FormatImplicitConcatenatedString;
 
 #[derive(Copy, Clone, Debug)]
@@ -667,6 +667,19 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                     leading_comments(leading).fmt(f)?;
                 }
 
+                // Group `x not in` separately so the right operand can break first.
+                // Keep a chain like `a < b < c` in a single group.
+                let hug_operator = self.0.len() == 3
+                    && matches!(operator_part.symbol, OperatorSymbol::Comparator(_))
+                    && is_hug_comparator_enabled(f.context())
+                    && has_parentheses(left.last_operand().expression(), f.context()).is_none()
+                    && !right.first_operand().expression().is_subscript_expr()
+                    && has_parentheses(right.first_operand().expression(), f.context())
+                        == Some(OwnParentheses::NonEmpty);
+                if hug_operator {
+                    write_in_parentheses_only_group_start_tag(f);
+                }
+
                 match &left.0 {
                     [OperandOrOperator::Operand(operand)] => operand.fmt(f)?,
                     _ => in_parentheses_only_group(&left).fmt(f)?,
@@ -683,6 +696,10 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                 }
 
                 operator_part.fmt(f)?;
+
+                if hug_operator {
+                    write_in_parentheses_only_group_end_tag(f);
+                }
 
                 // Format the operator on its own line if the right side has any leading comments.
                 if operator_part.has_trailing_comments()
