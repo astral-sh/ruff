@@ -21,7 +21,7 @@ use crate::expression::parentheses::{
 use crate::prelude::*;
 use crate::preview::{
     is_hug_parens_with_braces_and_square_brackets_enabled,
-    is_symmetric_collection_operations_enabled,
+    is_remove_redundant_unpacking_parentheses_enabled, is_symmetric_collection_operations_enabled,
 };
 
 mod binary_like;
@@ -60,6 +60,26 @@ pub(crate) mod expr_yield;
 pub(crate) mod expr_yield_from;
 mod operator;
 pub(crate) mod parentheses;
+
+/// An element in a sequence that can be used as an unpacking target.
+pub(crate) struct FormatSequenceElement<'a>(pub(crate) &'a Expr, pub(crate) ast::ExprContext);
+
+impl Format<PyFormatContext<'_>> for FormatSequenceElement<'_> {
+    fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
+        let Self(element, ctx) = *self;
+        if matches!(ctx, ast::ExprContext::Store | ast::ExprContext::Del)
+            && is_remove_redundant_unpacking_parentheses_enabled(f.context())
+            && !f.context().comments().has_leading(element)
+            && !f.context().comments().has_trailing(element)
+        {
+            // The tuple formatter still emits the parentheses that are part
+            // of a nested tuple, as in `a, (b, c) = values`.
+            element.format().with_options(Parentheses::Never).fmt(f)
+        } else {
+            element.format().fmt(f)
+        }
+    }
+}
 
 #[derive(Copy, Clone, PartialEq, Eq, Default)]
 pub struct FormatExpr {

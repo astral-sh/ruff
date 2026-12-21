@@ -3,7 +3,7 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::ExprStarred;
 
 use crate::comments::dangling_comments;
-
+use crate::expression::FormatSequenceElement;
 use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses};
 use crate::prelude::*;
 
@@ -16,13 +16,20 @@ impl FormatNodeRule<ExprStarred> for FormatExprStarred {
             range: _,
             node_index: _,
             value,
-            ctx: _,
+            ctx,
         } = item;
 
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
 
-        write!(f, [token("*"), dangling_comments(dangling), value.format()])
+        write!(
+            f,
+            [
+                token("*"),
+                dangling_comments(dangling),
+                FormatSequenceElement(value, *ctx)
+            ]
+        )
     }
 }
 
