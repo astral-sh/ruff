@@ -398,7 +398,9 @@ impl Format<PyFormatContext<'_>> for MaybeParenthesizeExpression<'_> {
                 | Parenthesize::IfBreaksParenthesized
                 | Parenthesize::IfBreaksParenthesizedNested => {
                     if can_omit_optional_parentheses(expression, f.context()) {
-                        optional_parentheses(&unparenthesized).fmt(f)
+                        optional_parentheses(&unparenthesized)
+                            .with_expression(expression)
+                            .fmt(f)
                     } else {
                         parenthesize_if_expands(&unparenthesized).fmt(f)
                     }
@@ -409,7 +411,9 @@ impl Format<PyFormatContext<'_>> for MaybeParenthesizeExpression<'_> {
                     // Can-omit layout is relevant for `"abcd".call`. We don't want to add unnecessary
                     // parentheses in this case.
                     if can_omit_optional_parentheses(expression, f.context()) {
-                        optional_parentheses(&unparenthesized).fmt(f)
+                        optional_parentheses(&unparenthesized)
+                            .with_expression(expression)
+                            .fmt(f)
                     } else {
                         parenthesize_if_expands(&unparenthesized).fmt(f)
                     }

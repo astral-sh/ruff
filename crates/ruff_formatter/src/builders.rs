@@ -537,7 +537,6 @@ where
     LineSuffix {
         content: Argument::new(inner),
         reserved_width,
-        allow_overflow: false,
     }
 }
 
@@ -545,24 +544,12 @@ where
 pub struct LineSuffix<'a, Context> {
     content: Argument<'a, Context>,
     reserved_width: u32,
-    allow_overflow: bool,
-}
-
-impl<Context> LineSuffix<'_, Context> {
-    /// Allow the suffix to overflow wherever [`fits_expanded`] allows text to overflow.
-    /// Its reserved width still counts when measuring the rest of the line.
-    #[must_use]
-    pub fn with_overflow(mut self, allow_overflow: bool) -> Self {
-        self.allow_overflow = allow_overflow;
-        self
-    }
 }
 
 impl<Context> Format<Context> for LineSuffix<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
         f.write_element(FormatElement::Tag(StartLineSuffix {
             reserved_width: self.reserved_width,
-            allow_overflow: self.allow_overflow,
         }));
         Arguments::from(&self.content).fmt(f)?;
         f.write_element(FormatElement::Tag(EndLineSuffix));
@@ -2303,6 +2290,7 @@ where
     FitsExpanded {
         content: Argument::new(content),
         condition: None,
+        allow_line_suffix_overflow: false,
     }
 }
 
@@ -2310,9 +2298,21 @@ where
 pub struct FitsExpanded<'a, Context> {
     content: Argument<'a, Context>,
     condition: Option<Condition>,
+    allow_line_suffix_overflow: bool,
 }
 
 impl<Context> FitsExpanded<'_, Context> {
+    /// Allows line suffixes after the first break to exceed the line width.
+    ///
+    /// A suffix on the first line can still benefit from breaking the enclosing group.
+    /// If any expanded section starts on a line with a suffix or opts out, all suffixes
+    /// in the measurement must fit.
+    #[must_use]
+    pub fn with_line_suffix_overflow(mut self, allow_line_suffix_overflow: bool) -> Self {
+        self.allow_line_suffix_overflow = allow_line_suffix_overflow;
+        self
+    }
+
     /// Sets a `condition` to when the content should fit in expanded mode. The content uses the regular fits
     /// definition if the `condition` is not met.
     #[must_use]
@@ -2325,7 +2325,9 @@ impl<Context> FitsExpanded<'_, Context> {
 impl<Context> Format<Context> for FitsExpanded<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
         f.write_element(FormatElement::Tag(StartFitsExpanded(
-            tag::FitsExpanded::new().with_condition(self.condition),
+            tag::FitsExpanded::new()
+                .with_condition(self.condition)
+                .with_line_suffix_overflow(self.allow_line_suffix_overflow),
         )));
         f.write_fmt(Arguments::from(&self.content))?;
         f.write_element(FormatElement::Tag(EndFitsExpanded));

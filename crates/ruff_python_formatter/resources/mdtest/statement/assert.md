@@ -402,3 +402,111 @@ assert (
     ]
 )
 ```
+
+In preview, the call hugs the list, so the comment on `[` also shares a line with `f(`.
+
+```py
+assert items == f([  # note
+    1,
+])
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert items == f(
+    [  # note
+        1,
+    ]
+)
+
+# --- preview
+assert (
+    items
+    == f([  # note
+        1,
+    ])
+)
+```
+
+The comment after `in` moves to the opening parenthesis of the call. That line is
+already inside the expanded list, so wrapping the comparison only adds indentation.
+
+```py
+assert items == [
+    x for x in  # get the current items
+    f(1)
+]
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (
+    items
+    == [
+        x
+        for x in f(  # get the current items
+            1
+        )
+    ]
+)
+
+# --- preview
+assert items == [
+    x
+    for x in f(  # get the current items
+        1
+    )
+]
+```
+
+The call on the right hugs its list argument. The comment after `not` moves after `x`,
+which still leaves both comments inside expanded lists.
+
+```py
+assert [a,  # another long note
+] == f([not  # first lookup
+    x])
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (
+    [
+        a,  # another long note
+    ]
+    == f(
+        [
+            not x  # first lookup
+        ]
+    )
+)
+
+# --- preview
+assert [
+    a,  # another long note
+] == f([
+    not x  # first lookup
+])
+```
+
+A comment on the opening parenthesis of the call makes us count comment widths on
+both sides of the comparison. Otherwise moving the comment after `not` past `x`
+would make us wrap the comparison on the second pass.
+
+```py
+assert [x,  # another long note
+] == f(  # open
+    not  # first lookup
+    x)
+```
+
+```py {data-mdtest="snapshot"}
+assert (
+    [
+        x,  # another long note
+    ]
+    == f(  # open
+        not x  # first lookup
+    )
+)
+```

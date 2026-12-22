@@ -478,3 +478,96 @@ def test6():
     # 89 characters parenthesized (collapse)
     return aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvv  # c
 ```
+
+## Comments between calls and subscripts
+
+```toml
+line-width = 24
+```
+
+The comment after `f(a)` moves to the opening bracket. We leave room for it even when
+the comment on the index is too long to fit.
+
+```py
+x = (f(a)  # row
+     [b  # the result column
+     ])
+```
+
+```py {data-mdtest="snapshot"}
+x = f(
+    a
+)[  # row
+    b  # the result column
+]
+```
+
+When the comparison stays on the first line, the list on the right loses one level of
+indentation. Keep the comment between the two lookups on the opening bracket of the
+second lookup.
+
+```py
+assert f(a  # another very long comment
+) == [d[i]  # first lookup
+    [k]]
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (
+    f(
+        a  # another very long comment
+    )
+    == [
+        d[
+            i
+        ][  # first lookup
+            k
+        ]
+    ]
+)
+
+# --- preview
+assert f(
+    a  # another very long comment
+) == [
+    d[
+        i
+    ][  # first lookup
+        k
+    ]
+]
+```
+
+The same applies when the result of the first call is itself callable.
+
+```py
+assert f(a  # another very long comment
+) == [f(i)  # first call
+    (k)]
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (
+    f(
+        a  # another very long comment
+    )
+    == [
+        f(
+            i
+        )(  # first call
+            k
+        )
+    ]
+)
+
+# --- preview
+assert f(
+    a  # another very long comment
+) == [
+    f(i)(  # first call
+        k
+    )
+]
+```

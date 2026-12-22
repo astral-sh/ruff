@@ -67,8 +67,6 @@ pub enum Tag {
     /// the associated line suffix during measurement.
     StartLineSuffix {
         reserved_width: u32,
-        /// Whether the suffix can overflow when measuring expanded content with `fits_expanded`.
-        allow_overflow: bool,
     },
     EndLineSuffix,
 
@@ -142,7 +140,7 @@ impl Tag {
             StartIndentIfGroupBreaks(_) | EndIndentIfGroupBreaks => TagKind::IndentIfGroupBreaks,
             StartFill | EndFill => TagKind::Fill,
             StartEntry | EndEntry => TagKind::Entry,
-            StartLineSuffix { .. } | EndLineSuffix => TagKind::LineSuffix,
+            StartLineSuffix { reserved_width: _ } | EndLineSuffix => TagKind::LineSuffix,
             StartVerbatim(_) | EndVerbatim => TagKind::Verbatim,
             StartLabelled(_) | EndLabelled => TagKind::Labelled,
             StartFitsExpanded { .. } | EndFitsExpanded => TagKind::FitsExpanded,
@@ -199,6 +197,7 @@ impl GroupMode {
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
 pub struct FitsExpanded {
     pub(crate) condition: Option<Condition>,
+    pub(crate) allow_line_suffix_overflow: bool,
     pub(crate) propagate_expand: Cell<bool>,
 }
 
@@ -210,6 +209,12 @@ impl FitsExpanded {
     #[must_use]
     pub(crate) fn with_condition(mut self, condition: Option<Condition>) -> Self {
         self.condition = condition;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_line_suffix_overflow(mut self, allow_line_suffix_overflow: bool) -> Self {
+        self.allow_line_suffix_overflow = allow_line_suffix_overflow;
         self
     }
 

@@ -68,6 +68,7 @@ impl FormatNodeRule<StmtWith> for FormatStmtWith {
                             optional_parentheses(&single.format().with_options(
                                 WithItemLayout::ParenthesizedContextManagers { single: true },
                             ))
+                            .with_expression(&single.context_expr)
                             .fmt(f)
                         }
 

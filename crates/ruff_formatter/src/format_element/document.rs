@@ -474,10 +474,7 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             )?;
                         }
 
-                        StartLineSuffix {
-                            reserved_width,
-                            allow_overflow,
-                        } => {
+                        StartLineSuffix { reserved_width } => {
                             write!(
                                 f,
                                 [
@@ -487,9 +484,6 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                                     space(),
                                 ]
                             )?;
-                            if *allow_overflow {
-                                write!(f, [token("allow_overflow: true,"), space()])?;
-                            }
                         }
 
                         StartVerbatim(_) => {
@@ -600,6 +594,7 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         StartFitsExpanded(tag::FitsExpanded {
                             condition,
                             propagate_expand,
+                            allow_line_suffix_overflow,
                         }) => {
                             write!(f, [token("fits_expanded(propagate_expand:"), space()])?;
 
@@ -610,6 +605,10 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             }
 
                             write!(f, [token(","), space()])?;
+
+                            if *allow_line_suffix_overflow {
+                                write!(f, [token("allow_line_suffix_overflow: true,"), space()])?;
+                            }
 
                             if let Some(condition) = condition {
                                 write!(
@@ -705,7 +704,9 @@ impl FormatElements for [FormatElement] {
             match element {
                 // Line suffix
                 // Ignore if any of its content breaks
-                FormatElement::Tag(Tag::StartLineSuffix { .. } | Tag::StartFitsExpanded(_)) => {
+                FormatElement::Tag(
+                    Tag::StartLineSuffix { reserved_width: _ } | Tag::StartFitsExpanded(_),
+                ) => {
                     ignore_depth += 1;
                 }
                 FormatElement::Tag(Tag::EndLineSuffix | Tag::EndFitsExpanded) => {

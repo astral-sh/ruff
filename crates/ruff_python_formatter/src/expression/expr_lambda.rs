@@ -3,10 +3,7 @@ use ruff_python_ast::{AnyNodeRef, Expr, ExprLambda};
 use ruff_text_size::Ranged;
 
 use crate::builders::parenthesize_if_expands;
-use crate::comments::{
-    SourceComment, dangling_comments, dangling_open_parenthesis_comments, leading_comments,
-    trailing_comments,
-};
+use crate::comments::{SourceComment, dangling_comments, leading_comments, trailing_comments};
 use crate::expression::has_own_parentheses;
 use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses, Parentheses};
 use crate::other::parameters::ParametersParentheses;
@@ -324,10 +321,11 @@ impl Format<PyFormatContext<'_>> for FormatBody<'_> {
             // ```
             let comments = f.context().comments();
             if f.context().is_expression_parenthesized(body.into()) && comments.has_leading(body) {
-                dangling_open_parenthesis_comments(trailing_header_comments).fmt(f)?;
-                trailing_comments(leading_body_comments).fmt(f)?;
+                trailing_comments(dangling_header_comments).fmt(f)?;
 
-                // Own-line comments separate the lambda header from the opening parenthesis.
+                // Note that `leading_body_comments` have already been formatted as part of
+                // `dangling_header_comments` above, but their presence still determines the spacing
+                // here.
                 if leading_body_comments.is_empty() {
                     space().fmt(f)?;
                 } else {
@@ -341,7 +339,7 @@ impl Format<PyFormatContext<'_>> for FormatBody<'_> {
                     [
                         space(),
                         token("("),
-                        dangling_open_parenthesis_comments(trailing_header_comments),
+                        trailing_comments(trailing_header_comments),
                         block_indent(&format_args!(
                             leading_comments(leading_body_comments),
                             body.format().with_options(Parentheses::Never)

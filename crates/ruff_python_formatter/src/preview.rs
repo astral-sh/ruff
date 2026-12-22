@@ -21,7 +21,7 @@ pub(crate) const fn is_fluent_layout_split_first_call_enabled(context: &PyFormat
     context.is_preview()
 }
 
-/// Returns `true` if the [`line_suffix_overflow`](https://github.com/astral-sh/ruff/pull/TODO)
+/// Returns `true` if the [`line_suffix_overflow`](https://github.com/astral-sh/ruff/pull/32202)
 /// preview style is enabled.
 pub(crate) const fn is_line_suffix_overflow_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()

@@ -329,7 +329,7 @@ impl<'a> Printer<'a> {
                 stack.push(TagKind::IndentIfGroupBreaks, args);
             }
 
-            FormatElement::Tag(StartLineSuffix { reserved_width, .. }) => {
+            FormatElement::Tag(StartLineSuffix { reserved_width }) => {
                 debug_assert!(
                     !stack.contains(TagKind::LineSuffix),
                     "Line suffixes cannot be nested"
@@ -1089,6 +1089,8 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             pending_indent: printer.state.pending_indent,
             line_width: printer.state.line_width,
             has_line_suffix: printer.state.line_suffixes.has_pending(),
+            suffix_overflow: SuffixOverflow::Outside,
+            overflowed_suffix: false,
         };
 
         Self {
@@ -1205,7 +1207,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                             }
                             MeasureMode::AllLines | MeasureMode::AllLinesAllowTextOverflow => {
                                 // Continue measuring on the next line
-                                self.state.line_width = 0;
+                                self.state.start_line();
                                 self.state.pending_indent = args.indentation();
                             }
                         }
@@ -1321,7 +1323,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                     // There's a hard line break after the indent but don't return `Fits::Yes` here
                     // to ensure any trailing comments (that, unfortunately, are attached to the statement and not the expression)
                     // fit too.
-                    self.state.line_width = 0;
+                    self.state.start_line();
                     self.state.pending_indent = unindented.indentation();
 
                     return Ok(self.fits_text(Text::Token(")"), unindented));
@@ -1378,16 +1380,21 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 }
             }
 
-            FormatElement::Tag(StartLineSuffix {
-                reserved_width,
-                allow_overflow,
-            }) => {
+            FormatElement::Tag(StartLineSuffix { reserved_width }) => {
+                if self.state.suffix_overflow == SuffixOverflow::FirstLine
+                    && !self.state.require_suffix_width()
+                {
+                    return Ok(Fits::No);
+                }
                 if *reserved_width > 0 {
                     self.state.line_width += reserved_width;
-                    if self.state.line_width > self.options().line_width.into()
-                        && !(*allow_overflow && args.measure_mode().allows_text_overflow())
-                    {
-                        return Ok(Fits::No);
+                    if self.state.line_width > self.options().line_width.into() {
+                        if !args.measure_mode().allows_text_overflow()
+                            || self.state.suffix_overflow != SuffixOverflow::Allowed
+                        {
+                            return Ok(Fits::No);
+                        }
+                        self.state.overflowed_suffix = true;
                     }
                 }
                 self.queue.skip_content(TagKind::LineSuffix);
@@ -1397,6 +1404,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             FormatElement::Tag(StartFitsExpanded(tag::FitsExpanded {
                 condition,
                 propagate_expand,
+                allow_line_suffix_overflow,
             })) => {
                 match args.mode() {
                     PrintMode::Expanded => {
@@ -1419,6 +1427,15 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                         };
 
                         if condition_met {
+                            // A pending suffix prints on the first line of this section,
+                            // just like one encountered before its first break.
+                            if *allow_line_suffix_overflow && !self.state.has_line_suffix {
+                                if self.state.suffix_overflow != SuffixOverflow::Blocked {
+                                    self.state.suffix_overflow = SuffixOverflow::FirstLine;
+                                }
+                            } else if !self.state.require_suffix_width() {
+                                return Ok(Fits::No);
+                            }
                             // Measure in fully expanded mode and allow overflows
                             self.stack.push(
                                 TagKind::FitsExpanded,
@@ -1535,7 +1552,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                                     }
                                     MeasureMode::AllLines
                                     | MeasureMode::AllLinesAllowTextOverflow => {
-                                        self.state.line_width = 0;
+                                        self.state.start_line();
                                         continue;
                                     }
                                 }
@@ -1636,7 +1653,42 @@ impl From<bool> for Fits {
 struct FitsState {
     pending_indent: Indentation,
     has_line_suffix: bool,
+    suffix_overflow: SuffixOverflow,
+    overflowed_suffix: bool,
     line_width: u32,
+}
+
+impl FitsState {
+    /// Requires every suffix to fit, including those in previously measured sections.
+    /// This keeps the result independent of which side of a comparison we measure first.
+    fn require_suffix_width(&mut self) -> bool {
+        self.suffix_overflow = SuffixOverflow::Blocked;
+        !self.overflowed_suffix
+    }
+
+    fn start_line(&mut self) {
+        self.line_width = 0;
+        if matches!(
+            self.suffix_overflow,
+            SuffixOverflow::FirstLine | SuffixOverflow::Allowed
+        ) {
+            self.suffix_overflow = SuffixOverflow::Allowed;
+            self.has_line_suffix = false;
+        }
+    }
+}
+
+/// Whether the current measurement can tolerate an overlong line suffix.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SuffixOverflow {
+    /// No expanded section has been measured yet.
+    Outside,
+    /// The enclosing group can still shorten the line by breaking before this section.
+    FirstLine,
+    /// Breaking the enclosing group would only indent this line further.
+    Allowed,
+    /// At least one section requires suffixes to fit. Applies to the whole measurement.
+    Blocked,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]

@@ -66,6 +66,7 @@ impl FormatNodeRule<ExprSubscript> for FormatExprSubscript {
             });
 
             parenthesized("[", &format_slice, "]")
+                .in_chain()
                 .with_dangling_comments(dangling_comments)
                 .fmt(f)
         });

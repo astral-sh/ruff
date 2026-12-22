@@ -1265,6 +1265,7 @@ impl Format<PyFormatContext<'_>> for AnyBeforeOperator<'_> {
                 else if should_parenthesize_target(expression, f.context()) {
                     if can_omit_optional_parentheses(expression, f.context()) {
                         optional_parentheses(&expression.format().with_options(Parentheses::Never))
+                            .with_expression(expression)
                             .fmt(f)
                     } else {
                         parenthesize_if_expands(

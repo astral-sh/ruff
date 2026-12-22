@@ -1,11 +1,15 @@
 use ruff_formatter::prelude::tag::Condition;
 use ruff_formatter::{Argument, Arguments, format_args, write};
-use ruff_python_ast::AnyNodeRef;
+use ruff_python_ast::helpers::any_over_expr;
+use ruff_python_ast::{AnyNodeRef, Expr};
 use ruff_text_size::{Ranged, TextRange};
 
-use crate::comments::{SourceComment, dangling_comments, dangling_open_parenthesis_comments};
+use crate::comments::{
+    SourceComment, dangling_comments, dangling_open_parenthesis_comments, trailing_comments,
+};
 use crate::context::{NodeLevel, WithNodeLevel};
 use crate::prelude::*;
+use crate::preview::is_line_suffix_overflow_enabled;
 
 /// From the perspective of the expression, under which circumstances does it need parentheses
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -116,6 +120,7 @@ where
         left,
         comments: &[],
         hug: false,
+        chain: false,
         content: Argument::new(content),
         right,
     }
@@ -125,11 +130,20 @@ pub(crate) struct FormatParenthesized<'content, 'ast> {
     left: &'static str,
     comments: &'content [SourceComment],
     hug: bool,
+    chain: bool,
     content: Argument<'content, PyFormatContext<'ast>>,
     right: &'static str,
 }
 
 impl<'content, 'ast> FormatParenthesized<'content, 'ast> {
+    /// Marks the argument list of a call or the index of a subscript.
+    pub(crate) fn in_chain(self) -> Self {
+        Self {
+            chain: true,
+            ..self
+        }
+    }
+
     /// Inserts any dangling comments that should be placed immediately after the open parenthesis.
     /// For example:
     /// ```python
@@ -155,6 +169,7 @@ impl<'content, 'ast> FormatParenthesized<'content, 'ast> {
 impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
     fn fmt(&self, f: &mut Formatter<PyFormatContext<'ast>>) -> FormatResult<()> {
         let current_level = f.context().node_level();
+        let allow_overflow = f.context().allow_line_suffix_overflow;
 
         let indented = format_with(|f| {
             let content = Arguments::from(&self.content);
@@ -162,7 +177,17 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
                 if self.hug {
                     content.fmt(f)
                 } else {
-                    group(&soft_block_indent(&content)).fmt(f)
+                    // With less indentation, `d[i]` and a trailing comment can fit beside
+                    // the next subscript. Keep the comment on the opening bracket of
+                    // `[k]` so the same subscript breaks on both passes.
+                    let keep_suffix = self.chain
+                        && allow_overflow
+                        && current_level == NodeLevel::ParenthesizedExpression;
+                    group(&soft_block_indent(&format_args![
+                        keep_suffix.then_some(if_group_fits_on_line(&line_suffix_boundary())),
+                        content,
+                    ]))
+                    .fmt(f)
                 }
             } else {
                 group(&format_args![
@@ -180,7 +205,8 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
                 write!(
                     f,
                     [fits_expanded(&indented)
-                        .with_condition(Some(Condition::if_group_fits_on_line(group_id)))]
+                        .with_condition(Some(Condition::if_group_fits_on_line(group_id)))
+                        .with_line_suffix_overflow(allow_overflow)]
                 )
             } else {
                 // It's not necessary to wrap the content if it is not inside of an optional_parentheses group.
@@ -204,11 +230,30 @@ where
 {
     FormatOptionalParentheses {
         content: Argument::new(content),
+        expression: None,
     }
 }
 
 pub(crate) struct FormatOptionalParentheses<'content, 'ast> {
     content: Argument<'content, PyFormatContext<'ast>>,
+    expression: Option<&'content Expr>,
+}
+
+impl<'content> FormatOptionalParentheses<'content, '_> {
+    /// Uses the entire expression to decide whether its expanded parts can have
+    /// overlong trailing comments.
+    pub(crate) fn with_expression(mut self, expression: &'content Expr) -> Self {
+        self.expression = Some(expression);
+        self
+    }
+}
+
+fn allow_line_suffix_overflow(expression: &Expr, context: &PyFormatContext) -> bool {
+    is_line_suffix_overflow_enabled(context)
+        && context.trivia().comments().intersects(expression.range())
+        // A lambda can gain or lose parentheses around its body as the indentation
+        // changes. That can move a comment between the body and the lambda itself.
+        && !any_over_expr(expression, Expr::is_lambda_expr)
 }
 
 impl<'ast> Format<PyFormatContext<'ast>> for FormatOptionalParentheses<'_, 'ast> {
@@ -218,13 +263,20 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatOptionalParentheses<'_, 'ast>
         let parens_id = f.group_id("optional_parentheses");
 
         let mut f = WithNodeLevel::new(NodeLevel::Expression(Some(parens_id)), f);
+        let allow_overflow = self
+            .expression
+            .is_some_and(|expr| allow_line_suffix_overflow(expr, f.context()));
+        let previous = std::mem::replace(
+            &mut f.context_mut().allow_line_suffix_overflow,
+            allow_overflow,
+        );
 
         // We can't use `soft_block_indent` here because that would always increment the indent,
         // even if the group does not break (the indent is not soft). This would result in
         // too deep indentations if a `parenthesized` group expands. Using `indent_if_group_breaks`
         // gives us the desired *soft* indentation that is only present if the optional parentheses
         // are shown.
-        write!(
+        let result = write!(
             f,
             [group(&format_args![
                 token_if_breaks("("),
@@ -236,7 +288,9 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatOptionalParentheses<'_, 'ast>
                 token_if_breaks(")")
             ])
             .with_id(Some(parens_id))]
-        )
+        );
+        f.context_mut().allow_line_suffix_overflow = previous;
+        result
     }
 }
 
@@ -409,7 +463,8 @@ impl Format<PyFormatContext<'_>> for FormatEmptyParenthesized<'_> {
         );
         group(&format_args![
             token(self.left),
-            dangling_open_parenthesis_comments(&self.comments[..end_of_line_split]),
+            // end-of-line comments
+            trailing_comments(&self.comments[..end_of_line_split]),
             // Avoid unstable formatting with
             // ```python
             // x = () - (#

@@ -518,7 +518,7 @@ and the body beside `y`.
 )
 ```
 
-## Comments on the opening delimiter of the body
+## Comments in assigned lambda bodies
 
 ```toml
 line-width = 24
@@ -547,6 +547,107 @@ We also leave room for a comment on the opening bracket of an empty list.
 ```py
 long_name = (
     lambda: [  # note
+    ]
+)
+```
+
+When a comment separates the colon from the opening parenthesis, the line break after
+the colon requires parentheses around the entire lambda.
+
+```py
+fn = (
+    lambda:
+    # before the body
+    (  # body
+        x  # the default value
+    )
+)
+```
+
+We move the parentheses from the body to the entire lambda. Without them, the next
+pass would treat the comment after `f(x)` as a trailing comment on the assignment.
+
+```py
+fn = lambda: (
+    f(x)  # return the default value
+)
+```
+
+```py {data-mdtest="snapshot"}
+fn = (
+    lambda: f(
+        x
+    )  # return the default value
+)
+```
+
+## Comments in lambdas inside larger expressions
+
+```toml
+line-width = 24
+```
+
+Moving the leading comment inside the body parentheses leaves the comment on the
+list item in place. We keep the parentheses around the lambda on the next pass.
+
+```py
+assert (lambda:
+    # before
+    [x  # use the name
+    ]
+)
+```
+
+```py {data-mdtest="snapshot"}
+assert (
+    lambda: (
+        # before
+        [
+            x  # use the name
+        ]
+    )
+)
+```
+
+The comment after the call moves to the opening bracket of the subscript.
+
+```py
+key = key or (lambda x: f(x)  # use the name
+    [0])
+```
+
+```py {data-mdtest="snapshot"}
+key = (
+    key
+    or (
+        lambda x: f(
+            x
+        )[  # use the name
+            0
+        ]
+    )
+)
+```
+
+Joining the strings changes where the subscript can break. The comment on the index
+affects the indentation of the lambda even when it is nested in a list.
+
+```py
+assert a == [(lambda: "a" "b"[i  # offset
+])]
+```
+
+```py {data-mdtest="snapshot"}
+assert (
+    a
+    == [
+        (
+            lambda: (
+                "ab"[
+                    i  # offset
+                ]
+            )
+        )
     ]
 )
 ```

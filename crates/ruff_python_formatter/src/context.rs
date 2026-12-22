@@ -19,6 +19,9 @@ pub struct PyFormatContext<'a> {
     trivia: &'a TriviaRanges,
     tokens: &'a Tokens,
     node_level: NodeLevel,
+    /// Whether the enclosing optional parentheses can be omitted despite long comments
+    /// inside an expanded subexpression.
+    pub(crate) allow_line_suffix_overflow: bool,
     indent_level: IndentLevel,
     /// Set to a non-None value when the formatter is running on a code
     /// snippet within a docstring. The value should be the quote character of the
@@ -48,6 +51,7 @@ impl<'a> PyFormatContext<'a> {
             trivia,
             tokens,
             node_level: NodeLevel::TopLevel(TopLevelStatementPosition::Other),
+            allow_line_suffix_overflow: false,
             indent_level: IndentLevel::new(0),
             docstring: None,
             interpolated_string_state: InterpolatedStringState::Outside,
