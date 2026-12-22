@@ -558,27 +558,6 @@ pub(crate) fn module_may_define_getattr<'db>(
         .is_some()
 }
 
-/// Returns whether the module binds `__all__` on every path, even when we
-/// can't determine its contents. A bare annotation doesn't bind a value.
-pub(crate) fn module_defines_dunder_all<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    file: ProgramFile<'db>,
-) -> bool {
-    if static_dunder_all(db, file).is_some() {
-        return true;
-    }
-    let scope = global_scope(db, file);
-    let Some(symbol) = place_table(db, scope).symbol_id("__all__") else {
-        return false;
-    };
-    let bindings = use_def_map(db, scope).end_of_scope_symbol_bindings(symbol);
-    bindings.single_unconstrained_binding().is_some()
-        || place_from_bindings(db, env, bindings)
-            .place
-            .is_definitely_bound()
-}
-
 /// Infers the public type of an imported symbol.
 ///
 /// If `requires_explicit_reexport` is [`None`], it will be inferred from the file's source type.

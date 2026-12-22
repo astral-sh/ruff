@@ -142,62 +142,6 @@ __all__ = ["cwd"]
 ```py
 from api import os, Path, cwd  # ok
 from api import ls  # error: [implicit-reexport]
-from api import *  # ok
-```
-
-### Wildcard imports
-
-`api` implicitly re-exports both `math` and `sys`. We report a single error on the `*` and use
-`math` as an example.
-
-`api.py`:
-
-```py
-import math
-import sys
-```
-
-`main.py`:
-
-```py
-from api import *  # snapshot: implicit-reexport
-
-reveal_type(math)  # revealed: <module 'math'>
-reveal_type(sys)  # revealed: <module 'sys'>
-```
-
-```snapshot
-error[implicit-reexport]: Module `api` does not explicitly export `math`
- --> src/main.py:1:17
-  |
-1 | from api import *  # snapshot: implicit-reexport
-  |                 ^ This wildcard import includes `math`
-  |
- ::: src/api.py:1:8
-  |
-1 | import math
-  |        ---- Imported here
-help: Import the names you need directly or list all public names in `api.__all__`
-```
-
-### A computed `__all__`
-
-Here `api` builds `__all__` from its public names, leaving out `_math`. Even when we can't determine
-the contents of `__all__`, we know that every name it lists is an explicit export.
-
-`api.py`:
-
-```py
-import math as _math
-
-pi = _math.pi
-__all__ = [name for name in globals() if not name.startswith("_")]
-```
-
-```py
-from api import *  # ok
-
-reveal_type(pi)  # revealed: float
 ```
 
 ### Reassigning an imported name
@@ -326,8 +270,8 @@ reveal_type(generated)  # revealed: Any
 
 ### A submodule shadows an import
 
-Initially, `pkg.json` refers to the standard library module. After `import pkg.json`, both forms of
-`from` import give us the submodule.
+Initially, `pkg.json` refers to the standard library module. After `import pkg.json`,
+`from pkg import json` gives us the submodule.
 
 `pkg/__init__.py`:
 
@@ -345,10 +289,6 @@ import pkg.json
 from pkg import json  # ok
 
 reveal_type(pkg.json)  # revealed: <module 'pkg.json'>
-reveal_type(json)  # revealed: <module 'pkg.json'>
-
-from pkg import *  # ok
-
 reveal_type(json)  # revealed: <module 'pkg.json'>
 ```
 

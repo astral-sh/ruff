@@ -1,7 +1,7 @@
 ## What it does
 
-Checks for imports and attribute accesses that rely on a Python module implicitly re-exporting a
-name it imports from another module.
+Checks for named imports and attribute accesses that rely on a Python module implicitly re-exporting
+a name it imports from another module. The rule skips wildcard imports (`from module import *`).
 
 ## Why is this bad?
 
