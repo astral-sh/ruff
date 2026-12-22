@@ -252,3 +252,26 @@ impl<'fmt, 'ast, 'buf, 'state> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'stat
         })
     }
 }
+
+/// Parenthesize only if the value overflows before it can break on its own.
+/// For `foo(x)` the first legal break is after `foo(`. For `foo()` there is none.
+pub(crate) fn wrap_first_line<'ast>(
+    value: &impl Format<PyFormatContext<'ast>>,
+) -> impl Format<PyFormatContext<'ast>> {
+    format_with(move |f: &mut PyFormatter| {
+        let id = f.group_id("value");
+        group_with_tail(
+            id,
+            &format_args![if_group_breaks(&format_args![
+                token("("),
+                indent(&soft_line_break())
+            ]),],
+            &format_args![
+                indent_if_group_breaks(value, id),
+                if_group_breaks(&format_args![soft_line_break(), token(")")])
+                    .with_group_id(Some(id)),
+            ],
+        )
+        .fmt(f)
+    })
+}

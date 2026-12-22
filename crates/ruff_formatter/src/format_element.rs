@@ -28,6 +28,9 @@ pub enum FormatElement {
     /// Forces the parent group to print in expanded mode.
     ExpandParent,
 
+    /// End the flat part of this group. The rest may break on its own.
+    Marker(crate::GroupId),
+
     /// Indicates the position of the elements coming after this element in the source document.
     /// The printer will create a source map entry from this position in the source document to the
     /// formatted position.
@@ -83,6 +86,7 @@ impl std::fmt::Debug for FormatElement {
         match self {
             FormatElement::Space => write!(fmt, "Space"),
             FormatElement::Line(mode) => fmt.debug_tuple("Line").field(mode).finish(),
+            FormatElement::Marker(id) => write!(fmt, "Marker({id:?})"),
             FormatElement::ExpandParent => write!(fmt, "ExpandParent"),
             FormatElement::Token { text } => fmt.debug_tuple("Token").field(text).finish(),
             FormatElement::Text { text, .. } => fmt.debug_tuple("DynamicText").field(text).finish(),
@@ -274,6 +278,7 @@ impl FormatElements for FormatElement {
             | FormatElement::Space
             | FormatElement::Tag(_)
             | FormatElement::Token { .. }
+            | FormatElement::Marker(_)
             | FormatElement::SourcePosition(_) => false,
         }
     }

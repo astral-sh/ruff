@@ -1409,6 +1409,7 @@ pub fn group<Context>(content: &impl Format<Context>) -> Group<'_, Context> {
         content: Argument::new(content),
         id: None,
         should_expand: false,
+        defer_nested_breaks: false,
     }
 }
 
@@ -1417,9 +1418,20 @@ pub struct Group<'a, Context> {
     content: Argument<'a, Context>,
     id: Option<GroupId>,
     should_expand: bool,
+    defer_nested_breaks: bool,
 }
 
 impl<Context> Group<'_, Context> {
+    /// Measure nested [`fits_expanded`] content flat while deciding whether this
+    /// group fits on the first line. If it breaks, let the children try their
+    /// own layouts again. This lets a break outside this group take priority
+    /// over one inside a nested pair of delimiters.
+    #[must_use]
+    pub fn defer_nested_breaks(mut self) -> Self {
+        self.defer_nested_breaks = true;
+        self
+    }
+
     #[must_use]
     pub fn with_id(mut self, group_id: Option<GroupId>) -> Self {
         self.id = group_id;
@@ -1447,9 +1459,9 @@ impl<Context> Format<Context> for Group<'_, Context> {
             GroupMode::Flat
         };
 
-        f.write_element(FormatElement::Tag(StartGroup(
-            tag::Group::new().with_id(self.id).with_mode(mode),
-        )));
+        let mut tag = tag::Group::new().with_id(self.id).with_mode(mode);
+        tag.defer_nested_breaks = self.defer_nested_breaks;
+        f.write_element(FormatElement::Tag(StartGroup(tag)));
 
         Arguments::from(&self.content).fmt(f)?;
 
@@ -1464,9 +1476,40 @@ impl<Context> std::fmt::Debug for Group<'_, Context> {
         f.debug_struct("Group")
             .field("id", &self.id)
             .field("should_expand", &self.should_expand)
+            .field("defer_nested_breaks", &self.defer_nested_breaks)
             .field("content", &"{{content}}")
             .finish()
     }
+}
+
+/// A group whose tail can break independently when measuring the group's first line.
+///
+/// When measuring the head, continue into the tail until the first available
+/// break. For example, the head `name = ` followed by `foo(x)` must leave
+/// room for `foo(`. An empty call has no such break, so all of `foo()` must fit.
+/// An enclosing flat group still measures the entire group flat.
+///
+/// In an independent tail, unqualified conditions see the tail's expanded
+/// mode. Use `if_group_breaks(...).with_group_id(Some(id))` to refer back to
+/// the head, for example to close a delimiter opened there.
+///
+/// The marker must be directly inside its group. Emit both together so an
+/// intervening indent or condition cannot separate their stack frames.
+pub fn group_with_tail<'a, Context: 'a>(
+    id: GroupId,
+    head: &'a impl Format<Context>,
+    tail: &'a impl Format<Context>,
+) -> impl Format<Context> + 'a {
+    format_with(move |f: &mut Formatter<Context>| {
+        f.write_element(FormatElement::Tag(StartGroup(
+            tag::Group::new().with_id(Some(id)),
+        )));
+        head.fmt(f)?;
+        f.write_element(FormatElement::Marker(id));
+        tail.fmt(f)?;
+        f.write_element(FormatElement::Tag(EndGroup));
+        Ok(())
+    })
 }
 
 /// Content that may get parenthesized if it exceeds the configured line width but only if the parenthesized
@@ -2769,9 +2812,31 @@ impl<Context> Format<Context> for BestFitting<'_, Context> {
 }
 
 fn has_fits_expanded(elements: &[FormatElement]) -> bool {
-    elements.iter().any(|e| match e {
-        FormatElement::Tag(StartFitsExpanded(_)) => true,
-        FormatElement::Interned(content) => has_fits_expanded(content),
-        _ => false,
+    // A marker's tail decides its own breaks. Do not give an outer prefix
+    // higher priority just because the tail contains `fits_expanded`, e.g.
+    // inside the body of a lambda in a type annotation.
+    let mut tail_depth = 0;
+    for element in elements {
+        match element {
+            FormatElement::Marker(_) if tail_depth == 0 => tail_depth = 1,
+            FormatElement::Tag(StartGroup(_)) if tail_depth > 0 => tail_depth += 1,
+            FormatElement::Tag(EndGroup) if tail_depth > 0 => tail_depth -= 1,
+            _ if tail_depth > 0 => {}
+            FormatElement::Tag(StartFitsExpanded(_)) => return true,
+            FormatElement::Interned(content) if has_fits_expanded(content) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Use the nonzero indentation pending after a line break, if any.
+/// Otherwise preserve the indentation of the enclosing scope.
+pub fn continue_indent<Context>(content: &impl Format<Context>) -> impl Format<Context> {
+    format_with(move |f: &mut Formatter<Context>| {
+        f.write_element(FormatElement::Tag(StartContinueIndent));
+        content.fmt(f)?;
+        f.write_element(FormatElement::Tag(EndIndent));
+        Ok(())
     })
 }

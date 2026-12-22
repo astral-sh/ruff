@@ -32,6 +32,18 @@ mod printer_options;
 mod queue;
 mod stack;
 
+impl PrintElementArgs {
+    fn flat_group_args(self, group: &tag::Group) -> Self {
+        // Reuse the flat-prefix measurement used by BestFitting. A nested
+        // group must never turn an all-lines measurement into a first-line one.
+        if group.defer_nested_breaks && self.measure_mode() == MeasureMode::FirstLine {
+            self.with_measure_mode(MeasureMode::FlatPrefix)
+        } else {
+            self
+        }
+    }
+}
+
 /// Prints the format elements into a string
 #[derive(Debug, Default)]
 pub struct Printer<'a> {
@@ -144,6 +156,7 @@ impl<'a> Printer<'a> {
                 }
             }
 
+            FormatElement::Marker(id) => stack.enter_tail(*id)?,
             FormatElement::ExpandParent => {
                 // Handled in `Document::propagate_expands()
             }
@@ -170,10 +183,17 @@ impl<'a> Printer<'a> {
             }
 
             FormatElement::Tag(StartGroup(group)) => {
+                // A nested group inside an already-flat layout should stay flat.
+                // Only the group doing the measurement can release its tail.
+                let mut args = args;
+                if !args.mode().is_flat() || !self.state.measured_group_fits {
+                    args.marker = group.id();
+                }
+                let flat = args.flat_group_args(group);
                 let print_mode = match group.mode() {
                     GroupMode::Expand | GroupMode::Propagated => PrintMode::Expanded,
                     GroupMode::Flat => {
-                        self.flat_group_print_mode(TagKind::Group, group.id(), args, queue, stack)?
+                        self.flat_group_print_mode(TagKind::Group, group.id(), flat, queue, stack)?
                     }
                 };
 
@@ -181,6 +201,8 @@ impl<'a> Printer<'a> {
                     self.state.group_modes.insert_print_mode(id, print_mode);
                 }
 
+                // The restriction belongs to this group's flat layout only.
+                let args = if print_mode.is_flat() { flat } else { args };
                 stack.push(TagKind::Group, args.with_print_mode(print_mode));
             }
 
@@ -281,6 +303,13 @@ impl<'a> Printer<'a> {
 
             FormatElement::Tag(StartFill) => {
                 self.print_fill_entries(queue, stack)?;
+            }
+
+            FormatElement::Tag(StartContinueIndent) => {
+                stack.push(
+                    TagKind::Indent,
+                    args.continue_indent(self.state.pending_indent),
+                );
             }
 
             FormatElement::Tag(StartIndent) => {
@@ -1287,6 +1316,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 }
             }
 
+            FormatElement::Marker(id) => self.stack.enter_tail(*id)?,
             FormatElement::SourcePosition(_) => {}
 
             FormatElement::BestFitting { variants, mode } => {
@@ -1326,6 +1356,13 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
 
             FormatElement::Interned(content) => self.queue.extend_back(content),
 
+            FormatElement::Tag(StartContinueIndent) => {
+                self.stack.push(
+                    TagKind::Indent,
+                    args.continue_indent(self.state.pending_indent),
+                );
+            }
+
             FormatElement::Tag(StartIndent) => {
                 self.stack.push(
                     TagKind::Indent,
@@ -1347,6 +1384,11 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Tag(StartGroup(group)) => {
+                let args = if args.mode().is_flat() && group.mode().is_flat() {
+                    args.flat_group_args(group)
+                } else {
+                    args
+                };
                 return Ok(self.fits_group(TagKind::Group, group.mode(), group.id(), args));
             }
 
@@ -1828,6 +1870,124 @@ mod tests {
             },
         );
         assert_eq!(result.as_code(), "a\nb\nxy");
+    }
+
+    #[test]
+    fn deferred_breaks_are_available_again_after_the_group_expands() {
+        for (width, expected) in [(7, "[a b]xy"), (6, "[a b]\nxy"), (4, "[a\nb]\nxy")] {
+            let doc = format_with(|f| {
+                group(&format_args![
+                    group(&format_args![
+                        token("["),
+                        fits_expanded(&group(&format_args![
+                            token("a"),
+                            soft_line_break_or_space(),
+                            token("b")
+                        ])),
+                        token("]")
+                    ])
+                    .defer_nested_breaks(),
+                    soft_line_break(),
+                    token("xy")
+                ])
+                .fmt(f)
+            });
+            let result = format_with_options(
+                &doc,
+                PrinterOptions {
+                    line_width: LineWidth::try_from(width).unwrap(),
+                    ..PrinterOptions::default()
+                },
+            );
+            assert_eq!(result.as_code(), expected);
+        }
+    }
+
+    #[test]
+    fn forced_break_in_a_tail_expands_the_outer_group_but_keeps_the_head_flat() {
+        let doc = format_with(|f| {
+            let id = f.group_id("head");
+            group(&format_args![
+                token("["),
+                soft_line_break(),
+                group_with_tail(
+                    id,
+                    &format_args![token("name = "), if_group_breaks(&token("("))],
+                    &format_args![
+                        token("foo("),
+                        hard_line_break(),
+                        token("x)"),
+                        if_group_breaks(&token(")")).with_group_id(Some(id)),
+                    ],
+                ),
+                soft_line_break(),
+                token("]"),
+            ])
+            .fmt(f)
+        });
+        assert_eq!(format(&doc).as_code(), "[\nname = foo(\nx)\n]");
+    }
+
+    #[test]
+    fn a_marker_needs_a_reachable_break() {
+        for (width, nested, expected) in [
+            (13, false, "name = foo(x)"),
+            (11, false, "name = foo(\nx\n)"),
+            (10, false, "name = (\n    foo(x)\n)"),
+            // Only the inner group may choose to break inside the call.
+            // At width 12, "[name = foo(" would fit, but the outer group
+            // has to measure the entire call before keeping its brackets flat.
+            (12, true, "[\nname = foo(\nx\n)\n]"),
+        ] {
+            let call = format_with(|f| {
+                let id = f.group_id("call");
+                group_with_tail(
+                    id,
+                    &format_args![
+                        token("name = "),
+                        if_group_breaks(&format_args![token("("), indent(&soft_line_break())]),
+                    ],
+                    &format_args![
+                        continue_indent(&format_args![
+                            token("foo("),
+                            group(&format_args![
+                                soft_line_break(),
+                                token("x"),
+                                soft_line_break()
+                            ]),
+                            token(")")
+                        ]),
+                        if_group_breaks(&format_args![soft_line_break(), token(")")])
+                            .with_group_id(Some(id)),
+                    ],
+                )
+                .fmt(f)
+            });
+            let doc = format_with(|f| {
+                if nested {
+                    group(&format_args![
+                        token("["),
+                        soft_line_break(),
+                        call,
+                        soft_line_break(),
+                        token("]")
+                    ])
+                    .fmt(f)
+                } else {
+                    call.fmt(f)
+                }
+            });
+            let result = format_with_options(
+                &doc,
+                PrinterOptions {
+                    line_width: LineWidth::try_from(width).unwrap(),
+                    indent_style: IndentStyle::Space,
+                    indent_width: IndentWidth::try_from(4).unwrap(),
+                    ..PrinterOptions::default()
+                },
+            );
+            assert_eq!(result.as_code(), expected);
+        }
     }
 
     #[test]

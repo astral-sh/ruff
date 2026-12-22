@@ -359,6 +359,7 @@ pub struct RemoveSoftLinesBuffer<'a, Context> {
     interned_cache: FxHashMap<Interned, Interned>,
 
     state: RemoveSoftLineBreaksState,
+    discard_expansion: bool,
 }
 
 impl<'a, Context> RemoveSoftLinesBuffer<'a, Context> {
@@ -367,13 +368,22 @@ impl<'a, Context> RemoveSoftLinesBuffer<'a, Context> {
         Self {
             inner,
             state: RemoveSoftLineBreaksState::default(),
+            discard_expansion: false,
             interned_cache: FxHashMap::default(),
         }
     }
 
+    /// Discard explicit requests to expand the parent as well as soft lines.
+    /// Use only when the result is committed to a single line.
+    #[must_use]
+    pub fn discard_expansion(mut self) -> Self {
+        self.discard_expansion = true;
+        self
+    }
+
     /// Removes the soft line breaks from an interned element.
     fn clean_interned(&mut self, interned: &Interned) -> Interned {
-        clean_interned(interned, &mut self.interned_cache)
+        clean_interned(interned, &mut self.interned_cache, self.discard_expansion)
     }
 }
 
@@ -381,6 +391,7 @@ impl<'a, Context> RemoveSoftLinesBuffer<'a, Context> {
 fn clean_interned(
     interned: &Interned,
     interned_cache: &mut FxHashMap<Interned, Interned>,
+    discard_expansion: bool,
 ) -> Interned {
     if let Some(cleaned) = interned_cache.get(interned) {
         cleaned.clone()
@@ -400,7 +411,7 @@ fn clean_interned(
                     Some((cleaned, &after[1..]))
                 }
                 FormatElement::Interned(inner) => {
-                    let cleaned_inner = clean_interned(inner, interned_cache);
+                    let cleaned_inner = clean_interned(inner, interned_cache, discard_expansion);
 
                     if &cleaned_inner == inner {
                         None
@@ -418,7 +429,7 @@ fn clean_interned(
                 }
 
                 element => {
-                    if state.should_drop(element) {
+                    if state.should_drop(element, discard_expansion) {
                         let mut cleaned = Vec::new();
                         let (before, after) = interned.split_at(index);
                         cleaned.extend_from_slice(before);
@@ -434,7 +445,7 @@ fn clean_interned(
             Some((mut cleaned, rest)) => {
                 let mut element_stack = rest.iter().rev().collect::<Vec<_>>();
                 while let Some(element) = element_stack.pop() {
-                    if state.should_drop(element) {
+                    if state.should_drop(element, discard_expansion) {
                         continue;
                     }
 
@@ -446,6 +457,7 @@ fn clean_interned(
                             cleaned.push(FormatElement::Interned(clean_interned(
                                 interned,
                                 interned_cache,
+                                discard_expansion,
                             )));
                         }
                         FormatElement::BestFitting { variants, mode: _ } => {
@@ -471,7 +483,7 @@ impl<Context> Buffer for RemoveSoftLinesBuffer<'_, Context> {
     type Context = Context;
 
     fn write_element(&mut self, element: FormatElement) {
-        if self.state.should_drop(&element) {
+        if self.state.should_drop(&element, self.discard_expansion) {
             return;
         }
 
@@ -529,10 +541,11 @@ enum RemoveSoftLineBreaksState {
 }
 
 impl RemoveSoftLineBreaksState {
-    fn should_drop(&mut self, element: &FormatElement) -> bool {
+    fn should_drop(&mut self, element: &FormatElement, discard_expansion: bool) -> bool {
         match self {
             Self::Default => match element {
                 FormatElement::Line(LineMode::Soft) => true,
+                FormatElement::ExpandParent if discard_expansion => true,
 
                 // `BestFitting` is resolved to its most-flat entry by this buffer, so we can drop
                 // the start and end tags, leaving only their contents.

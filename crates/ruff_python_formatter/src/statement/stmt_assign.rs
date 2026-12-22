@@ -596,6 +596,17 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     Some(OptionalParenthesesInlinedComments::default())
                 };
 
+                let prefer_flat = is_split_assignment_value_first_enabled(f.context());
+                // Keep a comment on the value separate from a comment after
+                // its closing parenthesis. Merging them can hide a type ignore.
+                let inline_comments = inline_comments.filter(|_| {
+                    !prefer_flat
+                        || expression_comments.trailing.is_empty()
+                        || !comments
+                            .trailing(*statement)
+                            .first()
+                            .is_some_and(|comment| comment.line_position().is_end_of_line())
+                });
                 let Some(inline_comments) = inline_comments else {
                     // Preserve the parentheses if the expression has any leading or trailing own line comments
                     // same as `maybe_parenthesize_expression`
@@ -613,6 +624,48 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
 
                 // Prevent inline comments to be formatted as part of the expression.
                 inline_comments.mark_formatted();
+
+                let prefix =
+                    format_with(|f| write!(f, [before_operator, space(), operator, space()]));
+
+                if prefer_flat
+                    && format_implicit_flat.is_none()
+                    && format_interpolated_string.is_none()
+                {
+                    let target = f.group_id("target");
+                    let wrapper = f.group_id("value_parentheses");
+
+                    // Defer breaks inside the target's own delimiters until we
+                    // have tried both ways of starting the value. At width 21
+                    // `x: A | (B | C) = bar(b)` can break after `bar(`, while
+                    // `x: A | (B | C) = bar.baz` needs parentheses around the value.
+                    // In both cases we want to keep `A | (B | C)` together.
+                    //
+                    // The flat trial crosses the marker and measures through the
+                    // first break in the value. If that fails, the target gets its
+                    // own fit decision with just the opening parenthesis after it.
+                    let open = format_with(|f| write!(f, [token("("), indent(&soft_line_break())]));
+                    let close = format_with(|f| write!(f, [soft_line_break(), token(")")]));
+                    return group_with_tail(
+                        wrapper,
+                        &format_args![
+                            group(&prefix).defer_nested_breaks().with_id(Some(target)),
+                            if_group_fits_on_line(&if_group_breaks(&open))
+                                .with_group_id(Some(target)),
+                        ],
+                        &format_args![
+                            continue_indent(&format_args![
+                                value.format().with_options(Parentheses::Never),
+                                inline_comments
+                            ]),
+                            if_group_fits_on_line(
+                                &if_group_breaks(&close).with_group_id(Some(wrapper))
+                            )
+                            .with_group_id(Some(target))
+                        ],
+                    )
+                    .fmt(f);
+                }
 
                 let format_value = format_with(|f| {
                     if let Some(format_implicit_flat) = format_implicit_flat.as_ref() {
@@ -638,9 +691,6 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     }
                 })
                 .memoized();
-
-                let prefix =
-                    format_with(|f| write!(f, [before_operator, space(), operator, space()]));
 
                 // A magic trailing comma, a comment, or a multiline debug expression can
                 // force an interpolation to break. Use the regular f/t-string layout and
@@ -678,10 +728,14 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
 
                 // Keep the annotation in `x: A | (B | C) = foo(x)` together if
                 // breaking after `foo(` or wrapping the value is enough.
-                let prefer_flat = is_split_assignment_value_first_enabled(f.context());
+
                 let inline_comments =
                     (!inline_comments.is_empty()).then(|| inline_comments.memoized());
 
+                // Stable assignments and multi-layout strings share the target across
+                // alternatives. Keep joined strings consistent with plain values on a
+                // second pass by applying the same preference to their prefix.
+                //
                 // First try to fit the last target and the value on a single line.
                 // This assignment fits exactly at width 18.
                 //

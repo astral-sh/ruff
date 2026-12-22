@@ -29,6 +29,7 @@ pub(super) struct PrintElementArgs {
     indent: Indentation,
     mode: PrintMode,
     measure_mode: MeasureMode,
+    pub(super) marker: Option<crate::GroupId>,
 }
 
 impl PrintElementArgs {
@@ -45,6 +46,13 @@ impl PrintElementArgs {
 
     pub(super) fn measure_mode(self) -> MeasureMode {
         self.measure_mode
+    }
+
+    pub(super) fn continue_indent(mut self, pending: Indentation) -> Self {
+        if !pending.is_empty() {
+            self.indent = pending;
+        }
+        self
     }
 
     pub(super) fn indentation(self) -> Indentation {
@@ -88,6 +96,7 @@ impl Default for PrintElementArgs {
             indent: Indentation::Level(0),
             mode: PrintMode::Expanded,
             measure_mode: MeasureMode::FirstLine,
+            marker: None,
         }
     }
 }
@@ -177,6 +186,25 @@ pub(super) trait CallStack {
             StackFrameKind::Root => None,
             StackFrameKind::Tag(kind) => Some(kind),
         }
+    }
+
+    /// Start the independent tail only for the group being measured. A
+    /// surrounding flat group still owns its decision, but its preference
+    /// for a flat prefix ends at the marker.
+    fn enter_tail(&mut self, id: crate::GroupId) -> PrintResult<()> {
+        let mut args = self.top();
+        if args.marker == Some(id) {
+            args = args.with_print_mode(PrintMode::Expanded);
+            args.marker = None;
+        } else if args.measure_mode() != MeasureMode::FlatPrefix {
+            return Ok(());
+        }
+        self.pop(TagKind::Group)?;
+        self.push(
+            TagKind::Group,
+            args.with_measure_mode(MeasureMode::FirstLine),
+        );
+        Ok(())
     }
 
     /// Creates a new stack frame for a [`FormatElement::Tag`] of `kind` with `args` as the call arguments.

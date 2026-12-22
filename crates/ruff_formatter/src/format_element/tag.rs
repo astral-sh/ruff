@@ -11,6 +11,7 @@ use std::num::NonZeroU8;
 pub enum Tag {
     /// Indents the content one level deeper, see [`crate::builders::indent`] for documentation and examples.
     StartIndent,
+    StartContinueIndent,
     EndIndent,
 
     /// Variant of [`TagKind::Indent`] that indents content by a number of spaces. For example, `Align(2)`
@@ -105,6 +106,7 @@ impl Tag {
         matches!(
             self,
             Tag::StartIndent
+                | Tag::StartContinueIndent
                 | Tag::StartAlign(_)
                 | Tag::StartDedent(_)
                 | Tag::StartGroup(_)
@@ -132,7 +134,7 @@ impl Tag {
         use Tag::*;
 
         match self {
-            StartIndent | EndIndent => TagKind::Indent,
+            StartIndent | StartContinueIndent | EndIndent => TagKind::Indent,
             StartAlign(_) | EndAlign => TagKind::Align,
             StartDedent(_) | EndDedent => TagKind::Dedent,
             StartGroup(_) | EndGroup => TagKind::Group,
@@ -219,6 +221,7 @@ impl FitsExpanded {
 
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
 pub struct Group {
+    pub(crate) defer_nested_breaks: bool,
     id: Option<GroupId>,
     mode: Cell<GroupMode>,
 }
@@ -228,6 +231,7 @@ impl Group {
         Self {
             id: None,
             mode: Cell::new(GroupMode::Flat),
+            defer_nested_breaks: false,
         }
     }
 
