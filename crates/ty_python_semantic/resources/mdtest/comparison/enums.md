@@ -43,34 +43,6 @@ def compare(
     reveal_type(left != right)  # revealed: Literal[True]
 ```
 
-A member with an unknown value may be an alias. We can still compare members whose values are known.
-
-```py
-from enum import StrEnum
-
-class Code(StrEnum):
-    A = "a"
-    B = "b"
-    C = "c"
-    D = "d"
-    OTHER = "A".lower()
-
-reveal_type(Code.A == Code.B)  # revealed: Literal[False]
-reveal_type(Code.A != Code.B)  # revealed: Literal[True]
-reveal_type(Code.A == Code.OTHER)  # revealed: bool
-reveal_type(Code.OTHER != Code.A)  # revealed: bool
-reveal_type(Code.OTHER == Code.OTHER)  # revealed: Literal[True]
-
-def compare_codes(
-    x: Literal[Code.A, Code.B],
-    y: Literal[Code.C, Code.D],
-    z: Literal[Code.C, Code.OTHER],
-):
-    reveal_type(x == Code.C)  # revealed: Literal[False]
-    reveal_type(x == y)  # revealed: Literal[False]
-    reveal_type(x == z)  # revealed: bool
-```
-
 Scalar enum members from different classes compare according to their underlying values:
 
 ```py

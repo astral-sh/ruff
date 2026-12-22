@@ -422,9 +422,9 @@ impl<'db> SameEnumComparison<'db> {
         let domains_are_closed = self.left.is_closed(members_are_exhaustive)
             && self.right.is_closed(members_are_exhaustive);
         let equality = if domains_are_closed
-            && !self.left.overlaps(&self.right, db)
             && (comparison_keys == SameEnumComparisonKeys::Distinct
-                || self.scalar_keys_are_disjoint(db, operator))
+                || self.has_distinct_scalar_values(db, operator))
+            && !self.left.overlaps(&self.right, db)
         {
             Truthiness::AlwaysFalse
         } else if self.left.is_singleton(db, members_are_exhaustive)
@@ -439,41 +439,22 @@ impl<'db> SameEnumComparison<'db> {
         Some(equality.negate_if(operator == ComparisonOperator::Inequality))
     }
 
-    /// Return whether both operands have known, disjoint scalar values, even if another
-    /// member of the enum has an unknown or repeated value.
-    fn scalar_keys_are_disjoint(&self, db: &'db dyn Db, operator: ComparisonOperator) -> bool {
+    /// Return whether both operands are single members with known, distinct scalar values.
+    fn has_distinct_scalar_values(&self, db: &'db dyn Db, operator: ComparisonOperator) -> bool {
+        let (
+            EnumValueSetMembers::One { name: left, .. },
+            EnumValueSetMembers::One { name: right, .. },
+        ) = (&self.left.members, &self.right.members)
+        else {
+            return false;
+        };
+
+        // The profile stores keys in canonical member order.
         let class = self.left.enum_class;
-        let profile = enum_class_key_profile(db, class, operator);
         let names = class.member_names(db);
-        // The profile stores keys in canonical member order. Look up literals directly so a
-        // comparison of two members doesn't scan the entire enum.
-        let key = |name: &Name| {
-            let index = names.get_index_of(name)?;
-            profile.members[index].1
-        };
-        let (smaller, larger) = if self.left.member_count(db) <= self.right.member_count(db) {
-            (&self.left, &self.right)
-        } else {
-            (&self.right, &self.left)
-        };
-
-        if let EnumValueSetMembers::One { name, .. } = &smaller.members {
-            let Some(single) = key(name) else {
-                return false;
-            };
-            return larger
-                .all_members_satisfy(db, |name| key(name).is_some_and(|other| single != other));
-        }
-
-        let mut keys = FxHashSet::default();
-        smaller.all_members_satisfy(db, |name| {
-            let Some(key) = key(name) else {
-                return false;
-            };
-            keys.insert(key);
-            true
-        }) && larger
-            .all_members_satisfy(db, |name| key(name).is_some_and(|key| !keys.contains(&key)))
+        let profile = enum_class_key_profile(db, class, operator);
+        let key = |name: &Name| profile.members[names.get_index_of(name)?].1;
+        matches!((key(left), key(right)), (Some(a), Some(b)) if a != b)
     }
 
     fn evaluate(
@@ -749,23 +730,6 @@ impl<'db> EnumValueSet<'db> {
             EnumValueSetMembers::AllExcept(complement) => {
                 (!complement.excluded_names(db).contains(name)).then_some(true)
             }
-        }
-    }
-
-    fn all_members_satisfy(
-        &self,
-        db: &'db dyn Db,
-        mut predicate: impl FnMut(&Name) -> bool,
-    ) -> bool {
-        match &self.members {
-            EnumValueSetMembers::One { name, .. } => predicate(name),
-            EnumValueSetMembers::Included(names) => names.keys().copied().all(predicate),
-            EnumValueSetMembers::All | EnumValueSetMembers::AllExcept(_) => self
-                .enum_class
-                .member_names(db)
-                .iter()
-                .filter(|name| self.member_promotability(db, name).is_some())
-                .all(predicate),
         }
     }
 

@@ -843,6 +843,10 @@ class Mixed(StrEnum):
     C = "A".lower()
 
 def known_values(x: Literal[Mixed.A]) -> None:
+    reveal_type(x == Mixed.B)  # revealed: Literal[False]
+    reveal_type(x != Mixed.B)  # revealed: Literal[True]
+    reveal_type(x == Mixed.C)  # revealed: bool
+
     match x:
         case Mixed.B:
             assert_never(x)
