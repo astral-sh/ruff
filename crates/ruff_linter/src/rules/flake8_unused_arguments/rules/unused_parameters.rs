@@ -297,71 +297,32 @@ fn function(
     scope: &Scope,
     checker: &Checker,
 ) {
-    let ignore_variadic_names = checker
-        .settings()
-        .flake8_unused_arguments
-        .ignore_variadic_names;
-    let params = parameters
-        .iter_non_variadic_params()
-        .map(|parameter_with_default| &parameter_with_default.parameter)
-        .chain(
-            parameters
-                .vararg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        )
-        .chain(
-            parameters
-                .kwarg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        );
-    call(callable_kind, params, scope, checker);
+    call(callable_kind, parameters.split_variadic(), scope, checker);
 }
 
 /// Check a method for unused parameters.
 fn method(callable_kind: CallableKind, parameters: &Parameters, scope: &Scope, checker: &Checker) {
-    let ignore_variadic_names = checker
-        .settings()
-        .flake8_unused_arguments
-        .ignore_variadic_names;
-    let params = parameters
-        .iter_non_variadic_params()
-        .skip(1)
-        .map(|parameter_with_default| &parameter_with_default.parameter)
-        .chain(
-            parameters
-                .vararg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        )
-        .chain(
-            parameters
-                .kwarg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        );
+    let mut params = parameters.split_variadic();
+    // Skip the first non-variadic parameter (`self` or `cls`).
+    params.next();
     call(callable_kind, params, scope, checker);
 }
 
-fn call<'a>(
+/// Check a function, method, or lambda for unused parameters.
+fn call(
     callable_kind: CallableKind,
-    parameters: impl Iterator<Item = &'a Parameter>,
+    mut parameters: ast::SplitVariadic<'_>,
     scope: &Scope,
     checker: &Checker,
 ) {
     let semantic = checker.semantic();
     let dummy_variable_rgx = &checker.settings().dummy_variable_rgx;
-    for parameter in parameters {
+    let check_argument = |parameter: &Parameter| {
         let Some(binding) = scope
             .get(parameter.name())
             .map(|binding_id| semantic.binding(binding_id))
         else {
-            continue;
+            return;
         };
         if binding.kind.is_argument()
             && binding.is_unused()
@@ -369,6 +330,18 @@ fn call<'a>(
         {
             callable_kind.check_for(checker, parameter.name.to_string(), binding.range());
         }
+    };
+
+    for parameter in &mut parameters {
+        check_argument(parameter);
+    }
+    if !checker
+        .settings()
+        .flake8_unused_arguments
+        .ignore_variadic_names
+    {
+        let (vararg, kwarg) = parameters.into_variadics();
+        vararg.into_iter().chain(kwarg).for_each(check_argument);
     }
 }
 

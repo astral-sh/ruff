@@ -60,13 +60,16 @@ pub(crate) fn pytest_parameter_with_default_value(
         return;
     }
 
-    for parameter in function_def.parameters.iter_non_variadic_params() {
+    for parameter in function_def.parameters.iter() {
         let Some(default) = parameter.default() else {
             continue;
         };
         let parameter_name = parameter.name().to_string();
         let kind = PytestParameterWithDefaultValue { parameter_name };
-        let edit = Edit::deletion(parameter.parameter.end(), parameter.end());
+        let edit = Edit::deletion(
+            parameter.range_without_default(checker.tokens()).end(),
+            parameter.end(),
+        );
         let fix = Fix::display_only_edit(edit);
         checker
             .report_diagnostic(kind, default.range())

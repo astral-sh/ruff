@@ -1,8 +1,8 @@
 use crate::{
     Alias, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator, ElifElseClause,
     ExceptHandler, Expr, FString, InterpolatedStringElement, Keyword, MatchCase, Mod, Operator,
-    Parameter, ParameterWithDefault, Parameters, Pattern, PatternArguments, PatternKeyword,
-    Singleton, Stmt, StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
+    Parameter, Parameters, Pattern, PatternArguments, PatternKeyword, Singleton, Stmt,
+    StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
 };
 use crate::{AnyNodeRef, Identifier};
 
@@ -90,10 +90,6 @@ pub trait SourceOrderVisitor<'a> {
     #[inline]
     fn visit_parameter(&mut self, arg: &'a Parameter) {
         walk_parameter(self, arg);
-    }
-
-    fn visit_parameter_with_default(&mut self, parameter_with_default: &'a ParameterWithDefault) {
-        walk_parameter_with_default(self, parameter_with_default);
     }
 
     #[inline]
@@ -387,20 +383,6 @@ where
     if visitor.enter_node(node).is_traverse() {
         parameter.visit_source_order(visitor);
     }
-    visitor.leave_node(node);
-}
-
-pub fn walk_parameter_with_default<'a, V>(
-    visitor: &mut V,
-    parameter_with_default: &'a ParameterWithDefault,
-) where
-    V: SourceOrderVisitor<'a> + ?Sized,
-{
-    let node = AnyNodeRef::from(parameter_with_default);
-    if visitor.enter_node(node).is_traverse() {
-        parameter_with_default.visit_source_order(visitor);
-    }
-
     visitor.leave_node(node);
 }
 

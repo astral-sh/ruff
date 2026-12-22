@@ -3800,12 +3800,6 @@ impl ruff_text_size::Ranged for crate::Parameter {
     }
 }
 
-impl ruff_text_size::Ranged for crate::ParameterWithDefault {
-    fn range(&self) -> ruff_text_size::TextRange {
-        self.range
-    }
-}
-
 impl ruff_text_size::Ranged for crate::Keyword {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
@@ -4347,12 +4341,6 @@ impl crate::HasNodeIndex for crate::Parameters {
 }
 
 impl crate::HasNodeIndex for crate::Parameter {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        &self.node_index
-    }
-}
-
-impl crate::HasNodeIndex for crate::ParameterWithDefault {
     fn node_index(&self) -> &crate::AtomicNodeIndex {
         &self.node_index
     }
@@ -5537,7 +5525,6 @@ pub enum AnyNodeRef<'a> {
     Arguments(&'a crate::Arguments),
     Parameters(&'a crate::Parameters),
     Parameter(&'a crate::Parameter),
-    ParameterWithDefault(&'a crate::ParameterWithDefault),
     Keyword(&'a crate::Keyword),
     Alias(&'a crate::Alias),
     WithItem(&'a crate::WithItem),
@@ -6356,12 +6343,6 @@ impl<'a> From<&'a crate::Parameter> for AnyNodeRef<'a> {
     }
 }
 
-impl<'a> From<&'a crate::ParameterWithDefault> for AnyNodeRef<'a> {
-    fn from(node: &'a crate::ParameterWithDefault) -> AnyNodeRef<'a> {
-        AnyNodeRef::ParameterWithDefault(node)
-    }
-}
-
 impl<'a> From<&'a crate::Keyword> for AnyNodeRef<'a> {
     fn from(node: &'a crate::Keyword) -> AnyNodeRef<'a> {
         AnyNodeRef::Keyword(node)
@@ -6521,7 +6502,6 @@ impl ruff_text_size::Ranged for AnyNodeRef<'_> {
             AnyNodeRef::Arguments(node) => node.range(),
             AnyNodeRef::Parameters(node) => node.range(),
             AnyNodeRef::Parameter(node) => node.range(),
-            AnyNodeRef::ParameterWithDefault(node) => node.range(),
             AnyNodeRef::Keyword(node) => node.range(),
             AnyNodeRef::Alias(node) => node.range(),
             AnyNodeRef::WithItem(node) => node.range(),
@@ -6620,7 +6600,6 @@ impl crate::HasNodeIndex for AnyNodeRef<'_> {
             AnyNodeRef::Arguments(node) => node.node_index(),
             AnyNodeRef::Parameters(node) => node.node_index(),
             AnyNodeRef::Parameter(node) => node.node_index(),
-            AnyNodeRef::ParameterWithDefault(node) => node.node_index(),
             AnyNodeRef::Keyword(node) => node.node_index(),
             AnyNodeRef::Alias(node) => node.node_index(),
             AnyNodeRef::WithItem(node) => node.node_index(),
@@ -6721,7 +6700,6 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::Arguments(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Parameters(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Parameter(node) => std::ptr::NonNull::from(*node).cast(),
-            AnyNodeRef::ParameterWithDefault(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Keyword(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Alias(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::WithItem(node) => std::ptr::NonNull::from(*node).cast(),
@@ -6824,7 +6802,6 @@ impl<'a> AnyNodeRef<'a> {
             AnyNodeRef::Arguments(node) => node.visit_source_order(visitor),
             AnyNodeRef::Parameters(node) => node.visit_source_order(visitor),
             AnyNodeRef::Parameter(node) => node.visit_source_order(visitor),
-            AnyNodeRef::ParameterWithDefault(node) => node.visit_source_order(visitor),
             AnyNodeRef::Keyword(node) => node.visit_source_order(visitor),
             AnyNodeRef::Alias(node) => node.visit_source_order(visitor),
             AnyNodeRef::WithItem(node) => node.visit_source_order(visitor),
@@ -6975,7 +6952,6 @@ pub enum AnyRootNodeRef<'a> {
     Arguments(&'a crate::Arguments),
     Parameters(&'a crate::Parameters),
     Parameter(&'a crate::Parameter),
-    ParameterWithDefault(&'a crate::ParameterWithDefault),
     Keyword(&'a crate::Keyword),
     Alias(&'a crate::Alias),
     WithItem(&'a crate::WithItem),
@@ -7012,7 +6988,6 @@ pub enum RootNodeKind {
     Arguments,
     Parameters,
     Parameter,
-    ParameterWithDefault,
     Keyword,
     Alias,
     WithItem,
@@ -7044,7 +7019,6 @@ impl RootNodeKind {
         Self::Arguments,
         Self::Parameters,
         Self::Parameter,
-        Self::ParameterWithDefault,
         Self::Keyword,
         Self::Alias,
         Self::WithItem,
@@ -7077,20 +7051,19 @@ impl RootNodeKind {
             10 => Some(Self::Arguments),
             11 => Some(Self::Parameters),
             12 => Some(Self::Parameter),
-            13 => Some(Self::ParameterWithDefault),
-            14 => Some(Self::Keyword),
-            15 => Some(Self::Alias),
-            16 => Some(Self::WithItem),
-            17 => Some(Self::MatchCase),
-            18 => Some(Self::Decorator),
-            19 => Some(Self::ElifElseClause),
-            20 => Some(Self::TypeParams),
-            21 => Some(Self::TypeParam),
-            22 => Some(Self::FString),
-            23 => Some(Self::TString),
-            24 => Some(Self::StringLiteral),
-            25 => Some(Self::BytesLiteral),
-            26 => Some(Self::Identifier),
+            13 => Some(Self::Keyword),
+            14 => Some(Self::Alias),
+            15 => Some(Self::WithItem),
+            16 => Some(Self::MatchCase),
+            17 => Some(Self::Decorator),
+            18 => Some(Self::ElifElseClause),
+            19 => Some(Self::TypeParams),
+            20 => Some(Self::TypeParam),
+            21 => Some(Self::FString),
+            22 => Some(Self::TString),
+            23 => Some(Self::StringLiteral),
+            24 => Some(Self::BytesLiteral),
+            25 => Some(Self::Identifier),
 
             _ => None,
         }
@@ -8024,23 +7997,6 @@ impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::Parameter {
     }
 }
 
-impl<'a> From<&'a crate::ParameterWithDefault> for AnyRootNodeRef<'a> {
-    #[inline]
-    fn from(node: &'a crate::ParameterWithDefault) -> AnyRootNodeRef<'a> {
-        AnyRootNodeRef::ParameterWithDefault(node)
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::ParameterWithDefault {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::ParameterWithDefault, ()> {
-        match node {
-            AnyRootNodeRef::ParameterWithDefault(node) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
 impl<'a> From<&'a crate::Keyword> for AnyRootNodeRef<'a> {
     #[inline]
     fn from(node: &'a crate::Keyword) -> AnyRootNodeRef<'a> {
@@ -8278,7 +8234,6 @@ impl ruff_text_size::Ranged for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Arguments(node) => node.range(),
             AnyRootNodeRef::Parameters(node) => node.range(),
             AnyRootNodeRef::Parameter(node) => node.range(),
-            AnyRootNodeRef::ParameterWithDefault(node) => node.range(),
             AnyRootNodeRef::Keyword(node) => node.range(),
             AnyRootNodeRef::Alias(node) => node.range(),
             AnyRootNodeRef::WithItem(node) => node.range(),
@@ -8312,7 +8267,6 @@ impl crate::HasNodeIndex for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Arguments(node) => node.node_index(),
             AnyRootNodeRef::Parameters(node) => node.node_index(),
             AnyRootNodeRef::Parameter(node) => node.node_index(),
-            AnyRootNodeRef::ParameterWithDefault(node) => node.node_index(),
             AnyRootNodeRef::Keyword(node) => node.node_index(),
             AnyRootNodeRef::Alias(node) => node.node_index(),
             AnyRootNodeRef::WithItem(node) => node.node_index(),
@@ -8383,10 +8337,6 @@ impl<'a> AnyRootNodeRef<'a> {
             ),
             AnyRootNodeRef::Parameter(node) => (
                 RootNodeKind::Parameter,
-                std::ptr::NonNull::from(node).cast(),
-            ),
-            AnyRootNodeRef::ParameterWithDefault(node) => (
-                RootNodeKind::ParameterWithDefault,
                 std::ptr::NonNull::from(node).cast(),
             ),
             AnyRootNodeRef::Keyword(node) => {
@@ -8493,9 +8443,6 @@ impl<'a> AnyRootNodeRef<'a> {
                 RootNodeKind::Parameter => {
                     AnyRootNodeRef::Parameter(&*pointer.cast::<crate::Parameter>())
                 }
-                RootNodeKind::ParameterWithDefault => AnyRootNodeRef::ParameterWithDefault(
-                    &*pointer.cast::<crate::ParameterWithDefault>(),
-                ),
                 RootNodeKind::Keyword => {
                     AnyRootNodeRef::Keyword(&*pointer.cast::<crate::Keyword>())
                 }
@@ -8556,7 +8503,6 @@ impl<'a> AnyRootNodeRef<'a> {
             AnyRootNodeRef::Arguments(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Parameters(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Parameter(node) => node.visit_source_order(visitor),
-            AnyRootNodeRef::ParameterWithDefault(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Keyword(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Alias(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::WithItem(node) => node.visit_source_order(visitor),
@@ -8654,7 +8600,6 @@ pub enum NodeKind {
     Arguments,
     Parameters,
     Parameter,
-    ParameterWithDefault,
     Keyword,
     Alias,
     WithItem,
@@ -8753,7 +8698,6 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::Arguments(_) => NodeKind::Arguments,
             AnyNodeRef::Parameters(_) => NodeKind::Parameters,
             AnyNodeRef::Parameter(_) => NodeKind::Parameter,
-            AnyNodeRef::ParameterWithDefault(_) => NodeKind::ParameterWithDefault,
             AnyNodeRef::Keyword(_) => NodeKind::Keyword,
             AnyNodeRef::Alias(_) => NodeKind::Alias,
             AnyNodeRef::WithItem(_) => NodeKind::WithItem,

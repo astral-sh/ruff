@@ -1,8 +1,8 @@
 use std::fmt::{Display, Formatter};
 
 use ruff_python_ast::{
-    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, ParameterWithDefault, Parameters, Stmt,
-    StmtClassDef, StmtFunctionDef,
+    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, Parameter, Parameters, Stmt, StmtClassDef,
+    StmtFunctionDef,
 };
 use smallvec::SmallVec;
 
@@ -153,7 +153,7 @@ pub(crate) fn bad_exit_annotation(checker: &Checker, function: &StmtFunctionDef)
         return;
     };
 
-    let non_self_positional_args: SmallVec<[&ParameterWithDefault; 3]> = parameters
+    let non_self_positional_args: SmallVec<[&Parameter; 3]> = parameters
         .posonlyargs
         .iter()
         .chain(&parameters.args)
@@ -252,7 +252,7 @@ fn check_short_args_list(checker: &Checker, parameters: &Parameters, func_kind: 
 /// (that is not decorated with `@typing.overload`) are annotated correctly.
 fn check_positional_args_for_non_overloaded_method(
     checker: &Checker,
-    non_self_positional_params: &[&ParameterWithDefault],
+    non_self_positional_params: &[&Parameter],
     kind: FuncKind,
 ) {
     // For each argument, define the predicate against which to check the annotation.
@@ -302,13 +302,13 @@ fn check_positional_args_for_non_overloaded_method(
 /// overload are annotated correctly.
 fn check_positional_args_for_overloaded_method(
     checker: &Checker,
-    non_self_positional_args: &[&ParameterWithDefault],
+    non_self_positional_args: &[&Parameter],
     kind: FuncKind,
     parent_class_def: &StmtClassDef,
     parameters_range: TextRange,
 ) {
     fn parameter_annotation_loosely_matches_predicate(
-        parameter: &ParameterWithDefault,
+        parameter: &Parameter,
         predicate: impl FnOnce(&Expr) -> bool,
         checker: &Checker,
     ) -> bool {

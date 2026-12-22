@@ -33,12 +33,14 @@ Module(
                             Parameter {
                                 range: 11..19,
                                 node_index: NodeIndex(None),
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("kwargs"),
                                     range: 13..19,
                                     node_index: NodeIndex(None),
                                 },
                                 annotation: None,
+                                default: None,
                             },
                         ),
                     },

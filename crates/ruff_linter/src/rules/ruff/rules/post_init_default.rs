@@ -113,7 +113,7 @@ pub(crate) fn post_init_default(checker: &Checker, function_def: &ast::StmtFunct
 
     let mut stopped_fixes = false;
 
-    for parameter in function_def.parameters.iter_non_variadic_params() {
+    for parameter in function_def.parameters.iter() {
         let Some(default) = parameter.default() else {
             continue;
         };
@@ -136,11 +136,10 @@ pub(crate) fn post_init_default(checker: &Checker, function_def: &ast::StmtFunct
 fn use_initvar(
     current_scope: &Scope,
     post_init_def: &ast::StmtFunctionDef,
-    parameter_with_default: &ast::ParameterWithDefault,
+    parameter: &ast::Parameter,
     default: &ast::Expr,
     checker: &Checker,
 ) -> anyhow::Result<Fix> {
-    let parameter = &parameter_with_default.parameter;
     if current_scope.has(&parameter.name) {
         return Err(anyhow::anyhow!(
             "Cannot add a `{}: InitVar` field to the class body, as a field by that name already exists",
@@ -173,17 +172,16 @@ fn use_initvar(
 
     let locator = checker.locator();
 
-    let default_loc = parenthesized_range(
-        default.into(),
-        parameter_with_default.into(),
-        checker.tokens(),
-    )
-    .unwrap_or(default.range());
+    let default_loc = parenthesized_range(default.into(), parameter.into(), checker.tokens())
+        .unwrap_or(default.range());
 
     // Delete the default value. For example,
     // - def __post_init__(self, foo: int = 0) -> None: ...
     // + def __post_init__(self, foo: int) -> None: ...
-    let default_edit = Edit::deletion(parameter.end(), default_loc.end());
+    let default_edit = Edit::deletion(
+        parameter.range_without_default(checker.tokens()).end(),
+        parameter.end(),
+    );
 
     // Add `dataclasses.InitVar` field to class body.
     let content = {

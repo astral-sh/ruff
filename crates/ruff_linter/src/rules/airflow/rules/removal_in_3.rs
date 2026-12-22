@@ -178,7 +178,7 @@ fn check_function_parameters(checker: &Checker, function_def: &StmtFunctionDef) 
         return;
     }
 
-    for param in function_def.parameters.iter_non_variadic_params() {
+    for param in function_def.parameters.iter_non_variadic() {
         let param_name = param.name();
         if REMOVED_CONTEXT_KEYS.contains(&param_name.as_str()) {
             checker.report_diagnostic(
@@ -527,8 +527,7 @@ fn is_kwarg_parameter(semantic: &SemanticModel, name: &ExprName) -> bool {
         return false;
     };
     parameters
-        .kwarg
-        .as_deref()
+        .kwarg()
         .is_some_and(|kwarg| kwarg.name.as_str() == name.id.as_str())
 }
 

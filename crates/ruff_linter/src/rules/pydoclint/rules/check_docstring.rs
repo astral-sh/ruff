@@ -1225,17 +1225,6 @@ fn is_generator_function_annotated_as_returning_none(
         .is_some_and(GeneratorOrIteratorArguments::indicates_none_returned)
 }
 
-fn parameters_from_signature<'a>(docstring: &'a Docstring) -> Vec<&'a str> {
-    let mut parameters = Vec::new();
-    let Some(function) = docstring.definition.as_function_def() else {
-        return parameters;
-    };
-    for param in &function.parameters {
-        parameters.push(param.name());
-    }
-    parameters
-}
-
 fn is_one_line(docstring: &Docstring) -> bool {
     let mut non_empty_line_count = 0;
     for line in NewlineWithTrailingNewline::from(docstring.body().as_str()) {
@@ -1288,8 +1277,6 @@ pub(crate) fn check_docstring(
         visitor.visit_body(&function_def.body);
         visitor.finish()
     };
-
-    let signature_parameters = parameters_from_signature(docstring);
 
     // DOC201
     if checker.is_rule_enabled(Rule::MissingDocstringReturnsSection) {
@@ -1386,10 +1373,10 @@ pub(crate) fn check_docstring(
     // DOC102
     if checker.is_rule_enabled(Rule::ExtraneousDocstringParameter) {
         // Don't report extraneous parameters if the signature defines *args or **kwargs
-        if function_def.parameters.vararg.is_none() && function_def.parameters.kwarg.is_none() {
+        if function_def.parameters.vararg().is_none() && function_def.parameters.kwarg().is_none() {
             if let Some(docstring_params) = docstring_sections.parameters {
                 for docstring_param in &docstring_params.parameters {
-                    if !signature_parameters.contains(&docstring_param.name) {
+                    if function_def.parameters.find(docstring_param.name).is_none() {
                         checker.report_diagnostic(
                             ExtraneousDocstringParameter {
                                 id: docstring_param.name.to_string(),

@@ -839,14 +839,6 @@ mod indexed {
             walk_parameter(self, arg);
         }
 
-        fn visit_parameter_with_default(
-            &mut self,
-            parameter_with_default: &'a ParameterWithDefault,
-        ) {
-            self.visit_node(parameter_with_default);
-            walk_parameter_with_default(self, parameter_with_default);
-        }
-
         #[inline]
         fn visit_keyword(&mut self, keyword: &'a Keyword) {
             self.visit_node(keyword);

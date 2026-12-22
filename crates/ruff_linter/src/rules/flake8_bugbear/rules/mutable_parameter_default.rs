@@ -4,7 +4,7 @@ use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::is_docstring_stmt;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::token::parenthesized_range;
-use ruff_python_ast::{self as ast, Expr, ParameterWithDefault};
+use ruff_python_ast::{self as ast, Expr, Parameter};
 use ruff_python_semantic::SemanticModel;
 use ruff_python_semantic::analyze::function_type::is_stub;
 use ruff_python_semantic::analyze::typing::{is_immutable_annotation, is_mutable_expr};
@@ -103,7 +103,7 @@ pub(crate) fn mutable_parameter_default(checker: &Checker, function_def: &ast::S
         return;
     }
 
-    for parameter in function_def.parameters.iter_non_variadic_params() {
+    for parameter in function_def.parameters.iter() {
         let Some(default) = parameter.default() else {
             continue;
         };
@@ -152,7 +152,7 @@ fn is_guaranteed_mutable_expr(expr: &Expr, semantic: &SemanticModel) -> bool {
 /// into the function body.
 fn move_initialization(
     function_def: &ast::StmtFunctionDef,
-    parameter: &ParameterWithDefault,
+    parameter: &Parameter,
     default: &Expr,
     checker: &Checker,
 ) -> Option<Fix> {
@@ -182,14 +182,14 @@ fn move_initialization(
 
     // Add an `if`, to set the argument to its original value if still `None`.
     let mut content = String::new();
-    let _ = write!(&mut content, "if {} is None:", parameter.parameter.name());
+    let _ = write!(&mut content, "if {} is None:", parameter.name());
     content.push_str(stylist.line_ending().as_str());
     content.push_str(stylist.indentation());
     if is_b006_unsafe_fix_preserve_assignment_expr_enabled(checker.settings()) {
         let _ = write!(
             &mut content,
             "{} = {}",
-            parameter.parameter.name(),
+            parameter.name(),
             locator.slice(
                 parenthesized_range(default.into(), parameter.into(), checker.tokens())
                     .unwrap_or(default.range())

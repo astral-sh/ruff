@@ -93,7 +93,7 @@ use std::rc::Rc;
 
 pub(crate) use format::{
     dangling_comments, dangling_node_comments, dangling_open_parenthesis_comments,
-    leading_alternate_branch_comments, leading_comments, leading_node_comments, trailing_comments,
+    leading_alternate_branch_comments, leading_comments, trailing_comments,
 };
 use ruff_formatter::{SourceCode, SourceCodeSlice};
 use ruff_python_ast::AnyNodeRef;

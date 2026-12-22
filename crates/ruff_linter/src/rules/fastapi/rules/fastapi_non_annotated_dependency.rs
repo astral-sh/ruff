@@ -116,19 +116,22 @@ pub(crate) fn fastapi_non_annotated_dependency(
 
     // Only remove a positional default if all earlier positional parameters are already required.
     // A `noqa` or a conflicting edit can prevent an earlier fix from removing its default.
-    let parameters = &function_def.parameters;
-    let mut seen_default = parameters
-        .posonlyargs
-        .iter()
-        .any(|parameter| parameter.default.is_some());
-    for parameter in &parameters.args {
-        check_parameter(checker, parameter, seen_default);
-        seen_default |= parameter.default.is_some();
-    }
-
-    // Keyword-only parameters can be required after a parameter with a default.
-    for parameter in &parameters.kwonlyargs {
-        check_parameter(checker, parameter, false);
+    let mut seen_default = false;
+    for parameter in function_def.parameters.iter() {
+        match parameter.kind {
+            ast::ParameterKind::PositionalOnly => {
+                seen_default |= parameter.has_default();
+            }
+            ast::ParameterKind::PositionalOrKeyword => {
+                check_parameter(checker, parameter, seen_default);
+                seen_default |= parameter.has_default();
+            }
+            // Keyword-only parameters can be required after a parameter with a default.
+            ast::ParameterKind::KeywordOnly => {
+                check_parameter(checker, parameter, false);
+            }
+            ast::ParameterKind::Vararg | ast::ParameterKind::Kwarg => {}
+        }
     }
 }
 
@@ -189,7 +192,7 @@ impl<'a> DependencyCall<'a> {
     }
 }
 
-fn check_parameter(checker: &Checker, parameter: &ast::ParameterWithDefault, seen_default: bool) {
+fn check_parameter(checker: &Checker, parameter: &ast::Parameter, seen_default: bool) {
     let (Some(annotation), Some(default)) = (parameter.annotation(), parameter.default()) else {
         return;
     };

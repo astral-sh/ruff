@@ -75,19 +75,16 @@ Module(
                                     node_index: NodeIndex(None),
                                     posonlyargs: [],
                                     args: [
-                                        ParameterWithDefault {
+                                        Parameter {
                                             range: 57..61,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("self"),
                                                 range: 57..61,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("self"),
-                                                    range: 57..61,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],
@@ -332,19 +329,16 @@ Module(
                                     node_index: NodeIndex(None),
                                     posonlyargs: [],
                                     args: [
-                                        ParameterWithDefault {
+                                        Parameter {
                                             range: 206..210,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("self"),
                                                 range: 206..210,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("self"),
-                                                    range: 206..210,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],
@@ -380,34 +374,28 @@ Module(
                                     node_index: NodeIndex(None),
                                     posonlyargs: [],
                                     args: [
-                                        ParameterWithDefault {
+                                        Parameter {
                                             range: 255..259,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("self"),
                                                 range: 255..259,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("self"),
-                                                    range: 255..259,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
-                                        ParameterWithDefault {
+                                        Parameter {
                                             range: 261..274,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("arg"),
                                                 range: 261..264,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("arg"),
-                                                    range: 261..264,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: Some(
                                                 StringLiteral(
                                                     ExprStringLiteral {

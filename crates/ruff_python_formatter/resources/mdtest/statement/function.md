@@ -1223,6 +1223,23 @@ def comment_before_equals(
     pass
 ```
 
+```py
+def comments_in_parameter(
+    x=  # before the default
+    1,
+    y: (
+        int  # inside the annotation
+    ) =  # after the annotation
+    (  # inside the default
+        2
+    ),
+    z: int
+    # default value
+    = 3,
+):
+    pass
+```
+
 ## A single parameter and a separator
 
 When a single parameter shares its line with `/` or `*`, we keep the separator on that line and

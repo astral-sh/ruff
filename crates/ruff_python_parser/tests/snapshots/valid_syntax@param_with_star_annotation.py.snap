@@ -31,6 +31,7 @@ Module(
                             Parameter {
                                 range: 8..25,
                                 node_index: NodeIndex(None),
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 9..13,
@@ -68,6 +69,7 @@ Module(
                                         },
                                     ),
                                 ),
+                                default: None,
                             },
                         ),
                         kwonlyargs: [],
@@ -111,6 +113,7 @@ Module(
                             Parameter {
                                 range: 40..60,
                                 node_index: NodeIndex(None),
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 41..45,
@@ -150,6 +153,7 @@ Module(
                                         },
                                     ),
                                 ),
+                                default: None,
                             },
                         ),
                         kwonlyargs: [],

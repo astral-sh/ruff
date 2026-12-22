@@ -43,11 +43,11 @@ static CLASS_MATCHER: LazyLock<NameMatcher<'static>> =
 /// Returns the inferred type to show beside a required, unannotated function parameter.
 pub fn inlay_hint_parameter_type<'db>(
     model: &SemanticModel<'db>,
-    parameter: &ast::ParameterWithDefault,
+    parameter: &ast::Parameter,
 ) -> Option<Type<'db>> {
     // We currently show parameter type hints only for pytest fixtures,
-    // and pytest doesn't inject fixtures for parameters with defaults.
-    if parameter.annotation().is_some() || parameter.default().is_some() {
+    // and pytest doesn't inject fixtures for variadic parameters or parameters with defaults.
+    if parameter.is_variadic() || parameter.has_annotation() || parameter.has_default() {
         return None;
     }
 

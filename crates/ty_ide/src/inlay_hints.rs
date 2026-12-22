@@ -6,8 +6,8 @@ use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::token::{Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
-    AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprAttribute, ExprName, ExprUnaryOp,
-    ParameterWithDefault, Parameters, PythonVersion, Stmt, StmtAssign, UnaryOp,
+    AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprAttribute, ExprName, ExprUnaryOp, Parameter,
+    Parameters, PythonVersion, Stmt, StmtAssign, UnaryOp,
 };
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -603,7 +603,7 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
         source_order::walk_stmt(self, stmt);
     }
 
-    fn visit_parameter_with_default(&mut self, parameter: &'a ParameterWithDefault) {
+    fn visit_parameter(&mut self, parameter: &'a Parameter) {
         let position = parameter.name().end();
         if self.settings.parameter_types
             && self.range.contains_inclusive(position)
@@ -623,7 +623,7 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
             ));
         }
 
-        source_order::walk_parameter_with_default(self, parameter);
+        source_order::walk_parameter(self, parameter);
     }
 
     fn visit_expr(&mut self, expr: &'a Expr) {
