@@ -2407,6 +2407,31 @@ fn is_non_exported<'db>(
     requires_explicit_reexport.is_yes() && !is_reexported(db, declaration)
 }
 
+/// Find an import that contributed to a runtime module member without filtering
+/// implicit re-exports out of its inferred type.
+pub(crate) fn implicit_reexport<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    name: &str,
+    provenance: Provenance<'db>,
+) -> Option<Definition<'db>> {
+    match provenance {
+        // Submodules and names supplied by `__getattr__` have no source binding.
+        Provenance::Unknown => return None,
+        Provenance::SingleDefinition(definition) => {
+            return (!is_reexported(db, definition)).then_some(definition);
+        }
+        Provenance::MultipleDefinitions => {}
+    }
+
+    // Different branches can export the same name in different ways.
+    definitions::definitions_for_module_global(db, file, name)?
+        .definitions()
+        .iter()
+        .copied()
+        .find(|&definition| !is_reexported(db, definition))
+}
+
 // Returns `true` if the `definition` is re-exported.
 //
 // This will first check if the definition is using the "redundant alias" pattern like `import foo

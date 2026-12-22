@@ -584,15 +584,9 @@ reveal_type(Y)  # revealed: bool
 
 ### All public symbols are considered re-exported from `.py` files
 
-For `.py` files, we should consider all public symbols in the global namespace exported by that
-module when considering which symbols are made available by a `*` import. Here, `b.py` does not use
-the explicit `from a import X as X` syntax to explicitly mark it as publicly re-exported, and `X` is
-not included in `__all__`; whether it should be considered a "public name" in module `b` is
-ambiguous.
-
-We should consider `X` bound in `c.py`. However, we could consider adding an opt-in rule to warn the
-user when they use `X` in `c.py` that it was neither included in `b.__all__` nor marked as an
-explicit re-export from `b` through the "redundant alias" convention.
+In a `.py` file without `__all__`, a `*` import includes public names that the module imports for
+its own use. Here, `X` is bound in `c.py` even though `b.py` does not explicitly re-export it. The
+opt-in `implicit-reexport` rule reports the wildcard import without changing the type of `X`.
 
 `a.py`:
 
@@ -611,7 +605,6 @@ from a import X
 ```py
 from b import *
 
-# TODO: we could consider an opt-in diagnostic (see prose commentary above)
 reveal_type(X)  # revealed: bool
 ```
 
