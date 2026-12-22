@@ -433,14 +433,6 @@ reason = "public format elements retain their tag inspection API"
 [[override]]
 lint = "hawk::dead_public"
 crate = "ruff_formatter"
-item = "format_element::tag::Condition::if_fits_on_line"
-kind = "inherent_method"
-level = "expect"
-reason = "conditional formatting constructors intentionally cover fits and breaks variants"
-
-[[override]]
-lint = "hawk::dead_public"
-crate = "ruff_formatter"
 item = "format_element::tag::VerbatimKind::is_bogus"
 kind = "inherent_method"
 level = "expect"

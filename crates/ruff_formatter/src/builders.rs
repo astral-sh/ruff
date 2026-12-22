@@ -1743,8 +1743,7 @@ where
 {
     IfGroupBreaks {
         content: Argument::new(content),
-        group_id: None,
-        mode: PrintMode::Expanded,
+        condition: Condition::new(PrintMode::Expanded, None),
     }
 }
 
@@ -1823,8 +1822,7 @@ where
     Content: Format<Context>,
 {
     IfGroupBreaks {
-        mode: PrintMode::Flat,
-        group_id: None,
+        condition: Condition::new(PrintMode::Flat, None),
         content: Argument::new(flat_content),
     }
 }
@@ -1832,8 +1830,7 @@ where
 #[derive(Copy, Clone)]
 pub struct IfGroupBreaks<'a, Context> {
     content: Argument<'a, Context>,
-    group_id: Option<GroupId>,
-    mode: PrintMode,
+    condition: Condition,
 }
 
 impl<Context> IfGroupBreaks<'_, Context> {
@@ -1892,16 +1889,14 @@ impl<Context> IfGroupBreaks<'_, Context> {
     /// ```
     #[must_use]
     pub fn with_group_id(mut self, group_id: Option<GroupId>) -> Self {
-        self.group_id = group_id;
+        self.condition.group_id = group_id;
         self
     }
 }
 
 impl<Context> Format<Context> for IfGroupBreaks<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
-        f.write_element(FormatElement::Tag(StartConditionalContent(
-            Condition::new(self.mode).with_group_id(self.group_id),
-        )));
+        f.write_element(FormatElement::Tag(StartConditionalContent(self.condition)));
         Arguments::from(&self.content).fmt(f)?;
         f.write_element(FormatElement::Tag(EndConditionalContent));
 
@@ -1911,13 +1906,13 @@ impl<Context> Format<Context> for IfGroupBreaks<'_, Context> {
 
 impl<Context> std::fmt::Debug for IfGroupBreaks<'_, Context> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self.mode {
+        let name = match self.condition.mode {
             PrintMode::Flat => "IfGroupFitsOnLine",
             PrintMode::Expanded => "IfGroupBreaks",
         };
 
         f.debug_struct(name)
-            .field("group_id", &self.group_id)
+            .field("group_id", &self.condition.group_id)
             .field("content", &"{{content}}")
             .finish()
     }

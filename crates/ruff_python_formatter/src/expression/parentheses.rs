@@ -179,11 +179,10 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
             if let NodeLevel::Expression(Some(group_id)) = current_level {
                 // Use fits expanded if there's an enclosing group that adds the optional parentheses.
                 // This ensures that expanding this parenthesized expression does not expand the optional parentheses group.
-                write!(
-                    f,
-                    [fits_expanded(&indented)
-                        .with_condition(Some(Condition::if_group_fits_on_line(group_id)))]
-                )
+                let condition = Condition::new(PrintMode::Flat, Some(group_id));
+                fits_expanded(&indented)
+                    .with_condition(Some(condition))
+                    .fmt(f)
             } else {
                 // It's not necessary to wrap the content if it is not inside of an optional_parentheses group.
                 indented.fmt(f)
