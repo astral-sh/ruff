@@ -1951,6 +1951,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     // fail to provide the "can only be subscripted with a string literal key" hint in that case.
 
                     if slice_ty.is_dynamic() {
+                        infer_rhs_value(self, TypeContext::default());
                         return true;
                     }
 
