@@ -11307,6 +11307,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         });
 
+        if let Type::ModuleLiteral(module) = value_type
+            && !attribute.ctx.is_del()
+        {
+            self.check_implicit_reexport(module.module(db), attr, resolved_type.provenance());
+        }
         self.check_deprecated(attr, resolved_type.inner_type());
 
         // Deleting an attribute does not invoke its getter. Augmented assignment, however,

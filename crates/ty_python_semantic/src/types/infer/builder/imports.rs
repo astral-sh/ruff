@@ -1,3 +1,5 @@
+use ruff_db::diagnostic::{Annotation, Span};
+use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
@@ -5,18 +7,18 @@ use ty_module_resolver::{
 };
 
 use crate::{
-    TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
+    Db, TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
     dependency::{DependencyProjectKind, missing_direct_dependency},
     diagnostic::LintEnabled,
     place::{
         Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
-        module_may_define_getattr,
+        implicit_reexport, module_may_define_getattr,
     },
     reachability::evaluate_reachability_with_cache,
     types::{
         DeclaredType, ModuleLiteralType, ModuleMemberLookup, Type,
         diagnostic::{
-            IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
+            IMPLICIT_REEXPORT, IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
             POSSIBLY_MISSING_IMPORT, hint_if_stdlib_attribute_exists_on_other_versions,
             hint_if_stdlib_submodule_exists_on_other_versions,
         },
@@ -24,7 +26,7 @@ use crate::{
         infer_definition_types,
     },
 };
-use ty_python_core::definition::Definition;
+use ty_python_core::{ProgramFile, definition::Definition, static_dunder_all::static_dunder_all};
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Binds an imported value without declaring its type, while preserving inherited `Final`
@@ -122,6 +124,62 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 "See https://docs.astral.sh/uv/guides/scripts/#declaring-script-dependencies"
             }
         });
+    }
+
+    fn reexport_source(&self, module: Module<'db>) -> Option<ProgramFile<'db>> {
+        if !self.context.is_lint_enabled(&IMPLICIT_REEXPORT) {
+            return None;
+        }
+        let db = self.db();
+        let file = module.file(db)?;
+        if file.is_stub(db) || file == self.file() {
+            return None;
+        }
+        Some(
+            self.program_environment()
+                .program(db)
+                .program_file(db, file),
+        )
+    }
+
+    pub(super) fn check_implicit_reexport(
+        &self,
+        module: Module<'db>,
+        name: &ast::Identifier,
+        provenance: Provenance<'db>,
+    ) {
+        let db = self.db();
+        if let Some(file) = self.reexport_source(module)
+            && let Some(import) = implicit_reexport(db, file, name, provenance)
+        {
+            self.report_implicit_reexport(module.name(db), name, name, import);
+        }
+    }
+
+    fn report_implicit_reexport(
+        &self,
+        module_name: &ModuleName,
+        name: &str,
+        target: &ast::Identifier,
+        import: Definition<'db>,
+    ) {
+        let Some(builder) = self.context.report_lint(&IMPLICIT_REEXPORT, target) else {
+            return;
+        };
+        let db = self.db();
+        let mut diagnostic = builder.into_diagnostic(format_args!(
+            "Module `{module_name}` does not explicitly export `{name}`"
+        ));
+        if target == "*" {
+            diagnostic.set_primary_annotation_message(format_args!(
+                "This wildcard import includes `{name}`"
+            ));
+        }
+        let span = Span::from(import.file(db)).with_range(import_target_range(db, import));
+        diagnostic.annotate(Annotation::secondary(span).message("Imported here"));
+        diagnostic.help(format_args!(
+            "Import the name directly from its defining module or add `{name}` to `{module_name}.__all__`"
+        ));
     }
 
     fn report_import_not_found(
@@ -366,9 +424,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let places = self.index.place_table(scope);
         let use_def = self.index.use_def_map(db, scope);
 
+        // With a static `__all__`, every name included in the wildcard is an explicit export.
+        let mut reexport_source = self.reexport_source(module).filter(|&file| {
+            static_dunder_all(db, file).is_none()
+                && !self
+                    .settings()
+                    .replace_imports_with_any
+                    .matches(module.name(db))
+                    .is_include()
+        });
+
         for &definition in definitions {
             let symbol = definition.place(db).expect_symbol();
-            if !infer_all && !declarations.may_declare(places.symbol(symbol)) {
+            let infer = infer_all || declarations.may_declare(places.symbol(symbol));
+            if !infer && reexport_source.is_none() {
                 continue;
             }
 
@@ -388,7 +457,22 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 continue;
             }
 
-            self.extend_definition(definition, infer_definition_types(db, definition));
+            // Report at most one implicit re-export per wildcard import, even for
+            // names whose bindings we only infer on demand.
+            if let Some(file) = reexport_source
+                && let name = places.symbol(symbol).name()
+                && let Place::Defined(place) = Type::module_literal(db, self.program_file(), module)
+                    .member(db, env, name)
+                    .place
+                && let Some(import) = implicit_reexport(db, file, name, place.provenance)
+            {
+                self.report_implicit_reexport(module.name(db), name, &alias.name, import);
+                reexport_source = None;
+            }
+
+            if infer {
+                self.extend_definition(definition, infer_definition_types(db, definition));
+            }
         }
     }
 
@@ -549,6 +633,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 builder.into_diagnostic(format_args!(
                     "Member `{name}` of module `{module_name}` may be missing",
                 ));
+            }
+            if imported_module == module {
+                self.check_implicit_reexport(module, &alias.name, provenance);
             }
             self.check_deprecated(alias, ty);
         }
@@ -787,6 +874,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             module,
         );
     }
+}
+
+/// Keep the importing file's inference independent of unrelated edits to the exporting module.
+#[salsa::tracked(returns(copy), heap_size = ruff_memory_usage::heap_size)]
+fn import_target_range<'db>(db: &'db dyn Db, import: Definition<'db>) -> TextRange {
+    let module = parsed_module(db, import.python_file(db)).load(db);
+    import.kind(db).target_range(&module)
 }
 
 fn format_import_from_module(level: u32, module: Option<&str>) -> String {

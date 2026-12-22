@@ -42,6 +42,279 @@ from math import Iterable
 reveal_type(Iterable)  # revealed: Unknown
 ```
 
+## Implicit re-exports in runtime modules
+
+By default, names imported in a `.py` file are available to other modules without an explicit
+re-export.
+
+`api.py`:
+
+```py
+import math
+```
+
+`main.py`:
+
+```py
+import api
+from api import math
+
+reveal_type(math)  # revealed: <module 'math'>
+reveal_type(api.math)  # revealed: <module 'math'>
+```
+
+## Checking for implicit re-exports
+
+```toml
+[rules]
+implicit-reexport = "error"
+```
+
+### Named imports and module attributes
+
+The rule reports uses of implicitly re-exported names while preserving their types.
+
+`models.py`:
+
+```py
+class User: ...
+```
+
+`api.py`:
+
+```py
+import models
+from models import User
+```
+
+`main.py`:
+
+```py
+import api
+
+# snapshot: implicit-reexport
+from api import User
+from api import models as data  # error: [implicit-reexport]
+
+reveal_type(User)  # revealed: <class 'User'>
+reveal_type(data)  # revealed: <module 'models'>
+# error: [implicit-reexport]
+reveal_type(api.User)  # revealed: <class 'User'>
+
+def make_user() -> api.User:  # error: [implicit-reexport]
+    return User()
+```
+
+```snapshot
+error[implicit-reexport]: Module `api` does not explicitly export `User`
+ --> src/main.py:4:17
+  |
+4 | from api import User
+  |                 ^^^^
+  |
+ ::: src/api.py:2:20
+  |
+2 | from models import User
+  |                    ---- Imported here
+help: Import the name directly from its defining module or add `User` to `api.__all__`
+```
+
+### Explicit re-exports
+
+A redundant alias or an entry in `__all__` marks a re-export as explicit. Renaming an import alone
+doesn't.
+
+`api.py`:
+
+```py
+import math as math
+import sys as system
+import os as operating_system
+from pathlib import Path as Path
+
+__all__ = ["system"]
+```
+
+`main.py`:
+
+```py
+from api import math, system, Path  # ok
+from api import operating_system  # error: [implicit-reexport]
+from api import *  # ok
+```
+
+### Wildcard imports
+
+A wildcard import produces one diagnostic even when it imports multiple implicit re-exports.
+
+`api.py`:
+
+```py
+import math
+import sys
+```
+
+`main.py`:
+
+```py
+from api import *  # snapshot: implicit-reexport
+
+reveal_type(math)  # revealed: <module 'math'>
+reveal_type(sys)  # revealed: <module 'sys'>
+```
+
+```snapshot
+error[implicit-reexport]: Module `api` does not explicitly export `math`
+ --> src/main.py:1:17
+  |
+1 | from api import *  # snapshot: implicit-reexport
+  |                 ^ This wildcard import includes `math`
+  |
+ ::: src/api.py:1:8
+  |
+1 | import math
+  |        ---- Imported here
+help: Import the name directly from its defining module or add `math` to `api.__all__`
+```
+
+### Package submodules
+
+A submodule can be imported directly even if the package also imports it.
+
+`pkg/__init__.py`:
+
+```py
+from . import child
+```
+
+`pkg/child.py`:
+
+```py
+```
+
+`main.py`:
+
+```py
+from pkg import child
+
+reveal_type(child)  # revealed: <module 'pkg.child'>
+```
+
+### A submodule shadows an imported name
+
+Importing `pkg.child` makes the submodule available even though the package also binds `child` to an
+unrelated import.
+
+`pkg/__init__.py`:
+
+```py
+import math as child
+```
+
+`pkg/child.py`:
+
+```py
+```
+
+`main.py`:
+
+```py
+import pkg.child
+from pkg import child
+from pkg import *  # ok
+
+reveal_type(pkg.child)  # revealed: <module 'pkg.child'>
+reveal_type(child)  # revealed: <module 'pkg.child'>
+```
+
+### Module-level `__getattr__`
+
+A module can provide attributes dynamically without importing them.
+
+`api.py`:
+
+```py
+import math
+
+def __getattr__(name: str) -> int:
+    return 0
+```
+
+`main.py`:
+
+```py
+import api
+from api import dynamic
+from api import math  # error: [implicit-reexport]
+
+reveal_type(dynamic)  # revealed: int
+reveal_type(api.dynamic)  # revealed: int
+reveal_type(math)  # revealed: <module 'math'>
+```
+
+### Overwritten imports
+
+Only the binding that reaches the end of the module is visible to importers.
+
+`api.py`:
+
+```py
+import math
+
+math = 0
+```
+
+`main.py`:
+
+```py
+from api import math  # ok
+from api import *  # ok
+
+reveal_type(math)  # revealed: Literal[0]
+```
+
+### Conditional re-exports
+
+When just one branch relies on an implicit re-export, both branches still contribute to the type.
+
+`api.py`:
+
+```py
+def coinflip() -> bool:
+    return True
+
+if coinflip():
+    import math
+else:
+    math = None
+```
+
+`main.py`:
+
+```py
+from api import math  # error: [implicit-reexport]
+
+reveal_type(math)  # revealed: <module 'math'> | None
+```
+
+### Stub files
+
+Names that a stub imports without re-exporting remain unavailable.
+
+`api.pyi`:
+
+```pyi
+import math
+```
+
+`main.py`:
+
+```py
+from api import math  # error: [missing-module-member]
+
+reveal_type(math)  # revealed: Unknown
+```
+
 ## Re-exported symbols in stub files
 
 When a symbol is re-exported, importing it should not raise an error. This tests both `import ...`
