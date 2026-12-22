@@ -3547,8 +3547,17 @@ impl Parameters {
         self.iter().find(|p| p.is_vararg())
     }
 
-    /// Returns the last `**kwargs` parameter, even if the signature contains more than one.
+    /// Returns the `**kwargs` parameter if it is the final parameter.
+    ///
+    /// This takes constant time. Use [`Self::find_kwarg`] to include misplaced parameters.
     pub fn kwarg(&self) -> Option<&Parameter> {
+        self.items.last().filter(|p| p.is_kwarg())
+    }
+
+    /// Searches backward for the last `**kwargs` parameter, even if other parameters follow it.
+    ///
+    /// This can scan every parameter. For valid syntax, [`Self::kwarg`] gives the same result.
+    pub fn find_kwarg(&self) -> Option<&Parameter> {
         self.iter().rfind(|p| p.is_kwarg())
     }
 
@@ -3677,7 +3686,7 @@ impl Parameters {
                 .chain(self.iter_positional_or_keyword())
                 .chain(self.vararg())
                 .chain(self.iter_keyword_only())
-                .chain(self.kwarg()),
+                .chain(self.find_kwarg()),
         )
     }
 
