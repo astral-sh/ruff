@@ -1,5 +1,5 @@
 use ruff_python_ast as ast;
-use ruff_python_ast::{Parameter, Parameters, Stmt, StmtExpr, StmtFunctionDef, StmtRaise};
+use ruff_python_ast::{Parameters, Stmt, StmtExpr, StmtFunctionDef, StmtRaise};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_semantic::analyze::{function_type, visibility};
@@ -297,66 +297,38 @@ fn function(
     scope: &Scope,
     checker: &Checker,
 ) {
-    let ignore_variadic_names = checker
-        .settings()
-        .flake8_unused_arguments
-        .ignore_variadic_names;
-    let params = parameters
-        .iter_non_variadic_params()
-        .map(|parameter_with_default| &parameter_with_default.parameter)
-        .chain(
-            parameters
-                .vararg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        )
-        .chain(
-            parameters
-                .kwarg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        );
-    call(callable_kind, params, scope, checker);
+    call(callable_kind, parameters.iter(), scope, checker);
 }
 
 /// Check a method for unused parameters.
 fn method(callable_kind: CallableKind, parameters: &Parameters, scope: &Scope, checker: &Checker) {
-    let ignore_variadic_names = checker
-        .settings()
-        .flake8_unused_arguments
-        .ignore_variadic_names;
-    let params = parameters
-        .iter_non_variadic_params()
-        .skip(1)
-        .map(|parameter_with_default| &parameter_with_default.parameter)
-        .chain(
-            parameters
-                .vararg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        )
-        .chain(
-            parameters
-                .kwarg
-                .as_deref()
-                .into_iter()
-                .skip(usize::from(ignore_variadic_names)),
-        );
+    let mut params = parameters.iter();
+    // Python passes the receiver positionally. In `def f(*args, x)`, `args` receives it.
+    if !parameters.posonlyargs.is_empty()
+        || !parameters.args.is_empty()
+        || parameters.vararg.is_some()
+    {
+        params.next();
+    }
     call(callable_kind, params, scope, checker);
 }
 
-fn call<'a>(
+fn call(
     callable_kind: CallableKind,
-    parameters: impl Iterator<Item = &'a Parameter>,
+    parameters: ast::ParametersIterator<'_>,
     scope: &Scope,
     checker: &Checker,
 ) {
     let semantic = checker.semantic();
     let dummy_variable_rgx = &checker.settings().dummy_variable_rgx;
+    let ignore_variadic_names = checker
+        .settings()
+        .flake8_unused_arguments
+        .ignore_variadic_names;
     for parameter in parameters {
+        if ignore_variadic_names && parameter.is_variadic() {
+            continue;
+        }
         let Some(binding) = scope
             .get(parameter.name())
             .map(|binding_id| semantic.binding(binding_id))
@@ -367,7 +339,7 @@ fn call<'a>(
             && binding.is_unused()
             && !dummy_variable_rgx.is_match(parameter.name())
         {
-            callable_kind.check_for(checker, parameter.name.to_string(), binding.range());
+            callable_kind.check_for(checker, parameter.name().to_string(), binding.range());
         }
     }
 }

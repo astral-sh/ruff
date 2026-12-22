@@ -90,7 +90,7 @@ error[ARG005]: Unused lambda parameter: `x`
 
 ## Methods
 
-We skip the first parameter of an instance or class method, whatever its name and even if it's
+We skip the parameter that receives the instance or class, whatever its name and even if it's
 positional-only. A static method has no implicit receiver, so we check every parameter.
 
 ```py
@@ -346,6 +346,46 @@ error[ARG002]: Unused method parameter: `y`
   |
 3 |     def f(self, x, y):
   |                    ^
+```
+
+## Variadic receivers
+
+Python passes the instance or class as the first positional argument. In `def f(*args, x)`,
+`args` receives it, so we only check `x`. A keyword-only parameter can never be the receiver.
+
+```py
+class C:
+    def f(*args, x):  # error: [unused-method-parameter] "`x`"
+        return 42
+
+    @classmethod
+    def build(*args, x):  # error: [unused-class-method-parameter] "`x`"
+        return 42
+
+    @staticmethod
+    def static(*args, x):  # error: [unused-static-method-parameter] "`args`"
+        return x
+
+    def keyword_only(*, x):  # error: [unused-method-parameter] "`x`"
+        return 42
+
+    def __new__(*args, x):  # error: [unused-static-method-parameter] "`x`"
+        return object.__new__(C)
+```
+
+## Ignoring variadic names
+
+```toml
+lint.select = ["ARG002"]
+lint.flake8-unused-arguments.ignore-variadic-names = true
+```
+
+Ignoring `*args` must not cause us to skip the next parameter as the receiver.
+
+```py
+class C:
+    def f(*args, x):  # error: [unused-method-parameter] "`x`"
+        return 42
 ```
 
 ## Keyword-only parameters
