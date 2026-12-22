@@ -671,7 +671,7 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                     self.check_declaration_identifier(name);
                 }
             }
-            AnyNodeRef::ExceptHandlerExceptHandler(handler) => {
+            AnyNodeRef::ExceptHandler(handler) => {
                 if let Some(name) = &handler.name {
                     self.check_binding_identifier(name);
                 }

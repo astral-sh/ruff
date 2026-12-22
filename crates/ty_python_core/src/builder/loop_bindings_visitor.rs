@@ -105,12 +105,11 @@ impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
             ast::Stmt::Try(node) => {
                 self.visit_body(&node.body);
                 for handler in &node.handlers {
-                    let ast::ExceptHandler::ExceptHandler(h) = handler;
-                    if let Some(name) = &h.name {
+                    if let Some(name) = &handler.name {
                         self.bound_places
                             .push(PlaceExpr::Symbol(Symbol::new(name.id.clone())));
                     }
-                    self.visit_body(&h.body);
+                    self.visit_body(&handler.body);
                 }
                 self.visit_body(&node.orelse);
                 self.visit_body(&node.finalbody);

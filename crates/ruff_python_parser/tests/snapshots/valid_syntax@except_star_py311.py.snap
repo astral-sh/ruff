@@ -29,41 +29,39 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 53..76,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 61..71,
-                                            id: Name("ValueError"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                        ExceptHandler {
+                            is_star: true,
+                            range: 53..76,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 61..71,
+                                        id: Name("ValueError"),
+                                        ctx: Load,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 73..76,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 73..76,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 73..76,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 73..76,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
         ],

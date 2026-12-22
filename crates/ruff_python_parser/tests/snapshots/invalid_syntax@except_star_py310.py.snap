@@ -8,12 +8,12 @@ input_file: crates/ruff_python_parser/resources/inline/err/except_star_py310.py
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..126,
+        range: 0..137,
         body: [
             Try(
                 StmtTry {
                     node_index: NodeIndex(None),
-                    range: 44..125,
+                    range: 44..136,
                     body: [
                         Expr(
                             StmtExpr {
@@ -29,103 +29,117 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 53..76,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 61..71,
-                                            id: Name("ValueError"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                        ExceptHandler {
+                            is_star: true,
+                            range: 53..76,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 61..71,
+                                        id: Name("ValueError"),
+                                        ctx: Load,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 73..76,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
+                            ),
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 73..76,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 73..76,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: true,
+                            range: 77..98,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 85..93,
+                                        id: Name("KeyError"),
+                                        ctx: Load,
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 95..98,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 95..98,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: true,
+                            range: 99..136,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Tuple(
+                                    ExprTuple {
+                                        node_index: NodeIndex(None),
+                                        range: 115..131,
+                                        elts: [
+                                            Name(
+                                                ExprName {
                                                     node_index: NodeIndex(None),
-                                                    range: 73..76,
+                                                    range: 115..120,
+                                                    id: Name("Error"),
+                                                    ctx: Load,
                                                 },
                                             ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 77..98,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 85..93,
-                                            id: Name("KeyError"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 95..98,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
+                                            Name(
+                                                ExprName {
                                                     node_index: NodeIndex(None),
-                                                    range: 95..98,
+                                                    range: 122..131,
+                                                    id: Name("TypeError"),
+                                                    ctx: Load,
                                                 },
                                             ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 99..125,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 115..120,
-                                            id: Name("Error"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                                        ],
+                                        ctx: Load,
+                                        parenthesized: false,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 122..125,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 122..125,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 133..136,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 133..136,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
         ],
@@ -140,7 +154,7 @@ Module(
 3 | except* ValueError: ...
   |       ^ Syntax Error: Cannot use `except*` on Python 3.10 (syntax was added in Python 3.11)
 4 | except* KeyError: ...
-5 | except    *     Error: ...
+5 | except    *     Error, TypeError: ...
   |
 
 
@@ -149,12 +163,19 @@ Module(
 3 | except* ValueError: ...
 4 | except* KeyError: ...
   |       ^ Syntax Error: Cannot use `except*` on Python 3.10 (syntax was added in Python 3.11)
-5 | except    *     Error: ...
+5 | except    *     Error, TypeError: ...
   |
 
 
   |
 3 | except* ValueError: ...
 4 | except* KeyError: ...
-5 | except    *     Error: ...
+5 | except    *     Error, TypeError: ...
   |           ^ Syntax Error: Cannot use `except*` on Python 3.10 (syntax was added in Python 3.11)
+
+
+  |
+3 | except* ValueError: ...
+4 | except* KeyError: ...
+5 | except    *     Error, TypeError: ...
+  |                 ^^^^^^^^^^^^^^^^ Syntax Error: Multiple exception types must be parenthesized on Python 3.10 (syntax was added in Python 3.14)

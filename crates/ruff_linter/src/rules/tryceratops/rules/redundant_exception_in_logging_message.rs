@@ -55,13 +55,11 @@ pub(crate) fn redundant_exception_in_logging_message(
     handlers: &[ExceptHandler],
 ) {
     for handler in handlers {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { body, .. }) = handler;
-
         // Find all calls to `logging.exception`.
         let calls = {
             let mut visitor =
                 LoggerCandidateVisitor::new(checker.semantic(), &checker.settings().logger_objects);
-            visitor.visit_body(body);
+            visitor.visit_body(&handler.body);
             visitor.calls
         };
 

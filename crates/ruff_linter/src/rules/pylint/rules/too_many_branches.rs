@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier::Identifier;
-use ruff_python_ast::{self as ast, ExceptHandler, Stmt};
+use ruff_python_ast::{self as ast, Stmt};
 
 use crate::Violation;
 use crate::codes::Category;
@@ -220,15 +220,7 @@ fn num_branches(stmts: &[Stmt]) -> usize {
                     })
                     + handlers
                         .iter()
-                        .map(|handler| {
-                            1 + {
-                                let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                                    body,
-                                    ..
-                                }) = handler;
-                                num_branches(body)
-                            }
-                        })
+                        .map(|handler| 1 + num_branches(&handler.body))
                         .sum::<usize>()
             }
             _ => 0,

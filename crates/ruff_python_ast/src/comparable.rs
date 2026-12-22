@@ -602,6 +602,7 @@ impl<'a> From<&'a ast::Comprehension> for ComparableComprehension<'a> {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ComparableExceptHandler<'a> {
+    is_star: bool,
     type_: Option<ComparableExpr<'a>>,
     name: Option<&'a str>,
     body: ComparableStmtSlice<'a>,
@@ -609,14 +610,16 @@ struct ComparableExceptHandler<'a> {
 
 impl<'a> From<&'a ast::ExceptHandler> for ComparableExceptHandler<'a> {
     fn from(except_handler: &'a ast::ExceptHandler) -> Self {
-        let ast::ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
+        let ast::ExceptHandler {
+            is_star,
             type_,
             name,
             body,
             range: _,
             node_index: _,
-        }) = except_handler;
+        } = except_handler;
         Self {
+            is_star: *is_star,
             type_: type_.as_ref().map(Into::into),
             name: name.as_deref(),
             body: ComparableSlice::new(body),
@@ -1947,7 +1950,6 @@ struct StmtTryFields<'a> {
     handlers: ComparableSlice<'a, ast::ExceptHandler, ComparableExceptHandler<'a>>,
     orelse: ComparableStmtSlice<'a>,
     finalbody: ComparableStmtSlice<'a>,
-    is_star: bool,
 }
 
 fn stmt_try_fields(node: &ast::StmtTry) -> StmtTryFields<'_> {
@@ -1956,7 +1958,6 @@ fn stmt_try_fields(node: &ast::StmtTry) -> StmtTryFields<'_> {
         handlers,
         orelse,
         finalbody,
-        is_star,
         range: _,
         node_index: _,
     } = node;
@@ -1965,7 +1966,6 @@ fn stmt_try_fields(node: &ast::StmtTry) -> StmtTryFields<'_> {
         handlers: ComparableSlice::new(handlers),
         orelse: ComparableSlice::new(orelse),
         finalbody: ComparableSlice::new(finalbody),
-        is_star: *is_star,
     }
 }
 

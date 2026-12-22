@@ -29,32 +29,30 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 13..28,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 25..28,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 25..28,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 13..28,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 25..28,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 25..28,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -76,84 +74,81 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 43..74,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 50..60,
-                                            id: Name("Exception1"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 64..65,
+                        ExceptHandler {
+                            is_star: false,
+                            range: 43..74,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
                                         node_index: NodeIndex(None),
+                                        range: 50..60,
+                                        id: Name("Exception1"),
+                                        ctx: Load,
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 71..74,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 71..74,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 75..106,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 82..92,
-                                            id: Name("Exception2"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 96..97,
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 64..65,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
                                         node_index: NodeIndex(None),
+                                        range: 71..74,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 71..74,
+                                            },
+                                        ),
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 103..106,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 103..106,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 75..106,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 82..92,
+                                        id: Name("Exception2"),
+                                        ctx: Load,
+                                    },
+                                ),
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 96..97,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 103..106,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 103..106,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -175,65 +170,63 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 121..151,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 128..137,
-                                            id: Name("Exception"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 141..142,
+                        ExceptHandler {
+                            is_star: false,
+                            range: 121..151,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
                                         node_index: NodeIndex(None),
+                                        range: 128..137,
+                                        id: Name("Exception"),
+                                        ctx: Load,
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 148..151,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 148..151,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 152..167,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 164..167,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 164..167,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 141..142,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 148..151,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 148..151,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 152..167,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 164..167,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 164..167,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [
@@ -250,7 +243,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
             Try(
@@ -272,28 +264,27 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 199..214,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 211..214,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 211..214,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 199..214,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 211..214,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 211..214,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [
                         Expr(
@@ -310,7 +301,6 @@ Module(
                         ),
                     ],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -332,28 +322,27 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 243..258,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 255..258,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 255..258,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 243..258,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 255..258,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 255..258,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [
                         Expr(
@@ -383,7 +372,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
             Try(
@@ -420,7 +408,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
             Try(
@@ -470,7 +457,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
             Try(
@@ -492,78 +478,75 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 380..409,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 388..394,
-                                            id: Name("GroupA"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("eg"),
-                                        range: 398..400,
+                        ExceptHandler {
+                            is_star: true,
+                            range: 380..409,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
                                         node_index: NodeIndex(None),
+                                        range: 388..394,
+                                        id: Name("GroupA"),
+                                        ctx: Load,
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 406..409,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 406..409,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 410..441,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 418..432,
-                                            id: Name("ExceptionGroup"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("eg"),
+                                    range: 398..400,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 406..409,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 406..409,
+                                            },
+                                        ),
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 438..441,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 438..441,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: true,
+                            range: 410..441,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 418..432,
+                                        id: Name("ExceptionGroup"),
+                                        ctx: Load,
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 438..441,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 438..441,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
             Try(
@@ -612,248 +595,245 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 472..525,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 479..488,
-                                            id: Name("TypeError"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 492..493,
+                        ExceptHandler {
+                            is_star: false,
+                            range: 472..525,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
                                         node_index: NodeIndex(None),
+                                        range: 479..488,
+                                        id: Name("TypeError"),
+                                        ctx: Load,
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 499..525,
-                                            value: Call(
-                                                ExprCall {
-                                                    node_index: NodeIndex(None),
-                                                    range: 499..525,
-                                                    func: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 499..504,
-                                                            id: Name("print"),
-                                                            ctx: Load,
-                                                        },
-                                                    ),
-                                                    arguments: Arguments {
-                                                        range: 504..525,
-                                                        node_index: NodeIndex(None),
-                                                        args: [
-                                                            FString(
-                                                                ExprFString {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 505..524,
-                                                                    value: FStringValue {
-                                                                        inner: Single(
-                                                                            FString {
-                                                                                range: 505..524,
-                                                                                node_index: NodeIndex(None),
-                                                                                elements: [
-                                                                                    Literal(
-                                                                                        InterpolatedStringLiteralElement {
-                                                                                            range: 507..514,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            value: "caught ",
-                                                                                        },
-                                                                                    ),
-                                                                                    Interpolation(
-                                                                                        InterpolatedElement {
-                                                                                            range: 514..523,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            expression: Call(
-                                                                                                ExprCall {
-                                                                                                    node_index: NodeIndex(None),
-                                                                                                    range: 515..522,
-                                                                                                    func: Name(
-                                                                                                        ExprName {
-                                                                                                            node_index: NodeIndex(None),
-                                                                                                            range: 515..519,
-                                                                                                            id: Name("type"),
-                                                                                                            ctx: Load,
-                                                                                                        },
-                                                                                                    ),
-                                                                                                    arguments: Arguments {
-                                                                                                        range: 519..522,
-                                                                                                        node_index: NodeIndex(None),
-                                                                                                        args: [
-                                                                                                            Name(
-                                                                                                                ExprName {
-                                                                                                                    node_index: NodeIndex(None),
-                                                                                                                    range: 520..521,
-                                                                                                                    id: Name("e"),
-                                                                                                                    ctx: Load,
-                                                                                                                },
-                                                                                                            ),
-                                                                                                        ],
-                                                                                                        keywords: [],
-                                                                                                    },
-                                                                                                },
-                                                                                            ),
-                                                                                            debug_text: None,
-                                                                                            conversion: None,
-                                                                                            format_spec: None,
-                                                                                        },
-                                                                                    ),
-                                                                                ],
-                                                                                flags: FStringFlags {
-                                                                                    quote_style: Double,
-                                                                                    prefix: Regular,
-                                                                                    triple_quoted: false,
-                                                                                    unclosed: false,
-                                                                                },
-                                                                            },
-                                                                        ),
-                                                                    },
-                                                                },
-                                                            ),
-                                                        ],
-                                                        keywords: [],
-                                                    },
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 526..577,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 533..540,
-                                            id: Name("OSError"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 544..545,
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 492..493,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
                                         node_index: NodeIndex(None),
+                                        range: 499..525,
+                                        value: Call(
+                                            ExprCall {
+                                                node_index: NodeIndex(None),
+                                                range: 499..525,
+                                                func: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 499..504,
+                                                        id: Name("print"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                arguments: Arguments {
+                                                    range: 504..525,
+                                                    node_index: NodeIndex(None),
+                                                    args: [
+                                                        FString(
+                                                            ExprFString {
+                                                                node_index: NodeIndex(None),
+                                                                range: 505..524,
+                                                                value: FStringValue {
+                                                                    inner: Single(
+                                                                        FString {
+                                                                            range: 505..524,
+                                                                            node_index: NodeIndex(None),
+                                                                            elements: [
+                                                                                Literal(
+                                                                                    InterpolatedStringLiteralElement {
+                                                                                        range: 507..514,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        value: "caught ",
+                                                                                    },
+                                                                                ),
+                                                                                Interpolation(
+                                                                                    InterpolatedElement {
+                                                                                        range: 514..523,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        expression: Call(
+                                                                                            ExprCall {
+                                                                                                node_index: NodeIndex(None),
+                                                                                                range: 515..522,
+                                                                                                func: Name(
+                                                                                                    ExprName {
+                                                                                                        node_index: NodeIndex(None),
+                                                                                                        range: 515..519,
+                                                                                                        id: Name("type"),
+                                                                                                        ctx: Load,
+                                                                                                    },
+                                                                                                ),
+                                                                                                arguments: Arguments {
+                                                                                                    range: 519..522,
+                                                                                                    node_index: NodeIndex(None),
+                                                                                                    args: [
+                                                                                                        Name(
+                                                                                                            ExprName {
+                                                                                                                node_index: NodeIndex(None),
+                                                                                                                range: 520..521,
+                                                                                                                id: Name("e"),
+                                                                                                                ctx: Load,
+                                                                                                            },
+                                                                                                        ),
+                                                                                                    ],
+                                                                                                    keywords: [],
+                                                                                                },
+                                                                                            },
+                                                                                        ),
+                                                                                        debug_text: None,
+                                                                                        conversion: None,
+                                                                                        format_spec: None,
+                                                                                    },
+                                                                                ),
+                                                                            ],
+                                                                            flags: FStringFlags {
+                                                                                quote_style: Double,
+                                                                                prefix: Regular,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ],
+                                                    keywords: [],
+                                                },
+                                            },
+                                        ),
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 551..577,
-                                            value: Call(
-                                                ExprCall {
-                                                    node_index: NodeIndex(None),
-                                                    range: 551..577,
-                                                    func: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 551..556,
-                                                            id: Name("print"),
-                                                            ctx: Load,
-                                                        },
-                                                    ),
-                                                    arguments: Arguments {
-                                                        range: 556..577,
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 526..577,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 533..540,
+                                        id: Name("OSError"),
+                                        ctx: Load,
+                                    },
+                                ),
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 544..545,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 551..577,
+                                        value: Call(
+                                            ExprCall {
+                                                node_index: NodeIndex(None),
+                                                range: 551..577,
+                                                func: Name(
+                                                    ExprName {
                                                         node_index: NodeIndex(None),
-                                                        args: [
-                                                            FString(
-                                                                ExprFString {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 557..576,
-                                                                    value: FStringValue {
-                                                                        inner: Single(
-                                                                            FString {
-                                                                                range: 557..576,
-                                                                                node_index: NodeIndex(None),
-                                                                                elements: [
-                                                                                    Literal(
-                                                                                        InterpolatedStringLiteralElement {
-                                                                                            range: 559..566,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            value: "caught ",
-                                                                                        },
-                                                                                    ),
-                                                                                    Interpolation(
-                                                                                        InterpolatedElement {
-                                                                                            range: 566..575,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            expression: Call(
-                                                                                                ExprCall {
-                                                                                                    node_index: NodeIndex(None),
-                                                                                                    range: 567..574,
-                                                                                                    func: Name(
-                                                                                                        ExprName {
-                                                                                                            node_index: NodeIndex(None),
-                                                                                                            range: 567..571,
-                                                                                                            id: Name("type"),
-                                                                                                            ctx: Load,
-                                                                                                        },
-                                                                                                    ),
-                                                                                                    arguments: Arguments {
-                                                                                                        range: 571..574,
-                                                                                                        node_index: NodeIndex(None),
-                                                                                                        args: [
-                                                                                                            Name(
-                                                                                                                ExprName {
-                                                                                                                    node_index: NodeIndex(None),
-                                                                                                                    range: 572..573,
-                                                                                                                    id: Name("e"),
-                                                                                                                    ctx: Load,
-                                                                                                                },
-                                                                                                            ),
-                                                                                                        ],
-                                                                                                        keywords: [],
-                                                                                                    },
-                                                                                                },
-                                                                                            ),
-                                                                                            debug_text: None,
-                                                                                            conversion: None,
-                                                                                            format_spec: None,
-                                                                                        },
-                                                                                    ),
-                                                                                ],
-                                                                                flags: FStringFlags {
-                                                                                    quote_style: Double,
-                                                                                    prefix: Regular,
-                                                                                    triple_quoted: false,
-                                                                                    unclosed: false,
-                                                                                },
-                                                                            },
-                                                                        ),
-                                                                    },
-                                                                },
-                                                            ),
-                                                        ],
-                                                        keywords: [],
+                                                        range: 551..556,
+                                                        id: Name("print"),
+                                                        ctx: Load,
                                                     },
+                                                ),
+                                                arguments: Arguments {
+                                                    range: 556..577,
+                                                    node_index: NodeIndex(None),
+                                                    args: [
+                                                        FString(
+                                                            ExprFString {
+                                                                node_index: NodeIndex(None),
+                                                                range: 557..576,
+                                                                value: FStringValue {
+                                                                    inner: Single(
+                                                                        FString {
+                                                                            range: 557..576,
+                                                                            node_index: NodeIndex(None),
+                                                                            elements: [
+                                                                                Literal(
+                                                                                    InterpolatedStringLiteralElement {
+                                                                                        range: 559..566,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        value: "caught ",
+                                                                                    },
+                                                                                ),
+                                                                                Interpolation(
+                                                                                    InterpolatedElement {
+                                                                                        range: 566..575,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        expression: Call(
+                                                                                            ExprCall {
+                                                                                                node_index: NodeIndex(None),
+                                                                                                range: 567..574,
+                                                                                                func: Name(
+                                                                                                    ExprName {
+                                                                                                        node_index: NodeIndex(None),
+                                                                                                        range: 567..571,
+                                                                                                        id: Name("type"),
+                                                                                                        ctx: Load,
+                                                                                                    },
+                                                                                                ),
+                                                                                                arguments: Arguments {
+                                                                                                    range: 571..574,
+                                                                                                    node_index: NodeIndex(None),
+                                                                                                    args: [
+                                                                                                        Name(
+                                                                                                            ExprName {
+                                                                                                                node_index: NodeIndex(None),
+                                                                                                                range: 572..573,
+                                                                                                                id: Name("e"),
+                                                                                                                ctx: Load,
+                                                                                                            },
+                                                                                                        ),
+                                                                                                    ],
+                                                                                                    keywords: [],
+                                                                                                },
+                                                                                            },
+                                                                                        ),
+                                                                                        debug_text: None,
+                                                                                        conversion: None,
+                                                                                        format_spec: None,
+                                                                                    },
+                                                                                ),
+                                                                            ],
+                                                                            flags: FStringFlags {
+                                                                                quote_style: Double,
+                                                                                prefix: Regular,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ],
+                                                    keywords: [],
                                                 },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -1043,320 +1023,317 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 670..751,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 678..687,
-                                            id: Name("TypeError"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 691..692,
+                        ExceptHandler {
+                            is_star: true,
+                            range: 670..751,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
                                         node_index: NodeIndex(None),
+                                        range: 678..687,
+                                        id: Name("TypeError"),
+                                        ctx: Load,
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 698..751,
-                                            value: Call(
-                                                ExprCall {
-                                                    node_index: NodeIndex(None),
-                                                    range: 698..751,
-                                                    func: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 698..703,
-                                                            id: Name("print"),
-                                                            ctx: Load,
-                                                        },
-                                                    ),
-                                                    arguments: Arguments {
-                                                        range: 703..751,
-                                                        node_index: NodeIndex(None),
-                                                        args: [
-                                                            FString(
-                                                                ExprFString {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 704..750,
-                                                                    value: FStringValue {
-                                                                        inner: Single(
-                                                                            FString {
-                                                                                range: 704..750,
-                                                                                node_index: NodeIndex(None),
-                                                                                elements: [
-                                                                                    Literal(
-                                                                                        InterpolatedStringLiteralElement {
-                                                                                            range: 706..713,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            value: "caught ",
-                                                                                        },
-                                                                                    ),
-                                                                                    Interpolation(
-                                                                                        InterpolatedElement {
-                                                                                            range: 713..722,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            expression: Call(
-                                                                                                ExprCall {
-                                                                                                    node_index: NodeIndex(None),
-                                                                                                    range: 714..721,
-                                                                                                    func: Name(
-                                                                                                        ExprName {
-                                                                                                            node_index: NodeIndex(None),
-                                                                                                            range: 714..718,
-                                                                                                            id: Name("type"),
-                                                                                                            ctx: Load,
-                                                                                                        },
-                                                                                                    ),
-                                                                                                    arguments: Arguments {
-                                                                                                        range: 718..721,
-                                                                                                        node_index: NodeIndex(None),
-                                                                                                        args: [
-                                                                                                            Name(
-                                                                                                                ExprName {
-                                                                                                                    node_index: NodeIndex(None),
-                                                                                                                    range: 719..720,
-                                                                                                                    id: Name("e"),
-                                                                                                                    ctx: Load,
-                                                                                                                },
-                                                                                                            ),
-                                                                                                        ],
-                                                                                                        keywords: [],
-                                                                                                    },
-                                                                                                },
-                                                                                            ),
-                                                                                            debug_text: None,
-                                                                                            conversion: None,
-                                                                                            format_spec: None,
-                                                                                        },
-                                                                                    ),
-                                                                                    Literal(
-                                                                                        InterpolatedStringLiteralElement {
-                                                                                            range: 722..735,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            value: " with nested ",
-                                                                                        },
-                                                                                    ),
-                                                                                    Interpolation(
-                                                                                        InterpolatedElement {
-                                                                                            range: 735..749,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            expression: Attribute(
-                                                                                                ExprAttribute {
-                                                                                                    node_index: NodeIndex(None),
-                                                                                                    range: 736..748,
-                                                                                                    value: Name(
-                                                                                                        ExprName {
-                                                                                                            node_index: NodeIndex(None),
-                                                                                                            range: 736..737,
-                                                                                                            id: Name("e"),
-                                                                                                            ctx: Load,
-                                                                                                        },
-                                                                                                    ),
-                                                                                                    attr: Identifier {
-                                                                                                        id: Name("exceptions"),
-                                                                                                        range: 738..748,
-                                                                                                        node_index: NodeIndex(None),
-                                                                                                    },
-                                                                                                    ctx: Load,
-                                                                                                },
-                                                                                            ),
-                                                                                            debug_text: None,
-                                                                                            conversion: None,
-                                                                                            format_spec: None,
-                                                                                        },
-                                                                                    ),
-                                                                                ],
-                                                                                flags: FStringFlags {
-                                                                                    quote_style: Double,
-                                                                                    prefix: Regular,
-                                                                                    triple_quoted: false,
-                                                                                    unclosed: false,
-                                                                                },
-                                                                            },
-                                                                        ),
-                                                                    },
-                                                                },
-                                                            ),
-                                                        ],
-                                                        keywords: [],
-                                                    },
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 752..831,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 760..767,
-                                            id: Name("OSError"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("e"),
-                                        range: 771..772,
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 691..692,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
                                         node_index: NodeIndex(None),
+                                        range: 698..751,
+                                        value: Call(
+                                            ExprCall {
+                                                node_index: NodeIndex(None),
+                                                range: 698..751,
+                                                func: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 698..703,
+                                                        id: Name("print"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                arguments: Arguments {
+                                                    range: 703..751,
+                                                    node_index: NodeIndex(None),
+                                                    args: [
+                                                        FString(
+                                                            ExprFString {
+                                                                node_index: NodeIndex(None),
+                                                                range: 704..750,
+                                                                value: FStringValue {
+                                                                    inner: Single(
+                                                                        FString {
+                                                                            range: 704..750,
+                                                                            node_index: NodeIndex(None),
+                                                                            elements: [
+                                                                                Literal(
+                                                                                    InterpolatedStringLiteralElement {
+                                                                                        range: 706..713,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        value: "caught ",
+                                                                                    },
+                                                                                ),
+                                                                                Interpolation(
+                                                                                    InterpolatedElement {
+                                                                                        range: 713..722,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        expression: Call(
+                                                                                            ExprCall {
+                                                                                                node_index: NodeIndex(None),
+                                                                                                range: 714..721,
+                                                                                                func: Name(
+                                                                                                    ExprName {
+                                                                                                        node_index: NodeIndex(None),
+                                                                                                        range: 714..718,
+                                                                                                        id: Name("type"),
+                                                                                                        ctx: Load,
+                                                                                                    },
+                                                                                                ),
+                                                                                                arguments: Arguments {
+                                                                                                    range: 718..721,
+                                                                                                    node_index: NodeIndex(None),
+                                                                                                    args: [
+                                                                                                        Name(
+                                                                                                            ExprName {
+                                                                                                                node_index: NodeIndex(None),
+                                                                                                                range: 719..720,
+                                                                                                                id: Name("e"),
+                                                                                                                ctx: Load,
+                                                                                                            },
+                                                                                                        ),
+                                                                                                    ],
+                                                                                                    keywords: [],
+                                                                                                },
+                                                                                            },
+                                                                                        ),
+                                                                                        debug_text: None,
+                                                                                        conversion: None,
+                                                                                        format_spec: None,
+                                                                                    },
+                                                                                ),
+                                                                                Literal(
+                                                                                    InterpolatedStringLiteralElement {
+                                                                                        range: 722..735,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        value: " with nested ",
+                                                                                    },
+                                                                                ),
+                                                                                Interpolation(
+                                                                                    InterpolatedElement {
+                                                                                        range: 735..749,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        expression: Attribute(
+                                                                                            ExprAttribute {
+                                                                                                node_index: NodeIndex(None),
+                                                                                                range: 736..748,
+                                                                                                value: Name(
+                                                                                                    ExprName {
+                                                                                                        node_index: NodeIndex(None),
+                                                                                                        range: 736..737,
+                                                                                                        id: Name("e"),
+                                                                                                        ctx: Load,
+                                                                                                    },
+                                                                                                ),
+                                                                                                attr: Identifier {
+                                                                                                    id: Name("exceptions"),
+                                                                                                    range: 738..748,
+                                                                                                    node_index: NodeIndex(None),
+                                                                                                },
+                                                                                                ctx: Load,
+                                                                                            },
+                                                                                        ),
+                                                                                        debug_text: None,
+                                                                                        conversion: None,
+                                                                                        format_spec: None,
+                                                                                    },
+                                                                                ),
+                                                                            ],
+                                                                            flags: FStringFlags {
+                                                                                quote_style: Double,
+                                                                                prefix: Regular,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ],
+                                                    keywords: [],
+                                                },
+                                            },
+                                        ),
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 778..831,
-                                            value: Call(
-                                                ExprCall {
-                                                    node_index: NodeIndex(None),
-                                                    range: 778..831,
-                                                    func: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 778..783,
-                                                            id: Name("print"),
-                                                            ctx: Load,
-                                                        },
-                                                    ),
-                                                    arguments: Arguments {
-                                                        range: 783..831,
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: true,
+                            range: 752..831,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 760..767,
+                                        id: Name("OSError"),
+                                        ctx: Load,
+                                    },
+                                ),
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("e"),
+                                    range: 771..772,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 778..831,
+                                        value: Call(
+                                            ExprCall {
+                                                node_index: NodeIndex(None),
+                                                range: 778..831,
+                                                func: Name(
+                                                    ExprName {
                                                         node_index: NodeIndex(None),
-                                                        args: [
-                                                            FString(
-                                                                ExprFString {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 784..830,
-                                                                    value: FStringValue {
-                                                                        inner: Single(
-                                                                            FString {
-                                                                                range: 784..830,
-                                                                                node_index: NodeIndex(None),
-                                                                                elements: [
-                                                                                    Literal(
-                                                                                        InterpolatedStringLiteralElement {
-                                                                                            range: 786..793,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            value: "caught ",
-                                                                                        },
-                                                                                    ),
-                                                                                    Interpolation(
-                                                                                        InterpolatedElement {
-                                                                                            range: 793..802,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            expression: Call(
-                                                                                                ExprCall {
-                                                                                                    node_index: NodeIndex(None),
-                                                                                                    range: 794..801,
-                                                                                                    func: Name(
-                                                                                                        ExprName {
-                                                                                                            node_index: NodeIndex(None),
-                                                                                                            range: 794..798,
-                                                                                                            id: Name("type"),
-                                                                                                            ctx: Load,
-                                                                                                        },
-                                                                                                    ),
-                                                                                                    arguments: Arguments {
-                                                                                                        range: 798..801,
-                                                                                                        node_index: NodeIndex(None),
-                                                                                                        args: [
-                                                                                                            Name(
-                                                                                                                ExprName {
-                                                                                                                    node_index: NodeIndex(None),
-                                                                                                                    range: 799..800,
-                                                                                                                    id: Name("e"),
-                                                                                                                    ctx: Load,
-                                                                                                                },
-                                                                                                            ),
-                                                                                                        ],
-                                                                                                        keywords: [],
-                                                                                                    },
-                                                                                                },
-                                                                                            ),
-                                                                                            debug_text: None,
-                                                                                            conversion: None,
-                                                                                            format_spec: None,
-                                                                                        },
-                                                                                    ),
-                                                                                    Literal(
-                                                                                        InterpolatedStringLiteralElement {
-                                                                                            range: 802..815,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            value: " with nested ",
-                                                                                        },
-                                                                                    ),
-                                                                                    Interpolation(
-                                                                                        InterpolatedElement {
-                                                                                            range: 815..829,
-                                                                                            node_index: NodeIndex(None),
-                                                                                            expression: Attribute(
-                                                                                                ExprAttribute {
-                                                                                                    node_index: NodeIndex(None),
-                                                                                                    range: 816..828,
-                                                                                                    value: Name(
-                                                                                                        ExprName {
-                                                                                                            node_index: NodeIndex(None),
-                                                                                                            range: 816..817,
-                                                                                                            id: Name("e"),
-                                                                                                            ctx: Load,
-                                                                                                        },
-                                                                                                    ),
-                                                                                                    attr: Identifier {
-                                                                                                        id: Name("exceptions"),
-                                                                                                        range: 818..828,
-                                                                                                        node_index: NodeIndex(None),
-                                                                                                    },
-                                                                                                    ctx: Load,
-                                                                                                },
-                                                                                            ),
-                                                                                            debug_text: None,
-                                                                                            conversion: None,
-                                                                                            format_spec: None,
-                                                                                        },
-                                                                                    ),
-                                                                                ],
-                                                                                flags: FStringFlags {
-                                                                                    quote_style: Double,
-                                                                                    prefix: Regular,
-                                                                                    triple_quoted: false,
-                                                                                    unclosed: false,
-                                                                                },
-                                                                            },
-                                                                        ),
-                                                                    },
-                                                                },
-                                                            ),
-                                                        ],
-                                                        keywords: [],
+                                                        range: 778..783,
+                                                        id: Name("print"),
+                                                        ctx: Load,
                                                     },
+                                                ),
+                                                arguments: Arguments {
+                                                    range: 783..831,
+                                                    node_index: NodeIndex(None),
+                                                    args: [
+                                                        FString(
+                                                            ExprFString {
+                                                                node_index: NodeIndex(None),
+                                                                range: 784..830,
+                                                                value: FStringValue {
+                                                                    inner: Single(
+                                                                        FString {
+                                                                            range: 784..830,
+                                                                            node_index: NodeIndex(None),
+                                                                            elements: [
+                                                                                Literal(
+                                                                                    InterpolatedStringLiteralElement {
+                                                                                        range: 786..793,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        value: "caught ",
+                                                                                    },
+                                                                                ),
+                                                                                Interpolation(
+                                                                                    InterpolatedElement {
+                                                                                        range: 793..802,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        expression: Call(
+                                                                                            ExprCall {
+                                                                                                node_index: NodeIndex(None),
+                                                                                                range: 794..801,
+                                                                                                func: Name(
+                                                                                                    ExprName {
+                                                                                                        node_index: NodeIndex(None),
+                                                                                                        range: 794..798,
+                                                                                                        id: Name("type"),
+                                                                                                        ctx: Load,
+                                                                                                    },
+                                                                                                ),
+                                                                                                arguments: Arguments {
+                                                                                                    range: 798..801,
+                                                                                                    node_index: NodeIndex(None),
+                                                                                                    args: [
+                                                                                                        Name(
+                                                                                                            ExprName {
+                                                                                                                node_index: NodeIndex(None),
+                                                                                                                range: 799..800,
+                                                                                                                id: Name("e"),
+                                                                                                                ctx: Load,
+                                                                                                            },
+                                                                                                        ),
+                                                                                                    ],
+                                                                                                    keywords: [],
+                                                                                                },
+                                                                                            },
+                                                                                        ),
+                                                                                        debug_text: None,
+                                                                                        conversion: None,
+                                                                                        format_spec: None,
+                                                                                    },
+                                                                                ),
+                                                                                Literal(
+                                                                                    InterpolatedStringLiteralElement {
+                                                                                        range: 802..815,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        value: " with nested ",
+                                                                                    },
+                                                                                ),
+                                                                                Interpolation(
+                                                                                    InterpolatedElement {
+                                                                                        range: 815..829,
+                                                                                        node_index: NodeIndex(None),
+                                                                                        expression: Attribute(
+                                                                                            ExprAttribute {
+                                                                                                node_index: NodeIndex(None),
+                                                                                                range: 816..828,
+                                                                                                value: Name(
+                                                                                                    ExprName {
+                                                                                                        node_index: NodeIndex(None),
+                                                                                                        range: 816..817,
+                                                                                                        id: Name("e"),
+                                                                                                        ctx: Load,
+                                                                                                    },
+                                                                                                ),
+                                                                                                attr: Identifier {
+                                                                                                    id: Name("exceptions"),
+                                                                                                    range: 818..828,
+                                                                                                    node_index: NodeIndex(None),
+                                                                                                },
+                                                                                                ctx: Load,
+                                                                                            },
+                                                                                        ),
+                                                                                        debug_text: None,
+                                                                                        conversion: None,
+                                                                                        format_spec: None,
+                                                                                    },
+                                                                                ),
+                                                                            ],
+                                                                            flags: FStringFlags {
+                                                                                quote_style: Double,
+                                                                                prefix: Regular,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ],
+                                                    keywords: [],
                                                 },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
             Try(
@@ -1372,357 +1349,347 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 847..875,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    StringLiteral(
-                                        ExprStringLiteral {
-                                            node_index: NodeIndex(None),
-                                            range: 854..865,
-                                            value: StringLiteralValue {
-                                                inner: Single(
-                                                    StringLiteral {
-                                                        range: 854..865,
-                                                        node_index: NodeIndex(None),
-                                                        value: "exception",
-                                                        flags: StringLiteralFlags {
-                                                            quote_style: Double,
-                                                            prefix: Empty,
-                                                            triple_quoted: false,
-                                                            unclosed: false,
-                                                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 847..875,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                StringLiteral(
+                                    ExprStringLiteral {
+                                        node_index: NodeIndex(None),
+                                        range: 854..865,
+                                        value: StringLiteralValue {
+                                            inner: Single(
+                                                StringLiteral {
+                                                    range: 854..865,
+                                                    node_index: NodeIndex(None),
+                                                    value: "exception",
+                                                    flags: StringLiteralFlags {
+                                                        quote_style: Double,
+                                                        prefix: Empty,
+                                                        triple_quoted: false,
+                                                        unclosed: false,
                                                     },
+                                                },
+                                            ),
+                                        },
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 871..875,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 876..894,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                NumberLiteral(
+                                    ExprNumberLiteral {
+                                        node_index: NodeIndex(None),
+                                        range: 883..884,
+                                        value: Int(
+                                            1,
+                                        ),
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 890..894,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 895..916,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                BooleanLiteral(
+                                    ExprBooleanLiteral {
+                                        node_index: NodeIndex(None),
+                                        range: 902..906,
+                                        value: true,
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 912..916,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 917..939,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                BinOp(
+                                    ExprBinOp {
+                                        node_index: NodeIndex(None),
+                                        range: 924..929,
+                                        left: NumberLiteral(
+                                            ExprNumberLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 924..925,
+                                                value: Int(
+                                                    1,
                                                 ),
                                             },
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 871..875,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 876..894,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    NumberLiteral(
-                                        ExprNumberLiteral {
-                                            node_index: NodeIndex(None),
-                                            range: 883..884,
-                                            value: Int(
-                                                1,
-                                            ),
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 890..894,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 895..916,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    BooleanLiteral(
-                                        ExprBooleanLiteral {
-                                            node_index: NodeIndex(None),
-                                            range: 902..906,
-                                            value: true,
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 912..916,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 917..939,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    BinOp(
-                                        ExprBinOp {
-                                            node_index: NodeIndex(None),
-                                            range: 924..929,
-                                            left: NumberLiteral(
-                                                ExprNumberLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 924..925,
-                                                    value: Int(
-                                                        1,
-                                                    ),
-                                                },
-                                            ),
-                                            op: Add,
-                                            right: NumberLiteral(
-                                                ExprNumberLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 928..929,
-                                                    value: Int(
-                                                        1,
-                                                    ),
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 935..939,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 940..962,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    BinOp(
-                                        ExprBinOp {
-                                            node_index: NodeIndex(None),
-                                            range: 947..952,
-                                            left: Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 947..948,
-                                                    id: Name("a"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                            op: BitOr,
-                                            right: Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 951..952,
-                                                    id: Name("b"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 958..962,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 963..987,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    BoolOp(
-                                        ExprBoolOp {
-                                            node_index: NodeIndex(None),
-                                            range: 970..977,
-                                            op: And,
-                                            values: [
-                                                Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 970..971,
-                                                        id: Name("x"),
-                                                        ctx: Load,
-                                                    },
+                                        ),
+                                        op: Add,
+                                        right: NumberLiteral(
+                                            ExprNumberLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 928..929,
+                                                value: Int(
+                                                    1,
                                                 ),
-                                                Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 976..977,
-                                                        id: Name("y"),
-                                                        ctx: Load,
-                                                    },
-                                                ),
-                                            ],
-                                        },
-                                    ),
+                                            },
+                                        ),
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 983..987,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 988..1012,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Await(
-                                        ExprAwait {
-                                            node_index: NodeIndex(None),
-                                            range: 995..1002,
-                                            value: Name(
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 935..939,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 940..962,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                BinOp(
+                                    ExprBinOp {
+                                        node_index: NodeIndex(None),
+                                        range: 947..952,
+                                        left: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 947..948,
+                                                id: Name("a"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                        op: BitOr,
+                                        right: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 951..952,
+                                                id: Name("b"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 958..962,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 963..987,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                BoolOp(
+                                    ExprBoolOp {
+                                        node_index: NodeIndex(None),
+                                        range: 970..977,
+                                        op: And,
+                                        values: [
+                                            Name(
                                                 ExprName {
                                                     node_index: NodeIndex(None),
-                                                    range: 1001..1002,
+                                                    range: 970..971,
                                                     id: Name("x"),
                                                     ctx: Load,
                                                 },
                                             ),
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 1008..1012,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 1013..1041,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Lambda(
-                                        ExprLambda {
-                                            node_index: NodeIndex(None),
-                                            range: 1020..1031,
-                                            parameters: Some(
-                                                Parameters {
-                                                    range: 1027..1028,
-                                                    node_index: NodeIndex(None),
-                                                    posonlyargs: [],
-                                                    args: [
-                                                        ParameterWithDefault {
-                                                            range: 1027..1028,
-                                                            node_index: NodeIndex(None),
-                                                            parameter: Parameter {
-                                                                range: 1027..1028,
-                                                                node_index: NodeIndex(None),
-                                                                name: Identifier {
-                                                                    id: Name("x"),
-                                                                    range: 1027..1028,
-                                                                    node_index: NodeIndex(None),
-                                                                },
-                                                                annotation: None,
-                                                            },
-                                                            default: None,
-                                                        },
-                                                    ],
-                                                    vararg: None,
-                                                    kwonlyargs: [],
-                                                    kwarg: None,
-                                                },
-                                            ),
-                                            body: Name(
+                                            Name(
                                                 ExprName {
                                                     node_index: NodeIndex(None),
-                                                    range: 1030..1031,
-                                                    id: Name("x"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 1037..1041,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 1042..1075,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    If(
-                                        ExprIf {
-                                            node_index: NodeIndex(None),
-                                            range: 1049..1065,
-                                            test: BooleanLiteral(
-                                                ExprBooleanLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 1054..1058,
-                                                    value: true,
-                                                },
-                                            ),
-                                            body: Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 1049..1050,
-                                                    id: Name("x"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                            orelse: Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 1064..1065,
+                                                    range: 976..977,
                                                     id: Name("y"),
                                                     ctx: Load,
                                                 },
                                             ),
-                                        },
-                                    ),
+                                        ],
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 1071..1075,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 983..987,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 988..1012,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Await(
+                                    ExprAwait {
+                                        node_index: NodeIndex(None),
+                                        range: 995..1002,
+                                        value: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 1001..1002,
+                                                id: Name("x"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 1008..1012,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 1013..1041,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Lambda(
+                                    ExprLambda {
+                                        node_index: NodeIndex(None),
+                                        range: 1020..1031,
+                                        parameters: Some(
+                                            Parameters {
+                                                range: 1027..1028,
+                                                node_index: NodeIndex(None),
+                                                posonlyargs: [],
+                                                args: [
+                                                    ParameterWithDefault {
+                                                        range: 1027..1028,
+                                                        node_index: NodeIndex(None),
+                                                        parameter: Parameter {
+                                                            range: 1027..1028,
+                                                            node_index: NodeIndex(None),
+                                                            name: Identifier {
+                                                                id: Name("x"),
+                                                                range: 1027..1028,
+                                                                node_index: NodeIndex(None),
+                                                            },
+                                                            annotation: None,
+                                                        },
+                                                        default: None,
+                                                    },
+                                                ],
+                                                vararg: None,
+                                                kwonlyargs: [],
+                                                kwarg: None,
+                                            },
+                                        ),
+                                        body: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 1030..1031,
+                                                id: Name("x"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 1037..1041,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            is_star: false,
+                            range: 1042..1075,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                If(
+                                    ExprIf {
+                                        node_index: NodeIndex(None),
+                                        range: 1049..1065,
+                                        test: BooleanLiteral(
+                                            ExprBooleanLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 1054..1058,
+                                                value: true,
+                                            },
+                                        ),
+                                        body: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 1049..1050,
+                                                id: Name("x"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                        orelse: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 1064..1065,
+                                                id: Name("y"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 1071..1075,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             If(
@@ -1759,7 +1726,6 @@ Module(
                                         },
                                     ),
                                 ],
-                                is_star: false,
                             },
                         ),
                     ],

@@ -6,8 +6,8 @@ use ruff_python_ast::comparable::ComparableExpr;
 use ruff_python_ast::name::UnqualifiedName;
 use ruff_python_ast::statement_visitor::{self, StatementVisitor};
 use ruff_python_ast::{
-    ExceptHandler, ExceptHandlerExceptHandler, Expr, ExprAttribute, ExprCall, ExprSubscript,
-    ExprTuple, Stmt, StmtAssign, StmtAugAssign, StmtDelete, StmtFor, StmtIf, StmtTry, StmtWhile,
+    ExceptHandler, Expr, ExprAttribute, ExprCall, ExprSubscript, ExprTuple, Stmt, StmtAssign,
+    StmtAugAssign, StmtDelete, StmtFor, StmtIf, StmtTry, StmtWhile,
     visitor::{self, Visitor},
 };
 use ruff_text_size::TextRange;
@@ -462,11 +462,7 @@ impl<'a> Visitor<'a> for LoopMutationsVisitor<'a> {
                 }
 
                 for handler in handlers {
-                    let ExceptHandler::ExceptHandler(ExceptHandlerExceptHandler {
-                        type_,
-                        body,
-                        ..
-                    }) = handler;
+                    let ExceptHandler { type_, body, .. } = handler;
                     self.enter_new_branch();
                     if let Some(type_) = type_ {
                         self.visit_expr(type_);

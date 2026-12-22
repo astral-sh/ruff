@@ -41,6 +41,7 @@ types_requiring_crate_prefix = {
     "TypeParams",
     "Parameters",
     "ElifElseClause",
+    "ExceptHandler",
     "WithItem",
     "MatchCase",
     "Alias",

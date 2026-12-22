@@ -110,7 +110,7 @@ pub(crate) enum GotoTarget<'a> {
     /// except Exception as e: ...
     ///                     ^
     /// ```
-    ExceptVariable(&'a ast::ExceptHandlerExceptHandler),
+    ExceptVariable(&'a ast::ExceptHandler),
 
     /// Go to on a keyword argument
     /// ```py
@@ -1166,7 +1166,7 @@ impl GotoTarget<'_> {
 
                     None
                 }
-                Some(AnyNodeRef::ExceptHandlerExceptHandler(handler)) => handler
+                Some(AnyNodeRef::ExceptHandler(handler)) => handler
                     .name
                     .is_some()
                     .then_some(GotoTarget::ExceptVariable(handler)),

@@ -6,7 +6,7 @@ use ruff_python_ast::{
     self as ast, AtomicNodeIndex, DecoratorList, ExceptHandler, Expr, ExprContext, IpyEscapeKind,
     Operator, PythonVersion, Stmt, Suite, WithItem,
 };
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextSize};
 
 use crate::error::StarTupleKind;
 use crate::parser::expression::{ArgumentsContext, EXPR_SET, ParsedExpr};
@@ -1546,8 +1546,6 @@ impl<'src> Parser<'src> {
         self.bump(TokenKind::Try);
         self.expect(TokenKind::Colon);
 
-        let mut is_star: Option<bool> = None;
-
         let try_body = self.parse_body(Clause::Try);
 
         let has_except = self.at(TokenKind::Except);
@@ -1576,15 +1574,13 @@ impl<'src> Parser<'src> {
         // except* ExceptionGroup:
         //     pass
         let mut mixed_except_ranges = Vec::new();
-        let mut handlers = Vec::new();
+        let mut handlers: Vec<ExceptHandler> = Vec::new();
         self.parse_clauses(Clause::Except, |p| {
-            let (handler, kind) = p.parse_except_clause();
-            if let ExceptClauseKind::Star(range) = kind {
-                p.add_unsupported_syntax_error(UnsupportedSyntaxErrorKind::ExceptStar, range);
-            }
-            if is_star.is_none() {
-                is_star = Some(kind.is_star());
-            } else if is_star != Some(kind.is_star()) {
+            let handler = p.parse_except_clause();
+            if handlers
+                .first()
+                .is_some_and(|first| first.is_star != handler.is_star)
+            {
                 mixed_except_ranges.push(handler.range());
             }
             if handlers.is_empty() {
@@ -1594,8 +1590,6 @@ impl<'src> Parser<'src> {
         });
         handlers.shrink_to_fit();
 
-        // Empty handler has `is_star` false.
-        let is_star = is_star.unwrap_or_default();
         for handler_err_range in mixed_except_ranges {
             self.add_error(
                 ParseErrorType::OtherError(
@@ -1667,24 +1661,11 @@ impl<'src> Parser<'src> {
             );
         }
 
-        // test_ok except_star_py311
-        // # parse_options: {"target-version": "3.11"}
-        // try: ...
-        // except* ValueError: ...
-
-        // test_err except_star_py310
-        // # parse_options: {"target-version": "3.10"}
-        // try: ...
-        // except* ValueError: ...
-        // except* KeyError: ...
-        // except    *     Error: ...
-
         ast::StmtTry {
             body: try_body,
             handlers,
             orelse,
             finalbody,
-            is_star,
             range: self.node_range(try_start),
             node_index: AtomicNodeIndex::NONE,
         }
@@ -1695,16 +1676,30 @@ impl<'src> Parser<'src> {
     /// # Panics
     ///
     /// If the parser isn't positioned at an `except` token.
-    fn parse_except_clause(&mut self) -> (ExceptHandler, ExceptClauseKind) {
+    fn parse_except_clause(&mut self) -> ExceptHandler {
         let start = self.node_start();
         self.bump(TokenKind::Except);
 
+        // test_ok except_star_py311
+        // # parse_options: {"target-version": "3.11"}
+        // try: ...
+        // except* ValueError: ...
+
+        // test_err except_star_py310
+        // # parse_options: {"target-version": "3.10"}
+        // try: ...
+        // except* ValueError: ...
+        // except* KeyError: ...
+        // except    *     Error, TypeError: ...
+
         let star_token_range = self.current_token_range();
-        let block_kind = if self.eat(TokenKind::Star) {
-            ExceptClauseKind::Star(star_token_range)
-        } else {
-            ExceptClauseKind::Normal
-        };
+        let is_star = self.eat(TokenKind::Star);
+        if is_star {
+            self.add_unsupported_syntax_error(
+                UnsupportedSyntaxErrorKind::ExceptStar,
+                star_token_range,
+            );
+        }
 
         let type_ = if self.at_expr() {
             // test_err except_stmt_invalid_expression
@@ -1771,7 +1766,7 @@ impl<'src> Parser<'src> {
             }
             Some(Box::new(parsed_expr.expr))
         } else {
-            if block_kind.is_star() || self.at(TokenKind::As) {
+            if is_star || self.at(TokenKind::As) {
                 // test_err except_stmt_missing_exception
                 // try:
                 //     pass
@@ -1830,16 +1825,14 @@ impl<'src> Parser<'src> {
 
         let except_body = self.parse_body(Clause::Except);
 
-        (
-            ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                type_,
-                name,
-                body: except_body,
-                range: self.node_range(start),
-                node_index: AtomicNodeIndex::NONE,
-            }),
-            block_kind,
-        )
+        ExceptHandler {
+            is_star,
+            type_,
+            name,
+            body: except_body,
+            range: self.node_range(start),
+            node_index: AtomicNodeIndex::NONE,
+        }
     }
 
     /// Parses a `for` statement.
@@ -4191,23 +4184,6 @@ impl ElifOrElse {
             ElifOrElse::Elif => Clause::ElIf,
             ElifOrElse::Else => Clause::Else,
         }
-    }
-}
-
-/// The kind of the except clause.
-#[derive(Debug, Copy, Clone)]
-enum ExceptClauseKind {
-    /// A normal except clause e.g., `except Exception as e: ...`.
-    Normal,
-    /// An except clause with a star e.g., `except *: ...`.
-    ///
-    /// Contains the star's [`TextRange`] for error reporting.
-    Star(TextRange),
-}
-
-impl ExceptClauseKind {
-    const fn is_star(self) -> bool {
-        matches!(self, ExceptClauseKind::Star(..))
     }
 }
 

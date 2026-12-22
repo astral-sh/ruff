@@ -277,9 +277,7 @@ impl<'a> StatementVisitor<'a> for BlockBuilder<'a> {
         let prev_nested = self.nested;
         self.nested = true;
 
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { body, .. }) =
-            except_handler;
-        for stmt in body {
+        for stmt in &except_handler.body {
             self.visit_stmt(stmt);
         }
         self.finalize(None);

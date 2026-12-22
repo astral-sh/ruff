@@ -643,7 +643,7 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             AnyNodeRef::StmtTry(try_stmt) => {
                 // Fold the try body separately from handlers, else, and finally.
                 self.add_block_ranges(node, &try_stmt.body);
-                // Exception handlers are folded via ExceptHandlerExceptHandler.
+                // Exception handlers are folded via ExceptHandler.
                 // Fold the else block if present.
                 if let Some(previous_block_end) = try_stmt
                     .handlers
@@ -684,7 +684,7 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             }
 
             // Exception handlers
-            AnyNodeRef::ExceptHandlerExceptHandler(handler) => {
+            AnyNodeRef::ExceptHandler(handler) => {
                 self.add_block_ranges(node, &handler.body);
             }
 

@@ -617,8 +617,7 @@ pub(crate) fn assert_falsy(checker: &Checker, stmt: &Stmt, test: &Expr) {
 /// PT017
 pub(crate) fn assert_in_exception_handler(checker: &Checker, handlers: &[ExceptHandler]) {
     for handler in handlers {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { name, body, .. }) =
-            handler;
+        let ExceptHandler { name, body, .. } = handler;
         if let Some(name) = name {
             check_assert_in_except(checker, name, body);
         }

@@ -1,4 +1,4 @@
-use ruff_python_ast::{self as ast, ExceptHandler, Stmt};
+use ruff_python_ast::{ExceptHandler, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_text_size::Ranged;
@@ -70,10 +70,9 @@ pub(crate) fn return_in_try_except_finally(
     finalbody: &[Stmt],
 ) {
     let try_has_return = find_return(body).is_some();
-    let except_has_return = handlers.iter().any(|handler| {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { body, .. }) = handler;
-        find_return(body).is_some()
-    });
+    let except_has_return = handlers
+        .iter()
+        .any(|handler| find_return(&handler.body).is_some());
 
     if try_has_return || except_has_return {
         if let Some(finally_return) = find_return(finalbody) {

@@ -5,7 +5,7 @@ pub(crate) mod commas;
 pub(crate) mod comprehension;
 pub(crate) mod decorator;
 pub(crate) mod elif_else_clause;
-pub(crate) mod except_handler_except_handler;
+pub(crate) mod except_handler;
 pub(crate) mod f_string;
 pub(crate) mod identifier;
 pub(crate) mod interpolated_string;

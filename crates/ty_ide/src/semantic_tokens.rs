@@ -1114,28 +1114,6 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
 
                 self.visit_body(&with_stmt.body);
             }
-            ast::Stmt::Try(try_stmt) => {
-                self.visit_body(&try_stmt.body);
-                for handler in &try_stmt.handlers {
-                    match handler {
-                        ast::ExceptHandler::ExceptHandler(except_handler) => {
-                            if let Some(expr) = &except_handler.type_ {
-                                self.visit_expr(expr);
-                            }
-                            if let Some(name) = &except_handler.name {
-                                self.add_token(
-                                    name.range(),
-                                    SemanticTokenType::Variable,
-                                    SemanticTokenModifier::DEFINITION,
-                                );
-                            }
-                            self.visit_body(&except_handler.body);
-                        }
-                    }
-                }
-                self.visit_body(&try_stmt.orelse);
-                self.visit_body(&try_stmt.finalbody);
-            }
             ast::Stmt::Expr(expr) => {
                 if expecting_docstring && expr.value.is_string_literal_expr() {
                     self.in_docstring = true;
@@ -1337,27 +1315,23 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
         }
     }
 
-    fn visit_except_handler(&mut self, except_handler: &ast::ExceptHandler) {
-        match except_handler {
-            ast::ExceptHandler::ExceptHandler(handler) => {
-                // Visit the exception type expression if present
-                if let Some(type_expr) = &handler.type_ {
-                    self.visit_expr(type_expr);
-                }
-
-                // Handle the exception variable name (after "as")
-                if let Some(name) = &handler.name {
-                    self.add_token(
-                        name.range(),
-                        SemanticTokenType::Variable,
-                        SemanticTokenModifier::empty(),
-                    );
-                }
-
-                // Visit the handler body
-                self.visit_body(&handler.body);
-            }
+    fn visit_except_handler(&mut self, handler: &ast::ExceptHandler) {
+        // Visit the exception type expression if present
+        if let Some(type_expr) = &handler.type_ {
+            self.visit_expr(type_expr);
         }
+
+        // Handle the exception variable name (after "as")
+        if let Some(name) = &handler.name {
+            self.add_token(
+                name.range(),
+                SemanticTokenType::Variable,
+                SemanticTokenModifier::DEFINITION,
+            );
+        }
+
+        // Visit the handler body
+        self.visit_body(&handler.body);
     }
 
     fn visit_pattern(&mut self, pattern: &ast::Pattern) {

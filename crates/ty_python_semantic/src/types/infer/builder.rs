@@ -156,9 +156,9 @@ use ty_python_core::ast_ids::PlaceUse;
 use ty_python_core::definition::{
     AnnotatedAssignmentDefinitionKind, AssignmentDefinitionKind, BindingsOwner,
     ComprehensionDefinitionKind, Definition, DefinitionKind, DefinitionNodeKey, DefinitionState,
-    ExceptHandlerDefinitionKind, ForStmtDefinitionKind, LambdaParameterDefinitionNodeKind,
-    LoopHeaderDefinitionKind, NestedBindingExecution, NestedBindingsDefinitionKind,
-    ParameterDefinitionNodeKind, TargetKind, WithItemDefinitionKind,
+    ForStmtDefinitionKind, LambdaParameterDefinitionNodeKind, LoopHeaderDefinitionKind,
+    NestedBindingExecution, NestedBindingsDefinitionKind, ParameterDefinitionNodeKind, TargetKind,
+    WithItemDefinitionKind,
 };
 use ty_python_core::expression::{Expression, ExpressionContext, ExpressionKind};
 use ty_python_core::narrowing_constraints::ConstraintKey;
@@ -1633,8 +1633,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     definition,
                 );
             }
-            DefinitionKind::ExceptHandler(except_handler_definition) => {
-                self.infer_except_handler_definition(except_handler_definition, definition);
+            DefinitionKind::ExceptHandler(handler) => {
+                self.infer_except_handler_definition(handler.node(self.module()), definition);
             }
             DefinitionKind::TypeVar(node) => {
                 self.infer_typevar_definition(node.node(self.module()), definition);
@@ -2533,14 +2533,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             handlers,
             orelse,
             finalbody,
-            is_star: _,
         } = try_statement;
 
         self.infer_body(body);
 
         for handler in handlers {
-            let ast::ExceptHandler::ExceptHandler(handler) = handler;
-            let ast::ExceptHandlerExceptHandler {
+            let ast::ExceptHandler {
+                is_star,
                 type_: handled_exceptions,
                 name: symbol_name,
                 body,
@@ -2555,7 +2554,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             if symbol_name.is_some() {
                 self.infer_definition(handler);
             } else {
-                self.infer_exception(handled_exceptions.as_deref(), try_statement.is_star);
+                self.infer_exception(handled_exceptions.as_deref(), *is_star);
             }
 
             self.infer_body(body);
@@ -2804,19 +2803,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     fn infer_except_handler_definition(
         &mut self,
-        except_handler_definition: &ExceptHandlerDefinitionKind,
+        handler: &'ast ast::ExceptHandler,
         definition: Definition<'db>,
     ) {
-        let symbol_ty = self.infer_exception(
-            except_handler_definition.handled_exceptions(self.module()),
-            except_handler_definition.is_star(),
-        );
-
-        self.add_binding(
-            except_handler_definition.node(self.module()).into(),
-            definition,
-        )
-        .insert(self, symbol_ty);
+        let symbol_ty = self.infer_exception(handler.type_.as_deref(), handler.is_star);
+        self.add_binding(handler.into(), definition)
+            .insert(self, symbol_ty);
     }
 
     /// Infer the type for a loop header definition.
