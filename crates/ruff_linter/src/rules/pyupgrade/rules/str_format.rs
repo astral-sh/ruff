@@ -144,26 +144,13 @@ fn parenthesize(expr: &Expr, text: &str, context: FormatContext) -> bool {
     // An f-string reads `{{` as an escaped brace, so `{} | {}` can't directly follow the opening
     // brace of a replacement field. This is a property of the source text rather than of the
     // expression kind: `{1: 2}.keys()` is a call, but it still starts with `{`.
-    //
-    // A lambda needs parentheses in any position, because its `:` would otherwise be read as the
-    // start of the format specifier.
-    if text.starts_with('{') || matches!(expr, Expr::Lambda(_)) {
+    if text.starts_with('{') {
         return true;
     }
+
     match (context, expr) {
-        // E.g., `x + y` should be parenthesized in `f"{(x + y)[0]}"`.
-        (
-            FormatContext::Accessed,
-            Expr::BinOp(_)
-            | Expr::UnaryOp(_)
-            | Expr::BoolOp(_)
-            | Expr::Compare(_)
-            | Expr::If(_)
-            | Expr::Await(_)
-            | Expr::Yield(_)
-            | Expr::YieldFrom(_)
-            | Expr::Starred(_),
-        ) => true,
+        // A generator can omit its parentheses when it's the only argument to `format`.
+        (_, Expr::Generator(generator)) => !generator.parenthesized,
         // E.g., `12` should be parenthesized in `f"{(12).real}"`.
         (
             FormatContext::Accessed,
@@ -176,47 +163,10 @@ fn parenthesize(expr: &Expr, text: &str, context: FormatContext) -> bool {
             // Ignore digit separators so decimal literals like `1_2` still count as pure digits.
             .filter(|c| *c != '_')
             .all(|c| c.is_ascii_digit()),
-        // E.g., `{x, y}` should be parenthesized in `f"{(x, y)}"`.
-        (
-            _,
-            Expr::Generator(_)
-            | Expr::Dict(_)
-            | Expr::Named(_)
-            | Expr::Set(_)
-            | Expr::SetComp(_)
-            | Expr::DictComp(_),
-        ) => true,
-        (_, Expr::Subscript(ast::ExprSubscript { value, .. })) => {
-            matches!(
-                value.as_ref(),
-                Expr::Generator(_)
-                    | Expr::Dict(_)
-                    | Expr::Set(_)
-                    | Expr::SetComp(_)
-                    | Expr::DictComp(_)
-            )
-        }
-        (_, Expr::Attribute(ast::ExprAttribute { value, .. })) => {
-            matches!(
-                value.as_ref(),
-                Expr::Generator(_)
-                    | Expr::Dict(_)
-                    | Expr::Set(_)
-                    | Expr::SetComp(_)
-                    | Expr::DictComp(_)
-            )
-        }
-        (_, Expr::Call(ast::ExprCall { func, .. })) => {
-            matches!(
-                func.as_ref(),
-                Expr::Generator(_)
-                    | Expr::Dict(_)
-                    | Expr::Set(_)
-                    | Expr::SetComp(_)
-                    | Expr::DictComp(_)
-            )
-        }
-        _ => false,
+        // An unparenthesized lambda's `:` would start the format specifier.
+        (FormatContext::Bare, _) => expr.precedence() <= ast::OperatorPrecedence::Lambda,
+        // E.g., `x + y` should be parenthesized in `f"{(x + y)[0]}"`.
+        (FormatContext::Accessed, _) => expr.precedence() < ast::OperatorPrecedence::CallAttribute,
     }
 }
 

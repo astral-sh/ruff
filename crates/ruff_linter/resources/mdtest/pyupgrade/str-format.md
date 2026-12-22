@@ -266,27 +266,27 @@ help: Convert to f-string
   |
   - "{}".format(lambda: 1)  # snapshot: str-format
 1 + f"{(lambda: 1)}"  # snapshot: str-format
-2 | "{.x}".format(lambda: 1)  # snapshot: str-format
+2 | "{.__name__}".format(lambda: 1)  # snapshot: str-format
   |
 ```
 
 A lambda is also wrapped when the field accesses an attribute:
 
 ```py
-"{.x}".format(lambda: 1)  # snapshot: str-format
+"{.__name__}".format(lambda: 1)  # snapshot: str-format
 ```
 
 ```snapshot
 error[UP032]: Use f-string instead of `format` call
  --> src/mdtest_snippet.py:2:1
   |
-2 | "{.x}".format(lambda: 1)  # snapshot: str-format
-  | ^^^^^^^^^^^^^^^^^^^^^^^^
+2 | "{.__name__}".format(lambda: 1)  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Convert to f-string
   |
 1 | "{}".format(lambda: 1)  # snapshot: str-format
-  - "{.x}".format(lambda: 1)  # snapshot: str-format
-2 + f"{(lambda: 1).x}"  # snapshot: str-format
+  - "{.__name__}".format(lambda: 1)  # snapshot: str-format
+2 + f"{(lambda: 1).__name__}"  # snapshot: str-format
 3 | "{}".format({} | {})  # snapshot: str-format
   |
 ```
@@ -305,7 +305,7 @@ error[UP032]: Use f-string instead of `format` call
   | ^^^^^^^^^^^^^^^^^^^^
 help: Convert to f-string
   |
-2 | "{.x}".format(lambda: 1)  # snapshot: str-format
+2 | "{.__name__}".format(lambda: 1)  # snapshot: str-format
   - "{}".format({} | {})  # snapshot: str-format
 3 + f"{({} | {})}"  # snapshot: str-format
 4 | "{}".format({1: 2}.keys())  # snapshot: str-format
