@@ -475,6 +475,9 @@ fn debug_assert_no_newlines(text: &str) {
 
 /// Pushes some content to the end of the current line.
 ///
+/// Line suffixes cannot be nested. To append more content to the same line,
+/// emit consecutive line suffixes.
+///
 /// ## Examples
 ///
 /// ```rust

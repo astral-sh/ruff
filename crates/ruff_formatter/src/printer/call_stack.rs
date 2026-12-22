@@ -199,6 +199,12 @@ impl PrintCallStack {
             args,
         }])
     }
+
+    pub(super) fn contains(&self, kind: TagKind) -> bool {
+        self.0
+            .iter()
+            .any(|frame| frame.kind == StackFrameKind::Tag(kind))
+    }
 }
 
 impl CallStack for PrintCallStack {
