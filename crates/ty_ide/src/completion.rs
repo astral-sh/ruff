@@ -13,6 +13,7 @@ use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::{self as ast, AnyNodeRef, StringFlags};
 use ruff_python_literal::escape::{Escape, UnicodeEscape};
+use ruff_python_trivia::PythonWhitespace;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
@@ -822,11 +823,13 @@ impl<'m> Context<'m> {
                 type_checking_block,
                 ..CollectionContext::none()
             },
-            ContextKind::NonImport(_) => {
+            ContextKind::NonImport(ContextNonImport { ref target }) => {
                 let env = model.program_environment();
                 let exception_ty = self.cursor.exception_ty(db, &env);
+
                 let complete_callable_parentheses = settings.complete_function_parentheses
-                    && !self.cursor.suppress_callable_parentheses();
+                    && !self.cursor.suppress_callable_parentheses(target);
+
                 let existing_class_bases = self.cursor.enclosing_class_def().map(|class_def| {
                     let mut bases = extract_base_class_names(class_def);
                     // Exclude the class being defined from its own base class
@@ -838,13 +841,14 @@ impl<'m> Context<'m> {
                     }
                     bases
                 });
+
                 CollectionContext {
                     exception_ty,
                     is_raising_exception: exception_ty.is_some(),
                     type_checking_block,
                     complete_class_parentheses: complete_callable_parentheses
                         && existing_class_bases.is_none()
-                        && !self.cursor.suppress_class_parentheses(model),
+                        && !self.cursor.suppress_class_parentheses(model, target),
                     existing_class_bases,
                     valid_keywords: self.cursor.valid_keywords(),
                     complete_function_and_method_parentheses: complete_callable_parentheses,
@@ -1067,15 +1071,50 @@ impl<'m> ContextCursor<'m> {
         Some(&self.source[TextRange::new(content_start, self.offset)])
     }
 
-    fn suppress_callable_parentheses(&self) -> bool {
-        self.next_token_is_open_parenthesis() || self.is_in_decorator_name()
+    fn suppress_callable_parentheses(&self, target: &CompletionTargetAst<'_>) -> bool {
+        self.is_completing_callee(target)
+            || self.is_in_decorator_name()
+            || self.next_token_is_open_parenthesis()
     }
 
-    fn next_token_is_open_parenthesis(&self) -> bool {
-        self.tokens
-            .at_offset(self.offset)
-            .last()
-            .is_some_and(|token| token.kind() == TokenKind::Lpar)
+    fn is_completing_callee(&self, target: &CompletionTargetAst<'_>) -> bool {
+        self.covering_node.ancestors().any(|node| match node {
+            ast::AnyNodeRef::ExprCall(call) => self.is_completing_name_of(&call.func, target),
+            // Treat the class name in `case Point(x, y)` like the name in a call.
+            ast::AnyNodeRef::PatternMatchClass(pattern) => {
+                self.is_completing_name_of(&pattern.cls, target)
+            }
+            _ => false,
+        })
+    }
+
+    /// Returns whether we're completing the final identifier of `expr`.
+    /// Only names and attribute accesses can match.
+    ///
+    /// If `expr` is `input.strip`, this matches `input.st<CURSOR>rip()`
+    /// but not `inp<CURSOR>ut.strip()`. The existing parentheses belong to
+    /// `strip`, so completing the built-in function `input` should produce
+    /// `input().strip()`.
+    fn is_completing_name_of(&self, expr: &ast::Expr, target: &CompletionTargetAst<'_>) -> bool {
+        let name_range = match expr {
+            ast::Expr::Name(name) => name.range(),
+            ast::Expr::Attribute(attribute) => attribute.attr.range(),
+            _ => return false,
+        };
+
+        let target_range = match target {
+            CompletionTargetAst::ObjectDot { expr }
+                if self.range.is_empty() && !expr.attr.is_valid() =>
+            {
+                // Use the range of the missing attribute name instead of the empty range
+                // at the cursor. In `label. <CURSOR>()`, the parser places the missing name
+                // immediately after the dot, one space before the cursor.
+                expr.attr.range()
+            }
+            _ => self.range,
+        };
+
+        name_range.contains_range(target_range)
     }
 
     fn is_in_decorator_name(&self) -> bool {
@@ -1089,13 +1128,30 @@ impl<'m> ContextCursor<'m> {
             .any(|node| matches!(node, ast::AnyNodeRef::Decorator(_)))
     }
 
-    fn suppress_class_parentheses(&self, model: &SemanticModel<'_>) -> bool {
+    fn next_token_is_open_parenthesis(&self) -> bool {
+        // Preserve the parentheses in `<CURSOR>(3)` and `not<CURSOR> (3)` even though
+        // neither parses as a call.
+        self.source
+            .get(self.offset.to_usize()..)
+            .is_some_and(|rest| rest.trim_whitespace_start().starts_with('('))
+    }
+
+    fn suppress_class_parentheses(
+        &self,
+        model: &SemanticModel<'_>,
+        target: &CompletionTargetAst<'_>,
+    ) -> bool {
         is_in_annotation_expression(model, &self.covering_node, self.range)
             || self.covering_node.ancestors().any(|node| match node {
                 ast::AnyNodeRef::ExceptHandlerExceptHandler(handler) => handler
                     .type_
                     .as_deref()
                     .is_some_and(|expr| expr.range().contains_range(self.range)),
+                // Suppress `()` when completing the class being subscripted because
+                // the subscript may supply type arguments, as in `list[int]`.
+                ast::AnyNodeRef::ExprSubscript(subscript) => {
+                    self.is_completing_name_of(&subscript.value, target)
+                }
                 _ => false,
             })
     }
@@ -10911,6 +10967,151 @@ call<CURSOR>(
     }
 
     #[test]
+    fn complete_function_parentheses_inside_existing_call() {
+        for source in [
+            "<CURSOR>abs(3)",
+            "a<CURSOR>bs(3)",
+            "abs<CURSOR> (3)",
+            "((a<CURSOR>bs))(3)",
+            "(a<CURSOR>bs  # Keep the argument on its own line.
+                (3))",
+        ] {
+            assert_callable_completion(source, "abs", "abs");
+        }
+    }
+
+    #[test]
+    fn completing_an_incomplete_call_preserves_existing_arguments() {
+        for statement in [
+            "result = <CURSOR>\t(3)",
+            "<CURSOR>(3)",
+            "not<CURSOR>(3)",
+            "not<CURSOR> (3)",
+        ] {
+            let source = format!(
+                "
+                def notify(user_id: int):
+                    print(user_id)
+
+                {statement}
+                ",
+            );
+
+            assert_callable_completion(&source, "notify", "notify");
+        }
+    }
+
+    #[test]
+    fn completing_before_a_parenthesized_statement_adds_parentheses() {
+        let source = "
+            inp<CURSOR>
+            (3)
+        ";
+
+        assert_callable_completion(source, "input", "input($0)");
+    }
+
+    #[test]
+    fn completing_a_class_pattern_preserves_existing_parentheses() {
+        for pattern in ["i<CURSOR>nt()", "builtins.i<CURSOR>nt()"] {
+            let source = format!(
+                "
+                import builtins
+
+                match 3:
+                    case {pattern}: pass
+                ",
+            );
+
+            assert_callable_completion(&source, "int", "int");
+        }
+    }
+
+    #[test]
+    fn completing_a_function_in_a_match_guard_adds_parentheses() {
+        let source = "
+            match 3:
+                case int() if inp<CURSOR>ut: pass
+        ";
+
+        assert_callable_completion(source, "input", "input($0)");
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_existing_method_call() {
+        assert_callable_completion("'draft'.fi<CURSOR>nd('a')", "find", "find");
+        assert_callable_completion("('draft'.fi<CURSOR>nd)('a')", "find", "find");
+    }
+
+    #[test]
+    fn completing_a_missing_method_name_adds_parentheses_if_needed() {
+        assert_callable_completion("'draft'.<CURSOR>('a')", "find", "find");
+        assert_callable_completion("('draft'. <CURSOR>)('a')", "find", "find");
+        assert_callable_completion("'draft'. <CURSOR>", "find", "find($0)");
+    }
+
+    #[test]
+    fn completing_a_subscript_base_adds_parentheses_only_for_the_function() {
+        let source = "
+            def lookup():
+                return {int: sum}
+
+            l<CURSOR>[int]([3])
+        ";
+
+        assert_callable_completion(source, "list", "list");
+        assert_callable_completion(source, "lookup", "lookup($0)");
+    }
+
+    #[test]
+    fn completing_a_generic_class_omits_parentheses_before_type_arguments() {
+        let source = "
+            import builtins
+
+            (builtins.li<CURSOR>st[int])([3])
+        ";
+
+        assert_callable_completion("lis<CURSOR>[int]", "list", "list");
+        assert_callable_completion(source, "list", "list");
+    }
+
+    #[test]
+    fn completing_a_method_before_an_index_adds_parentheses() {
+        assert_callable_completion("[abs].co<CURSOR>py[0](3)", "copy", "copy($0)");
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_chained_call() {
+        assert_callable_completion("geta<CURSOR>ttr('abc', 'upper')()", "getattr", "getattr");
+        assert_callable_completion("getattr('abc', inp<CURSOR>ut)()", "input", "input($0)");
+    }
+
+    #[test]
+    fn completing_a_function_in_an_argument_adds_parentheses() {
+        assert_callable_completion("print(inp<CURSOR>ut)", "input", "input($0)");
+        assert_callable_completion("print(<CURSOR> )", "input", "input($0)");
+    }
+
+    #[test]
+    fn completing_a_function_or_class_in_an_index_adds_parentheses() {
+        let source = "
+            def index():
+                return 0
+
+            handlers = [abs]
+            handlers[i<CURSOR>](3)
+        ";
+
+        assert_callable_completion(source, "index", "index($0)");
+        assert_callable_completion(source, "int", "int($0)");
+    }
+
+    #[test]
+    fn completing_a_function_as_a_method_receiver_adds_parentheses() {
+        assert_callable_completion("inp<CURSOR>ut.strip()", "input", "input($0)");
+    }
+
+    #[test]
     fn complete_function_parentheses_from_import() {
         let builder = completion_test_builder("from sys import get<CURSOR>");
         assert_snapshot!(
@@ -11752,6 +11953,22 @@ raise <CURSOR>
         with
         yield
         ",
+        );
+    }
+
+    /// Checks the text inserted for `name` with callable parentheses and snippets enabled.
+    #[track_caller]
+    fn assert_callable_completion(source: &str, name: &'static str, expected: &str) {
+        let builder = completion_test_builder(source)
+            .skip_auto_import()
+            .complete_function_parentheses()
+            .snippets_support(true)
+            .filter(move |completion| completion.name == name);
+
+        assert_eq!(
+            builder.build().snapshot(),
+            expected,
+            "completing `{name}` in {source}"
         );
     }
 
