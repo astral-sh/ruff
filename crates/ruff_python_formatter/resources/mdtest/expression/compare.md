@@ -84,8 +84,8 @@ return 1 == 2 and (
 )
 ```
 
-In stable, we break before `==` only when parentheses enclose the whole comparison. In preview,
-we drop those parentheses and keep `) == (` on one line in both examples.
+Parentheses around the whole comparison allow `==` to start a new line. Without them, the two
+tuples have to meet on the same line.
 
 ```py
 (name, description, self_default, self_selected, self_auto_generated, self_parameters, self_meta_data, self_schedule) == (name, description, other_default, othr_selected, othr_auto_generated, othr_parameters, othr_meta_data, othr_schedule)
@@ -93,7 +93,6 @@ we drop those parentheses and keep `) == (` on one line in both examples.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 (
     name,
     description,
@@ -134,46 +133,6 @@ we drop those parentheses and keep `) == (` on one line in both examples.
         othr_meta_data,
         othr_schedule,
     )
-)
-
-# --- preview
-(
-    name,
-    description,
-    self_default,
-    self_selected,
-    self_auto_generated,
-    self_parameters,
-    self_meta_data,
-    self_schedule,
-) == (
-    name,
-    description,
-    other_default,
-    othr_selected,
-    othr_auto_generated,
-    othr_parameters,
-    othr_meta_data,
-    othr_schedule,
-)
-(
-    name,
-    description,
-    self_default,
-    self_selected,
-    self_auto_generated,
-    self_parameters,
-    self_meta_data,
-    self_schedule,
-) == (
-    name,
-    description,
-    other_default,
-    othr_selected,
-    othr_auto_generated,
-    othr_parameters,
-    othr_meta_data,
-    othr_schedule,
 )
 ```
 
