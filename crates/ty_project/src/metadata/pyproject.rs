@@ -69,9 +69,14 @@ pub struct Project {
     pub(crate) requires_python: Option<RangedValue<VersionSpecifiers>>,
 }
 
+/// Resolves the minimum Python version allowed by `requires-python`.
+///
+/// Returns the lower bound as written, and the oldest supported Python version that it allows.
+/// The two differ when the lower bound is older than the oldest version that ty supports.
 pub(super) fn resolve_requires_python_lower_bound(
     requires_python: &RangedValue<VersionSpecifiers>,
-) -> Result<Option<RangedValue<SupportedPythonVersion>>, ResolveRequiresPythonError> {
+) -> Result<Option<(PythonVersion, RangedValue<SupportedPythonVersion>)>, ResolveRequiresPythonError>
+{
     tracing::debug!("Resolving requires-python constraint: `{requires_python}`");
 
     let ranges = release_specifiers_to_ranges((**requires_python).clone());
@@ -123,9 +128,10 @@ pub(super) fn resolve_requires_python_lower_bound(
         ));
     };
 
-    Ok(Some(
+    Ok(Some((
+        lower_bound,
         requires_python.clone().map_value(|_| supported_version),
-    ))
+    )))
 }
 
 #[derive(Debug)]

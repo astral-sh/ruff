@@ -1248,6 +1248,58 @@ fn invalid_metadata_options_report_configuration_error() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A script's `requires-python` lower bound older than ty's oldest supported version is raised to
+/// that version, with a warning, unless the script sets `environment.python-version`.
+#[test]
+fn script_requires_python_older_than_supported() -> anyhow::Result<()> {
+    let case = CliTest::with_files([(
+        "script.py",
+        r#"
+        # /// script
+        # requires-python = ">=3.6"
+        # ///
+        "#,
+    )])?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unsupported-python-version]: The minimum Python version allowed by `requires-python` (3.6) is older than the oldest version supported by ty; ty will use Python 3.7 instead.
+     --> script.py:3:21
+      |
+    3 | # requires-python = ">=3.6"
+      |                     ^^^^^^^
+    info: Set `environment.python-version = "3.7"` explicitly to silence this warning.
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+
+    case.write_file(
+        "script.py",
+        r#"
+        # /// script
+        # requires-python = ">=3.6"
+        # [tool.ty.environment]
+        # python-version = "3.7"
+        # ///
+        "#,
+    )?;
+
+    assert_cmd_snapshot!(case.command(), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn invalid_python_requirement_reports_configuration_error() -> anyhow::Result<()> {
     let case = CliTest::with_files([

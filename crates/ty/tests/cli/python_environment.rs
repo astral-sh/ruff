@@ -1089,6 +1089,141 @@ fn config_file_unsupported_python_version() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A `requires-python` lower bound older than ty's oldest supported version is raised to that
+/// version, with a warning.
+#[test]
+fn requires_python_older_than_supported() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [project]
+            requires-python = ">=3.4"
+            "#,
+        ),
+        ("test.py", ""),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unsupported-python-version]: The minimum Python version allowed by `requires-python` (3.4) is older than the oldest version supported by ty; ty will use Python 3.7 instead.
+     --> pyproject.toml:3:19
+      |
+    3 | requires-python = ">=3.4"
+      |                   ^^^^^^^
+    info: Set `environment.python-version = "3.7"` explicitly to silence this warning.
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+    assert_cmd_snapshot!(case.command().arg("--output-format").arg("concise"), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    pyproject.toml:3:19: warning[unsupported-python-version] The minimum Python version allowed by `requires-python` (3.4) is older than the oldest version supported by ty; ty will use Python 3.7 instead.
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    // An explicit `--python-version` silences the warning.
+    assert_cmd_snapshot!(case.command().arg("--python-version=3.7"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+/// An explicit `environment.python-version` takes precedence over `requires-python`, so ty
+/// doesn't warn that `requires-python` is older than the oldest supported version.
+#[test]
+fn requires_python_older_than_supported_with_python_version() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [project]
+            requires-python = ">=3.4"
+
+            [tool.ty.environment]
+            python-version = "3.7"
+            "#,
+        ),
+        ("test.py", ""),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+/// A `ty.toml` next to the `pyproject.toml` still uses `requires-python` when it doesn't set
+/// `environment.python-version`.
+#[test]
+fn requires_python_older_than_supported_with_ty_toml() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [project]
+            requires-python = ">=3.4"
+            "#,
+        ),
+        ("ty.toml", ""),
+        ("test.py", ""),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unsupported-python-version]: The minimum Python version allowed by `requires-python` (3.4) is older than the oldest version supported by ty; ty will use Python 3.7 instead.
+     --> pyproject.toml:3:19
+      |
+    3 | requires-python = ">=3.4"
+      |                   ^^^^^^^
+    info: Set `environment.python-version = "3.7"` explicitly to silence this warning.
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+
+    case.write_file(
+        "ty.toml",
+        r#"
+        [environment]
+        python-version = "3.7"
+        "#,
+    )?;
+
+    assert_cmd_snapshot!(case.command(), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn cli_unsupported_python_version() -> anyhow::Result<()> {
     let case = CliTest::with_file("test.py", "")?;
