@@ -278,7 +278,6 @@ impl Options {
         if let Some(lower_bound) = &environment.requires_python_lower_bound
             && let Some(python_version) = &environment.python_version
             && python_version.source() == lower_bound.source()
-            && python_version.range() == lower_bound.range()
         {
             diagnostics.push(ProgramSettingsDiagnostic::RequiresPythonOutsideSupported {
                 lower_bound: **lower_bound,
@@ -1139,9 +1138,9 @@ pub struct EnvironmentOptions {
     /// The minimum Python version allowed by `requires-python`, set when it's outside the
     /// versions that ty supports and `python_version` was clamped to the closest supported one.
     ///
-    /// This isn't a configuration option. It shares its source and range with the
-    /// `python_version` inferred from `requires-python`, so a `python_version` from another
-    /// source or range means a higher-precedence layer overrode the inferred version.
+    /// This isn't a configuration option. It shares its source with the `python_version` inferred
+    /// from `requires-python`, so a `python_version` from another source means a
+    /// higher-precedence layer overrode the inferred version.
     #[doc(hidden)]
     #[serde(skip)]
     pub requires_python_lower_bound: Option<RangedValue<PythonVersion>>,

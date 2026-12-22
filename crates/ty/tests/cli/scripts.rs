@@ -1300,6 +1300,46 @@ fn script_requires_python_older_than_supported() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Scripts that inherit the project's Python version don't repeat the project's warning about a
+/// `requires-python` lower bound older than ty's oldest supported version.
+#[test]
+fn scripts_do_not_repeat_project_requires_python_warning() -> anyhow::Result<()> {
+    let script = r#"
+        # /// script
+        # dependencies = []
+        # ///
+        "#;
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [project]
+            requires-python = ">=3.4"
+            "#,
+        ),
+        ("first.py", script),
+        ("second.py", script),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unsupported-python-version]: The minimum Python version allowed by `requires-python` (3.4) is older than the oldest version supported by ty; ty will use Python 3.7 instead.
+     --> pyproject.toml:3:19
+      |
+    3 | requires-python = ">=3.4"
+      |                   ^^^^^^^
+    info: Set `environment.python-version = "3.7"` explicitly to silence this warning.
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn invalid_python_requirement_reports_configuration_error() -> anyhow::Result<()> {
     let case = CliTest::with_files([
