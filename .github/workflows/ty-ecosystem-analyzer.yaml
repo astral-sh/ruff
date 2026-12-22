@@ -100,7 +100,7 @@ jobs:
           fi
 
           echo "Building ${REVISION} revision $(git rev-parse HEAD)"
-          cargo build --package ty --profile profiling
+          cargo build --package ty --no-default-features --profile profiling
           cp target/profiling/ty "ty-${REVISION}"
 
           if [[ "${REVISION}" == "pr" ]]; then

@@ -3,6 +3,7 @@ mod logging;
 mod printer;
 mod python_version;
 mod rule;
+#[cfg(feature = "server")]
 mod server;
 mod version;
 
@@ -59,6 +60,7 @@ pub fn run() -> anyhow::Result<ExitStatus> {
 
     match args.command {
         Command::Check(check_args) => run_check(check_args),
+        #[cfg(feature = "server")]
         Command::Server(server_args) => server::run(&server_args),
         Command::Version { output_format } => version(output_format).map(|()| ExitStatus::Success),
         Command::GenerateShellCompletion { shell } => {

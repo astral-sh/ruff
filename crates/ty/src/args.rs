@@ -36,6 +36,7 @@ pub(crate) enum Command {
     Check(CheckCommand),
 
     /// Start the language server
+    #[cfg(feature = "server")]
     Server(ServerCommand),
 
     /// Display ty's version
@@ -323,6 +324,7 @@ impl CheckCommand {
     }
 }
 
+#[cfg(feature = "server")]
 #[derive(Debug, Parser)]
 pub(crate) struct ServerCommand {
     /// Print the absolute path to the ty executable to use for the current folder.

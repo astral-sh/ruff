@@ -31,8 +31,8 @@ ruff_ranged_value = { workspace = true }
 ty_combine = { workspace = true }
 ty_project = { workspace = true, features = ["zstd", "junit"] }
 ty_python_semantic = { workspace = true, features = ["serde"] }
-ty_server = { workspace = true }
-ty_site_packages = { workspace = true }
+ty_server = { workspace = true, optional = true }
+ty_site_packages = { workspace = true, optional = true }
 ty_static = { workspace = true }
 
 anyhow = { workspace = true }
@@ -74,8 +74,9 @@ toml = { workspace = true }
 zip = { workspace = true }
 
 [features]
-default = []
-test-uv = ["ty_server/test-uv"]
+default = ["server"]
+server = ["dep:ty_server", "dep:ty_site_packages"]
+test-uv = ["ty_project/test-uv", "ty_server?/test-uv"]
 
 [lints]
 workspace = true

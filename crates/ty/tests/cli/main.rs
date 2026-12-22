@@ -8,6 +8,7 @@ mod python_environment;
 mod rule;
 mod rule_selection;
 mod scripts;
+#[cfg(feature = "server")]
 mod server;
 mod uv_workspace;
 

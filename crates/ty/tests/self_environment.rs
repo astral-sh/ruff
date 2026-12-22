@@ -356,6 +356,7 @@ fn ty_system_environment_and_local_venv() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "server")]
 #[test]
 fn find_does_not_fall_back_to_path_or_own_executable() -> anyhow::Result<()> {
     let _lock = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
