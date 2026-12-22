@@ -831,6 +831,23 @@ def possible_alias(x: Literal[Code.A]) -> int:
             return 0
 ```
 
+We can rule out `case Mixed.B` for `Mixed.A` because `"a" != "b"`, regardless of the value of
+`Mixed.C`.
+
+```py
+from typing import assert_never
+
+class Mixed(StrEnum):
+    A = "a"
+    B = "b"
+    C = "A".lower()
+
+def known_values(x: Literal[Mixed.A]) -> None:
+    match x:
+        case Mixed.B:
+            assert_never(x)
+```
+
 ## Exhaustiveness checking for type variables with bounds or constraints
 
 ```toml
