@@ -34,6 +34,7 @@ impl Document {
         #[derive(Debug)]
         enum Enclosing<'a> {
             Group(&'a tag::Group),
+            Tail(&'a tag::Group),
             ConditionalGroup(&'a tag::ConditionalGroup),
             FitsExpanded {
                 tag: &'a tag::FitsExpanded,
@@ -45,7 +46,12 @@ impl Document {
             },
         }
 
-        fn expand_parent(enclosing: &[Enclosing]) {
+        fn expand_parent(mut enclosing: &[Enclosing]) {
+            // A forced break in a tail can coexist with a flat head. It still
+            // forces a break in the nearest enclosing group outside the tail.
+            while let Some((Enclosing::Tail(_), rest)) = enclosing.split_last() {
+                enclosing = rest;
+            }
             match enclosing.last() {
                 Some(Enclosing::Group(group)) => group.propagate_expand(),
                 Some(Enclosing::ConditionalGroup(group)) => group.propagate_expand(),
@@ -66,8 +72,19 @@ impl Document {
                         enclosing.push(Enclosing::Group(group));
                         false
                     }
+                    FormatElement::Marker(id) => {
+                        if let Some(parent) = enclosing.last_mut()
+                            && let Enclosing::Group(group) = *parent
+                        {
+                            debug_assert_eq!(group.id(), Some(*id));
+                            *parent = Enclosing::Tail(group);
+                        }
+                        false
+                    }
                     FormatElement::Tag(Tag::EndGroup) => match enclosing.pop() {
-                        Some(Enclosing::Group(group)) => !group.mode().is_flat(),
+                        Some(Enclosing::Tail(group) | Enclosing::Group(group)) => {
+                            !group.mode().is_flat()
+                        }
                         _ => false,
                     },
                     FormatElement::Tag(Tag::StartBestFitParenthesize { .. }) => {
@@ -341,6 +358,7 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         write!(f, [token("empty_line")])?;
                     }
                 },
+                FormatElement::Marker(id) => write!(f, [text(&std::format!("marker({id:?})"))])?,
                 FormatElement::ExpandParent => {
                     write!(f, [token("expand_parent")])?;
                 }
@@ -457,6 +475,7 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                     }
 
                     match tag {
+                        StartContinueIndent => write!(f, [token("continue_indent(")])?,
                         StartIndent => {
                             write!(f, [token("indent(")])?;
                         }
@@ -508,6 +527,9 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                                 )?;
                             }
 
+                            if group.defer_nested_breaks {
+                                write!(f, [token("defer_nested_breaks: true,"), space()])?;
+                            }
                             match group.mode() {
                                 GroupMode::Flat => {}
                                 GroupMode::Expand => {
@@ -519,8 +541,11 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             }
                         }
 
-                        StartBestFitParenthesize { id } => {
+                        StartBestFitParenthesize { id, flat_children } => {
                             write!(f, [token("best_fit_parenthesize(")])?;
+                            if *flat_children {
+                                write!(f, [token("flat_children: true,"), space()])?;
+                            }
 
                             if let Some(group_id) = id {
                                 write!(

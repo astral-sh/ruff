@@ -474,7 +474,7 @@ type A[
 
 ## An annotation with its own parentheses
 
-At width 21, the call and subscript can break inside their delimiters. The attribute and
+In preview at width 21, the call and subscript can break inside their delimiters. The attribute and
 joined string need parentheses around the value to keep the annotation on one line.
 At width 16, even the opening parenthesis won't fit, so we split the annotation.
 
@@ -553,7 +553,7 @@ The trailing comma inside the interpolation prevents flattening the string. Keep
 comment when falling back to multiline formatting.
 
 ```py
-d[i  # index
+d[i  # type: ignore[attr-defined]
 ] = f"{
     g(x,)
 }"
@@ -565,7 +565,7 @@ d[i  # index
 
 ```py {data-mdtest="snapshot"}
 d[
-    i  # index
+    i  # type: ignore[attr-defined]
 ] = f"{
     g(
         x,
@@ -580,5 +580,106 @@ d[
         )
     }"
     "b"
+)
+```
+
+## Keeping an annotation together
+
+In preview, the opening parenthesis in `foo(` doesn't fit, but the one after the assignment
+operator does. Keep the annotation together, even when its brackets could split.
+A comment on the call should stay separate from a type ignore on the statement.
+
+```toml
+line-width = 14
+```
+
+```py
+x: A | [B] = foo(a,b,c)
+x: A | [B] = (foo(a,b)  # rhs
+)  # type: ignore[attr-defined]
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+x: A | [
+    B
+] = foo(
+    a, b, c
+)
+x: A | [
+    B
+] = foo(
+    a, b
+)  # rhs  # type: ignore[attr-defined]
+
+# --- preview
+x: A | [B] = (
+    foo(
+        a,
+        b,
+        c,
+    )
+)
+x: A | [B] = (
+    foo(
+        a, b
+    )  # rhs
+)  # type: ignore[attr-defined]
+```
+
+## A flattened lambda default in the target
+
+The trailing comma is removed when the lambda's parameters are flattened. Its
+request to expand the enclosing group should disappear with it on the first pass.
+
+```toml
+line-width = 40
+```
+
+```py
+x: A | [lambda key=f(x,y,): g(key)] = f(a,b)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+x: A | [
+    lambda key=f(x, y): g(key)
+] = f(a, b)
+
+# --- preview
+x: A | [lambda key=f(x, y): g(key)] = f(
+    a, b
+)
+```
+
+## A callee that doesn't fit after the annotation
+
+In preview, wrapping the value keeps the annotation on one line.
+After joining two strings, the same rule should apply to the single string.
+
+```toml
+line-width = 88
+```
+
+```py
+results[item]: Event | (ModelTrainingCompleted | ModelTrainingCancelled) = choose_default_event_for_task(current_task, fallback)
+results[item]: Event | (ModelTrainingCompleted | ModelTrainingCancelled) = "default_" "event_instance"
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+results[item]: Event | (
+    ModelTrainingCompleted | ModelTrainingCancelled
+) = choose_default_event_for_task(current_task, fallback)
+results[item]: Event | (
+    ModelTrainingCompleted | ModelTrainingCancelled
+) = "default_event_instance"
+
+# --- preview
+results[item]: Event | (ModelTrainingCompleted | ModelTrainingCancelled) = (
+    choose_default_event_for_task(current_task, fallback)
+)
+results[item]: Event | (ModelTrainingCompleted | ModelTrainingCancelled) = (
+    "default_event_instance"
 )
 ```

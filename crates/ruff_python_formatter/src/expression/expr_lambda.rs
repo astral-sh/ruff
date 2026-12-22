@@ -105,7 +105,15 @@ impl FormatNodeRule<ExprLambda> for FormatExprLambda {
 
             // Try to keep the parameters on a single line, unless there are intervening comments.
             if !comments.contains_comments(parameters.into()) {
+                // A trailing comma in a default cannot force a break once its
+                // parameters are flattened. Otherwise the comma disappears but
+                // the enclosing assignment can still break on the first pass.
+                let discard_expansion =
+                    crate::preview::is_split_assignment_value_first_enabled(f.context());
                 let mut buffer = RemoveSoftLinesBuffer::new(f);
+                if discard_expansion {
+                    buffer = buffer.discard_expansion();
+                }
                 write!(
                     buffer,
                     [parameters
@@ -402,6 +410,12 @@ impl Format<PyFormatContext<'_>> for FormatBody<'_> {
         // )
         // ```
         else if matches!(body, Expr::Call(_) | Expr::Subscript(_)) {
+            if crate::preview::is_split_assignment_value_first_enabled(f.context()) {
+                return crate::builders::wrap_first_line(
+                    &body.format().with_options(Parentheses::Never),
+                )
+                .fmt(f);
+            }
             let unparenthesized = body.format().with_options(Parentheses::Never).memoized();
             if unparenthesized.inspect(f)?.will_break() {
                 expand_parent().fmt(f)?;

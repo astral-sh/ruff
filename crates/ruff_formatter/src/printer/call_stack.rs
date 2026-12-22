@@ -15,6 +15,10 @@ pub(super) enum StackFrameKind {
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]
 pub(super) struct StackFrame {
     kind: StackFrameKind,
+    /// A marker is a direct child of its group. Only the group that started
+    /// its own fit trial can let the tail break independently. Keeping this
+    /// on the frame prevents nested groups from inheriting that decision.
+    owns_tail: bool,
     args: PrintElementArgs,
 }
 
@@ -45,6 +49,13 @@ impl PrintElementArgs {
 
     pub(super) fn measure_mode(self) -> MeasureMode {
         self.measure_mode
+    }
+
+    pub(super) fn continue_indent(mut self, pending: Indentation) -> Self {
+        if !pending.is_empty() {
+            self.indent = pending;
+        }
+        self
     }
 
     pub(super) fn indentation(self) -> Indentation {
@@ -114,6 +125,7 @@ pub(super) trait CallStack {
             Some(StackFrame {
                 kind: StackFrameKind::Tag(actual_kind),
                 args,
+                ..
             }) if actual_kind == kind => Ok(args),
             // Start / End kind don't match
             Some(StackFrame {
@@ -179,10 +191,37 @@ pub(super) trait CallStack {
         }
     }
 
+    /// Start the independent tail only for the group being measured. A
+    /// surrounding flat group still owns its decision, but its preference
+    /// for a flat prefix ends at the marker.
+    fn enter_tail(&mut self) -> PrintResult<()> {
+        let frame = self
+            .stack()
+            .top()
+            .expect("Expected `stack` to never be empty.");
+        let mut args = frame.args;
+        if frame.owns_tail {
+            args = args.with_print_mode(PrintMode::Expanded);
+        } else if args.measure_mode() != MeasureMode::FlatPrefix {
+            return Ok(());
+        }
+        self.pop(TagKind::Group)?;
+        self.push(
+            TagKind::Group,
+            args.with_measure_mode(MeasureMode::FirstLine),
+        );
+        Ok(())
+    }
+
     /// Creates a new stack frame for a [`FormatElement::Tag`] of `kind` with `args` as the call arguments.
     fn push(&mut self, kind: TagKind, args: PrintElementArgs) {
+        self.push_frame(kind, args, false);
+    }
+
+    fn push_frame(&mut self, kind: TagKind, args: PrintElementArgs, owns_tail: bool) {
         self.stack_mut().push(StackFrame {
             kind: StackFrameKind::Tag(kind),
+            owns_tail,
             args,
         });
     }
@@ -196,6 +235,7 @@ impl PrintCallStack {
     pub(super) fn new(args: PrintElementArgs) -> Self {
         Self(vec![StackFrame {
             kind: StackFrameKind::Root,
+            owns_tail: false,
             args,
         }])
     }
@@ -244,3 +284,7 @@ impl<'a> CallStack for FitsCallStack<'a> {
         &mut self.stack
     }
 }
+
+// Every push and pop copies the frame, including for documents without markers.
+#[cfg(target_pointer_width = "64")]
+static_assertions::assert_eq_size!(StackFrame, [u8; 8]);
