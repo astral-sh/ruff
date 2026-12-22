@@ -305,6 +305,13 @@ precedence over the `ruff.toml` file, and the `ruff.toml` file will take precede
 the `pyproject.toml` file.
 
 ### Inferring the Python version
+
+In [preview](preview.md), `extend` inherits only the `[tool.ruff]` settings from a
+`pyproject.toml`. For example, if your project supports Python 3.8 and extends a project
+that requires Python 3.12, Ruff ignores the other project's `requires-python`. To share a
+Python target across projects, set [`target-version`](settings.md#target-version) in the
+shared Ruff settings.
+
 When no discovered configuration specifies a [`target-version`](settings.md#target-version), Ruff will attempt to fall back to the minimum version compatible with the `requires-python` field in a nearby `pyproject.toml`.
 The rules for this behavior are as follows:
 

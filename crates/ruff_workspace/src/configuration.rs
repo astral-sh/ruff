@@ -14,7 +14,7 @@ use itertools::Itertools;
 use log::debug;
 use regex::Regex;
 use ruff_linter::codes::Category;
-use ruff_linter::preview::is_warn_on_unknown_selectors_enabled;
+use ruff_linter::preview::{is_extend_ruff_only_enabled, is_warn_on_unknown_selectors_enabled};
 use rustc_hash::{FxHashMap, FxHashSet};
 use shellexpand;
 use shellexpand::LookupError;
@@ -199,6 +199,9 @@ pub struct Configuration {
     pub namespace_packages: Option<Vec<PathBuf>>,
     pub src: Option<Vec<PathBuf>>,
     pub target_version: Option<ast::PythonVersion>,
+    /// A target inferred from `project.requires-python`. After resolving a chain, only
+    /// a requirement inherited from an extended file can remain here.
+    pub requires_python: Option<ast::PythonVersion>,
     pub per_file_target_version: Option<Vec<PerFileTargetVersion>>,
 
     // Global formatting options
@@ -211,6 +214,12 @@ pub struct Configuration {
 }
 
 impl Configuration {
+    /// Override any configured or inferred target in both stable and preview.
+    pub fn set_target_version(&mut self, version: ast::PythonVersion) {
+        self.target_version = Some(version);
+        self.requires_python = None;
+    }
+
     pub fn into_settings(self, project_root: &Path) -> Result<Settings> {
         self.into_settings_impl(project_root, false)
     }
@@ -230,9 +239,15 @@ impl Configuration {
             validate_required_version(required_version)?;
         }
 
-        let linter_target_version = TargetVersion(self.target_version);
-        let target_version = self.target_version.unwrap_or_default();
         let global_preview = self.preview.unwrap_or_default();
+        // CLI and editor overrides can change preview after resolving `extend`.
+        let target_version = if is_extend_ruff_only_enabled(global_preview) {
+            self.target_version
+        } else {
+            self.requires_python.or(self.target_version)
+        };
+        let linter_target_version = TargetVersion(target_version);
+        let target_version = target_version.unwrap_or_default();
 
         let format = self.format;
         let format_defaults = FormatterSettings::default();
@@ -605,6 +620,7 @@ impl Configuration {
                 .map(|src| resolve_src(&src, project_root))
                 .transpose()?,
             target_version: options.target_version.map(ast::PythonVersion::from),
+            requires_python: None,
             per_file_target_version: options.per_file_target_version.map(|versions| {
                 versions
                     .into_iter()
@@ -664,6 +680,12 @@ impl Configuration {
             show_fixes: self.show_fixes.or(config.show_fixes),
             src: self.src.or(config.src),
             target_version: self.target_version.or(config.target_version),
+            // On stable, the first target in the chain wins even if it was inferred.
+            requires_python: if self.target_version.is_some() {
+                self.requires_python
+            } else {
+                self.requires_python.or(config.requires_python)
+            },
             per_file_target_version: self
                 .per_file_target_version
                 .or(config.per_file_target_version),
@@ -681,19 +703,28 @@ impl Configuration {
         mut self,
         origin: ConfigurationOrigin<'_>,
         initial_config_path: &Path,
+        extended_projects: &[PathBuf],
     ) -> Self {
-        let directory = match origin {
+        let fallback = match origin {
             ConfigurationOrigin::Ancestor if self.target_version.is_none() => {
-                initial_config_path.parent()
+                initial_config_path.parent().and_then(|directory| {
+                    pyproject::find_fallback_target_version_excluding(directory, extended_projects)
+                })
             }
             // The `requires-python` constraint from the `pyproject.toml` takes precedence
             // over the `target-version` from the user configuration.
-            ConfigurationOrigin::UserSettings { fallback_directory } => Some(fallback_directory),
+            ConfigurationOrigin::UserSettings { fallback_directory } => {
+                pyproject::find_fallback_target_version(fallback_directory)
+            }
             _ => None,
         };
-        if let Some(version) = directory.and_then(pyproject::find_fallback_target_version) {
+        if let Some(version) = fallback {
             debug!("Derived `target-version` from `requires-python`: {version:?}");
-            self.target_version = Some(version.into());
+            if matches!(origin, ConfigurationOrigin::UserSettings { .. }) {
+                self.set_target_version(version.into());
+            } else {
+                self.target_version = Some(version.into());
+            }
         }
         self
     }

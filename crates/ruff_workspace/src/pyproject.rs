@@ -142,15 +142,21 @@ pub(super) fn check_required_version(value: &toml::de::DeTable, table_path: &[&s
     Ok(())
 }
 
-/// Derive target version from `required-version` in `pyproject.toml`, if
+/// Derive the target version from `requires-python` in `pyproject.toml`, if
 /// such a file exists in an ancestor directory.
 pub fn find_fallback_target_version<P: AsRef<Path>>(path: P) -> Option<PythonVersion> {
-    for directory in path.as_ref().ancestors() {
-        if let Some(fallback) = get_fallback_target_version(directory) {
-            return Some(fallback);
-        }
-    }
-    None
+    find_fallback_target_version_excluding(path.as_ref(), &[])
+}
+
+/// Skip extended projects so an ancestor lookup cannot reintroduce their Python requirements.
+pub(super) fn find_fallback_target_version_excluding(
+    path: &Path,
+    extended: &[PathBuf],
+) -> Option<PythonVersion> {
+    path.ancestors()
+        .map(|dir| dir.join("pyproject.toml"))
+        .filter(|path| !extended.contains(path))
+        .find_map(|path| get_fallback_target_version(&path))
 }
 
 /// Find the path to the user-specific `pyproject.toml` or `ruff.toml`, if it
@@ -178,44 +184,35 @@ pub fn find_user_settings_toml() -> Option<PathBuf> {
     None
 }
 
-/// Load `Options` from a `pyproject.toml` or `ruff.toml` file.
-pub(super) fn load_options<P: AsRef<Path>>(path: P) -> Result<Options> {
-    let path = path.as_ref();
+/// Load Ruff options and any target inferred from the project's Python requirement.
+pub(super) fn load_options(path: &Path) -> Result<(Options, Option<PythonVersion>)> {
     if path.ends_with("pyproject.toml") {
         let pyproject = parse_pyproject_toml(path)?;
-        let mut ruff = pyproject
+        let ruff = pyproject
             .tool
             .and_then(|tool| tool.ruff)
             .unwrap_or_default();
-        if ruff.target_version.is_none() {
-            if let Some(project) = pyproject.project {
-                if let Some(requires_python) = project.requires_python {
-                    ruff.target_version = get_minimum_supported_version(&requires_python);
-                }
-            }
-        }
-        Ok(ruff)
+        let inferred = pyproject
+            .project
+            .and_then(|project| project.requires_python)
+            .as_ref()
+            .and_then(get_minimum_supported_version);
+        Ok((ruff, inferred))
     } else {
-        let ruff = parse_ruff_toml(path);
-        if let Ok(ruff) = ruff {
-            if ruff.target_version.is_none() {
-                debug!("No `target-version` found in `{}`", path.display());
-            }
-            Ok(ruff)
-        } else {
-            ruff
+        let ruff = parse_ruff_toml(path)?;
+        if ruff.target_version.is_none() {
+            debug!("No `target-version` found in `{}`", path.display());
         }
+        Ok((ruff, None))
     }
 }
 
-/// Extract `target-version` from `pyproject.toml` in the given directory
-/// if the file exists and has `requires-python`.
-fn get_fallback_target_version(dir: &Path) -> Option<PythonVersion> {
-    let pyproject_path = dir.join("pyproject.toml");
+/// Extract `target-version` from a `pyproject.toml` if it exists and has `requires-python`.
+fn get_fallback_target_version(pyproject_path: &Path) -> Option<PythonVersion> {
     if !pyproject_path.exists() {
         return None;
     }
-    let parsed_pyproject = parse_pyproject_toml(&pyproject_path);
+    let parsed_pyproject = parse_pyproject_toml(pyproject_path);
 
     let pyproject = match parsed_pyproject {
         Ok(pyproject) => pyproject,

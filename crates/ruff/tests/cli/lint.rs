@@ -3716,6 +3716,49 @@ from typing import Union;foo: Union[int, str] = 1
 }
 
 #[test]
+fn extend_ignores_requires_python_in_preview() -> Result<()> {
+    let fixture = CliTest::with_files([
+        ("ruff.toml", "extend = 'shared/pyproject.toml'"),
+        ("pyproject.toml", "[project]\nrequires-python = '>=3.8'"),
+        (
+            "shared/pyproject.toml",
+            r"
+            [project]
+            requires-python = '>=3.12'
+
+            [tool.ruff]
+            extend = 'base.toml'
+            lint.select = ['UP006']
+            ",
+        ),
+        ("shared/base.toml", ""),
+    ])?;
+
+    let source = "from typing import List\nx: List[int]\n";
+    let fixed = "from typing import List\nx: list[int]\n";
+    let fix = |args: &[&str]| -> Result<String> {
+        fixture.write_file("test.py", source)?;
+        let output = fixture
+            .check_command()
+            .args(args)
+            .args(["--fix", "test.py"])
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        fixture.read_file("test.py")
+    };
+
+    // The local project still supports Python 3.8, where list[int] fails at runtime.
+    assert_eq!(fix(&["--preview"])?, source);
+    assert_eq!(fix(&["--no-preview"])?, fixed);
+    assert_eq!(fix(&["--no-preview", "--target-version", "py38"])?, source);
+
+    // An explicit target further up the chain still applies.
+    fixture.write_file("shared/base.toml", "target-version = 'py311'")?;
+    assert_eq!(fix(&["--preview"])?, fixed);
+    Ok(())
+}
+
+#[test]
 fn checks_notebooks_in_stable() -> anyhow::Result<()> {
     let fixture = CliTest::new()?;
     fixture.write_file(

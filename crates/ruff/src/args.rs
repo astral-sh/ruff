@@ -1506,7 +1506,7 @@ impl ConfigurationTransformer for ExplicitConfigOverrides {
             config.show_fixes = Some(*show_fixes);
         }
         if let Some(target_version) = &self.target_version {
-            config.target_version = Some(*target_version);
+            config.set_target_version(*target_version);
         }
         if let Some(extension) = &self.extension {
             config.extension = Some(extension.iter().cloned().collect());

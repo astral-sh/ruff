@@ -356,6 +356,11 @@ pub const fn is_script_metadata_enabled(preview: PreviewMode) -> bool {
     preview.is_enabled()
 }
 
+/// Whether `extend` inherits only Ruff settings from a `pyproject.toml`.
+pub const fn is_extend_ruff_only_enabled(preview: PreviewMode) -> bool {
+    preview.is_enabled()
+}
+
 // https://github.com/astral-sh/ruff/pull/26113
 pub const fn is_warn_on_unknown_selectors_enabled(preview: PreviewMode) -> bool {
     preview.is_enabled()

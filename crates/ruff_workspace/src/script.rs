@@ -189,7 +189,7 @@ pub fn script(
         Some(resolve(configuration, &root)?)
     } else if let Some(version) = requires_python.and_then(get_minimum_supported_version) {
         let mut configuration = project.configuration.clone();
-        configuration.target_version = Some(version.into());
+        configuration.set_target_version(version.into());
         // The script's requirement replaces the project's per-file targets too.
         configuration.per_file_target_version = Some(Vec::new());
         Some(resolve(
@@ -274,7 +274,7 @@ fn inline_configuration(
     }
 
     if let Some(extend) = &configuration.extend {
-        let base = resolve_configuration(&root.join(extend), ConfigurationOrigin::Unknown)?;
+        let base = resolve_configuration(&root.join(extend), ConfigurationOrigin::Extended)?;
         configuration = configuration.combine(base);
     }
 

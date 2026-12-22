@@ -380,7 +380,7 @@ fn resolve_configuration_with_cache(
 
         let project_root = origin.project_root(&path);
         let load = || {
-            let options = pyproject::load_options(&path).with_context(|| {
+            let (options, inferred) = pyproject::load_options(&path).with_context(|| {
                 if configurations.is_empty() {
                     format!(
                         "Failed to load configuration `{path}`",
@@ -398,7 +398,12 @@ fn resolve_configuration_with_cache(
                     )
                 }
             })?;
-            Configuration::from_options(options, Some(&path), project_root)
+            let mut configuration =
+                Configuration::from_options(options, Some(&path), project_root)?;
+            if configuration.target_version.is_none() {
+                configuration.requires_python = inferred.map(Into::into);
+            }
+            Ok(configuration)
         };
         let configuration = if let Some(cache) = configuration_cache {
             cache.get_or_try_insert_with(&path, project_root, load)?
@@ -423,14 +428,23 @@ fn resolve_configuration_with_cache(
     // Merge the configurations, in order.
     let mut configurations = configurations.into_iter();
     let (config_path, mut configuration) = configurations.next().unwrap();
-    for (_, extend) in configurations {
+    // The same cached file can be the project configuration or an `extend` target.
+    // Only the project's own Python requirement applies in both stable and preview.
+    if !matches!(origin, ConfigurationOrigin::Extended) {
+        configuration.target_version = configuration
+            .target_version
+            .or(configuration.requires_python.take());
+    }
+    let mut extended_projects = Vec::new();
+    for (path, extend) in configurations {
+        if extend.requires_python.is_some() {
+            extended_projects.push(path);
+        }
         configuration = configuration.combine(extend);
     }
 
-    Ok((
-        config_path,
-        configuration.apply_fallbacks(origin, initial_config_path),
-    ))
+    let configuration = configuration.apply_fallbacks(origin, &config_path, &extended_projects);
+    Ok((config_path, configuration))
 }
 
 /// Resolve settings from a configuration file, reusing configuration files shared by the traversal.
@@ -461,6 +475,8 @@ pub fn resolve_root_settings(
 pub enum ConfigurationOrigin<'a> {
     /// Origin is unknown to the caller
     Unknown,
+    /// An `extend` path from inline script configuration.
+    Extended,
     /// User specified path to specific configuration file
     UserSpecified,
     /// User-level configuration (e.g. in `~/.config/ruff/pyproject.toml`)
@@ -475,7 +491,7 @@ pub enum ConfigurationOrigin<'a> {
 impl ConfigurationOrigin<'_> {
     fn project_root(self, path: &Path) -> &Path {
         match self {
-            Self::Unknown | Self::Ancestor => path
+            Self::Unknown | Self::Ancestor | Self::Extended => path
                 .parent()
                 .expect("Expected pyproject.toml file to be in parent directory"),
             Self::UserSpecified | Self::UserSettings { .. } => &path_dedot::CWD,
@@ -1231,6 +1247,33 @@ mod tests {
         assert_eq!(
             resolved.settings.linter.unresolved_target_version.0,
             Some(PythonVersion::Py312.into())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn extend_skips_requires_python_during_ancestor_lookup() -> Result<()> {
+        let root = TempDir::new()?;
+        std::fs::write(
+            root.path().join("pyproject.toml"),
+            "[project]\nrequires-python = '>=3.9'",
+        )?;
+        let parent = root.path().join("parent");
+        create_dir(&parent)?;
+        std::fs::write(
+            parent.join("pyproject.toml"),
+            "[project]\nrequires-python = '>=3.12'\n[tool.ruff]\npreview = true",
+        )?;
+        let package = parent.join("package");
+        create_dir(&package)?;
+        let config = package.join("ruff.toml");
+        std::fs::write(&config, "extend = '../pyproject.toml'")?;
+
+        let project =
+            resolve_root_settings(&config, &NoOpTransformer, ConfigurationOrigin::Ancestor)?;
+        assert_eq!(
+            project.settings.linter.unresolved_target_version.0,
+            Some(PythonVersion::Py39.into())
         );
         Ok(())
     }
