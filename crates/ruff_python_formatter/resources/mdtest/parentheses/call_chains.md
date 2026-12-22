@@ -460,7 +460,6 @@ after the closing parenthesis.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 (
     (
         df1_aaaaaaaaaaaa.merge().groupby(
@@ -468,13 +467,6 @@ after the closing parenthesis.
         )
     ).sum()
 )
-
-# --- preview
-(
-    df1_aaaaaaaaaaaa.merge().groupby(
-        1,
-    )
-).sum()
 ```
 
 With two calls outside the parentheses we use fluent style for the outer chain. Both `.sum()`
@@ -531,13 +523,15 @@ break before `.merge()`. The lone `.sum()` stays beside the closing parenthesis.
 
 # --- preview
 (
-    df1_aaaaaaaaaaaa
-    .merge()
-    .groupby(
-        1,
-    )
-    .bar()
-).sum()
+    (
+        df1_aaaaaaaaaaaa
+        .merge()
+        .groupby(
+            1,
+        )
+        .bar()
+    ).sum()
+)
 ```
 
 Here both chains use fluent style. The inner calls line up with one another, one level deeper
