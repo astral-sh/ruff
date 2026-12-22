@@ -3,13 +3,22 @@ name: Select pull request reviewers
 on:
   workflow_dispatch:
     inputs:
-      pull_request:
+      pull-request:
         description: Pull request number
-        required: true
+        required: false
+        type: string
+      head-sha:
+        description: Pull request head commit
+        required: false
+        type: string
+      # Remove these aliases once all dispatchers send kebab-case inputs.
+      pull_request:
+        description: "Legacy alias for pull-request"
+        required: false
         type: string
       head_sha:
-        description: Pull request head commit
-        required: true
+        description: "Legacy alias for head-sha"
+        required: false
         type: string
 
 permissions: {}
@@ -21,7 +30,11 @@ jobs:
   assign:
     if: >-
       github.repository == 'astral-sh/ruff' &&
-      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (inputs.pull-request || inputs.pull_request) &&
+      !(inputs.pull-request && inputs.pull_request) &&
+      (inputs.head-sha || inputs.head_sha) &&
+      !(inputs.head-sha && inputs.head_sha)
     runs-on: github-ubuntu-24.04-x86_64-2
     timeout-minutes: 10
     environment:
@@ -66,8 +79,8 @@ jobs:
       - name: Request a reviewer
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          PULL_REQUEST: ${{ inputs.pull_request }}
-          HEAD_SHA: ${{ inputs.head_sha }}
+          PULL_REQUEST: ${{ inputs.pull-request || inputs.pull_request }}
+          HEAD_SHA: ${{ inputs.head-sha || inputs.head_sha }}
           REVIEWER_STATE: ${{ runner.temp }}/reviewer-state-${{ github.run_id }}-${{ github.run_attempt }}.json
           NEXT_REVIEWER_STATE: ${{ runner.temp }}/reviewer-state-next-${{ github.run_id }}-${{ github.run_attempt }}.json
         run: >-

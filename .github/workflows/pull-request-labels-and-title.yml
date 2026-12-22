@@ -3,20 +3,34 @@ name: Label pull requests and prefix ty titles
 on:
   workflow_dispatch:
     inputs:
-      pull_request:
+      pull-request:
         description: Pull request number
-        required: true
+        required: false
+        type: string
+      head-sha:
+        description: Pull request head commit
+        required: false
+        type: string
+      # Remove these aliases once all dispatchers send kebab-case inputs.
+      pull_request:
+        description: "Legacy alias for pull-request"
+        required: false
         type: string
       head_sha:
-        description: Pull request head commit
-        required: true
+        description: "Legacy alias for head-sha"
+        required: false
         type: string
 
 permissions: {}
 
 jobs:
   labels-and-title:
-    if: github.repository == 'astral-sh/ruff' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'astral-sh/ruff' && github.ref == 'refs/heads/main' &&
+      (inputs.pull-request || inputs.pull_request) &&
+      !(inputs.pull-request && inputs.pull_request) &&
+      (inputs.head-sha || inputs.head_sha) &&
+      !(inputs.head-sha && inputs.head_sha)
     runs-on: github-ubuntu-24.04-x86_64-2
     timeout-minutes: 5
     environment:
@@ -46,8 +60,8 @@ jobs:
       - name: Apply matching labels and prefix ty-only PR titles
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-          PULL_REQUEST: ${{ inputs.pull_request }}
-          HEAD_SHA: ${{ inputs.head_sha }}
+          PULL_REQUEST: ${{ inputs.pull-request || inputs.pull_request }}
+          HEAD_SHA: ${{ inputs.head-sha || inputs.head_sha }}
         run: >-
           uv run --locked --script scripts/pull_request_labels_and_title.py
           --pull-request "$PULL_REQUEST" --head-sha "$HEAD_SHA"
