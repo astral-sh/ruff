@@ -9,34 +9,24 @@ use crate::prelude::*;
 use crate::statement::clause::{ClauseHeader, clause};
 use crate::statement::suite::SuiteKind;
 
-#[derive(Copy, Clone, Default)]
-pub(crate) enum ExceptHandlerKind {
-    #[default]
-    Regular,
-    Starred,
-}
-
 #[derive(Default)]
 pub struct FormatExceptHandler {
-    pub(crate) except_handler_kind: ExceptHandlerKind,
-    pub(crate) last_suite_in_statement: bool,
+    last_suite_in_statement: bool,
 }
 
 impl FormatRuleWithOptions<ExceptHandler, PyFormatContext<'_>> for FormatExceptHandler {
-    type Options = FormatExceptHandler;
+    type Options = bool;
 
     fn with_options(mut self, options: Self::Options) -> Self {
-        self.except_handler_kind = options.except_handler_kind;
-        self.last_suite_in_statement = options.last_suite_in_statement;
+        self.last_suite_in_statement = options;
         self
     }
 }
 
 impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
     fn fmt_fields(&self, item: &ExceptHandler, f: &mut PyFormatter) -> FormatResult<()> {
-        let except_handler_kind = self.except_handler_kind;
         let ExceptHandler {
-            is_star: _,
+            is_star,
             range: _,
             node_index: _,
             type_,
@@ -52,16 +42,7 @@ impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
             [clause(
                 ClauseHeader::ExceptHandler(item),
                 &format_with(|f: &mut PyFormatter| {
-                    write!(
-                        f,
-                        [
-                            token("except"),
-                            match except_handler_kind {
-                                ExceptHandlerKind::Regular => None,
-                                ExceptHandlerKind::Starred => Some(token("*")),
-                            }
-                        ]
-                    )?;
+                    write!(f, [token(if *is_star { "except*" } else { "except" })])?;
 
                     match type_.as_deref() {
                         // For tuples of exception types without an `as` name and on 3.14+, the

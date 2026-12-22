@@ -140,6 +140,23 @@ def test5():
         b
 ```
 
+Selecting just the header of an `except*` clause must preserve the star. Removing it would
+change how Python handles exception groups.
+
+```py
+try:
+    work(  )
+<RANGE_START>except*   ValueError:<RANGE_END>
+    recover(  )
+```
+
+```py {data-mdtest="snapshot"}
+try:
+    work(  )
+except* ValueError:
+    recover(  )
+```
+
 ## Decorators
 
 A selection can include a decorator alone or extend into the decorated function's signature.

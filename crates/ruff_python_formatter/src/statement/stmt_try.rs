@@ -5,7 +5,6 @@ use ruff_text_size::Ranged;
 use crate::comments;
 use crate::comments::SourceComment;
 use crate::comments::leading_alternate_branch_comments;
-use crate::other::except_handler::{ExceptHandlerKind, FormatExceptHandler};
 use crate::prelude::*;
 use crate::statement::Stmt;
 use crate::statement::clause::{ClauseHeader, ElseClause, clause};
@@ -34,11 +33,6 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
 
         for handler in handlers {
             let handler_comments = comments_info.leading(handler);
-            let except_handler_kind = if handler.is_star {
-                ExceptHandlerKind::Starred
-            } else {
-                ExceptHandlerKind::Regular
-            };
             let last_suite_in_statement =
                 handler == handlers.last().unwrap() && orelse.is_empty() && finalbody.is_empty();
 
@@ -46,10 +40,7 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
                 f,
                 [
                     leading_alternate_branch_comments(handler_comments, previous_node),
-                    &handler.format().with_options(FormatExceptHandler {
-                        except_handler_kind,
-                        last_suite_in_statement
-                    })
+                    &handler.format().with_options(last_suite_in_statement)
                 ]
             )?;
             previous_node = handler.body.last();
