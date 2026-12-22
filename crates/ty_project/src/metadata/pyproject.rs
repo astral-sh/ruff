@@ -41,7 +41,8 @@ pub enum PyProjectError {
     },
 }
 
-/// The subset of a `pyproject.toml` read when the full parse fails. See [`RequiredVersionOnly`].
+/// The subset of a `pyproject.toml` or a script's inline metadata read when the full parse fails.
+/// See [`RequiredVersionOnly`].
 #[derive(Deserialize)]
 struct PyProjectRequiredVersionOnly {
     tool: Option<ToolRequiredVersionOnly>,
@@ -50,6 +51,19 @@ struct PyProjectRequiredVersionOnly {
 #[derive(Deserialize)]
 struct ToolRequiredVersionOnly {
     ty: Option<RequiredVersionOnly>,
+}
+
+/// Checks `running_version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
+/// inline metadata that doesn't parse as a whole.
+///
+/// Returns `None` if the version matches or if `required-version` is missing or can't be read.
+pub(crate) fn required_version_mismatch(
+    content: &str,
+    running_version: Option<&Version>,
+) -> Option<RequiredVersionError> {
+    let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
+    let required_version = pyproject.tool?.ty?.required_version?;
+    required_version.check(running_version).err()
 }
 
 impl PyProject {
@@ -70,17 +84,7 @@ impl PyProject {
         running_version: Option<&Version>,
     ) -> Result<Self, PyProjectError> {
         let mut pyproject: Self = toml::from_str(content).map_err(|source| {
-            if let Ok(PyProjectRequiredVersionOnly {
-                tool:
-                    Some(ToolRequiredVersionOnly {
-                        ty:
-                            Some(RequiredVersionOnly {
-                                required_version: Some(required_version),
-                            }),
-                    }),
-            }) = toml::from_str(content)
-                && let Err(mismatch) = required_version.check(running_version)
-            {
+            if let Some(mismatch) = required_version_mismatch(content, running_version) {
                 PyProjectError::RequiredVersion { mismatch, source }
             } else {
                 PyProjectError::TomlSyntax(source)
