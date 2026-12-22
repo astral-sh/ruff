@@ -660,17 +660,127 @@ def paginate():
 
 ### Loop bodies that are guaranteed to execute at least once
 
-TODO: We should be able to see when a loop body is guaranteed to execute at least once. However,
-Pyright and other checkers don't currently handle this case either.
+The first test sees only the initial value of `x`. The assignment in the body can make a later test
+false, but it can't prevent the first iteration.
 
 ```py
 x = "foo"
 while x != "bar":
     definitely_bound = 42
     x = "bar"
-# TODO: We should see that `definitely_bound` is definitely bound.
-# error: [possibly-unresolved-reference]
 reveal_type(definitely_bound)  # revealed: Literal[42]
+```
+
+Both names start out as `None`, so the first comparison succeeds. By the time the loop exits, both
+names have been bound to integers, even if it takes several iterations to get two different values.
+
+```py
+from random import randint
+
+def distinct_pair() -> tuple[int, int]:
+    first: int | None = None
+    second: int | None = None
+    while first == second:
+        first = randint(0, 100)
+        second = randint(0, 100)
+    reveal_type((first, second))  # revealed: tuple[int, int]
+    return first, second
+```
+
+The `else` suite also sees the assignment when the first test is guaranteed to succeed.
+
+```py
+def run_once():
+    done = False
+    while not done:
+        result = 42
+        done = True
+    else:
+        reveal_type(result)  # revealed: Literal[42]
+```
+
+The first comparison, `0 < 1`, guarantees that the body runs. We still report an error on the
+condition because the next comparison is `"bad" < 1`.
+
+```py
+def invalid_second_test():
+    x = 0
+    # error: [unsupported-operator] "Operator `<` is not supported between objects of type `Literal[0, "bad"]` and `Literal[1]`"
+    while x < 1:
+        x = "bad"
+```
+
+### A loop condition that reads a global name in a class body
+
+The class has no binding for `ready` on the first test. The lookup falls back to the module's
+`ready`, which is `False`, so the loop never runs.
+
+```py
+ready = False
+
+class C:
+    result = 0
+    while ready:
+        result = 1
+        ready = True
+    reveal_type(result)  # revealed: Literal[0]
+```
+
+### Chained comparisons
+
+Both comparisons succeed on entry. A `break` can still skip the assignment to `x`.
+
+```py
+def check_interval(stop: bool):
+    x = 1
+    while -1 < x < 2:
+        started = True
+        if stop:
+            break
+        x = 2
+    reveal_type(started)  # revealed: Literal[True]
+    reveal_type(x)  # revealed: Literal[1, 2]
+```
+
+If only the first comparison is guaranteed to succeed, the loop might never run.
+
+```py
+def check_limit(limit: int):
+    x = 1
+    while 0 < x < limit:
+        x = 0
+    reveal_type(x)  # revealed: Literal[1, 0]
+```
+
+### Rebinding one operand before `continue`
+
+When `continue` skips the assignment to `y`, changing `x` alone makes the next comparison fail.
+
+```py
+def skip_assignment(skip: bool):
+    x = y = 0
+    while x == y:
+        x = 1
+        if skip:
+            continue
+        y = 2
+    reveal_type((x, y))  # revealed: tuple[Literal[1], Literal[0, 2]]
+```
+
+### The first test of an inner loop
+
+The inner loop runs on the first iteration of the outer loop, but `ready` is already false on
+subsequent iterations.
+
+```py
+def nested(repeat: bool):
+    ready = True
+    while repeat:
+        result = None
+        while ready:
+            ready = False
+            result = 42
+        reveal_type(result)  # revealed: None | Literal[42]
 ```
 
 ### Bindings in statically unreachable branches are excluded from loopback

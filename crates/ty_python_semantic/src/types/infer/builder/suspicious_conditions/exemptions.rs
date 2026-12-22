@@ -40,8 +40,9 @@ use crate::{
         },
         diagnostic::REDUNDANT_CONDITION_STRICT,
         infer::{
-            TypeInferenceBuilder,
+            InferExpression, TypeInferenceBuilder,
             builder::suspicious_conditions::{SuiteExitKind, suite_ends_with_exit},
+            infer_expression_types_for_key,
         },
         infer_definition_types, infer_expression_types,
     },
@@ -887,12 +888,15 @@ fn predicate_contains_special_cased_condition<'db>(
     scope: ScopeId<'db>,
     predicate: ScopedPredicateId,
 ) -> bool {
-    let expression = match use_def_map(db, scope).predicates()[predicate].node {
+    let input = match use_def_map(db, scope).predicates()[predicate].node {
         PredicateNode::Expression(expression) | PredicateNode::IsNonEmptyIterable(expression) => {
-            expression
+            InferExpression::Bare(expression)
         }
-        PredicateNode::Pattern(pattern) => pattern.subject(db),
-        PredicateNode::SubjectElementPattern(element) => element.pattern.subject(db),
+        PredicateNode::WhileConditionOnEntry(entry) => InferExpression::AtLoopEntry(entry),
+        PredicateNode::Pattern(pattern) => InferExpression::Bare(pattern.subject(db)),
+        PredicateNode::SubjectElementPattern(element) => {
+            InferExpression::Bare(element.pattern.subject(db))
+        }
         // These predicates describe implicit control flow rather than a tested value. In
         // particular, a statement such as `print(sys.platform)` should not make every later
         // definition environment-dependent merely because it is reached after that call returns.
@@ -901,6 +905,7 @@ fn predicate_contains_special_cased_condition<'db>(
         | PredicateNode::FlowAlternative(_)
         | PredicateNode::StarImportPlaceholder(_) => return false,
     };
+    let expression = input.expression(db);
     let file = expression.program_file(db);
     let module = parsed_module(db, expression.python_file(db)).load(db);
     let mut inference = None;
@@ -908,9 +913,7 @@ fn predicate_contains_special_cased_condition<'db>(
     any_over_expr(expression.node_ref(db).node(&module), |subexpression| {
         is_special_cased_condition_expression(db, file, subexpression, |expr| {
             inference
-                .get_or_insert_with(|| {
-                    infer_expression_types(db, expression, TypeContext::default())
-                })
+                .get_or_insert_with(|| infer_expression_types_for_key(db, input))
                 .expression_type(expr)
         })
     })

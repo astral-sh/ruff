@@ -67,10 +67,13 @@ use builder::TypeInferenceBuilder;
 pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::expression::{Expression, ExpressionKind};
+use ty_python_core::predicate::WhileConditionOnEntry;
 use ty_python_core::scope::ScopeId;
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
-use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
+use ty_python_core::{
+    ExpressionNodeKey, LoopHeaderId, SemanticIndex, Statement, Truthiness, semantic_index,
+};
 
 mod builder;
 mod legacy_type_alias;
@@ -569,11 +572,15 @@ pub(crate) fn infer_expression_types<'db>(
     expression: Expression<'db>,
     tcx: TypeContext<'db>,
 ) -> &'db ExpressionInference<'db> {
-    infer_expression_types_impl(db, InferExpression::new(db, expression, tcx))
+    infer_expression_types_for_key(db, InferExpression::new(db, expression, tcx))
 }
 
-/// A loop predicate can depend on bindings it guards in the previous iteration.
-/// Evaluate it in the caller's query to keep an extra query out of that cycle.
+/// Infers a predicate's truthiness, evaluating loop predicates in the caller's query.
+///
+/// A loop predicate can depend on bindings it guards in the previous iteration. Even the
+/// first test of an inner loop can depend on earlier iterations of an outer loop. Adding a
+/// separate truthiness query to that cycle can cause cycle recovery to retain both outcomes
+/// of the test, making an unreachable branch appear reachable.
 pub(crate) fn infer_predicate_truthiness<'db>(
     db: &'db dyn Db,
     expression: Expression<'db>,
@@ -582,10 +589,20 @@ pub(crate) fn infer_predicate_truthiness<'db>(
         expression.kind(db),
         ExpressionKind::Predicate { in_loop: true, .. }
     ) {
-        evaluate_predicate_truthiness(db, expression)
+        evaluate_predicate_truthiness(db, InferExpression::Bare(expression))
     } else {
         cached_predicate_truthiness(db, expression)
     }
+}
+
+/// Infers the truthiness of a `while` condition using only the bindings visible on entry.
+/// As in [`infer_predicate_truthiness`], we evaluate truthiness in the caller's query because
+/// the test can depend on previous iterations of an enclosing loop.
+pub(crate) fn infer_while_entry_truthiness<'db>(
+    db: &'db dyn Db,
+    entry: WhileConditionOnEntry<'db>,
+) -> Truthiness {
+    evaluate_predicate_truthiness(db, InferExpression::AtLoopEntry(entry))
 }
 
 /// Reachability walks can revisit the same predicate for many different bindings.
@@ -604,16 +621,17 @@ pub(crate) fn infer_predicate_truthiness<'db>(
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn cached_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
-    evaluate_predicate_truthiness(db, expression)
+    evaluate_predicate_truthiness(db, InferExpression::Bare(expression))
 }
 
 /// A widened operand can require a new metaclass lookup, so evaluate truthiness after
 /// expression inference has normalized the operand types.
-fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Truthiness {
+    let expression = input.expression(db);
     let ExpressionKind::Predicate { context, .. } = expression.kind(db) else {
         return Truthiness::Ambiguous;
     };
-    let inference = infer_expression_types(db, expression, TypeContext::default());
+    let inference = infer_expression_types_for_key(db, input);
     let env = ProgramEnvironment::from_scope(expression.scope(db));
     let module = parsed_module(db, expression.python_file(db)).load(db);
     TruthinessAnalyzer::new(
@@ -625,21 +643,23 @@ fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'d
     .truthiness(expression.node_ref(db).node(&module), context)
 }
 
+/// Infers types for an expression and its subexpressions given an [`InferExpression`] key.
+/// Call [`infer_expression_types`] if you have an [`Expression`] and a [`TypeContext`].
 #[salsa::tracked(
     returns(ref),
     cycle_initial=|db, id, _, input| expression_cycle_initial(db, id, input),
     cycle_fn=|db, cycle, previous: &ExpressionInference<'db>, inference: ExpressionInference<'db>, input: InferExpression<'db>| {
-        let (expression, _) = input.into_inner(db);
+        let expression = input.expression(db);
         let env = ProgramEnvironment::from_scope(expression.scope(db));
         inference.cycle_normalized(db, &env, previous, cycle)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
-pub(super) fn infer_expression_types_impl<'db>(
+pub(super) fn infer_expression_types_for_key<'db>(
     db: &'db dyn Db,
     input: InferExpression<'db>,
 ) -> ExpressionInference<'db> {
-    let (expression, tcx) = input.into_inner(db);
+    let expression = input.expression(db);
 
     let index = semantic_index(db, expression.program_file(db));
     let python_file = index.python_file;
@@ -657,7 +677,7 @@ pub(super) fn infer_expression_types_impl<'db>(
     TypeInferenceBuilder::new(
         db,
         &env,
-        InferenceRegion::Expression(expression, tcx),
+        InferenceRegion::Expression(expression, input.mode(db)),
         index,
         &module,
     )
@@ -669,7 +689,7 @@ fn expression_cycle_initial<'db>(
     id: salsa::Id,
     input: InferExpression<'db>,
 ) -> ExpressionInference<'db> {
-    let (expression, _) = input.into_inner(db);
+    let expression = input.expression(db);
     let cycle_recovery = Type::divergent(id);
     ExpressionInference::cycle_initial(expression.scope(db), cycle_recovery)
 }
@@ -707,17 +727,17 @@ pub(crate) fn infer_expression_type<'db>(
     returns(copy),
     cycle_initial=|_, id, _, _| Type::divergent(id),
     cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, input: InferExpression<'db>| {
-        let (expression, _) = input.into_inner(db);
+        let expression = input.expression(db);
         let env = ProgramEnvironment::from_scope(expression.scope(db));
         result.cycle_normalized(db, &env, *previous, cycle)
     },
     heap_size=ruff_memory_usage::heap_size
 )]
 fn infer_expression_type_impl<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Type<'db> {
-    let (expression, _) = input.into_inner(db);
+    let expression = input.expression(db);
 
     // It's okay to call the "same file" version here because we're inside a salsa query.
-    let inference = infer_expression_types_impl(db, input);
+    let inference = infer_expression_types_for_key(db, input);
 
     inference.expression_type(expression.node_ref(db))
 }
@@ -781,14 +801,23 @@ fn infer_statement_types_impl<'db>(
     .finish_statement()
 }
 
-/// An `Expression` with an optional `TypeContext`.
+/// The cache key for inferring an expression with a particular expected type or set of bindings.
 ///
-/// This is a Salsa supertype used as the input to `infer_expression_types` to avoid
-/// interning an `ExpressionWithContext` unnecessarily when no type context is provided.
+/// Using a Salsa supertype lets us use the [`Expression`] itself as the key for ordinary
+/// inference with no expected type. This avoids interning a separate key in the common case.
+///
+/// Sometimes the same expression needs separate cache entries. For example, the expected type
+/// can determine the element type we infer for an empty list. When a caller supplies an expected
+/// type, we intern the expression and its [`TypeContext`] together as an [`ExpressionWithContext`].
+///
+/// Another example is a `while` condition that reads a name rebound in the loop body. The
+/// first test sees only the bindings visible on entry. A [`WhileConditionOnEntry`] key lets
+/// us cache that result separately from the result for all iterations.
 #[derive(Debug, Clone, Copy, Eq, Hash, PartialEq, salsa::Supertype)]
 pub(super) enum InferExpression<'db> {
     Bare(Expression<'db>),
     WithContext(ExpressionWithContext<'db>),
+    AtLoopEntry(WhileConditionOnEntry<'db>),
 }
 
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -812,13 +841,19 @@ impl<'db> InferExpression<'db> {
         }
     }
 
-    fn into_inner(self, db: &'db dyn Db) -> (Expression<'db>, TypeContext<'db>) {
+    fn expression(self, db: &'db dyn Db) -> Expression<'db> {
         match self {
-            InferExpression::Bare(expression) => (expression, TypeContext::default()),
-            InferExpression::WithContext(expression_with_context) => (
-                expression_with_context.expression(db),
-                expression_with_context.tcx(db),
-            ),
+            Self::Bare(expression) => expression,
+            Self::WithContext(input) => input.expression(db),
+            Self::AtLoopEntry(entry) => entry.expression(db),
+        }
+    }
+
+    fn mode(self, db: &'db dyn Db) -> ExpressionInferenceMode<'db> {
+        match self {
+            Self::Bare(_) => ExpressionInferenceMode::AtUse(TypeContext::default()),
+            Self::WithContext(input) => ExpressionInferenceMode::AtUse(input.tcx(db)),
+            Self::AtLoopEntry(entry) => ExpressionInferenceMode::AtLoopEntry(entry.header(db)),
         }
     }
 }
@@ -959,13 +994,45 @@ pub(crate) fn nearest_enclosing_function<'db>(
         })
 }
 
+/// How to resolve names and which expected type to use when inferring a standalone expression.
+#[derive(Copy, Clone, Debug)]
+pub(super) enum ExpressionInferenceMode<'db> {
+    /// Use the bindings at each use site and the caller's expected type, if any.
+    ///
+    /// For example, `ready` can be either `True` or `False` in the condition because the
+    /// assignment in the loop body reaches the next test.
+    ///
+    /// ```python
+    /// ready = True
+    /// while ready:
+    ///     ready = False
+    /// ```
+    AtUse(TypeContext<'db>),
+
+    /// Use only the bindings visible on entry to determine whether a `while` loop can be skipped.
+    /// This mode has no expected type and leaves diagnostics to [`Self::AtUse`].
+    ///
+    /// For example, the first test sees only `ready = True`, so the loop runs at least once
+    /// and `result` is definitely bound when we return it.
+    ///
+    /// ```python
+    /// def run_once() -> int:
+    ///     ready = True
+    ///     while ready:
+    ///         result = 42
+    ///         ready = False
+    ///     return result
+    /// ```
+    AtLoopEntry(LoopHeaderId),
+}
+
 /// A region within which we can infer types.
 #[derive(Copy, Clone, Debug)]
-pub(crate) enum InferenceRegion<'db> {
+pub(super) enum InferenceRegion<'db> {
     // infer types for a [`Statement`].
     Statement(StatementInner<'db>),
     /// infer types for a standalone [`Expression`]
-    Expression(Expression<'db>, TypeContext<'db>),
+    Expression(Expression<'db>, ExpressionInferenceMode<'db>),
     /// infer types for a [`Definition`]
     Definition(Definition<'db>),
     /// infer types for the decorators on a function [`Definition`]
