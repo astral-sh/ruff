@@ -3566,16 +3566,14 @@ impl<'db> Type<'db> {
             .is_some_and(LiteralValueType::is_int)
     }
 
-    fn as_int_literal(self) -> Option<i64> {
-        match self {
-            Type::LiteralValue(literal) => literal.as_int(),
-            _ => None,
-        }
+    fn as_int_literal(self) -> Option<literal::IntLiteralType<'db>> {
+        self.as_literal_value()?.as_int()
     }
 
+    /// Returns the value of an integer or boolean literal if it fits in an `i64`.
     fn as_int_like_literal(self) -> Option<i64> {
         match self.as_literal_value_kind() {
-            Some(LiteralValueTypeKind::Int(value)) => Some(value.as_i64()),
+            Some(LiteralValueTypeKind::Int(value)) => value.as_i64(),
             Some(LiteralValueTypeKind::Bool(value)) => Some(i64::from(value)),
             _ => None,
         }
@@ -7359,7 +7357,7 @@ impl<'db> Type<'db> {
             match ty {
                 // TODO: Emit diagnostic for non-integers and negative integers
                 Type::LiteralValue(literal) => match literal.kind() {
-                    LiteralValueTypeKind::Int(value) => (value.as_i64() >= 0).then_some(ty),
+                    LiteralValueTypeKind::Int(value) => (!value.is_negative(db)).then_some(ty),
                     LiteralValueTypeKind::Bool(value) => Some(Type::int_literal(i64::from(value))),
                     _ => None,
                 },
@@ -11401,9 +11399,7 @@ impl<'db> Type<'db> {
     fn repr(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self {
             Type::LiteralValue(literal) => match literal.kind() {
-                LiteralValueTypeKind::Int(number) => {
-                    Type::string_literal(db, number.to_compact_string())
-                }
+                LiteralValueTypeKind::Int(number) => number.repr(db),
                 LiteralValueTypeKind::Bool(true) => Type::string_literal(db, "True"),
                 LiteralValueTypeKind::Bool(false) => Type::string_literal(db, "False"),
                 LiteralValueTypeKind::String(literal) => {

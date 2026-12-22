@@ -871,7 +871,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             && self.expression_type(other).is_int_literal()
         {
             let arg_type = self.expression_type(single_arg);
-            let length = arg_type.len(db, env)?.as_int_literal()?;
+            let length = arg_type.len(db, env)?.as_int_literal()?.as_i64()?;
             Some((single_arg, arg_type, length))
         } else {
             None

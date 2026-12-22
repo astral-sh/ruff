@@ -15,25 +15,25 @@ x = 1
 reveal_type(x)  # revealed: Literal[1]
 ```
 
-## Overflow
+## Large integers
 
-We only track integer literals within the range of an `i64`. The literal `9223372036854775808`
-exceeds `i64::MAX`, but negating it gives `i64::MIN`.
+We display integers outside the signed 64-bit range in hexadecimal. Negating `9223372036854775808`
+brings it back into range at `i64::MIN`, so we display the result in decimal.
 
 ```py
 reveal_type(9223372036854775807)  # revealed: Literal[9223372036854775807]
-reveal_type(9223372036854775808)  # revealed: int
+reveal_type(9223372036854775808)  # revealed: Literal[0x8000000000000000]
 reveal_type(-9223372036854775808)  # revealed: Literal[-9223372036854775808]
-reveal_type(-9223372036854775809)  # revealed: int
+reveal_type(-9223372036854775809)  # revealed: Literal[-0x8000000000000001]
 ```
 
-## Big int
-
-We don't support big integer literals; we just infer `int` type instead:
+We preserve the exact integer through assignment. Python formats integers in decimal by default, so
+we infer `LiteralString` for the f-string to avoid an expensive decimal conversion.
 
 ```py
-x = 10_000_000_000_000_000_000
-reveal_type(x)  # revealed: int
+x = 100_000_000_000_000_000_000
+reveal_type(x)  # revealed: Literal[0x56bc75e2d63100000]
+reveal_type(f"{x}")  # revealed: LiteralString
 ```
 
 ## Negated

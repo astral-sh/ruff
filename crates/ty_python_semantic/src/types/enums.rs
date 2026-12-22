@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 
-use compact_str::ToCompactString;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::{Expr, ExprTuple, PythonVersion, helpers::is_sunder, name::Name};
 use ruff_text_size::Ranged;
@@ -73,7 +72,8 @@ enum KnownEnumDataTypeMixin {
 impl KnownEnumDataTypeMixin {
     /// Returns the scalar payload type after applying the built-in mixin's constructor.
     ///
-    /// Literal conversions are preserved precisely, unions are normalized element-wise, and values
+    /// We preserve literal values where possible and normalize unions element-wise. Converting
+    /// integer literals outside the `i64` range to strings gives `LiteralString`. Other values
     /// whose conversion cannot be modeled precisely fall back to the mixin's instance type.
     fn normalize_value<'db>(
         self,
@@ -87,13 +87,14 @@ impl KnownEnumDataTypeMixin {
 
         match (self, value.as_literal_value_kind()) {
             (Self::Int, Some(LiteralValueTypeKind::Int(_)))
-            | (Self::Str, Some(LiteralValueTypeKind::String(_))) => value,
+            | (
+                Self::Str,
+                Some(LiteralValueTypeKind::String(_) | LiteralValueTypeKind::LiteralString),
+            ) => value,
             (Self::Int, Some(LiteralValueTypeKind::Bool(value))) => {
                 Type::int_literal(i64::from(value))
             }
-            (Self::Str, Some(LiteralValueTypeKind::Int(value))) => {
-                Type::string_literal(db, value.to_compact_string())
-            }
+            (Self::Str, Some(LiteralValueTypeKind::Int(value))) => value.repr(db),
             (Self::Str, Some(LiteralValueTypeKind::Bool(value))) => {
                 Type::string_literal(db, if value { "True" } else { "False" })
             }

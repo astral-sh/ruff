@@ -27,6 +27,7 @@ use crate::types::class::{ClassLiteral, ClassType, GenericAlias};
 use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::function::{FunctionType, OverloadLiteral};
 use crate::types::generics::{GenericContext, Specialization, walk_specialization_types};
+use crate::types::literal::{AbbreviatedInt, BigIntLiteral, IntLiteralType};
 use crate::types::recursive::RecursiveType;
 use crate::types::signatures::{Parameter, Parameters, ParametersKind, Signature};
 use crate::types::tuple::{TupleSpec, VariableSegment};
@@ -147,7 +148,10 @@ pub struct DisplaySettings<'db> {
     /// Names that should be displayed fully qualified
     /// (e.g., `module.ClassName` instead of just `ClassName`)
     qualified: Rc<FxHashMap<&'db str, QualificationLevel>>,
-    /// Whether long unions and literals are displayed in full
+    /// Unambiguous abbreviations for this display. Integers absent from the map are
+    /// displayed in full, and `None` disables abbreviation for all integers.
+    integer_abbreviations: Option<Rc<FxHashMap<BigIntLiteral<'db>, AbbreviatedInt>>>,
+    /// Whether long unions and groups of literals are displayed in full.
     preserve_full_unions: bool,
     /// How numeric-tower unions should be displayed.
     numeric_tower_display: NumericTowerDisplay,
@@ -197,9 +201,10 @@ impl<'db> DisplaySettings<'db> {
     }
 
     #[must_use]
-    fn preserve_long_unions(self) -> Self {
+    pub(super) fn preserve_long_unions_and_literals(self) -> Self {
         Self {
             preserve_full_unions: true,
+            integer_abbreviations: None,
             ..self
         }
     }
@@ -277,20 +282,18 @@ impl<'db> DisplaySettings<'db> {
         I: IntoIterator<Item = T>,
         T: Into<Type<'db>>,
     {
-        let collector = AmbiguousNameCollector {
+        let collector = DisplaySettingsBuilder {
             env,
             visited_types: RefCell::default(),
             names: RefCell::default(),
+            integers: RefCell::default(),
         };
 
         for ty in types {
             collector.visit_type(db, ty.into());
         }
 
-        DisplaySettings {
-            qualified: Rc::new(collector.qualification_map()),
-            ..DisplaySettings::default()
-        }
+        collector.into_settings()
     }
 }
 
@@ -595,13 +598,16 @@ impl QualificationLevel {
     }
 }
 
-struct AmbiguousNameCollector<'a, 'db> {
+/// Collects potentially ambiguous names and integer abbreviations across types displayed together.
+struct DisplaySettingsBuilder<'a, 'db> {
     env: &'a ProgramEnvironment<'db>,
     visited_types: RefCell<FxHashSet<Type<'db>>>,
     names: RefCell<FxHashMap<&'db str, AmbiguityState<'db>>>,
+    /// An abbreviation maps to `None` once two distinct integers share it.
+    integers: RefCell<FxHashMap<AbbreviatedInt, Option<BigIntLiteral<'db>>>>,
 }
 
-impl<'db> AmbiguousNameCollector<'_, 'db> {
+impl<'db> DisplaySettingsBuilder<'_, 'db> {
     /// Records an item for ambiguity tracking.
     ///
     /// This updates the ambiguity state for items with the same name:
@@ -652,18 +658,27 @@ impl<'db> AmbiguousNameCollector<'_, 'db> {
         self.record(db, NamedItem::TypeAlias(type_alias));
     }
 
-    /// Returns the qualification level map for all names.
-    ///
-    /// When there's any ambiguity for a name (including conflicts between a class
-    /// and a type alias), the name is included so that items with that name get qualified.
-    fn qualification_map(&self) -> FxHashMap<&'db str, QualificationLevel> {
-        self.names
-            .borrow()
-            .iter()
+    /// Qualify ambiguous names and abbreviate only integers we can distinguish.
+    fn into_settings(self) -> DisplaySettings<'db> {
+        let qualified = self
+            .names
+            .into_inner()
+            .into_iter()
             .filter_map(|(name, ambiguity)| {
-                Some((*name, QualificationLevel::from_ambiguity_state(ambiguity)?))
+                Some((name, QualificationLevel::from_ambiguity_state(&ambiguity)?))
             })
-            .collect()
+            .collect();
+        let abbreviations: FxHashMap<_, _> = self
+            .integers
+            .into_inner()
+            .into_iter()
+            .filter_map(|(short, value)| Some((value?, short)))
+            .collect();
+        DisplaySettings {
+            qualified: Rc::new(qualified),
+            integer_abbreviations: (!abbreviations.is_empty()).then(|| Rc::new(abbreviations)),
+            ..DisplaySettings::default()
+        }
     }
 }
 
@@ -681,7 +696,7 @@ enum AmbiguityState<'db> {
     RequiresFileAndLineNumber,
 }
 
-impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
+impl<'db> TypeVisitor<'db> for DisplaySettingsBuilder<'_, 'db> {
     fn program_environment(&self) -> &ProgramEnvironment<'db> {
         self.env
     }
@@ -693,11 +708,21 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
         match ty {
             Type::ClassLiteral(class) => self.record_class(db, class),
-            Type::LiteralValue(literal) => {
-                if let LiteralValueTypeKind::Enum(literal) = literal.kind() {
+            Type::LiteralValue(literal) => match literal.kind() {
+                LiteralValueTypeKind::Enum(literal) => {
                     self.record_class(db, literal.enum_class(db));
                 }
-            }
+                LiteralValueTypeKind::Int(IntLiteralType::Big(value))
+                    if let Some(short) = value.abbreviation(db) =>
+                {
+                    let mut integers = self.integers.borrow_mut();
+                    let existing = integers.entry(short).or_insert(Some(value));
+                    if *existing != Some(value) {
+                        *existing = None;
+                    }
+                }
+                _ => {}
+            },
             Type::GenericAlias(alias) => {
                 self.record_class(db, ClassLiteral::Static(alias.origin(db)));
             }
@@ -815,9 +840,9 @@ impl<'db> DisplayType<'_, 'db> {
     }
 
     #[must_use]
-    pub(crate) fn preserve_long_unions(self) -> Self {
+    pub(crate) fn preserve_long_unions_and_literals(self) -> Self {
         Self {
-            settings: self.settings.preserve_long_unions(),
+            settings: self.settings.preserve_long_unions_and_literals(),
             ..self
         }
     }
@@ -1706,7 +1731,17 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                 }
             }
             Type::LiteralValue(literal) => match literal.kind() {
-                LiteralValueTypeKind::Int(n) => write!(f.with_type(self.ty), "{n}"),
+                LiteralValueTypeKind::Int(IntLiteralType::Big(value))
+                    if let Some(short) = self
+                        .settings
+                        .integer_abbreviations
+                        .as_ref()
+                        .and_then(|map| map.get(&value)) =>
+                {
+                    f.set_invalid_type_annotation();
+                    write!(f.with_type(self.ty), "{short}")
+                }
+                LiteralValueTypeKind::Int(n) => write!(f.with_type(self.ty), "{}", n.display(db)),
                 LiteralValueTypeKind::Bool(boolean) => {
                     f.with_type(self.ty)
                         .write_str(if boolean { "True" } else { "False" })

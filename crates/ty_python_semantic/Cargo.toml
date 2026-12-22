@@ -40,6 +40,7 @@ get-size2 = { workspace = true, features = ["indexmap", "ordermap"] }
 indexmap = { workspace = true }
 itertools = { workspace = true }
 memchr = { workspace = true }
+num-bigint = { workspace = true }
 ordermap = { workspace = true }
 rayon = { workspace = true }
 rustc-hash = { workspace = true }

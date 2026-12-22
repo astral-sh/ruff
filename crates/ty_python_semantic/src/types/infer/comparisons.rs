@@ -1215,16 +1215,16 @@ fn infer_binary_type_comparison_inner<'db>(
                             Ok(Type::bool_literal(n != m))
                         }
                         NonIdentityOperator::Rich(RichCompareOperator::Lt) => {
-                            Ok(Type::bool_literal(n < m))
+                            Ok(Type::bool_literal(n.cmp(db, m).is_lt()))
                         }
                         NonIdentityOperator::Rich(RichCompareOperator::Le) => {
-                            Ok(Type::bool_literal(n <= m))
+                            Ok(Type::bool_literal(n.cmp(db, m).is_le()))
                         }
                         NonIdentityOperator::Rich(RichCompareOperator::Gt) => {
-                            Ok(Type::bool_literal(n > m))
+                            Ok(Type::bool_literal(n.cmp(db, m).is_gt()))
                         }
                         NonIdentityOperator::Rich(RichCompareOperator::Ge) => {
-                            Ok(Type::bool_literal(n >= m))
+                            Ok(Type::bool_literal(n.cmp(db, m).is_ge()))
                         }
                         // Undefined for (int, int)
                         NonIdentityOperator::Membership(_) => Err(UnsupportedComparisonError {
@@ -1235,10 +1235,10 @@ fn infer_binary_type_comparison_inner<'db>(
                     })
                 }
                 // Booleans are coded as integers (False = 0, True = 1)
-                (LiteralValueTypeKind::Int(n), LiteralValueTypeKind::Bool(b)) => Some(
+                (LiteralValueTypeKind::Int(_), LiteralValueTypeKind::Bool(b)) => Some(
                     infer_binary_type_comparison_inner(
                         context,
-                        Type::int_literal(n.as_i64()),
+                        left,
                         op,
                         Type::int_literal(i64::from(b)),
                         range,
@@ -1250,12 +1250,12 @@ fn infer_binary_type_comparison_inner<'db>(
                         right_ty: right,
                     }),
                 ),
-                (LiteralValueTypeKind::Bool(b), LiteralValueTypeKind::Int(m)) => Some(
+                (LiteralValueTypeKind::Bool(b), LiteralValueTypeKind::Int(_)) => Some(
                     infer_binary_type_comparison_inner(
                         context,
                         Type::int_literal(i64::from(b)),
                         op,
-                        Type::int_literal(m.as_i64()),
+                        right,
                         range,
                         visitor,
                     )

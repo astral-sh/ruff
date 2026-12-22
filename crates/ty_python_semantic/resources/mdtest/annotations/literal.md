@@ -71,6 +71,68 @@ a_list: list[int] = [1, 2, 3]
 invalid6: Literal[a_list[0]]
 ```
 
+## Large integers
+
+Even for integers larger than 64 bits, a function parameter annotated with `Literal[...]` accepts
+only the specified value. Different spellings of the same integer are equivalent:
+
+```py
+from typing import Literal
+
+def f(x: Literal[18446744073709551616]) -> None: ...
+
+f(0x_1_0000_0000_0000_0000)  # ok
+f(18446744073709551617)  # error: [invalid-argument-type]
+f(0)  # error: [invalid-argument-type]
+```
+
+An integer written in both decimal and hexadecimal appears only once in a union. An equality check
+can narrow the union to that value.
+
+```py
+def g(x: Literal[-340282366920938463463374607431768211456, 0, -0x100000000000000000000000000000000]):
+    reveal_type(x)  # revealed: Literal[-0x100000000000000000000000000000000, 0]
+    if x == -340282366920938463463374607431768211456:
+        reveal_type(x)  # revealed: Literal[-0x100000000000000000000000000000000]
+```
+
+In diagnostics, ty normally abbreviates integers longer than 40 hexadecimal digits, showing the
+first and last eight digits and the bit length. `reveal_type` shows the full value.
+
+```py
+def h(x: Literal[99999999999999999999999999999999999999999999999999999999999999]):
+    reveal_type(x)  # revealed: Literal[0x3e3aeb4ae1383562f4b82261d969f7ac94ca3fffffffffffffff]
+
+# error: [invalid-argument-type] "Expected `Literal[0x3e3aeb4a…ffffffff (206 bits)]`, found `Literal[0x1111111111111111111111111111111111111111]`"
+h(0x1111111111111111111111111111111111111111)
+```
+
+`reveal_type` also shows the full value when passed the annotation itself.
+
+```py
+First = Literal[0x10000000000000000000100000000000000000001]
+reveal_type(First)  # revealed: <special-form 'Literal[0x10000000000000000000100000000000000000001]'>
+```
+
+The integers in `First` and `Second` differ only in the omitted digits, so ty displays both in full.
+
+```py
+Second = Literal[0x10000000000000000000200000000000000000001]
+
+def incompatible(value: First):
+    other: Second = value  # snapshot: invalid-assignment
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Literal[0x10000000000000000000100000000000000000001]` is not assignable to `Literal[0x10000000000000000000200000000000000000001]`
+  --> src/mdtest_snippet.py:22:21
+   |
+22 |     other: Second = value  # snapshot: invalid-assignment
+   |            ------   ^^^^^ Incompatible value of type `Literal[0x10000000000000000000100000000000000000001]`
+   |            |
+   |            Declared type
+```
+
 ## Parameterizing with a type alias
 
 `typing.Literal` can also be parameterized with a type alias for any literal type or union of

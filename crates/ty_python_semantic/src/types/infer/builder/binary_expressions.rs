@@ -10,6 +10,7 @@ use crate::types::diagnostic::{
     DIVISION_BY_ZERO, report_unsupported_augmented_assignment, report_unsupported_binary_operation,
 };
 use crate::types::function::OverloadLiteral;
+use crate::types::literal::IntLiteralType;
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::tuple::{TupleSpecBuilder, TupleType};
 use crate::types::typevar::TypeVarConstraints;
@@ -46,6 +47,83 @@ fn is_union_type_operand(ty: Type<'_>) -> bool {
                     | KnownInstanceType::Sentinel(_)
             )
     )
+}
+
+/// Infer operations on two integer literals. Limit constant folding to checked `i64`
+/// arithmetic so a short expression such as `2 ** 4294967295` cannot allocate a huge integer.
+fn infer_integer_operation<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: IntLiteralType<'db>,
+    op: ast::Operator,
+    right: IntLiteralType<'db>,
+) -> Type<'db> {
+    if op == ast::Operator::Div || (op == ast::Operator::Pow && right.is_negative(db)) {
+        return KnownClass::Float.to_instance(db, env);
+    }
+    if op == ast::Operator::Pow && right.is_zero() {
+        return Type::int_literal(1);
+    }
+    let (Some(n), Some(m)) = (left.as_i64(), right.as_i64()) else {
+        return KnownClass::Int.to_instance(db, env);
+    };
+
+    let result = match op {
+        ast::Operator::Add => n.checked_add(m),
+        ast::Operator::Sub => n.checked_sub(m),
+        ast::Operator::Mult => n.checked_mul(m),
+        ast::Operator::FloorDiv => {
+            // Division works differently in Python than in Rust. If the result is negative and
+            // there is a remainder, the division rounds down (instead of towards zero).
+            n.checked_div(m).map(|q| {
+                if n.is_negative() != m.is_negative() && n % m != 0 {
+                    q - 1
+                } else {
+                    q
+                }
+            })
+        }
+        ast::Operator::Mod => {
+            // Adjust the remainder to compensate so that q * m + r == n.
+            n.checked_rem(m).map(|r| {
+                if n.is_negative() != m.is_negative() && r != 0 {
+                    r + m
+                } else {
+                    r
+                }
+            })
+        }
+        ast::Operator::Pow => u32::try_from(m).ok().and_then(|m| n.checked_pow(m)),
+        ast::Operator::BitOr => Some(n | m),
+        ast::Operator::BitAnd => Some(n & m),
+        ast::Operator::BitXor => Some(n ^ m),
+        ast::Operator::LShift if n == 0 && m >= 0 => Some(0),
+        ast::Operator::LShift => {
+            // An additional overflow check beyond `checked_shl` is necessary
+            // here, because `checked_shl` only rejects shift amounts >= 64;
+            // it does not detect when significant bits are shifted into (or
+            // past) the sign bit. For example, `1i64.checked_shl(63)` returns
+            // `Some(i64::MIN)`, but Python's `1 << 63` is a large positive int.
+            //
+            // We compute the "headroom": the number of redundant sign-extension
+            // bits minus one (for the sign bit itself). A shift is safe iff
+            // `m <= headroom`.
+            let headroom = if n >= 0 {
+                n.leading_zeros().saturating_sub(1)
+            } else {
+                n.leading_ones().saturating_sub(1)
+            };
+            u32::try_from(m)
+                .ok()
+                .filter(|&m| m <= headroom)
+                .and_then(|m| n.checked_shl(m))
+        }
+        ast::Operator::RShift if m >= 0 => Some(n >> m.min(63)),
+        ast::Operator::RShift | ast::Operator::Div | ast::Operator::MatMult => None,
+    };
+    result
+        .map(Type::int_literal)
+        .unwrap_or_else(|| KnownClass::Int.to_instance(db, env))
 }
 
 /// Whether `class` might define or inherit the in-place method for `op`.
@@ -582,7 +660,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 ast::Operator::Div | ast::Operator::FloorDiv | ast::Operator::Mod
             )
             && right_ty.as_literal_value().is_some_and(|literal| {
-                literal.as_bool() == Some(false) || literal.as_int() == Some(0)
+                literal.as_bool() == Some(false)
+                    || literal.as_int().is_some_and(IntLiteralType::is_zero)
             })
         {
             state.emitted_division_by_zero_diagnostic =
@@ -881,114 +960,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     RecursivelyDefined::No
                 };
                 let result = match (left.kind(), right.kind(), op) {
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::Add,
-                    ) => Some(
-                        n.as_i64()
-                            .checked_add(m.as_i64())
-                            .map(Type::int_literal)
-                            .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
-                    ),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::Sub,
-                    ) => Some(
-                        n.as_i64()
-                            .checked_sub(m.as_i64())
-                            .map(Type::int_literal)
-                            .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
-                    ),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::Mult,
-                    ) => Some(
-                        n.as_i64()
-                            .checked_mul(m.as_i64())
-                            .map(Type::int_literal)
-                            .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
-                    ),
-
-                    (
-                        LiteralValueTypeKind::Int(_),
-                        LiteralValueTypeKind::Int(_),
-                        ast::Operator::Div,
-                    ) => Some(KnownClass::Float.to_instance(db, env)),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::FloorDiv,
-                    ) => Some({
-                        let mut q = n.as_i64().checked_div(m.as_i64());
-                        let r = n.as_i64().checked_rem(m.as_i64());
-                        // Division works differently in Python than in Rust. If the result is negative and
-                        // there is a remainder, the division rounds down (instead of towards zero):
-                        if n.as_i64().is_negative() != m.as_i64().is_negative()
-                            && r.unwrap_or(0) != 0
-                        {
-                            q = q.map(|q| q - 1);
-                        }
-                        q.map(Type::int_literal)
-                            .unwrap_or_else(|| KnownClass::Int.to_instance(db, env))
-                    }),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::Mod,
-                    ) => Some({
-                        let mut r = n.as_i64().checked_rem(m.as_i64());
-                        // Division works differently in Python than in Rust. If the result is negative and
-                        // there is a remainder, the division rounds down (instead of towards zero). Adjust
-                        // the remainder to compensate so that q * m + r == n:
-                        if n.as_i64().is_negative() != m.as_i64().is_negative()
-                            && r.unwrap_or(0) != 0
-                        {
-                            r = r.map(|x| x + m.as_i64());
-                        }
-                        r.map(Type::int_literal)
-                            .unwrap_or_else(|| KnownClass::Int.to_instance(db, env))
-                    }),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::Pow,
-                    ) => Some({
-                        if m.as_i64() < 0 {
-                            KnownClass::Float.to_instance(db, env)
-                        } else {
-                            u32::try_from(m.as_i64())
-                                .ok()
-                                .and_then(|m| n.as_i64().checked_pow(m))
-                                .map(Type::int_literal)
-                                .unwrap_or_else(|| KnownClass::Int.to_instance(db, env))
-                        }
-                    }),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::BitOr,
-                    ) => Some(Type::int_literal(n.as_i64() | m.as_i64())),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::BitAnd,
-                    ) => Some(Type::int_literal(n.as_i64() & m.as_i64())),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::BitXor,
-                    ) => Some(Type::int_literal(n.as_i64() ^ m.as_i64())),
+                    (LiteralValueTypeKind::Int(n), LiteralValueTypeKind::Int(m), op)
+                        if op != ast::Operator::MatMult =>
+                    {
+                        Some(infer_integer_operation(db, env, n, op, m))
+                    }
 
                     (
                         LiteralValueTypeKind::Bytes(lhs),
@@ -1041,9 +1017,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         LiteralValueTypeKind::String(s),
                         ast::Operator::Mult,
                     ) => {
-                        let ty = if n.as_i64() < 1 {
+                        let ty = if !n.is_positive(db) {
                             Type::string_literal(db, "")
-                        } else if let Ok(n) = usize::try_from(n.as_i64())
+                        } else if let Some(n) = n.as_i64()
+                            && let Ok(n) = usize::try_from(n)
                             && let value = s.value(db)
                             && n.checked_mul(value.len()).is_some_and(|new_length| {
                                 new_length <= Self::MAX_STRING_LITERAL_SIZE
@@ -1067,10 +1044,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         LiteralValueTypeKind::LiteralString,
                         ast::Operator::Mult,
                     ) => {
-                        let ty = if n.as_i64() < 1 {
-                            Type::string_literal(db, "")
-                        } else {
+                        let ty = if n.is_positive(db) {
                             Type::literal_string()
+                        } else {
+                            Type::string_literal(db, "")
                         };
                         Some(ty)
                     }
@@ -1113,59 +1090,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             op,
                             state,
                         ),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::LShift,
-                    ) if n.as_i64() == 0 && m.as_i64() >= 0 => Some(Type::int_literal(0)),
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::LShift,
-                    ) => {
-                        let n = n.as_i64();
-
-                        // An additional overflow check beyond `checked_shl` is necessary
-                        // here, because `checked_shl` only rejects shift amounts >= 64;
-                        // it does not detect when significant bits are shifted into (or
-                        // past) the sign bit. For example, `1i64.checked_shl(63)` returns
-                        // `Some(i64::MIN)`, but Python's `1 << 63` is a large positive int.
-                        //
-                        // We compute the "headroom": the number of redundant sign-extension
-                        // bits minus one (for the sign bit itself). A shift is safe iff
-                        // `m <= headroom`.
-                        let headroom = if n >= 0 {
-                            n.leading_zeros().saturating_sub(1)
-                        } else {
-                            n.leading_ones().saturating_sub(1)
-                        };
-                        Some(
-                            u32::try_from(m.as_i64())
-                                .ok()
-                                .filter(|&m| m <= headroom)
-                                .and_then(|m| n.checked_shl(m))
-                                .map(Type::int_literal)
-                                .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
-                        )
-                    }
-
-                    (
-                        LiteralValueTypeKind::Int(n),
-                        LiteralValueTypeKind::Int(m),
-                        ast::Operator::RShift,
-                    ) => {
-                        let n = n.as_i64();
-                        let result = match u32::try_from(m.as_i64()) {
-                            Ok(m) => Type::int_literal(n >> m.clamp(0, 63)),
-                            Err(_) if m.as_i64() > 0 => {
-                                Type::int_literal(if n >= 0 { 0 } else { -1 })
-                            }
-                            Err(_) => KnownClass::Int.to_instance(db, env),
-                        };
-                        Some(result)
-                    }
 
                     _ => self.infer_binary_dunder(state, left_ty, op, right_ty),
                 };

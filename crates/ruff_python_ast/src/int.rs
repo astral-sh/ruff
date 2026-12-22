@@ -1,7 +1,7 @@
 use std::fmt::Debug;
 use std::str::FromStr;
 
-/// A Python integer literal. Represents both small (fits in an `i64`) and large integers.
+/// A Python integer literal. Represents both small (fits in a `u64`) and large integers.
 #[derive(Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Int(Number);
@@ -31,12 +31,12 @@ impl Int {
     pub const ZERO: Int = Int(Number::Small(0));
     pub const ONE: Int = Int(Number::Small(1));
 
-    /// Create an [`Int`] to represent a value that can be represented as an `i64`.
+    /// Create an [`Int`] to represent a value that can be represented as a `u64`.
     fn small(value: u64) -> Self {
         Self(Number::Small(value))
     }
 
-    /// Create an [`Int`] to represent a value that cannot be represented as an `i64`.
+    /// Create an [`Int`] to represent a value that cannot be represented as a `u64`.
     fn big(value: impl Into<Box<str>>) -> Self {
         Self(Number::Big(value.into()))
     }
@@ -94,6 +94,16 @@ impl Int {
         match &self.0 {
             Number::Small(small) => Some(*small),
             Number::Big(_) => None,
+        }
+    }
+
+    /// Returns the stored text for an integer too large to fit in a `u64`.
+    ///
+    /// Non-decimal literals retain their base prefix and may contain underscores.
+    pub fn as_big_literal(&self) -> Option<&str> {
+        match &self.0 {
+            Number::Small(_) => None,
+            Number::Big(text) => Some(text),
         }
     }
 

@@ -73,7 +73,7 @@ impl<'db> Type<'db> {
         let type_to_truthiness = |ty: Type<'db>| {
             match ty.as_literal_value_kind() {
                 Some(LiteralValueTypeKind::Bool(bool_val)) => Truthiness::from(bool_val),
-                Some(LiteralValueTypeKind::Int(int_val)) => Truthiness::from(int_val.as_i64() != 0),
+                Some(LiteralValueTypeKind::Int(int_val)) => Truthiness::from(!int_val.is_zero()),
                 // anything else is handled lower down
                 _ => Truthiness::Ambiguous,
             }
@@ -364,7 +364,7 @@ impl<'db> Type<'db> {
                     .enum_class_instance(db, env)
                     .try_bool_impl(db, env, allow_short_circuit, visitor)?,
 
-                LiteralValueTypeKind::Int(num) => Truthiness::from(num.as_i64() != 0),
+                LiteralValueTypeKind::Int(num) => Truthiness::from(!num.is_zero()),
                 LiteralValueTypeKind::Bool(bool) => Truthiness::from(bool),
                 LiteralValueTypeKind::String(str) => Truthiness::from(!str.value(db).is_empty()),
                 LiteralValueTypeKind::Bytes(bytes) => Truthiness::from(!bytes.value(db).is_empty()),

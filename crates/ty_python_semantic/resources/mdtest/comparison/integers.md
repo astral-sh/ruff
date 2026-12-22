@@ -19,6 +19,16 @@ reveal_type(1 <= "" and 0 < 1)  # revealed: (Unknown & ~AlwaysTruthy) | Literal[
 reveal_type(-1 < 0)  # revealed: Literal[True]
 ```
 
+We can distinguish consecutive integers even when both exceed 128 bits.
+
+```py
+lower = 999999999999999999999999999999999999998
+upper = 999999999999999999999999999999999999999
+reveal_type(-lower < 0 < upper)  # revealed: Literal[True]
+reveal_type(upper > lower)  # revealed: Literal[True]
+reveal_type(upper == lower)  # revealed: Literal[False]
+```
+
 ## Integer instance
 
 ```py

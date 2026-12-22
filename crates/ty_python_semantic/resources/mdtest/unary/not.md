@@ -92,11 +92,11 @@ reveal_type(not -1234567890987654321)  # revealed: Literal[False]
 reveal_type(not --987)  # revealed: Literal[False]
 ```
 
-Even when an integer literal is too large for ty to infer a literal type, we know it's nonzero.
+Integers outside the signed 64-bit range are always truthy.
 
 ```py
-reveal_type(9223372036854775808)  # revealed: int
-reveal_type(not 9223372036854775808)  # revealed: Literal[False]
+large = 9223372036854775808
+reveal_type(not large)  # revealed: Literal[False]
 reveal_type(2 if 9223372036854775808 else 1)  # revealed: Literal[2]
 reveal_type(1 if not 9223372036854775808 else 2)  # revealed: Literal[2]
 ```
