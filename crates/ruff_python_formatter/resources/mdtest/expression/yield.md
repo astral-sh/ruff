@@ -1,5 +1,7 @@
 # Yield expressions
 
+## Parentheses around `yield` and its value
+
 We can write `b = yield l` without parentheses. When `yield l` is a list element, the
 parentheses around it are required.
 
@@ -299,4 +301,49 @@ result = yield (
 )
 
 print((yield x))
+```
+
+## Yielded tuples
+
+```toml
+line-width = 40
+```
+
+In preview, we can split the call instead of wrapping the yielded pair.
+
+```py
+def generate():
+    yield key, format_value(value, precision)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+def generate():
+    yield (
+        key,
+        format_value(value, precision),
+    )
+
+# --- preview
+def generate():
+    yield key, format_value(
+        value, precision
+    )
+```
+
+When the `yield` starts a call chain, we break before `.read` and `.value` to keep the
+yielded pair together.
+
+```py
+def generate():
+    ((yield key, get(value)).read(n).value)
+```
+
+```py {data-mdtest="snapshot"}
+def generate():
+    (
+        (yield key, get(value))
+        .read(n)
+        .value
+    )
 ```

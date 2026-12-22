@@ -1,3 +1,4 @@
+use ruff_formatter::write;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::{Expr, ExprYield, ExprYieldFrom};
 use ruff_text_size::{Ranged, TextRange};
@@ -105,24 +106,18 @@ impl Format<PyFormatContext<'_>> for AnyExpressionYield<'_> {
             "yield"
         };
 
-        token(keyword).fmt(f)?;
         if let Some(val) = self.value() {
-            space().fmt(f)?;
-            // A call in a pair can split its arguments without wrapping the
-            // entire yielded tuple. `yield from` requires a single expression.
-            if let Expr::Tuple(tuple) = val
-                && !self.is_yield_from()
-                && is_parenthesize_tuple_in_yield_enabled(f.context())
-                && !f.context().is_expression_parenthesized(val.into())
-                && !f.context().comments().has(val)
-            {
-                tuple
-                    .format()
-                    .with_options(TupleParentheses::OptionalParentheses)
-                    .fmt(f)?;
-            } else {
-                maybe_parenthesize_expression(val, self, Parenthesize::Optional).fmt(f)?;
-            }
+            write!(
+                f,
+                [
+                    token(keyword),
+                    space(),
+                    maybe_parenthesize_expression(val, self, Parenthesize::Optional)
+                ]
+            )?;
+        } else {
+            // ExprYieldFrom always has Some(value) so we should never get a bare `yield from`
+            write!(f, [token(keyword)])?;
         }
         Ok(())
     }
@@ -133,6 +128,27 @@ pub struct FormatExprYield;
 
 impl FormatNodeRule<ExprYield> for FormatExprYield {
     fn fmt_fields(&self, item: &ExprYield, f: &mut PyFormatter) -> FormatResult<()> {
+        let context = f.context();
+
+        // In `((yield key, get(value)).read(n).value)`, splitting `get` would
+        // over-indent its argument and prevent the call chain from breaking.
+        if is_parenthesize_tuple_in_yield_enabled(context)
+            && let Some(Expr::Tuple(tuple)) = item.value.as_deref()
+            && !context.node_level().is_parenthesized()
+            && !context.comments().has_leading(tuple)
+        {
+            return write!(
+                f,
+                [
+                    token("yield"),
+                    space(),
+                    tuple
+                        .format()
+                        .with_options(TupleParentheses::OptionalParentheses)
+                ]
+            );
+        }
+
         AnyExpressionYield::from(item).fmt(f)
     }
 }

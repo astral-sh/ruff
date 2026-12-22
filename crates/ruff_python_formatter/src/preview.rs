@@ -31,7 +31,7 @@ pub(crate) const fn is_split_standalone_boolean_expressions_enabled(
 }
 
 /// Returns `true` if the
-/// [`parenthesize_tuple_in_yield`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// [`parenthesize_tuple_in_yield`](https://github.com/astral-sh/ruff/pull/32159) preview
 /// style is enabled.
 pub(crate) const fn is_parenthesize_tuple_in_yield_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()

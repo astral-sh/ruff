@@ -46,7 +46,7 @@ async def kept_async():
 ```diff
 --- Black
 +++ Ruff
-@@ -1,25 +1,29 @@
+@@ -1,24 +1,31 @@
  def redundant():
 -    yield a, b
 -    yield a, b
@@ -82,14 +82,15 @@ async def kept_async():
      )
 -    yield get_first.asynq(first_argument), get_second.asynq(
 -        second_argument_name_that_is_long
--    )
-+    (yield get_first.asynq(first_argument), get_second.asynq(
-+            second_argument_name_that_is_long
-+        ))
++    (
++        yield (
++            get_first.asynq(first_argument),
++            get_second.asynq(second_argument_name_that_is_long),
++        )
+     )
      first, second = yield get_first.asynq(first_argument), get_second.asynq(
          second_argument
-     )
-@@ -36,7 +40,7 @@
+@@ -36,7 +43,7 @@
      )
      print((yield a, b))
      x = (yield a, b), c
@@ -126,9 +127,12 @@ def too_long():
             abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_abcdefg_,
         )
     )
-    (yield get_first.asynq(first_argument), get_second.asynq(
-            second_argument_name_that_is_long
-        ))
+    (
+        yield (
+            get_first.asynq(first_argument),
+            get_second.asynq(second_argument_name_that_is_long),
+        )
+    )
     first, second = yield get_first.asynq(first_argument), get_second.asynq(
         second_argument
     )
