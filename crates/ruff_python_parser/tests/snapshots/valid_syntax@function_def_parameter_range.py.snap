@@ -25,8 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..43,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
+                        items: [
                             Parameter {
                                 range: 13..23,
                                 node_index: NodeIndex(None),
@@ -70,9 +69,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: Some(
                         Name(

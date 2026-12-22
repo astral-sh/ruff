@@ -1812,8 +1812,7 @@ Module(
                                                                 Parameters {
                                                                     range: 582..583,
                                                                     node_index: NodeIndex(None),
-                                                                    posonlyargs: [],
-                                                                    args: [
+                                                                    items: [
                                                                         Parameter {
                                                                             range: 582..583,
                                                                             node_index: NodeIndex(None),
@@ -1827,9 +1826,6 @@ Module(
                                                                             default: None,
                                                                         },
                                                                     ],
-                                                                    vararg: None,
-                                                                    kwonlyargs: [],
-                                                                    kwarg: None,
                                                                 },
                                                             ),
                                                             body: Set(

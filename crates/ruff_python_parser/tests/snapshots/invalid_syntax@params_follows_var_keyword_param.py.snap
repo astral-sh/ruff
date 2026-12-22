@@ -25,7 +25,19 @@ Module(
                     parameters: Parameters {
                         range: 7..39,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
+                        items: [
+                            Parameter {
+                                range: 8..16,
+                                node_index: NodeIndex(None),
+                                kind: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwargs"),
+                                    range: 10..16,
+                                    node_index: NodeIndex(None),
+                                },
+                                annotation: None,
+                                default: None,
+                            },
                             Parameter {
                                 range: 18..19,
                                 node_index: NodeIndex(None),
@@ -38,8 +50,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [
                             Parameter {
                                 range: 24..28,
                                 node_index: NodeIndex(None),
@@ -62,8 +72,6 @@ Module(
                                     ),
                                 ),
                             },
-                        ],
-                        vararg: Some(
                             Parameter {
                                 range: 33..38,
                                 node_index: NodeIndex(None),
@@ -76,22 +84,7 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ),
-                        kwonlyargs: [],
-                        kwarg: Some(
-                            Parameter {
-                                range: 8..16,
-                                node_index: NodeIndex(None),
-                                kind: Kwarg,
-                                name: Identifier {
-                                    id: Name("kwargs"),
-                                    range: 10..16,
-                                    node_index: NodeIndex(None),
-                                },
-                                annotation: None,
-                                default: None,
-                            },
-                        ),
+                        ],
                     },
                     returns: None,
                     body: [

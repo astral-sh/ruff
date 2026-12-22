@@ -9,6 +9,7 @@ use crate::{
         constraints::{ConstraintSet, ConstraintSetBuilder},
         context::InferContext,
         diagnostic::SUPER_CALL_IN_NAMED_TUPLE_METHOD,
+        function::parameter_at_index,
         infer::nearest_enclosing_class,
         known_instance::DeprecatedInstance,
     },
@@ -1768,7 +1769,7 @@ impl KnownClass {
                             _ => None,
                         };
                         let first_param = parameters
-                            .and_then(|parameters| parameters.iter_in_binding_order().next());
+                            .and_then(|parameters| parameter_at_index(module, parameters, 0));
                         let Some(first_param) = first_param else {
                             BoundSuperError::UnavailableImplicitArguments
                                 .report_diagnostic(context, call_expression.into());

@@ -23,8 +23,8 @@ use ty_python_semantic::types::ide_support::{
 };
 use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
 use ty_python_semantic::{
-    HasDefinition, HasType, ImportAliasResolution, ProgramEnvironment, SemanticModel,
-    TypeQualifiers, definitions_for_imported_symbol, definitions_for_name,
+    HasDefinition, HasOptionalDefinition, HasType, ImportAliasResolution, ProgramEnvironment,
+    SemanticModel, TypeQualifiers, definitions_for_imported_symbol, definitions_for_name,
     fixture_bindings_for_parameter,
 };
 
@@ -332,7 +332,7 @@ impl<'db> Definitions<'db> {
 
         if let GotoTarget::Parameter(parameter) = goto_target {
             let fixture_bindings =
-                fixture_bindings_for_parameter(model.db(), parameter.definition(model));
+                fixture_bindings_for_parameter(model.db(), parameter.optional_definition(model)?);
 
             if !fixture_bindings.is_empty() {
                 definitions = Self::new(
@@ -662,7 +662,7 @@ impl GotoTarget<'_> {
             )]),
 
             GotoTarget::Parameter(parameter) => Some(vec![ResolvedDefinition::Definition(
-                parameter.definition(model),
+                parameter.optional_definition(model)?,
             )]),
 
             // For import aliases (offset within 'y' or 'z' in "from x import y as z")

@@ -348,29 +348,42 @@ pub(crate) fn add_parameter(
     parameters: &Parameters,
     source: &str,
 ) -> Option<Edit> {
-    if let Some(last) = parameters.args.iter().rfind(|arg| arg.default.is_none()) {
-        // Case 1: at least one regular parameter without a default, so append after the last one.
-        Some(Edit::insertion(format!(", {parameter}"), last.end()))
-    } else if let Some(first) = parameters.args.first() {
+    let mut first_regular = None;
+    let mut last_positional_only = None;
+    let mut separator = None;
+    for arg in parameters.iter().rev() {
+        match arg.kind {
+            ast::ParameterKind::PositionalOrKeyword => {
+                if !arg.has_default() {
+                    // Case 1: at least one regular parameter without a default, so append
+                    // after the last one.
+                    return Some(Edit::insertion(format!(", {parameter}"), arg.end()));
+                }
+                first_regular = Some(arg);
+            }
+            ast::ParameterKind::PositionalOnly => {
+                last_positional_only.get_or_insert(arg);
+            }
+            ast::ParameterKind::Vararg | ast::ParameterKind::KeywordOnly => {
+                separator = Some(SimpleTokenKind::Star);
+            }
+            ast::ParameterKind::Kwarg => {
+                separator.get_or_insert(SimpleTokenKind::DoubleStar);
+            }
+        }
+    }
+
+    // If any positional-only parameter has a default, inserting a non-default
+    // parameter here would be a syntax error (the "default required" constraint carries
+    // through the `/` separator).
+    if last_positional_only.is_some_and(ast::Parameter::has_default) {
+        return None;
+    }
+    if let Some(first) = first_regular {
         // Case 2: all regular parameters have defaults, so insert before the first one.
-        // However, if any positional-only parameter has a default, inserting a non-default
-        // parameter here would be a syntax error (the "default required" constraint carries
-        // through the `/` separator).
-        if parameters
-            .posonlyargs
-            .last()
-            .is_some_and(|p| p.default.is_some())
-        {
-            return None;
-        }
         Some(Edit::insertion(format!("{parameter}, "), first.start()))
-    } else if let Some(last) = parameters.posonlyargs.last() {
+    } else if let Some(last) = last_positional_only {
         // Case 3: no regular parameters, but positional-only parameters exist.
-        // If any positional-only parameter has a default, we can't add a non-default parameter
-        // after the `/` separator — that would be a syntax error.
-        if last.default.is_some() {
-            return None;
-        }
         // Insert after the `/` separator.
         let mut tokenizer = SimpleTokenizer::starts_at(last.end(), source);
         let slash = tokenizer
@@ -383,26 +396,13 @@ pub(crate) fn add_parameter(
         } else {
             Some(Edit::insertion(format!(", {parameter}"), slash.end()))
         }
-    } else if parameters.vararg.is_some() || !parameters.kwonlyargs.is_empty() {
+    } else if let Some(separator) = separator {
         // Case 4: no regular or positional-only parameters, but a vararg (`*args`) or
         // keyword-only parameters exist. Insert before the `*` separator.
-        let pos = parameters.start();
-        let mut tokenizer = SimpleTokenizer::starts_at(pos, source);
-        let star = tokenizer
-            .find(|token| token.kind == SimpleTokenKind::Star)
-            .expect("Unable to find `*` token");
-        Some(Edit::insertion(format!("{parameter}, "), star.start()))
-    } else if parameters.kwarg.is_some() {
         // Case 5: only a `**kwargs` parameter exists. Insert before `**`.
-        let pos = parameters.start();
-        let mut tokenizer = SimpleTokenizer::starts_at(pos, source);
-        let double_star = tokenizer
-            .find(|token| token.kind == SimpleTokenKind::DoubleStar)
-            .expect("Unable to find `**` token");
-        Some(Edit::insertion(
-            format!("{parameter}, "),
-            double_star.start(),
-        ))
+        let token = SimpleTokenizer::starts_at(parameters.start(), source)
+            .find(|token| token.kind == separator)?;
+        Some(Edit::insertion(format!("{parameter}, "), token.start()))
     } else {
         // Case 6: no parameters at all, so add parameter after the opening parenthesis.
         Some(Edit::insertion(

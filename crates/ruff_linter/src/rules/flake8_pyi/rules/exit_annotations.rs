@@ -1,8 +1,8 @@
 use std::fmt::{Display, Formatter};
 
 use ruff_python_ast::{
-    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, Parameter, Parameters, Stmt, StmtClassDef,
-    StmtFunctionDef,
+    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, Parameter, ParameterKind, Parameters,
+    Stmt, StmtClassDef, StmtFunctionDef,
 };
 use smallvec::SmallVec;
 
@@ -153,67 +153,59 @@ pub(crate) fn bad_exit_annotation(checker: &Checker, function: &StmtFunctionDef)
         return;
     };
 
-    let non_self_positional_args: SmallVec<[&Parameter; 3]> = parameters
-        .posonlyargs
-        .iter()
-        .chain(&parameters.args)
-        .skip(1)
-        .collect();
-
     if is_overload(decorator_list, semantic) {
         check_positional_args_for_overloaded_method(
             checker,
-            &non_self_positional_args,
+            parameters,
             func_kind,
             parent_class_def,
-            parameters.range(),
         );
         return;
     }
 
-    // If there are less than three positional arguments, at least one of them must be a star-arg,
-    // and it must be annotated with `object`.
+    // Only the first four positional parameters (including `self`) need annotation checks.
+    let (first_four, remaining) = parameters.split_first_positionals(4);
+    let non_self_positional_args = first_four.get(1..).unwrap_or_default();
+
+    // If there are fewer than three positional parameters after `self`, `*args` must
+    // accept the rest. If annotated, it must be `object` or `_typeshed.Unused`.
     if non_self_positional_args.len() < 3 {
-        check_short_args_list(checker, parameters, func_kind);
+        check_short_args_list(checker, remaining.first(), parameters.range(), func_kind);
     }
 
-    // Every positional argument (beyond the first four) must have a default.
-    for parameter in non_self_positional_args
-        .iter()
-        .skip(3)
-        .filter(|parameter| parameter.default.is_none())
-    {
-        checker.report_diagnostic(
-            BadExitAnnotation {
-                func_kind,
-                error_kind: ErrorKind::ArgsAfterFirstFourMustHaveDefault,
-            },
-            parameter.range(),
-        );
+    // Every positional argument (beyond the first four) must have a default,
+    // as should all keyword-only arguments.
+    for parameter in remaining {
+        let error_kind = match parameter.kind {
+            ParameterKind::PositionalOnly | ParameterKind::PositionalOrKeyword => {
+                ErrorKind::ArgsAfterFirstFourMustHaveDefault
+            }
+            ParameterKind::KeywordOnly => ErrorKind::AllKwargsMustHaveDefault,
+            ParameterKind::Vararg | ParameterKind::Kwarg => continue,
+        };
+        if !parameter.has_default() {
+            checker.report_diagnostic(
+                BadExitAnnotation {
+                    func_kind,
+                    error_kind,
+                },
+                parameter.range(),
+            );
+        }
     }
 
-    // ...as should all keyword-only arguments.
-    for parameter in parameters
-        .kwonlyargs
-        .iter()
-        .filter(|arg| arg.default.is_none())
-    {
-        checker.report_diagnostic(
-            BadExitAnnotation {
-                func_kind,
-                error_kind: ErrorKind::AllKwargsMustHaveDefault,
-            },
-            parameter.range(),
-        );
-    }
-
-    check_positional_args_for_non_overloaded_method(checker, &non_self_positional_args, func_kind);
+    check_positional_args_for_non_overloaded_method(checker, non_self_positional_args, func_kind);
 }
 
-/// Determine whether a "short" argument list (i.e., an argument list with less than four elements)
-/// contains a star-args argument annotated with `object`. If not, report an error.
-fn check_short_args_list(checker: &Checker, parameters: &Parameters, func_kind: FuncKind) {
-    if let Some(varargs) = &parameters.vararg {
+/// Determine whether a short argument list (fewer than four positional parameters)
+/// contains `*args`. If annotated, `*args` must be annotated with `object` or `_typeshed.Unused`.
+fn check_short_args_list(
+    checker: &Checker,
+    next: Option<&Parameter>,
+    parameters_range: TextRange,
+    func_kind: FuncKind,
+) {
+    if let Some(varargs) = next.filter(|p| p.is_vararg()) {
         if let Some(annotation) = varargs.annotation().filter(|ann| {
             !checker.match_maybe_stringized_annotation(ann, |expr| {
                 is_object_or_unused(expr, checker.semantic())
@@ -243,7 +235,7 @@ fn check_short_args_list(checker: &Checker, parameters: &Parameters, func_kind: 
                 func_kind,
                 error_kind: ErrorKind::MissingArgs,
             },
-            parameters.range(),
+            parameters_range,
         );
     }
 }
@@ -252,7 +244,7 @@ fn check_short_args_list(checker: &Checker, parameters: &Parameters, func_kind: 
 /// (that is not decorated with `@typing.overload`) are annotated correctly.
 fn check_positional_args_for_non_overloaded_method(
     checker: &Checker,
-    non_self_positional_params: &[&Parameter],
+    non_self_positional_params: &[Parameter],
     kind: FuncKind,
 ) {
     // For each argument, define the predicate against which to check the annotation.
@@ -266,9 +258,7 @@ fn check_positional_args_for_non_overloaded_method(
         (ErrorKind::ThirdArgBadAnnotation, is_traceback_type),
     ];
 
-    for (param, (error_info, predicate)) in
-        non_self_positional_params.iter().take(3).zip(validations)
-    {
+    for (param, (error_info, predicate)) in non_self_positional_params.iter().zip(validations) {
         let Some(annotation) = param.annotation() else {
             continue;
         };
@@ -302,10 +292,9 @@ fn check_positional_args_for_non_overloaded_method(
 /// overload are annotated correctly.
 fn check_positional_args_for_overloaded_method(
     checker: &Checker,
-    non_self_positional_args: &[&Parameter],
+    parameters: &Parameters,
     kind: FuncKind,
     parent_class_def: &StmtClassDef,
-    parameters_range: TextRange,
 ) {
     fn parameter_annotation_loosely_matches_predicate(
         parameter: &Parameter,
@@ -353,28 +342,9 @@ fn check_positional_args_for_overloaded_method(
             return;
         }
 
-        // If any overloads have any variadic arguments, don't do any checking
-        let Parameters {
-            range: _,
-            node_index: _,
-            posonlyargs,
-            args,
-            vararg: None,
-            kwonlyargs,
-            kwarg: None,
-        } = &**parameters
-        else {
-            return;
-        };
-
-        // If any overloads have any keyword-only arguments, don't do any checking
-        if !kwonlyargs.is_empty() {
-            return;
-        }
-
-        // If the number of non-keyword-only arguments is not exactly equal to 4
-        // for any overloads, don't do any checking
-        if posonlyargs.len() + args.len() != 4 {
+        // If any overloads have variadic or keyword-only parameters, or if the number
+        // of positional parameters (including `self`) isn't exactly four, don't do any checking.
+        if parameters.len() != 4 || !parameters.iter().all(Parameter::is_positional) {
             return;
         }
     }
@@ -403,7 +373,10 @@ fn check_positional_args_for_overloaded_method(
     // - If not: emit a diagnostic.
 
     // Start by checking the first possibility:
-    if non_self_positional_args.iter().all(|parameter| {
+    let [_, first, second, third] = parameters.items.as_slice() else {
+        return;
+    };
+    if [first, second, third].into_iter().all(|parameter| {
         parameter_annotation_loosely_matches_predicate(
             parameter,
             Expr::is_none_literal_expr,
@@ -415,15 +388,15 @@ fn check_positional_args_for_overloaded_method(
 
     // Now check the second:
     if parameter_annotation_loosely_matches_predicate(
-        non_self_positional_args[0],
+        first,
         |annotation| is_base_exception_type(annotation, semantic),
         checker,
     ) && parameter_annotation_loosely_matches_predicate(
-        non_self_positional_args[1],
+        second,
         |annotation| semantic.match_builtin_expr(annotation, "BaseException"),
         checker,
     ) && parameter_annotation_loosely_matches_predicate(
-        non_self_positional_args[2],
+        third,
         |annotation| is_traceback_type(annotation, semantic),
         checker,
     ) {
@@ -436,7 +409,7 @@ fn check_positional_args_for_overloaded_method(
             func_kind: kind,
             error_kind: ErrorKind::UnrecognizedExitOverload,
         },
-        parameters_range,
+        parameters.range(),
     );
 }
 

@@ -417,8 +417,7 @@ Module(
                                                 Parameters {
                                                     range: 187..188,
                                                     node_index: NodeIndex(None),
-                                                    posonlyargs: [],
-                                                    args: [
+                                                    items: [
                                                         Parameter {
                                                             range: 187..188,
                                                             node_index: NodeIndex(None),
@@ -432,9 +431,6 @@ Module(
                                                             default: None,
                                                         },
                                                     ],
-                                                    vararg: None,
-                                                    kwonlyargs: [],
-                                                    kwarg: None,
                                                 },
                                             ),
                                             body: Name(
@@ -680,8 +676,7 @@ Module(
                                                     Parameters {
                                                         range: 321..322,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
+                                                        items: [
                                                             Parameter {
                                                                 range: 321..322,
                                                                 node_index: NodeIndex(None),
@@ -695,9 +690,6 @@ Module(
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(

@@ -143,11 +143,8 @@ fn in_vararg(expr: &ExprSubscript, semantic: &SemanticModel) -> bool {
         return false;
     };
 
-    parent
-        .parameters
-        .vararg
-        .as_ref()
-        .and_then(|vararg| vararg.annotation())
-        .and_then(Expr::as_subscript_expr)
-        == Some(expr)
+    let Some(vararg) = parent.parameters.parameter_containing(expr.range) else {
+        return false;
+    };
+    vararg.is_vararg() && vararg.annotation().and_then(Expr::as_subscript_expr) == Some(expr)
 }

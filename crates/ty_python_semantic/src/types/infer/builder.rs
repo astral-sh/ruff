@@ -8941,6 +8941,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let parameters = if let Some(parameters) = parameters {
             // Invalid defaults on variadic parameters never become part of the callable signature.
+            // Check them even on repeated parameters that have no binding.
             if !self.module().has_valid_syntax() {
                 for default in parameters
                     .iter()

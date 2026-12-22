@@ -14,7 +14,7 @@ use crate::types::{
     CallDunderError, ClassBase, ClassLiteral, KnownClass, KnownFunction, KnownUnion,
     PropertyAccessorRole, Type, TypeContext, TypeVarBoundOrConstraints, binding_type,
 };
-use crate::{Db, HasDefinition, HasType, ProgramEnvironment, SemanticModel};
+use crate::{Db, HasDefinition, HasOptionalDefinition, HasType, ProgramEnvironment, SemanticModel};
 use itertools::Either;
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
@@ -52,7 +52,7 @@ pub fn inlay_hint_parameter_type<'db>(
     }
 
     let db = model.db();
-    let definition = parameter.definition(model);
+    let definition = parameter.optional_definition(model)?;
 
     // Skip lambda parameters because Python doesn't allow annotations there.
     if matches!(definition.kind(db), DefinitionKind::LambdaParameter(_)) {

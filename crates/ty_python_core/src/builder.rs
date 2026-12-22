@@ -3474,7 +3474,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.use_def_maps.push_deferred();
 
         let places = &mut self.place_tables[scope];
-        for (position, node) in parameter_nodes(&function.parameters).enumerate() {
+        // Eager and deferred stubs must assign the same positions to parameter definitions.
+        for (position, node) in function.parameters.iter_variadics_last().enumerate() {
             Self::declare_stub_symbol(places, node);
             // Use the position because repeated names share a symbol.
             let position =
@@ -3494,7 +3495,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
-        let nodes = parameter_nodes(parameters);
+        let nodes = parameters.iter_variadics_last();
         if parameter_only {
             let mut stubs = Vec::with_capacity(parameters.len());
             stubs.extend(nodes.map(|node| self.declare_stub_parameter(node)));
@@ -5683,14 +5684,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 }
 
-/// Iterate in the order in which the function scope assigns symbol IDs.
-fn parameter_nodes(parameters: &ast::Parameters) -> impl Iterator<Item = &ast::Parameter> {
-    parameters
-        .iter_non_variadic()
-        .chain(parameters.vararg.as_deref())
-        .chain(parameters.kwarg.as_deref())
-}
-
 /// Create a stub function's parameter definitions on first use. Signature inference and
 /// the use-def map must share the same definitions regardless of which query runs first.
 #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
@@ -5703,7 +5696,7 @@ pub(super) fn stub_parameters<'db>(
     let table =
         crate::semantic_index(db, scope.program_file(db)).place_table(scope.file_scope_id(db));
     let mut stubs = Vec::with_capacity(function.parameters.len());
-    stubs.extend(parameter_nodes(&function.parameters).map(|parameter| {
+    stubs.extend(function.parameters.iter_variadics_last().map(|parameter| {
         let symbol = table
             .symbol_id(parameter.name.id())
             .expect("stub parameter has an indexed symbol");
@@ -5819,7 +5812,10 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
 
     fn visit_parameters(&mut self, parameters: &'ast ast::Parameters) {
         // Intentionally avoid walking default expressions, as we handle them in the enclosing
-        // scope.
+        // scope. Index every annotation, even on repeated variadic parameters that don't
+        // introduce a binding.
+        // FIXME: Create definitions for repeated variadic parameters. Currently
+        // only the first `*args` and the last `**kwargs` bind names in the body.
         for parameter in parameters {
             self.visit_parameter(parameter);
         }
@@ -6058,10 +6054,11 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
     }
 
     fn is_bound_parameter(&self, name: &str) -> bool {
-        self.scopes[self.current_scope()]
-            .node()
-            .as_function()
-            .is_some_and(|func| func.node(self.module).parameters.find(name).is_some())
+        // A repeated variadic parameter can appear in the AST without binding its name.
+        let table = self.current_place_table();
+        table
+            .symbol_id(name)
+            .is_some_and(|id| table.symbol(id).is_parameter())
     }
 }
 

@@ -155,8 +155,7 @@ Module(
                                     Parameters {
                                         range: 74..75,
                                         node_index: NodeIndex(None),
-                                        posonlyargs: [],
-                                        args: [
+                                        items: [
                                             Parameter {
                                                 range: 74..75,
                                                 node_index: NodeIndex(None),
@@ -170,9 +169,6 @@ Module(
                                                 default: None,
                                             },
                                         ],
-                                        vararg: None,
-                                        kwonlyargs: [],
-                                        kwarg: None,
                                     },
                                 ),
                                 body: Name(
@@ -433,8 +429,7 @@ Module(
                                     Parameters {
                                         range: 233..234,
                                         node_index: NodeIndex(None),
-                                        posonlyargs: [],
-                                        args: [
+                                        items: [
                                             Parameter {
                                                 range: 233..234,
                                                 node_index: NodeIndex(None),
@@ -448,9 +443,6 @@ Module(
                                                 default: None,
                                             },
                                         ],
-                                        vararg: None,
-                                        kwonlyargs: [],
-                                        kwarg: None,
                                     },
                                 ),
                                 body: Name(

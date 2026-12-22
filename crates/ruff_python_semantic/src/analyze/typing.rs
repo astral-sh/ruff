@@ -1,10 +1,9 @@
 //! Analysis rules for the `typing` module.
 
 use ruff_python_ast::helpers::{any_over_expr, map_subscript};
-use ruff_python_ast::identifier::Identifier;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    self as ast, Expr, ExprCall, ExprName, Operator, Parameter, Parameters, Stmt, StmtAssign,
+    self as ast, Expr, ExprCall, ExprName, Operator, ParameterKind, Stmt, StmtAssign,
 };
 use ruff_python_stdlib::typing::{
     as_pep_585_generic, is_immutable_generic_type, is_immutable_non_generic_type,
@@ -632,6 +631,9 @@ where
 
 /// Abstraction for a type checker, conservatively checks for the intended type(s).
 pub trait TypeChecker {
+    /// The built-in type this checker recognizes, if any.
+    const BUILTIN_TYPE: Option<PythonType> = None;
+
     /// Check annotation expression to match the intended type(s).
     fn match_annotation(annotation: &Expr, semantic: &SemanticModel) -> bool;
     /// Check initializer expression to match the intended type(s).
@@ -704,20 +706,41 @@ pub fn check_type<T: TypeChecker>(binding: &Binding, semantic: &SemanticModel) -
         },
 
         BindingKind::Argument => match binding.statement(semantic) {
-            // ```python
-            // def foo(x: annotation):
-            //   ...
-            // ```
-            //
-            // We trust the annotation and see if the type checker matches the annotation.
             Some(Stmt::FunctionDef(ast::StmtFunctionDef { parameters, .. })) => {
-                let Some(parameter) = find_parameter(parameters, binding) else {
+                let Some(param) = parameters.parameter_containing(binding.range()) else {
                     return false;
                 };
-                let Some(annotation) = parameter.annotation() else {
+                // The binding can belong to a lambda inside a parameter's default.
+                if param.name.range() != binding.range() {
                     return false;
-                };
-                T::match_annotation(annotation, semantic)
+                }
+                // In `def f(*args: int, **kwargs: str)`, the annotations describe the
+                // elements, while `args` and `kwargs` themselves are a tuple and a dict.
+                match param.kind {
+                    // ```python
+                    // def foo(*args):
+                    //   ...
+                    // ```
+                    ParameterKind::Vararg => T::BUILTIN_TYPE == Some(PythonType::Tuple),
+
+                    // ```python
+                    // def foo(**kwargs):
+                    //   ...
+                    // ```
+                    ParameterKind::Kwarg => T::BUILTIN_TYPE == Some(PythonType::Dict),
+
+                    // ```python
+                    // def foo(x: annotation):
+                    //   ...
+                    // ```
+                    //
+                    // We trust the annotation and see if the type checker matches the annotation.
+                    ParameterKind::PositionalOnly
+                    | ParameterKind::PositionalOrKeyword
+                    | ParameterKind::KeywordOnly => param
+                        .annotation()
+                        .is_some_and(|annotation| T::match_annotation(annotation, semantic)),
+                }
             }
 
             _ => false,
@@ -791,6 +814,8 @@ trait BuiltinTypeChecker {
 }
 
 impl<T: BuiltinTypeChecker> TypeChecker for T {
+    const BUILTIN_TYPE: Option<PythonType> = Some(T::EXPR_TYPE);
+
     fn match_annotation(annotation: &Expr, semantic: &SemanticModel) -> bool {
         <Self as BuiltinTypeChecker>::match_annotation(annotation, semantic)
     }
@@ -1054,22 +1079,6 @@ pub fn is_list(binding: &Binding, semantic: &SemanticModel) -> bool {
 /// what annotation it has (we consider `dict` and `typing.Dict`), and if it is a variadic keyword
 /// argument parameter.
 pub fn is_dict(binding: &Binding, semantic: &SemanticModel) -> bool {
-    // ```python
-    // def foo(**kwargs):
-    //   ...
-    // ```
-    if matches!(binding.kind, BindingKind::Argument) {
-        if let Some(Stmt::FunctionDef(ast::StmtFunctionDef { parameters, .. })) =
-            binding.statement(semantic)
-        {
-            if let Some(kwarg_parameter) = parameters.kwarg.as_deref() {
-                if kwarg_parameter.name.range() == binding.range() {
-                    return true;
-                }
-            }
-        }
-    }
-
     check_type::<DictChecker>(binding, semantic)
 }
 
@@ -1107,22 +1116,6 @@ pub fn is_set(binding: &Binding, semantic: &SemanticModel) -> bool {
 /// annotation it has (we consider `tuple` and `typing.Tuple`), and if it is a variadic positional
 /// argument.
 pub fn is_tuple(binding: &Binding, semantic: &SemanticModel) -> bool {
-    // ```python
-    // def foo(*args):
-    //   ...
-    // ```
-    if matches!(binding.kind, BindingKind::Argument) {
-        if let Some(Stmt::FunctionDef(ast::StmtFunctionDef { parameters, .. })) =
-            binding.statement(semantic)
-        {
-            if let Some(arg_parameter) = parameters.vararg.as_deref() {
-                if arg_parameter.name.range() == binding.range() {
-                    return true;
-                }
-            }
-        }
-    }
-
     check_type::<TupleChecker>(binding, semantic)
 }
 
@@ -1151,14 +1144,6 @@ pub fn is_fastapi_route(binding: &Binding, semantic: &SemanticModel) -> bool {
 /// Test whether the given binding is for an old-style `TypeVar`, `TypeVarTuple` or a `ParamSpec`.
 pub(crate) fn is_type_var_like(binding: &Binding, semantic: &SemanticModel) -> bool {
     check_type::<TypeVarLikeChecker>(binding, semantic)
-}
-
-/// Find the [`Parameter`] corresponding to the given [`Binding`].
-#[inline]
-fn find_parameter<'a>(parameters: &'a Parameters, binding: &Binding) -> Option<&'a Parameter> {
-    parameters
-        .iter_non_variadic()
-        .find(|param| param.identifier() == binding.range())
 }
 
 /// Return the [`QualifiedName`] of the value to which the given [`Expr`] is assigned, if any.

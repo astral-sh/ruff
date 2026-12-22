@@ -25,8 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 50..53,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
+                        items: [
                             Parameter {
                                 range: 51..52,
                                 node_index: NodeIndex(None),
@@ -40,9 +39,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -154,11 +150,7 @@ Module(
                     parameters: Parameters {
                         range: 103..105,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
