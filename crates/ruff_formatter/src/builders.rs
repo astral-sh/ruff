@@ -2576,6 +2576,7 @@ impl<'a, 'buf, 'state, Context> FillBuilder<'a, 'buf, 'state, Context> {
 #[derive(Copy, Clone)]
 pub struct BestFitting<'a, Context> {
     variants: Arguments<'a, Context>,
+    prefix: Option<(Argument<'a, Context>, bool)>,
     mode: BestFittingMode,
 }
 
@@ -2598,8 +2599,21 @@ impl<'a, Context> BestFitting<'a, Context> {
 
         Self {
             variants,
+            prefix: None,
             mode: BestFittingMode::FirstLine,
         }
+    }
+
+    /// Tries each variant with the same flat prefix. If `prefer_flat` is set,
+    /// first try all variants with even the prefix's `fits_expanded` regions flat.
+    ///
+    /// When the prefix breaks, `FirstLine` uses the first variant because the
+    /// first line already ended. `AllLines` retries the variants with the prefix
+    /// expanded, using the last variant as the fallback.
+    #[must_use]
+    pub fn with_prefix(mut self, prefix: &'a impl Format<Context>, prefer_flat: bool) -> Self {
+        self.prefix = Some((Argument::new(prefix), prefer_flat));
+        self
     }
 
     /// Changes the mode used by this best fitting element to determine whether a variant fits.
@@ -2713,10 +2727,26 @@ impl<Context> Format<Context> for BestFitting<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
         let variants = self.variants.items();
 
-        let mut buffer = VecBuffer::with_capacity(variants.len() * 8, f.state_mut());
+        let capacity = variants.len() * 8 + if self.prefix.is_some() { 16 } else { 0 };
+        let mut buffer = VecBuffer::with_capacity(capacity, f.state_mut());
+
+        if let Some((content, prefer_flat)) = self.prefix {
+            buffer.write_element(FormatElement::Tag(StartBestFittingEntry(None)));
+            buffer.write_fmt(Arguments::from(&content))?;
+            buffer.write_element(FormatElement::Tag(EndBestFittingEntry));
+
+            let prefix = if buffer.will_break() {
+                BestFittingPrefix::Expanded
+            } else if prefer_flat && has_fits_expanded(&buffer) {
+                BestFittingPrefix::PreferFlat
+            } else {
+                BestFittingPrefix::Normal
+            };
+            buffer[0] = FormatElement::Tag(StartBestFittingEntry(Some(prefix)));
+        }
 
         for variant in variants {
-            buffer.write_element(FormatElement::Tag(StartBestFittingEntry));
+            buffer.write_element(FormatElement::Tag(StartBestFittingEntry(None)));
             buffer.write_fmt(Arguments::from(variant))?;
             buffer.write_element(FormatElement::Tag(EndBestFittingEntry));
         }
@@ -2733,4 +2763,12 @@ impl<Context> Format<Context> for BestFitting<'_, Context> {
 
         Ok(())
     }
+}
+
+fn has_fits_expanded(elements: &[FormatElement]) -> bool {
+    elements.iter().any(|e| match e {
+        FormatElement::Tag(StartFitsExpanded(_)) => true,
+        FormatElement::Interned(content) => has_fits_expanded(content),
+        _ => false,
+    })
 }
