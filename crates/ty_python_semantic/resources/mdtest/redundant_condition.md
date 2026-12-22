@@ -2843,6 +2843,47 @@ error[redundant-condition-strict]: Condition is always false
     |             -------------------- This statement is unreachable
 ```
 
+## Unreachable branches after disjoint `isinstance` checks
+
+We report the impossible condition, not the invalid assignment in the unreachable branch:
+
+```py
+def check(x: str):
+    if isinstance(x, list):  # snapshot: redundant-condition-strict
+        n: int = "unreachable"
+
+def mixed(x: str | list[str]):
+    if isinstance(x, list):
+        n: int = "reachable"  # error: [invalid-assignment]
+```
+
+```snapshot
+error[redundant-condition-strict]: Condition is always false
+ --> src/mdtest_snippet.py:2:8
+  |
+2 |     if isinstance(x, list):  # snapshot: redundant-condition-strict
+  |        ^^^^^^^^^^^^^^^^^^^ Inferred type is `Literal[False]`
+3 |         n: int = "unreachable"
+  |         ---------------------- This statement is unreachable
+```
+
+By the time we evaluate the `elif` condition, `node` has narrowed to `Text & ~Page`. Since `Text`
+inherits nonempty `__slots__`, it can't share a subclass with `list`.
+
+```py
+class Node:
+    __slots__ = ("value",)
+
+class Page(Node): ...
+class Text(Node): ...
+
+def visit(node: Page | Text):
+    if isinstance(node, Page):
+        pass
+    elif isinstance(node, list):  # error: [redundant-condition-strict] "always false"
+        n: int = "unreachable"
+```
+
 ## Unreachable branches after trivial clauses
 
 An always-truthy `elif` makes every later branch unreachable. If the immediately following branch
