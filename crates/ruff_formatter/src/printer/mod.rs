@@ -105,6 +105,11 @@ impl<'a> Printer<'a> {
         match element {
             FormatElement::Space => self.print_text(Text::Token(" ")),
             FormatElement::Token { text } => self.print_text(Text::Token(text)),
+            FormatElement::TokenIfBreaks { text } => {
+                if args.mode().is_expanded() {
+                    self.print_text(Text::Token(text));
+                }
+            }
             FormatElement::Text { text, text_width } => self.print_text(Text::Text {
                 text,
                 text_width: *text_width,
@@ -1205,6 +1210,11 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Token { text } => return Ok(self.fits_text(Text::Token(text), args)),
+            FormatElement::TokenIfBreaks { text } => {
+                if args.mode().is_expanded() {
+                    return Ok(self.fits_text(Text::Token(text), args));
+                }
+            }
             FormatElement::Text { text, text_width } => {
                 return Ok(self.fits_text(
                     Text::Text {

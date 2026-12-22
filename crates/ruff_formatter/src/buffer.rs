@@ -304,6 +304,7 @@ where
 /// - Removes [`lines`](FormatElement::Line) with the mode [`Soft`](LineMode::Soft).
 /// - Replaces [`lines`](FormatElement::Line) with the mode [`Soft`](LineMode::SoftOrSpace) with a [`Space`](FormatElement::Space)
 /// - Removes [`if_group_breaks`](crate::builders::if_group_breaks) and all its content.
+/// - Removes [`token_if_breaks`](crate::builders::token_if_breaks).
 /// - Unwraps the content of [`if_group_fits_on_line`](crate::builders::if_group_fits_on_line) elements (but retains it).
 ///
 /// # Examples
@@ -326,6 +327,7 @@ where
 ///                 token("The next soft line or space gets replaced by a space"),
 ///                 soft_line_break_or_space(),
 ///                 token("and the line here"),
+///                 token_if_breaks(","),
 ///                 soft_line_break(),
 ///                 token("is removed entirely.")
 ///             ]
@@ -532,7 +534,7 @@ impl RemoveSoftLineBreaksState {
     fn should_drop(&mut self, element: &FormatElement) -> bool {
         match self {
             Self::Default => match element {
-                FormatElement::Line(LineMode::Soft) => true,
+                FormatElement::Line(LineMode::Soft) | FormatElement::TokenIfBreaks { .. } => true,
 
                 // `BestFitting` is resolved to its most-flat entry by this buffer, so we can drop
                 // the start and end tags, leaving only their contents.

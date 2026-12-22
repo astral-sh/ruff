@@ -230,7 +230,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                     write!(f, [token(",")])?;
                 }
             } else {
-                write!(f, [if_group_breaks(&token(","))])?;
+                write!(f, [token_if_breaks(",")])?;
 
                 if f.options().magic_trailing_comma().is_respect()
                     && has_trailing_comma(item, last_node, source)
