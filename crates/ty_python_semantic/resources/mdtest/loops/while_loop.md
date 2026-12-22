@@ -699,6 +699,17 @@ def run_once():
         reveal_type(result)  # revealed: Literal[42]
 ```
 
+The first comparison, `0 < 1`, guarantees that the body runs. We still report an error on the
+condition because the next comparison is `"bad" < 1`.
+
+```py
+def invalid_second_test():
+    x = 0
+    # error: [unsupported-operator] "Operator `<` is not supported between objects of type `Literal[0, "bad"]` and `Literal[1]`"
+    while x < 1:
+        x = "bad"
+```
+
 ### A loop condition that reads a global name in a class body
 
 The class has no binding for `ready` on the first test. The lookup falls back to the module's
