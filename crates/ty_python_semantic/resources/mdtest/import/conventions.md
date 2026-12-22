@@ -119,6 +119,33 @@ error[implicit-reexport]: Module `api` does not explicitly export `User`
 help: Import the name directly from its defining module or add `User` to `api.__all__`
 ```
 
+### Attribute access on a union of modules
+
+One attribute access produces one diagnostic even when both modules implicitly re-export the name.
+
+`a.py`:
+
+```py
+import math
+```
+
+`b.py`:
+
+```py
+import math
+```
+
+`main.py`:
+
+```py
+import a
+import b
+
+def f(flag: bool):
+    module = a if flag else b
+    return module.math.sqrt(4)  # error: [implicit-reexport]
+```
+
 ### Explicit re-exports
 
 A redundant alias or an entry in `__all__` marks a re-export as explicit. Renaming an import alone
@@ -174,17 +201,49 @@ error[implicit-reexport]: Module `api` does not explicitly export `math`
   |
 1 | import math
   |        ---- Imported here
-help: Import the name directly from its defining module or add `math` to `api.__all__`
+help: Import the names you need directly or list all public names in `api.__all__`
+```
+
+### Wildcard imports with a computed `__all__`
+
+When the exporting module always defines `__all__`, the wildcard imports only names it explicitly
+lists. Even if ty can't determine the contents of the list, it shouldn't flag `_math`.
+
+`api.py`:
+
+```py
+import math as _math
+
+x = 1
+__all__ = [name for name in ("x",)]
+```
+
+`main.py`:
+
+```py
+from api import *  # ok
+
+reveal_type(x)  # revealed: Literal[1]
 ```
 
 ### Package submodules
 
-A submodule can be imported directly even if the package also imports it.
+A submodule can be imported directly even if the package also imports it. Replacing the submodule's
+type with `Any` preserves this behavior.
+
+```toml
+[rules]
+implicit-reexport = "error"
+
+[analysis]
+replace-imports-with-any = ["pkg.child"]
+```
 
 `pkg/__init__.py`:
 
 ```py
-from . import child
+from . import other
+import pkg.child as child
 ```
 
 `pkg/child.py`:
@@ -192,12 +251,18 @@ from . import child
 ```py
 ```
 
+`pkg/other.py`:
+
+```py
+```
+
 `main.py`:
 
 ```py
-from pkg import child
+from pkg import other, child
 
-reveal_type(child)  # revealed: <module 'pkg.child'>
+reveal_type(other)  # revealed: <module 'pkg.other'>
+reveal_type(child)  # revealed: Any
 ```
 
 ### A submodule shadows an imported name
@@ -271,6 +336,63 @@ from api import math  # ok
 from api import *  # ok
 
 reveal_type(math)  # revealed: Literal[0]
+```
+
+### Overwriting an attribute in the importing module
+
+After the caller assigns to `api.value`, reading it uses the caller's value.
+
+`source.py`:
+
+```py
+value: int = 1
+```
+
+`api.py`:
+
+```py
+from source import value
+```
+
+`main.py`:
+
+```py
+import api
+
+api.value = 2
+reveal_type(api.value)  # revealed: Literal[2]
+```
+
+### Declared names
+
+A declaration supplies the public type even if an import later binds the name. The same applies when
+both branches declare the name.
+
+`source.py`:
+
+```py
+x = 1
+y = 2
+```
+
+`api.py`:
+
+```py
+x: int = 0
+if input():
+    y: int = 0
+else:
+    y: int = 1
+from source import x, y
+```
+
+`main.py`:
+
+```py
+from api import x, y  # ok
+
+reveal_type(x)  # revealed: int
+reveal_type(y)  # revealed: int
 ```
 
 ### Conditional re-exports

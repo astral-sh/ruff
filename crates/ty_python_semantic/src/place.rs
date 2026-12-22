@@ -558,6 +558,27 @@ pub(crate) fn module_may_define_getattr<'db>(
         .is_some()
 }
 
+/// Returns whether the module binds `__all__` on every path, even when we
+/// can't determine its contents. A bare annotation doesn't bind a value.
+pub(crate) fn module_defines_dunder_all<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    file: ProgramFile<'db>,
+) -> bool {
+    if static_dunder_all(db, file).is_some() {
+        return true;
+    }
+    let scope = global_scope(db, file);
+    let Some(symbol) = place_table(db, scope).symbol_id("__all__") else {
+        return false;
+    };
+    let bindings = use_def_map(db, scope).end_of_scope_symbol_bindings(symbol);
+    bindings.single_unconstrained_binding().is_some()
+        || place_from_bindings(db, env, bindings)
+            .place
+            .is_definitely_bound()
+}
+
 /// Infers the public type of an imported symbol.
 ///
 /// If `requires_explicit_reexport` is [`None`], it will be inferred from the file's source type.
@@ -2407,15 +2428,34 @@ fn is_non_exported<'db>(
     requires_explicit_reexport.is_yes() && !is_reexported(db, declaration)
 }
 
-/// Find an import that contributed to a runtime module member without filtering
-/// implicit re-exports out of its inferred type.
+/// Returns an import that implicitly re-exports `name` from the runtime module `file`.
+///
+/// Both branches below contribute to the type of `User`. The second import
+/// alone is enough to trigger the diagnostic.
+///
+/// ```python
+/// if use_v2:
+///     from v2 import User as User
+/// else:
+///     from v1 import User
+/// ```
+///
+/// A declaration on every path supplies the module's public type independently
+/// of the imports. For inferred types, [`Provenance::MultipleDefinitions`]
+/// requires a second lookup to identify the individual bindings.
 pub(crate) fn implicit_reexport<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     name: &str,
-    provenance: Provenance<'db>,
+    member: Place<'db>,
 ) -> Option<Definition<'db>> {
-    match provenance {
+    let Place::Defined(place) = member else {
+        return None;
+    };
+    if place.origin.is_declared() {
+        return None;
+    }
+    match place.provenance {
         // Submodules and names supplied by `__getattr__` have no source binding.
         Provenance::Unknown => return None,
         Provenance::SingleDefinition(definition) => {
@@ -2424,7 +2464,6 @@ pub(crate) fn implicit_reexport<'db>(
         Provenance::MultipleDefinitions => {}
     }
 
-    // Different branches can export the same name in different ways.
     definitions::definitions_for_module_global(db, file, name)?
         .definitions()
         .iter()
