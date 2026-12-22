@@ -144,6 +144,26 @@ from api import os, Path, cwd  # ok
 from api import ls  # error: [implicit-reexport]
 ```
 
+### Dynamically computed `__all__`
+
+Some modules export every name that doesn't start with an underscore. We can't determine the
+contents of `__all__` here, so we allow both ways of accessing `Path`.
+
+`api.py`:
+
+```py
+from pathlib import Path
+
+__all__ = [name for name in dir() if not name.startswith("_")]
+```
+
+```py
+import api
+from api import Path  # ok
+
+reveal_type(api.Path)  # revealed: <class 'Path'>
+```
+
 ### Reassigning an imported name
 
 `settings` overrides `retries`, so only `timeout` is an implicit re-export. Once the caller assigns
