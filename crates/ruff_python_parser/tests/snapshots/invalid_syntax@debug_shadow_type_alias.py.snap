@@ -65,19 +65,18 @@ Module(
                             range: 77..88,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                TypeParam {
+                                    range: 78..87,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("__debug__"),
                                         range: 78..87,
-                                        name: Identifier {
-                                            id: Name("__debug__"),
-                                            range: 78..87,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
+                                        node_index: NodeIndex(None),
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),

@@ -1290,28 +1290,13 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
             SemanticTokenModifier::DEFINITION,
         );
 
-        // Visit bound expression (for TypeVar)
         // TODO: We don't call `walk_type_param` here, because, as of today (20th Oct 2025),
         // `walk_type_param` calls `visit_expr` instead of `visit_annotation`.
-        match type_param {
-            TypeParam::TypeVar(type_var) => {
-                if let Some(bound) = &type_var.bound {
-                    self.visit_annotation(bound);
-                }
-                if let Some(default) = &type_var.default {
-                    self.visit_annotation(default);
-                }
-            }
-            TypeParam::ParamSpec(param_spec) => {
-                if let Some(default) = &param_spec.default {
-                    self.visit_annotation(default);
-                }
-            }
-            TypeParam::TypeVarTuple(type_var_tuple) => {
-                if let Some(default) = &type_var_tuple.default {
-                    self.visit_annotation(default);
-                }
-            }
+        if let Some(bound) = type_param.bound() {
+            self.visit_annotation(bound);
+        }
+        if let Some(default) = type_param.default() {
+            self.visit_annotation(default);
         }
     }
 

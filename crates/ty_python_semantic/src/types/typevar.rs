@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 
 use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::name::Name;
+use ruff_python_ast::{TypeParamKind, name::Name};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
@@ -1788,6 +1788,16 @@ pub enum TypeVarKind<'db> {
     Pep695TypeVarTuple,
     /// `Alias: typing.TypeAlias = T`
     Pep613Alias,
+}
+
+impl From<TypeParamKind> for TypeVarKind<'_> {
+    fn from(kind: TypeParamKind) -> Self {
+        match kind {
+            TypeParamKind::TypeVar => Self::Pep695TypeVar,
+            TypeParamKind::ParamSpec => Self::Pep695ParamSpec,
+            TypeParamKind::TypeVarTuple => Self::Pep695TypeVarTuple,
+        }
+    }
 }
 
 impl TypeVarKind<'_> {

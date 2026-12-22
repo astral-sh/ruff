@@ -24,7 +24,7 @@ use crate::str_prefix::{
 };
 use crate::{
     Expr, ExprRef, InterpolatedStringElement, LiteralExpressionRef, OperatorPrecedence, Pattern,
-    PythonVersion, Stmt, TypeParam, int,
+    PythonVersion, Stmt, int,
     name::Name,
     str::{Quote, TripleQuotes},
 };
@@ -3268,21 +3268,70 @@ impl PatternOrKeyword {
     }
 }
 
+/// A type parameter in a function, class, or type alias declaration.
+///
+/// Every type parameter has a name. In valid Python, only a `TypeVar` can have
+/// a bound or constraints. Since Python 3.13, all three kinds can have a default.
+///
+/// | Declaration              | `kind`         | `name` | `bound`  | `default`          |
+/// |--------------------------|----------------|--------|----------|--------------------|
+/// | `T: object = int`        | `TypeVar`      | `T`    | `object` | `int`              |
+/// | `*Ts = *tuple[int, str]` | `TypeVarTuple` | `Ts`   | `None`   | `*tuple[int, str]` |
+/// | `**P = [int, str]`       | `ParamSpec`    | `P`    | `None`   | `[int, str]`       |
+///
+/// See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub struct TypeParam {
+    pub range: TextRange,
+    pub node_index: AtomicNodeIndex,
+    pub kind: TypeParamKind,
+    pub name: Identifier,
+    /// The bound or constraints after `:`. During error recovery, the parser can
+    /// also preserve an invalid bound, e.g. `int` in `*Ts: int` or `**P: int`.
+    pub bound: Option<Box<Expr>>,
+    pub default: Option<Box<Expr>>,
+}
+
 impl TypeParam {
     pub const fn name(&self) -> &Identifier {
-        match self {
-            Self::TypeVar(x) => &x.name,
-            Self::ParamSpec(x) => &x.name,
-            Self::TypeVarTuple(x) => &x.name,
-        }
+        &self.name
     }
 
+    /// Returns the bound or constraints after `:`, if present.
+    ///
+    /// In valid Python, only a `TypeVar` can have a bound (`T: int`) or constraints
+    /// (`T: (int, str)`). During error recovery, the parser also preserves invalid
+    /// bounds on `*Ts` and `**P`.
+    pub fn bound(&self) -> Option<&Expr> {
+        self.bound.as_deref()
+    }
+
+    /// Returns the default after `=`, if present.
+    ///
+    /// Since Python 3.13, all three kinds can have a default, as in `T = int`,
+    /// `*Ts = *tuple[int, str]`, or `**P = [int, str]`.
     pub fn default(&self) -> Option<&Expr> {
-        match self {
-            Self::TypeVar(x) => x.default.as_deref(),
-            Self::ParamSpec(x) => x.default.as_deref(),
-            Self::TypeVarTuple(x) => x.default.as_deref(),
-        }
+        self.default.as_deref()
+    }
+}
+
+/// The kind of a type parameter in a declaration such as `class C[T, *Ts, **P]: ...`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum TypeParamKind {
+    /// A [type variable](https://docs.python.org/3/library/ast.html#ast.TypeVar) (`T`).
+    TypeVar,
+    /// A [type variable tuple](https://docs.python.org/3/library/ast.html#ast.TypeVarTuple) (`*Ts`).
+    TypeVarTuple,
+    /// A [parameter specification](https://docs.python.org/3/library/ast.html#ast.ParamSpec) (`**P`).
+    ParamSpec,
+}
+
+impl TypeParamKind {
+    /// Returns whether the type parameter is declared with `*` or `**`.
+    pub const fn is_variadic(self) -> bool {
+        matches!(self, Self::TypeVarTuple | Self::ParamSpec)
     }
 }
 

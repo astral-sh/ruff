@@ -740,13 +740,7 @@ impl SemanticSyntaxChecker {
     ) {
         let mut seen_default = false;
         for type_param in type_params {
-            let has_default = match type_param {
-                ast::TypeParam::TypeVar(ast::TypeParamTypeVar { default, .. })
-                | ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple { default, .. })
-                | ast::TypeParam::ParamSpec(ast::TypeParamParamSpec { default, .. }) => {
-                    default.is_some()
-                }
-            };
+            let has_default = type_param.default.is_some();
 
             if seen_default && !has_default {
                 // test_err type_parameter_default_order
@@ -2554,29 +2548,17 @@ where
     }
 
     fn visit_type_param(&mut self, type_param: &ast::TypeParam) {
-        match type_param {
-            ast::TypeParam::TypeVar(ast::TypeParamTypeVar { bound, default, .. }) => {
-                if let Some(expr) = bound {
-                    self.position = InvalidExpressionPosition::TypeVarBound;
-                    self.visit_expr(expr);
-                }
-                if let Some(expr) = default {
-                    self.position = InvalidExpressionPosition::TypeVarDefault;
-                    self.visit_expr(expr);
-                }
-            }
-            ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple { default, .. }) => {
-                if let Some(expr) = default {
-                    self.position = InvalidExpressionPosition::TypeVarTupleDefault;
-                    self.visit_expr(expr);
-                }
-            }
-            ast::TypeParam::ParamSpec(ast::TypeParamParamSpec { default, .. }) => {
-                if let Some(expr) = default {
-                    self.position = InvalidExpressionPosition::ParamSpecDefault;
-                    self.visit_expr(expr);
-                }
-            }
+        if let Some(bound) = type_param.bound() {
+            self.position = InvalidExpressionPosition::TypeVarBound;
+            self.visit_expr(bound);
+        }
+        if let Some(default) = type_param.default() {
+            self.position = match type_param.kind {
+                ast::TypeParamKind::TypeVar => InvalidExpressionPosition::TypeVarDefault,
+                ast::TypeParamKind::TypeVarTuple => InvalidExpressionPosition::TypeVarTupleDefault,
+                ast::TypeParamKind::ParamSpec => InvalidExpressionPosition::ParamSpecDefault,
+            };
+            self.visit_expr(default);
         }
     }
 }

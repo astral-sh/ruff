@@ -27,37 +27,36 @@ Module(
                             range: 6..20,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
+                                TypeParam {
+                                    range: 7..19,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
+                                        range: 7..8,
                                         node_index: NodeIndex(None),
-                                        range: 7..19,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 7..8,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: Some(
-                                            Yield(
-                                                ExprYield {
-                                                    node_index: NodeIndex(None),
-                                                    range: 11..18,
-                                                    value: Some(
-                                                        NumberLiteral(
-                                                            ExprNumberLiteral {
-                                                                node_index: NodeIndex(None),
-                                                                range: 17..18,
-                                                                value: Int(
-                                                                    1,
-                                                                ),
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                            ),
-                                        ),
-                                        default: None,
                                     },
-                                ),
+                                    bound: Some(
+                                        Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 11..18,
+                                                value: Some(
+                                                    NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 17..18,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                    ),
+                                    default: None,
+                                },
                             ],
                         },
                     ),
@@ -88,37 +87,36 @@ Module(
                             range: 54..69,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
+                                TypeParam {
+                                    range: 55..68,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
+                                        range: 55..56,
                                         node_index: NodeIndex(None),
-                                        range: 55..68,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 55..56,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: Some(
-                                            Yield(
-                                                ExprYield {
-                                                    node_index: NodeIndex(None),
-                                                    range: 60..67,
-                                                    value: Some(
-                                                        NumberLiteral(
-                                                            ExprNumberLiteral {
-                                                                node_index: NodeIndex(None),
-                                                                range: 66..67,
-                                                                value: Int(
-                                                                    1,
-                                                                ),
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                            ),
-                                        ),
                                     },
-                                ),
+                                    bound: None,
+                                    default: Some(
+                                        Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 60..67,
+                                                value: Some(
+                                                    NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 66..67,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                    ),
+                                },
                             ],
                         },
                     ),
@@ -149,36 +147,36 @@ Module(
                             range: 104..121,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
+                                TypeParam {
+                                    range: 105..120,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 106..108,
                                         node_index: NodeIndex(None),
-                                        range: 105..120,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 106..108,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Yield(
-                                                ExprYield {
-                                                    node_index: NodeIndex(None),
-                                                    range: 112..119,
-                                                    value: Some(
-                                                        NumberLiteral(
-                                                            ExprNumberLiteral {
-                                                                node_index: NodeIndex(None),
-                                                                range: 118..119,
-                                                                value: Int(
-                                                                    1,
-                                                                ),
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                            ),
-                                        ),
                                     },
-                                ),
+                                    bound: None,
+                                    default: Some(
+                                        Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 112..119,
+                                                value: Some(
+                                                    NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 118..119,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                    ),
+                                },
                             ],
                         },
                     ),
@@ -209,36 +207,36 @@ Module(
                             range: 159..177,
                             node_index: NodeIndex(None),
                             type_params: [
-                                ParamSpec(
-                                    TypeParamParamSpec {
+                                TypeParam {
+                                    range: 160..176,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 162..164,
                                         node_index: NodeIndex(None),
-                                        range: 160..176,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 162..164,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Yield(
-                                                ExprYield {
-                                                    node_index: NodeIndex(None),
-                                                    range: 168..175,
-                                                    value: Some(
-                                                        NumberLiteral(
-                                                            ExprNumberLiteral {
-                                                                node_index: NodeIndex(None),
-                                                                range: 174..175,
-                                                                value: Int(
-                                                                    1,
-                                                                ),
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                            ),
-                                        ),
                                     },
-                                ),
+                                    bound: None,
+                                    default: Some(
+                                        Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 168..175,
+                                                value: Some(
+                                                    NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 174..175,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                    ),
+                                },
                             ],
                         },
                     ),
@@ -339,35 +337,34 @@ Module(
                             range: 314..328,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
+                                TypeParam {
+                                    range: 315..327,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
+                                        range: 315..316,
                                         node_index: NodeIndex(None),
-                                        range: 315..327,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 315..316,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: Some(
-                                            Await(
-                                                ExprAwait {
-                                                    node_index: NodeIndex(None),
-                                                    range: 319..326,
-                                                    value: NumberLiteral(
-                                                        ExprNumberLiteral {
-                                                            node_index: NodeIndex(None),
-                                                            range: 325..326,
-                                                            value: Int(
-                                                                1,
-                                                            ),
-                                                        },
-                                                    ),
-                                                },
-                                            ),
-                                        ),
-                                        default: None,
                                     },
-                                ),
+                                    bound: Some(
+                                        Await(
+                                            ExprAwait {
+                                                node_index: NodeIndex(None),
+                                                range: 319..326,
+                                                value: NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 325..326,
+                                                        value: Int(
+                                                            1,
+                                                        ),
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                    ),
+                                    default: None,
+                                },
                             ],
                         },
                     ),

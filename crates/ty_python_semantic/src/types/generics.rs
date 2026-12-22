@@ -649,11 +649,7 @@ impl<'db> GenericContext<'db> {
         binding_context: Definition<'db>,
         type_param_node: &ast::TypeParam,
     ) -> Option<BoundTypeVarInstance<'db>> {
-        let definition = match type_param_node {
-            ast::TypeParam::TypeVar(node) => index.expect_single_definition(db, node),
-            ast::TypeParam::ParamSpec(node) => index.expect_single_definition(db, node),
-            ast::TypeParam::TypeVarTuple(node) => index.expect_single_definition(db, node),
-        };
+        let definition = index.expect_single_definition(db, type_param_node);
         let declared = inferred_declaration(db, definition).declared()?;
         let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = declared.inner_type()?
         else {

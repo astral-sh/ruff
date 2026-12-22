@@ -8,7 +8,7 @@ use ruff_python_ast::{
     self as ast, Alias, AnyStringFlags, ArgOrKeyword, BoolOp, BytesLiteralFlags, CmpOp,
     Comprehension, ConversionFlag, DebugText, ExceptHandler, Expr, Identifier, MatchCase, Operator,
     Parameter, Parameters, Pattern, PatternOrKeyword, Singleton, Stmt, StringFlags, Suite,
-    TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
+    TypeParam, TypeParamKind, WithItem,
 };
 use ruff_python_ast::{ParameterWithDefault, TypeParams};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
@@ -896,40 +896,20 @@ impl<'a> Generator<'a> {
         self.p("]");
     }
 
-    fn unparse_type_param(&mut self, ast: &TypeParam) {
-        match ast {
-            TypeParam::TypeVar(TypeParamTypeVar {
-                name,
-                bound,
-                default,
-                ..
-            }) => {
-                self.p_id(name);
-                if let Some(expr) = bound {
-                    self.p(": ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-                if let Some(expr) = default {
-                    self.p(" = ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-            }
-            TypeParam::TypeVarTuple(TypeParamTypeVarTuple { name, default, .. }) => {
-                self.p("*");
-                self.p_id(name);
-                if let Some(expr) = default {
-                    self.p(" = ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-            }
-            TypeParam::ParamSpec(TypeParamParamSpec { name, default, .. }) => {
-                self.p("**");
-                self.p_id(name);
-                if let Some(expr) = default {
-                    self.p(" = ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-            }
+    fn unparse_type_param(&mut self, param: &TypeParam) {
+        match param.kind {
+            TypeParamKind::TypeVar => {}
+            TypeParamKind::TypeVarTuple => self.p("*"),
+            TypeParamKind::ParamSpec => self.p("**"),
+        }
+        self.p_id(&param.name);
+        if let Some(bound) = param.bound() {
+            self.p(": ");
+            self.unparse_expr(bound, precedence::MAX);
+        }
+        if let Some(default) = param.default() {
+            self.p(" = ");
+            self.unparse_expr(default, precedence::MAX);
         }
     }
 

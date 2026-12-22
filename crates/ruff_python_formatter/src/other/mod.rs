@@ -17,4 +17,6 @@ pub(crate) mod parameter_with_default;
 pub(crate) mod parameters;
 pub(crate) mod string_literal;
 pub(crate) mod t_string;
+pub(crate) mod type_param;
+pub(crate) mod type_params;
 pub(crate) mod with_item;

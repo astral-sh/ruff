@@ -3662,136 +3662,90 @@ impl<'src> Parser<'src> {
     /// See: <https://docs.python.org/3/reference/compound_stmts.html#grammar-token-python-grammar-type_param>
     fn parse_type_param(&mut self) -> ast::TypeParam {
         let start = self.node_start();
-
-        // TODO(dhruvmanila): CPython throws an error if `TypeVarTuple` or `ParamSpec`
-        // has bounds:
-        //
-        //    type X[*T: int] = int
-        //             ^^^^^
-        // SyntaxError: cannot use bound with TypeVarTuple
-        //
-        // We should do the same but currently we can't without throwing away the parsed
-        // expression because the AST can't contain it.
-
-        // test_ok type_param_type_var_tuple
-        // type X[*Ts] = int
-        // type X[*Ts = int] = int
-        // type X[*Ts = *int] = int
-        // type X[T, *Ts] = int
-        // type X[T, *Ts = int] = int
-        if self.eat(TokenKind::Star) {
-            let name = self.parse_identifier();
-
-            let default = if self.eat(TokenKind::Equal) {
-                if self.at_expr() {
-                    // test_err type_param_type_var_tuple_invalid_default_expr
-                    // type X[*Ts = *int] = int
-                    // type X[*Ts = *int or str] = int
-                    // type X[*Ts = yield x] = int
-                    // type X[*Ts = yield from x] = int
-                    // type X[*Ts = x := int] = int
-                    Some(Box::new(
-                        self.parse_conditional_expression_or_higher_impl(
-                            ExpressionContext::starred_bitwise_or(),
-                        )
-                        .expr,
-                    ))
-                } else {
-                    // test_err type_param_type_var_tuple_missing_default
-                    // type X[*Ts =] = int
-                    // type X[*Ts =, T2] = int
-                    self.add_error(
-                        ParseErrorType::ExpectedExpression,
-                        self.current_token_range(),
-                    );
-                    None
-                }
-            } else {
-                None
-            };
-
-            // test_err type_param_type_var_tuple_bound
-            // type X[*T: int] = int
-            ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple {
-                range: self.node_range(start),
-                name,
-                default,
-                node_index: AtomicNodeIndex::NONE,
-            })
-
-        // test_ok type_param_param_spec
-        // type X[**P] = int
-        // type X[**P = int] = int
-        // type X[T, **P] = int
-        // type X[T, **P = int] = int
+        let kind = if self.eat(TokenKind::Star) {
+            // test_ok type_param_type_var_tuple
+            // type X[*Ts] = int
+            // type X[*Ts = int] = int
+            // type X[*Ts = *int] = int
+            // type X[T, *Ts] = int
+            // type X[T, *Ts = int] = int
+            ast::TypeParamKind::TypeVarTuple
         } else if self.eat(TokenKind::DoubleStar) {
-            let name = self.parse_identifier();
-
-            let default = if self.eat(TokenKind::Equal) {
-                if self.at_expr() {
-                    // test_err type_param_param_spec_invalid_default_expr
-                    // type X[**P = *int] = int
-                    // type X[**P = yield x] = int
-                    // type X[**P = yield from x] = int
-                    // type X[**P = x := int] = int
-                    // type X[**P = *int] = int
-                    Some(Box::new(self.parse_conditional_expression_or_higher().expr))
-                } else {
-                    // test_err type_param_param_spec_missing_default
-                    // type X[**P =] = int
-                    // type X[**P =, T2] = int
-                    self.add_error(
-                        ParseErrorType::ExpectedExpression,
-                        self.current_token_range(),
-                    );
-                    None
-                }
-            } else {
-                None
-            };
-
-            // test_err type_param_param_spec_bound
-            // type X[**T: int] = int
-            ast::TypeParam::ParamSpec(ast::TypeParamParamSpec {
-                range: self.node_range(start),
-                name,
-                default,
-                node_index: AtomicNodeIndex::NONE,
-            })
+            // test_ok type_param_param_spec
+            // type X[**P] = int
+            // type X[**P = int] = int
+            // type X[T, **P] = int
+            // type X[T, **P = int] = int
+            ast::TypeParamKind::ParamSpec
+        } else {
             // test_ok type_param_type_var
             // type X[T] = int
             // type X[T = int] = int
             // type X[T: int = int] = int
             // type X[T: (int, int) = int] = int
             // type X[T: int = int, U: (int, int) = int] = int
-        } else {
-            let name = self.parse_identifier();
+            ast::TypeParamKind::TypeVar
+        };
+        let name = self.parse_identifier();
 
-            let bound = if self.eat(TokenKind::Colon) {
-                if self.at_expr() {
-                    // test_err type_param_invalid_bound_expr
-                    // type X[T: *int] = int
-                    // type X[T: yield x] = int
-                    // type X[T: yield from x] = int
-                    // type X[T: x := int] = int
-                    Some(Box::new(self.parse_conditional_expression_or_higher().expr))
-                } else {
-                    // test_err type_param_missing_bound
-                    // type X[T: ] = int
-                    // type X[T1: , T2] = int
+        let bound = if self.at(TokenKind::Colon) && name.is_valid() {
+            if kind.is_variadic() {
+                // test_err type_param_type_var_tuple_bound
+                // type X[*T: int] = int
+                // def f[*Ts: int, T](x: T) -> T: ...
+
+                // test_err type_param_param_spec_bound
+                // type X[**T: int] = int
+                // type X[**P: int, U] = tuple[U]
+                self.add_error(
+                    ParseErrorType::VariadicTypeParamWithBound,
+                    self.current_token_range(),
+                );
+            }
+            self.bump(TokenKind::Colon);
+            if self.at_expr() {
+                // test_err type_param_invalid_bound_expr
+                // type X[T: *int] = int
+                // type X[T: yield x] = int
+                // type X[T: yield from x] = int
+                // type X[T: x := int] = int
+                Some(Box::new(self.parse_conditional_expression_or_higher().expr))
+            } else {
+                // test_err type_param_missing_bound
+                // type X[T: ] = int
+                // type X[T1: , T2] = int
+                // type X[*Ts:, T] = T
+                // type X[**P:] = int
+                if !kind.is_variadic() {
                     self.add_error(
                         ParseErrorType::ExpectedExpression,
                         self.current_token_range(),
                     );
-                    None
                 }
-            } else {
                 None
-            };
+            }
+        } else {
+            None
+        };
 
-            let equal_token_start = self.node_start();
-            let default = if self.eat(TokenKind::Equal) {
-                if self.at_expr() {
+        let equal_token_start = self.node_start();
+        let default = if self.eat(TokenKind::Equal) {
+            if self.at_expr() {
+                let context = if kind == ast::TypeParamKind::TypeVarTuple {
+                    // test_err type_param_type_var_tuple_invalid_default_expr
+                    // type X[*Ts = *int or str] = int
+                    // type X[*Ts = yield x] = int
+                    // type X[*Ts = yield from x] = int
+                    // type X[*Ts = x := int] = int
+                    ExpressionContext::starred_bitwise_or()
+                } else {
+                    // test_err type_param_param_spec_invalid_default_expr
+                    // type X[**P = *int] = int
+                    // type X[**P = yield x] = int
+                    // type X[**P = yield from x] = int
+                    // type X[**P = x := int] = int
+                    // type X[**P = *int] = int
+
                     // test_err type_param_type_var_invalid_default_expr
                     // type X[T = *int] = int
                     // type X[T = yield x] = int
@@ -3799,49 +3753,59 @@ impl<'src> Parser<'src> {
                     // type X[T = yield from x] = int
                     // type X[T = x := int] = int
                     // type X[T: int = *int] = int
-                    Some(Box::new(self.parse_conditional_expression_or_higher().expr))
-                } else {
-                    // test_err type_param_type_var_missing_default
-                    // type X[T =] = int
-                    // type X[T: int =] = int
-                    // type X[T1 =, T2] = int
-                    self.add_error(
-                        ParseErrorType::ExpectedExpression,
-                        self.current_token_range(),
-                    );
-                    None
-                }
-            } else {
-                None
-            };
+                    ExpressionContext::default()
+                };
+                let default = self.parse_conditional_expression_or_higher_impl(context);
 
-            // test_ok type_param_default_py313
-            // # parse_options: {"target-version": "3.13"}
-            // type X[T = int] = int
-            // def f[T = int](): ...
-            // class C[T = int](): ...
+                // test_ok type_param_default_py313
+                // # parse_options: {"target-version": "3.13"}
+                // type X[T = int] = int
+                // def f[T = int](): ...
+                // class C[T = int](): ...
 
-            // test_err type_param_default_py312
-            // # parse_options: {"target-version": "3.12"}
-            // type X[T = int] = int
-            // def f[T = int](): ...
-            // class C[T = int](): ...
-            // class D[S, T = int, U = uint](): ...
-
-            if default.is_some() {
+                // test_err type_param_default_py312
+                // # parse_options: {"target-version": "3.12"}
+                // type X[T = int] = int
+                // def f[T = int](): ...
+                // class C[T = int](): ...
+                // class D[S, T = int, U = uint](): ...
+                // type X[*Ts = *tuple[int]] = int
+                // type Y[**P = [int]] = int
                 self.add_unsupported_syntax_error(
                     UnsupportedSyntaxErrorKind::TypeParamDefault,
                     self.node_range(equal_token_start),
                 );
-            }
+                Some(Box::new(default.expr))
+            } else {
+                // test_err type_param_type_var_tuple_missing_default
+                // type X[*Ts =] = int
+                // type X[*Ts =, T2] = int
 
-            ast::TypeParam::TypeVar(ast::TypeParamTypeVar {
-                range: self.node_range(start),
-                name,
-                bound,
-                default,
-                node_index: AtomicNodeIndex::NONE,
-            })
+                // test_err type_param_param_spec_missing_default
+                // type X[**P =] = int
+                // type X[**P =, T2] = int
+
+                // test_err type_param_type_var_missing_default
+                // type X[T =] = int
+                // type X[T: int =] = int
+                // type X[T1 =, T2] = int
+                self.add_error(
+                    ParseErrorType::ExpectedExpression,
+                    self.current_token_range(),
+                );
+                None
+            }
+        } else {
+            None
+        };
+
+        ast::TypeParam {
+            range: self.node_range(start),
+            node_index: AtomicNodeIndex::NONE,
+            kind,
+            name,
+            bound,
+            default,
         }
     }
 

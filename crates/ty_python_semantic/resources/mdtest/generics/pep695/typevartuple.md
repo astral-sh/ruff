@@ -15,6 +15,21 @@ def foo[*Ts](*args: *Ts) -> None:
     reveal_type(args)  # revealed: tuple[*Ts@foo]
 ```
 
+## Bounds and constraints
+
+A `TypeVarTuple` cannot have constraints. We still check the names in the constraint list.
+
+<!-- fmt:off -->
+
+```py
+# error: [invalid-syntax] "A variadic type parameter cannot have a bound"
+# error: [unresolved-reference]
+def foo[*Ts: (int, Missing)](*args: *Ts) -> None:
+    reveal_type(args)  # revealed: tuple[*Ts@foo]
+```
+
+<!-- fmt:on -->
+
 ## Variance inference
 
 PEP 695 type variable tuples infer variance from how the class uses them.

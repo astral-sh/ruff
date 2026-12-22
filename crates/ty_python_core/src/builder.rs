@@ -3262,23 +3262,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             self.push_scope(with_scope);
 
             for type_param in &type_params.type_params {
-                let (name, bound, default) = match type_param {
-                    ast::TypeParam::TypeVar(ast::TypeParamTypeVar {
-                        range: _,
-                        node_index: _,
-                        name,
-                        bound,
-                        default,
-                    }) => (name, bound, default),
-                    ast::TypeParam::ParamSpec(ast::TypeParamParamSpec {
-                        name, default, ..
-                    }) => (name, &None, default),
-                    ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple {
-                        name,
-                        default,
-                        ..
-                    }) => (name, &None, default),
-                };
+                let ast::TypeParam {
+                    range: _,
+                    node_index: _,
+                    kind: _,
+                    name,
+                    bound,
+                    default,
+                } = type_param;
                 self.ast_ids.record_expression(name, self.current_scope());
                 let symbol = self.add_symbol(name.id.clone());
                 // TODO create Definition for PEP 695 typevars
@@ -3292,11 +3283,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if let Some(default) = default {
                     self.visit_expr(default);
                 }
-                match type_param {
-                    ast::TypeParam::TypeVar(node) => self.add_definition(symbol.into(), node),
-                    ast::TypeParam::ParamSpec(node) => self.add_definition(symbol.into(), node),
-                    ast::TypeParam::TypeVarTuple(node) => self.add_definition(symbol.into(), node),
-                };
+                self.add_definition(symbol.into(), type_param);
             }
         }
 

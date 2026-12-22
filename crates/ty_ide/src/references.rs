@@ -691,14 +691,8 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                     self.check_binding_identifier(rest_name);
                 }
             }
-            AnyNodeRef::TypeParamParamSpec(param_spec) => {
-                self.check_declaration_identifier(&param_spec.name);
-            }
-            AnyNodeRef::TypeParamTypeVarTuple(param_tuple) => {
-                self.check_declaration_identifier(&param_tuple.name);
-            }
-            AnyNodeRef::TypeParamTypeVar(param_var) => {
-                self.check_declaration_identifier(&param_var.name);
+            AnyNodeRef::TypeParam(param) => {
+                self.check_declaration_identifier(&param.name);
             }
             AnyNodeRef::ExprStringLiteral(string_expr) => {
                 // A string literal listed in a class's `__slots__` names an

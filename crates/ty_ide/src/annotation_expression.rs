@@ -33,15 +33,8 @@ pub(crate) fn is_in_annotation_expression(
         ast::AnyNodeRef::StmtFunctionDef(stmt) => stmt.returns.as_deref().is_some_and(contains),
         ast::AnyNodeRef::StmtTypeAlias(stmt) => contains(&stmt.value),
         ast::AnyNodeRef::Parameter(param) => param.annotation.as_deref().is_some_and(contains),
-        ast::AnyNodeRef::TypeParamTypeVar(type_param) => {
-            type_param.bound.as_deref().is_some_and(contains)
-                || type_param.default.as_deref().is_some_and(contains)
-        }
-        ast::AnyNodeRef::TypeParamTypeVarTuple(type_param) => {
-            type_param.default.as_deref().is_some_and(contains)
-        }
-        ast::AnyNodeRef::TypeParamParamSpec(type_param) => {
-            type_param.default.as_deref().is_some_and(contains)
+        ast::AnyNodeRef::TypeParam(type_param) => {
+            type_param.bound().is_some_and(contains) || type_param.default().is_some_and(contains)
         }
         _ => false,
     })

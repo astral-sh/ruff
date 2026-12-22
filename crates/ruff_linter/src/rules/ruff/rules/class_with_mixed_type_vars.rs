@@ -3,7 +3,7 @@ use std::iter;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{
-    Arguments, Expr, ExprStarred, ExprSubscript, ExprTuple, StmtClassDef, TypeParams,
+    Arguments, Expr, ExprStarred, ExprSubscript, ExprTuple, StmtClassDef, TypeParamKind, TypeParams,
 };
 use ruff_python_semantic::SemanticModel;
 
@@ -11,7 +11,7 @@ use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::fix::edits::{Parentheses, remove_argument};
 use crate::rules::pyupgrade::rules::pep695::{
-    DisplayTypeVars, TypeParamKind, TypeVar, TypeVarLookup, expr_name_to_type_var, find_generic,
+    DisplayTypeVars, TypeVar, TypeVarLookup, expr_name_to_type_var, find_generic,
 };
 use crate::{Edit, Fix, FixAvailability, Violation};
 use ruff_python_ast::PythonVersion;
