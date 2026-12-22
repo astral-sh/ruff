@@ -20,6 +20,7 @@ fn positional_and_keyword_parameters() {
     let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
     assert_eq!(positionals.collect::<Vec<_>>(), ["p", "x"]);
     assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
+    assert_eq!(parameters.kwarg().unwrap().name(), "kw");
 }
 
 #[test]
@@ -74,6 +75,8 @@ fn range_excludes_equal_when_default_is_missing() {
 #[test]
 fn positional_parameters_after_kwargs() {
     let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
+    assert!(parameters.kwarg().is_none());
+    assert_eq!(parameters.find_kwarg().unwrap().name(), "kw");
     assert!(parameters.any_positional_only());
     let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
     assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
