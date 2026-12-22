@@ -207,7 +207,7 @@ impl Options {
     /// Parses `content`.
     ///
     /// A configuration that parses reports a `required-version` mismatch later, as a diagnostic
-    /// (see [`Self::lint_unmerged`]). A configuration that doesn't parse can't produce
+    /// (see [`Self::lint_required_version`]). A configuration that doesn't parse can't produce
     /// diagnostics, so a mismatch is reported alongside the parse error instead: a configuration
     /// written for a newer ty often fails because of options this version doesn't know about.
     // Reading `required-version` on its own only after the full parse fails follows uv
@@ -616,6 +616,8 @@ impl Options {
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
         let mut diagnostics = Vec::new();
+        self.lint_required_version(db, running_version().as_ref(), &mut diagnostics);
+
         let rules = self.rules.or_default().to_rule_selection(db);
 
         let terminal_options = self.terminal.or_default();
@@ -691,7 +693,6 @@ impl Options {
     /// Checks that depend on the merged settings belong in [`Self::to_settings`].
     pub(crate) fn lint_unmerged(&self, db: &dyn Db) -> Vec<OptionDiagnostic> {
         let mut diagnostics = Vec::new();
-        self.lint_required_version(db, running_version().as_ref(), &mut diagnostics);
         if let Some(rules) = &self.rules {
             rules.lint(db, &mut diagnostics);
         }
@@ -711,7 +712,10 @@ impl Options {
     ///
     /// This is a diagnostic rather than a hard error, so that ty still checks the project with
     /// the configured settings: in an editor, a mismatch shouldn't disable the language server.
-    fn lint_required_version(
+    ///
+    /// Call this on the merged options, so that a source with a higher precedence, such as
+    /// `--config`, can override the requirement of another source.
+    pub(crate) fn lint_required_version(
         &self,
         db: &dyn Db,
         running_version: Option<&Version>,

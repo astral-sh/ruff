@@ -12,8 +12,9 @@ use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, UseDef
 use ty_python_semantic::PythonVersionWithSource;
 use ty_python_semantic::dependency::DependencyMetadata;
 
-use crate::metadata::options::{AnalysisOptionsContext, Options, OptionsContext};
+use crate::metadata::options::{AnalysisOptionsContext, OptionDiagnostic, Options, OptionsContext};
 use crate::metadata::pyproject::Tool;
+use crate::metadata::required_version::running_version;
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{DependencyMetadataError, UvMetadata, add_uv_setting_info, script_environment};
 use crate::{Db, ProjectMetadata};
@@ -119,6 +120,16 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
                 .into_iter()
                 .map(|diagnostic| diagnostic.to_diagnostic()),
         );
+
+        // Check the merged options, so that e.g. `--config` can override the script's requirement.
+        // The project already reports a mismatch with a requirement from any other source.
+        if let Some(required_version) = &options.required_version
+            && matches!(required_version.source(), ValueSource::ScriptMetadata(_))
+        {
+            let mut errors = Vec::new();
+            options.lint_required_version(db, running_version().as_ref(), &mut errors);
+            diagnostics.extend(errors.iter().map(OptionDiagnostic::to_diagnostic));
+        }
 
         // Report diagnostics for other options that need resolving: e.g. invalid globs.
         if let Some(analysis) = &options.analysis {
