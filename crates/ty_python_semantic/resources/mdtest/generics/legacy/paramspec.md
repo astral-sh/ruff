@@ -118,6 +118,15 @@ error[invalid-explicit-return]: Return type does not match returned value
 info: the first parameter has an incompatible type: `int` is not assignable to `P@as_unary.args`
 ```
 
+ty can use the variable name `P` in the diagnostic above. To infer the exact text of `repr(P)` and
+`repr(P.args)`, ty would need to know the name passed to `ParamSpec`. Although `runtime_name()`
+returns `"P"` here, its return annotation tells ty only that the result is a `str`.
+
+```py
+reveal_type(repr(P))  # revealed: str
+reveal_type(repr(P.args))  # revealed: str
+```
+
 ### Bounds and constraints
 
 `ParamSpec` does not allow defining bounds or constraints.

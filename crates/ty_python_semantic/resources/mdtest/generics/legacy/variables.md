@@ -19,12 +19,17 @@ This was the only way to create type variables prior to PEP 695/Python 3.12. It 
 in newer Python releases.
 
 ```py
-from typing import TypeVar
+from typing import Annotated, TypeVar
 
 T = TypeVar("T")
 reveal_type(type(T))  # revealed: <class 'TypeVar'>
 reveal_type(T)  # revealed: TypeVar
 reveal_type(T.__name__)  # revealed: Literal["T"]
+
+# For types containing `T`, ty's display can differ from Python's `repr()`. The spelling of
+# a union varies by Python version, and `repr(Annotated[T, "hi"])` includes the metadata.
+reveal_type(repr(T | None))  # revealed: str
+reveal_type(repr(Annotated[T, "hi"]))  # revealed: str
 ```
 
 ### Type variable name as a keyword argument
