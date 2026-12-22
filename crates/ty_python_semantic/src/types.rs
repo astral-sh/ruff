@@ -11659,18 +11659,39 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Apply defaults to free legacy type variables before converting a referenced value to a type.
+    /// Apply defaults for omitted type arguments of legacy type aliases in a referenced value.
     ///
-    /// Preserve top-level `ParamSpec` components. For a legacy `ParamSpec`, applying defaults
-    /// would replace both `P.args` and `P.kwargs` with the same unknown parameter list (`(...)`).
+    /// If different branches define `Items = list[T]` and `Items = set[T]`, there's no single
+    /// alias definition to specialize. We can still identify the parameters of both aliases by
+    /// looking for type variables bound by assignments. Leave type variables bound by an
+    /// enclosing function or class unchanged.
     fn default_specialize(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+        #[salsa::tracked(returns(copy))]
+        fn is_assignment<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
+            matches!(
+                definition.kind(db),
+                DefinitionKind::Assignment(_) | DefinitionKind::AnnotatedAssignment(_)
+            )
+        }
+
+        // When inferring the right-hand side of `v: object = P.args`, we bind `P` to the
+        // assignment even though `v` isn't a type alias. `find_legacy_typevars` collects `P`
+        // for both `P.args` and `P.kwargs`, so the assignment filter below would keep `P`.
+        // Default specialization would then replace either component with the same unknown
+        // parameter list (`(...)`).
         if self.is_paramspec_component(db) {
             return self;
         }
 
         let mut variables = FxOrderSet::default();
         self.find_legacy_typevars(db, env, None, &mut variables);
-        let Some(generic_context) = GenericContext::try_from_typevar_instances(db, env, variables)
+        let parameters = variables.into_iter().filter(|variable| {
+            variable
+                .binding_context(db)
+                .definition()
+                .is_some_and(|definition| is_assignment(db, definition))
+        });
+        let Some(generic_context) = GenericContext::try_from_typevar_instances(db, env, parameters)
         else {
             return self;
         };

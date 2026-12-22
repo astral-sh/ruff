@@ -469,9 +469,9 @@ def outer[**P](f: Callable[P, int], *args: P.args, **kwargs: P.kwargs) -> None:
     ) -> None: ...
 ```
 
-ty rejects `*a: box.value` because `box.value` could hold `fallback` instead of `args`. We check its
-type (`P.args | T`) before applying the default for the legacy type variable `T`. The diagnostic
-shows `P.args` because replacing `T` with `Never` simplifies the union to `P.args`.
+If `args` is empty, `box.value` holds `fallback`, whose type `T` is determined by the caller of
+`method`. When checking `*a: box.value`, ty reports an error for each member of `P.args | T`. Using
+the default `Never` would simplify the union to `P.args` and hide the error for `T`.
 
 ```py
 from typing import Never, TypeVar
@@ -488,6 +488,7 @@ class C[**P]:
         reveal_type(box.value)  # revealed: P@C.args | T@method
 
         # error: [invalid-type-form] "Variable of type `P@C.args` is not allowed in a parameter annotation"
+        # error: [invalid-type-form] "Variable of type `T@method` is not allowed in a parameter annotation"
         # error: [invalid-paramspec] "`**k: P.kwargs` must be accompanied by `*a: P.args`"
         def inner(*a: box.value, **k: P.kwargs): ...
 ```

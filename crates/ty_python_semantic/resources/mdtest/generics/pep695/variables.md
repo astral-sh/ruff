@@ -21,6 +21,23 @@ def f[T]():
     reveal_type(T.__name__)  # revealed: Literal["T"]
 ```
 
+### Type variables in runtime type expressions
+
+To support expressions like `int | lazy_type`, a library can build a union at runtime in `__ror__`.
+As in [the legacy example](../legacy/variables.md#type-variables-in-runtime-type-expressions),
+`Union` expects type expressions. Neither parameter name is valid here, even though `other` holds a
+class.
+
+```py
+from typing import Union
+
+class LazyType[T]:
+    def __ror__(self, other: type[T]):
+        # error: 22 [invalid-type-form] "Variable of type `type[T@LazyType]` is not allowed in a type expression"
+        # error: 29 [invalid-type-form] "Variable of type `Self@__ror__` is not allowed in a type expression"
+        return Union[other, self]
+```
+
 ### Type variables with a default
 
 Note that the `__default__` property is only available in Python ≥3.13.
@@ -40,6 +57,18 @@ def f[T = int]():
 
 def g[S]():
     reveal_type(S.__default__)  # revealed: NoDefault
+```
+
+As in [the legacy example](../legacy/variables.md#type-variables-with-a-default), the caller
+determines `T` by passing a value for `x`. Both diagnostics report the type of `x` as `T@example`
+even though `T` defaults to `int`.
+
+```py
+def example[T = int](x: T):
+    # error: [invalid-type-form] "Variable of type `T@example` is not allowed in a type expression"
+    y: x
+    # error: [invalid-type-form] "Variable of type `T@example` is not allowed in a type expression"
+    z: x[str]
 ```
 
 ### Using other typevars as a default
