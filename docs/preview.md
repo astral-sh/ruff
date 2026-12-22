@@ -12,7 +12,7 @@ Enabling preview mode does not on its own enable all preview rules. See the [rul
 Preview mode can be enabled with the `--preview` flag on the CLI or by setting `preview = true` in your Ruff
 configuration file.
 
-Preview mode can be configured separately for linting and formatting. To enable preview lint rules without preview style formatting:
+Preview mode can be configured separately for linting and formatting, though setting both is not equivalent to top-level `preview = true`. To enable preview lint rules without preview style formatting:
 
 === "pyproject.toml"
 
@@ -56,15 +56,6 @@ To enable preview style formatting without enabling any preview lint rules:
     ```console
     ruff format --preview
     ```
-
-!!! note
-
-    Enabling both [`lint.preview = true`](settings.md#lint_preview) and [`format.preview = true`](settings.md#format_preview)
-    is not equivalent to setting top-level [`preview = true`](settings.md#preview) (under `[tool.ruff]` in
-    `pyproject.toml` or at the top level of `ruff.toml`). Preview features outside linting and formatting—such as
-    [inline script metadata](configuration.md#inline-script-metadata) (PEP 723) support,
-    [default `*.pyw` file discovery](configuration.md#default-inclusions), and preview `ruff analyze` commands—are not
-    enabled by `lint.preview` or `format.preview` alone.
 
 ## Using rules that are in preview
 
