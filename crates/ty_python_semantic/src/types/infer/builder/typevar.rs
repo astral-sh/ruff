@@ -58,10 +58,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Some(_) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
             None => None,
         };
-        if bound_or_constraint.is_some()
-            || default.is_some()
-            || (kind.is_variadic() && bound.is_some())
-        {
+        if bound.is_some() || default.is_some() {
             self.deferred.insert(definition);
         }
         let identity =
