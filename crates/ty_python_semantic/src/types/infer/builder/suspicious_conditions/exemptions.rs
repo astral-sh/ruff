@@ -794,9 +794,7 @@ fn definition_contains_special_cased_condition<'db>(
         | DefinitionKind::Parameter(_)
         | DefinitionKind::LambdaParameter(_)
         | DefinitionKind::ExceptHandler(_)
-        | DefinitionKind::TypeVar(_)
-        | DefinitionKind::ParamSpec(_)
-        | DefinitionKind::TypeVarTuple(_) => None,
+        | DefinitionKind::TypeParam(_) => None,
     };
     let Some(source_expression) = source_expression else {
         return false;

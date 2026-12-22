@@ -3536,7 +3536,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // appear as its declaration object. A parameter declared elsewhere is out of scope.
         let unbound_in_pack_default = match self.region {
             InferenceRegion::Deferred(default)
-                if matches!(default.kind(db), DefinitionKind::TypeVarTuple(_)) =>
+                if let DefinitionKind::TypeParam(param) = default.kind(db)
+                    && param.node(self.module()).kind == ast::TypeParamKind::TypeVarTuple =>
             {
                 typevar
                     .definition(db)

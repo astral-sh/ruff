@@ -36,9 +36,7 @@ fn should_consider_definition(kind: &DefinitionKind<'_>) -> bool {
         | DefinitionKind::TypeAlias(_)
         | DefinitionKind::AugmentedAssignment(_)
         | DefinitionKind::DictKeyAssignment(_)
-        | DefinitionKind::TypeVar(_)
-        | DefinitionKind::ParamSpec(_)
-        | DefinitionKind::TypeVarTuple(_)
+        | DefinitionKind::TypeParam(_)
         | DefinitionKind::LoopHeader(_) => false,
         DefinitionKind::NestedBindings(_) => false,
     }

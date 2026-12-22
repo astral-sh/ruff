@@ -764,12 +764,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 DefinitionKind::ExceptHandler(AstNodeRef::new(parsed, handler))
             }
             DefinitionNodeRef::TypeParam(param) => {
-                let node = AstNodeRef::new(parsed, param);
-                match param.kind {
-                    ast::TypeParamKind::TypeVar => DefinitionKind::TypeVar(node),
-                    ast::TypeParamKind::ParamSpec => DefinitionKind::ParamSpec(node),
-                    ast::TypeParamKind::TypeVarTuple => DefinitionKind::TypeVarTuple(node),
-                }
+                DefinitionKind::TypeParam(AstNodeRef::new(parsed, param))
             }
             DefinitionNodeRef::LoopHeader(LoopHeaderDefinitionNodeRef {
                 loop_stmt,
@@ -920,9 +915,7 @@ pub enum DefinitionKind<'db> {
     WithItem(WithItemDefinitionKind<'db>),
     MatchPattern(MatchPatternDefinitionKind<'db>),
     ExceptHandler(AstNodeRef<ast::ExceptHandler>),
-    TypeVar(AstNodeRef<ast::TypeParam>),
-    ParamSpec(AstNodeRef<ast::TypeParam>),
-    TypeVarTuple(AstNodeRef<ast::TypeParam>),
+    TypeParam(AstNodeRef<ast::TypeParam>),
     LoopHeader(LoopHeaderDefinitionKind),
     // Boxing here helps avoid growing the memory footprint of this enum.
     NestedBindings(Box<NestedBindingsDefinitionKind>),
@@ -1032,11 +1025,7 @@ impl<'db> DefinitionKind<'db> {
                 .name
                 .as_ref()
                 .map_or_else(|| handler.node(module).range(), Ranged::range),
-            DefinitionKind::TypeVar(type_var) => type_var.node(module).name.range(),
-            DefinitionKind::ParamSpec(param_spec) => param_spec.node(module).name.range(),
-            DefinitionKind::TypeVarTuple(type_var_tuple) => {
-                type_var_tuple.node(module).name.range()
-            }
+            DefinitionKind::TypeParam(param) => param.node(module).name.range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
                 // TODO: We only return the `TextRange` of one of the `nonlocal` or `global`
@@ -1089,9 +1078,7 @@ impl<'db> DefinitionKind<'db> {
                 match_pattern.identifier.node(module).range()
             }
             DefinitionKind::ExceptHandler(handler) => handler.node(module).range(),
-            DefinitionKind::TypeVar(type_var) => type_var.node(module).range(),
-            DefinitionKind::ParamSpec(param_spec) => param_spec.node(module).range(),
-            DefinitionKind::TypeVarTuple(type_var_tuple) => type_var_tuple.node(module).range(),
+            DefinitionKind::TypeParam(param) => param.node(module).range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
                 // TODO: We only return the `TextRange` of one of the `nonlocal` or `global`
@@ -1108,9 +1095,7 @@ impl<'db> DefinitionKind<'db> {
             DefinitionKind::Function(_)
             | DefinitionKind::Class(_)
             | DefinitionKind::TypeAlias(_)
-            | DefinitionKind::TypeVar(_)
-            | DefinitionKind::ParamSpec(_)
-            | DefinitionKind::TypeVarTuple(_) => DefinitionCategory::DeclarationAndBinding,
+            | DefinitionKind::TypeParam(_) => DefinitionCategory::DeclarationAndBinding,
             DefinitionKind::Parameter(parameter) => parameter.category(module),
             DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,

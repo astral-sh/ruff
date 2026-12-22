@@ -1636,9 +1636,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             DefinitionKind::ExceptHandler(handler) => {
                 self.infer_except_handler_definition(handler.node(self.module()), definition);
             }
-            DefinitionKind::TypeVar(node)
-            | DefinitionKind::ParamSpec(node)
-            | DefinitionKind::TypeVarTuple(node) => {
+            DefinitionKind::TypeParam(node) => {
                 self.infer_type_parameter_definition(node.node(self.module()), definition);
             }
             DefinitionKind::LoopHeader(loop_header) => {
@@ -1684,9 +1682,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             DefinitionKind::Class(class) => {
                 self.infer_class_deferred(definition, class.node(self.module()));
             }
-            DefinitionKind::TypeVar(node)
-            | DefinitionKind::ParamSpec(node)
-            | DefinitionKind::TypeVarTuple(node) => {
+            DefinitionKind::TypeParam(node) => {
                 self.infer_type_parameter_deferred(node.node(self.module()));
             }
             DefinitionKind::Assignment(assignment) => {
