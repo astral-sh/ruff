@@ -982,11 +982,10 @@ impl<'a> BodyVisitor<'a> {
 
 impl<'a> Visitor<'a> for BodyVisitor<'a> {
     fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
-        let ast::ExceptHandler::ExceptHandler(handler_inner) = handler;
-        self.currently_suspended_exceptions = handler_inner.type_.as_deref();
+        self.currently_suspended_exceptions = handler.type_.as_deref();
 
         // Track exception variable bindings
-        if let Some(name) = handler_inner.name.as_ref() {
+        if let Some(name) = handler.name.as_ref() {
             if let Some(exceptions) = self.currently_suspended_exceptions {
                 // Store the exception expression(s) for later resolution
                 self.exception_variables

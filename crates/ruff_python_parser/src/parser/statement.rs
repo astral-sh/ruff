@@ -1831,13 +1831,13 @@ impl<'src> Parser<'src> {
         let except_body = self.parse_body(Clause::Except);
 
         (
-            ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
+            ExceptHandler {
                 type_,
                 name,
                 body: except_body,
                 range: self.node_range(start),
                 node_index: AtomicNodeIndex::NONE,
-            }),
+            },
             block_kind,
         )
     }

@@ -171,7 +171,7 @@ fn preceding_clause_info(try_stmt: &StmtTry) -> (TextSize, Option<&Stmt>) {
         return (last.end(), Some(last));
     }
     if let Some(handler) = try_stmt.handlers.last() {
-        let last_stmt = handler.as_except_handler().and_then(|h| h.body.last());
+        let last_stmt = handler.body.last();
         return (handler.end(), last_stmt);
     }
     match try_stmt.body.last() {

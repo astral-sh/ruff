@@ -672,10 +672,7 @@ impl SemanticSyntaxChecker {
                 // test_err debug_shadow_try
                 // try: ...
                 // except Exception as __debug__: ...
-                for handler in handlers
-                    .iter()
-                    .filter_map(ast::ExceptHandler::as_except_handler)
-                {
+                for handler in handlers {
                     if let Some(name) = &handler.name {
                         Self::check_identifier(name, ctx);
                     }

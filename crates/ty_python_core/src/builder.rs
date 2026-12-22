@@ -5358,10 +5358,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.exception_context_stack_manager.push_finally();
                 }
                 if !handlers.is_empty() {
-                    let catch_all = handlers.iter().any(|handler| {
-                        let ast::ExceptHandler::ExceptHandler(handler) = handler;
-                        handler.type_.is_none()
-                    });
+                    let catch_all = handlers.iter().any(|handler| handler.type_.is_none());
                     self.exception_context_stack_manager
                         .push_handlers(catch_all);
                 }
@@ -5392,8 +5389,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             post_except_states.push(self.flow_restore(state.clone()));
                         }
 
-                        let ast::ExceptHandler::ExceptHandler(except_handler) = except_handler;
-                        let ast::ExceptHandlerExceptHandler {
+                        let ast::ExceptHandler {
                             name: symbol_name,
                             type_: handled_exceptions,
                             body: handler_body,

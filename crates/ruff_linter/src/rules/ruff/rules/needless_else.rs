@@ -245,11 +245,9 @@ impl<'a> AnyNodeWithOrElse<'a> {
     /// Returns the suite before the else block.
     fn body_before_else(self) -> &'a [Stmt] {
         match self {
-            Self::Try(StmtTry { body, handlers, .. }) => handlers
-                .last()
-                .and_then(|handler| handler.as_except_handler())
-                .map(|handler| &handler.body)
-                .unwrap_or(body),
+            Self::Try(StmtTry { body, handlers, .. }) => {
+                handlers.last().map(|handler| &handler.body).unwrap_or(body)
+            }
 
             Self::While(StmtWhile { body, .. }) | Self::For(StmtFor { body, .. }) => body,
 

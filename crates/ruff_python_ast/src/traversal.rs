@@ -1,7 +1,7 @@
 //! Utilities for manually traversing a Python AST.
 use ruff_text_size::Ranged;
 
-use crate::{self as ast, AnyNodeRef, ExceptHandler, Stmt};
+use crate::{self as ast, AnyNodeRef, Stmt};
 
 /// Given a [`Stmt`] and its parent, return the [`ast::Suite`] that contains the [`Stmt`].
 pub fn suite<'a>(
@@ -43,12 +43,7 @@ pub fn suite<'a>(
             ..
         }) => [body, orelse, finalbody]
             .into_iter()
-            .chain(
-                handlers
-                    .iter()
-                    .filter_map(ExceptHandler::as_except_handler)
-                    .map(|handler| &handler.body),
-            )
+            .chain(handlers.iter().map(|handler| &handler.body))
             .find_map(|suite| EnclosingSuite::new(suite, stmt)),
         _ => None,
     }

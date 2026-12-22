@@ -8,8 +8,8 @@ use ruff_python_ast as ast;
 use ruff_python_ast::helpers::map_subscript;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    ExceptHandler, Expr, ExprName, ExprStarred, ExprSubscript, ExprTuple, Stmt, StmtFor, StmtIf,
-    StmtMatch, StmtTry, StmtWhile, StmtWith,
+    Expr, ExprName, ExprStarred, ExprSubscript, ExprTuple, Stmt, StmtFor, StmtIf, StmtMatch,
+    StmtTry, StmtWhile, StmtWith,
 };
 
 /// Return `true` if any base class matches a [`QualifiedName`] predicate.
@@ -232,7 +232,7 @@ where
                     if any_stmt_in_body(body, func, ClassMemberBoundness::PossiblyUnbound)
                         || any_stmt_in_body(orelse, func, ClassMemberBoundness::PossiblyUnbound)
                         || any_stmt_in_body(finalbody, func, ClassMemberBoundness::PossiblyUnbound)
-                        || handlers.iter().any(|ExceptHandler::ExceptHandler(it)| {
+                        || handlers.iter().any(|it| {
                             any_stmt_in_body(&it.body, func, ClassMemberBoundness::PossiblyUnbound)
                         })
                     {

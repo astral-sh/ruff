@@ -109,9 +109,9 @@ pub(crate) fn suppressible_exception(
     }
 
     let [
-        ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
+        ExceptHandler {
             body, range, type_, ..
-        }),
+        },
     ] = handlers
     else {
         return;

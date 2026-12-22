@@ -556,7 +556,7 @@ pub(crate) struct ForStmtDefinitionNodeRef<'ast, 'db> {
 
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct ExceptHandlerDefinitionNodeRef<'ast> {
-    pub(crate) handler: &'ast ast::ExceptHandlerExceptHandler,
+    pub(crate) handler: &'ast ast::ExceptHandler,
     pub(crate) is_star: bool,
 }
 
@@ -1604,15 +1604,12 @@ impl<'db> ForStmtDefinitionKind<'db> {
 
 #[derive(Clone, Debug, get_size2::GetSize)]
 pub struct ExceptHandlerDefinitionKind {
-    handler: AstNodeRef<ast::ExceptHandlerExceptHandler>,
+    handler: AstNodeRef<ast::ExceptHandler>,
     is_star: bool,
 }
 
 impl ExceptHandlerDefinitionKind {
-    pub fn node<'ast>(
-        &self,
-        module: &'ast ParsedModuleRef,
-    ) -> &'ast ast::ExceptHandlerExceptHandler {
+    pub fn node<'ast>(&self, module: &'ast ParsedModuleRef) -> &'ast ast::ExceptHandler {
         self.handler.node(module)
     }
 
@@ -1884,8 +1881,8 @@ impl From<&ast::Identifier> for DefinitionNodeKey {
     }
 }
 
-impl From<&ast::ExceptHandlerExceptHandler> for DefinitionNodeKey {
-    fn from(handler: &ast::ExceptHandlerExceptHandler) -> Self {
+impl From<&ast::ExceptHandler> for DefinitionNodeKey {
+    fn from(handler: &ast::ExceptHandler) -> Self {
         Self(NodeKey::from_node(handler))
     }
 }

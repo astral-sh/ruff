@@ -2539,8 +2539,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         self.infer_body(body);
 
         for handler in handlers {
-            let ast::ExceptHandler::ExceptHandler(handler) = handler;
-            let ast::ExceptHandlerExceptHandler {
+            let ast::ExceptHandler {
                 type_: handled_exceptions,
                 name: symbol_name,
                 body,

@@ -57,9 +57,7 @@ impl Violation for ExceptWithEmptyTuple {
 
 /// B029
 pub(crate) fn except_with_empty_tuple(checker: &Checker, except_handler: &ExceptHandler) {
-    let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, .. }) =
-        except_handler;
-    let Some(type_) = type_ else {
+    let Some(type_) = &except_handler.type_ else {
         return;
     };
     let Expr::Tuple(ast::ExprTuple { elts, .. }) = type_.as_ref() else {

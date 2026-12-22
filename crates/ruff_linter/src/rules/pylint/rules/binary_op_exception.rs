@@ -67,10 +67,7 @@ impl Violation for BinaryOpException {
 
 /// PLW0711
 pub(crate) fn binary_op_exception(checker: &Checker, except_handler: &ExceptHandler) {
-    let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, .. }) =
-        except_handler;
-
-    let Some(type_) = type_ else {
+    let Some(type_) = &except_handler.type_ else {
         return;
     };
 

@@ -564,12 +564,6 @@ fields = [
   { name = "value", type = "Box<str>" },
 ]
 
-[ExceptHandler]
-doc = "See also [excepthandler](https://docs.python.org/3/library/ast.html#ast.excepthandler)"
-
-[ExceptHandler.nodes]
-ExceptHandlerExceptHandler = {}
-
 [InterpolatedStringElement.nodes]
 InterpolatedElement = { variant = "Interpolation" }
 InterpolatedStringLiteralElement = { variant = "Literal" }
@@ -643,6 +637,7 @@ fields = [
 ]
 
 [ungrouped.nodes]
+ExceptHandler = {}
 InterpolatedStringFormatSpec = {}
 PatternArguments = {}
 PatternKeyword = {}

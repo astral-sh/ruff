@@ -23,28 +23,26 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 14..37,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: Some(
-                                    Identifier {
-                                        id: Name("exc"),
-                                        range: 24..27,
+                        ExceptHandler {
+                            range: 14..37,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: Some(
+                                Identifier {
+                                    id: Name("exc"),
+                                    range: 24..27,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Pass(
+                                    StmtPass {
                                         node_index: NodeIndex(None),
+                                        range: 33..37,
                                     },
                                 ),
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 33..37,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
@@ -64,60 +62,54 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 106..123,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 119..123,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 124..140,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 136..140,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 141..165,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: Some(
-                                    Identifier {
-                                        id: Name("exc"),
-                                        range: 152..155,
+                        ExceptHandler {
+                            range: 106..123,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
                                         node_index: NodeIndex(None),
+                                        range: 119..123,
                                     },
                                 ),
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 161..165,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ],
+                        },
+                        ExceptHandler {
+                            range: 124..140,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 136..140,
+                                    },
+                                ),
+                            ],
+                        },
+                        ExceptHandler {
+                            range: 141..165,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: Some(
+                                Identifier {
+                                    id: Name("exc"),
+                                    range: 152..155,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 161..165,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],

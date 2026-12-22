@@ -1789,9 +1789,7 @@ fn suite_declares_namespace(suite: &[ast::Stmt]) -> bool {
                 || stmt
                     .handlers
                     .iter()
-                    .any(|ast::ExceptHandler::ExceptHandler(handler)| {
-                        suite_declares_namespace(&handler.body)
-                    })
+                    .any(|handler| suite_declares_namespace(&handler.body))
                 || suite_declares_namespace(&stmt.orelse)
                 || suite_declares_namespace(&stmt.finalbody)
         }

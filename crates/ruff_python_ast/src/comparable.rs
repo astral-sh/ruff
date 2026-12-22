@@ -609,13 +609,13 @@ struct ComparableExceptHandler<'a> {
 
 impl<'a> From<&'a ast::ExceptHandler> for ComparableExceptHandler<'a> {
     fn from(except_handler: &'a ast::ExceptHandler) -> Self {
-        let ast::ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
+        let ast::ExceptHandler {
             type_,
             name,
             body,
             range: _,
             node_index: _,
-        }) = except_handler;
+        } = except_handler;
         Self {
             type_: type_.as_ref().map(Into::into),
             name: name.as_deref(),

@@ -1,4 +1,4 @@
-use ruff_python_ast::{self as ast, ExceptHandler, ExceptHandlerExceptHandler, Expr, Stmt};
+use ruff_python_ast::{self as ast, ExceptHandler, Expr, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_text_size::Ranged;
@@ -43,7 +43,7 @@ impl Violation for UselessTryExcept {
 /// TRY203 (previously TRY302)
 pub(crate) fn useless_try_except(checker: &Checker, handlers: &[ExceptHandler]) {
     if handlers.iter().all(|handler| {
-        let ExceptHandler::ExceptHandler(ExceptHandlerExceptHandler { name, body, .. }) = handler;
+        let ExceptHandler { name, body, .. } = handler;
         let Some(Stmt::Raise(ast::StmtRaise {
             exc, cause: None, ..
         })) = &body.first()

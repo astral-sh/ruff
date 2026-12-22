@@ -638,14 +638,10 @@ pub fn walk_except_handler<V: Transformer + ?Sized>(
     visitor: &V,
     except_handler: &mut ExceptHandler,
 ) {
-    match except_handler {
-        ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, body, .. }) => {
-            if let Some(expr) = type_ {
-                visitor.visit_expr(expr);
-            }
-            visitor.visit_body(body);
-        }
+    if let Some(expr) = &mut except_handler.type_ {
+        visitor.visit_expr(expr);
     }
+    visitor.visit_body(&mut except_handler.body);
 }
 
 pub fn walk_arguments<V: Transformer + ?Sized>(visitor: &V, arguments: &mut Arguments) {

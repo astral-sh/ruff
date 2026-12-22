@@ -36,22 +36,20 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 68..84,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 80..84,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                        ExceptHandler {
+                            range: 68..84,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 80..84,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
@@ -79,44 +77,42 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 97..135,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 105..114,
-                                            id: Name("Exception"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                        ExceptHandler {
+                            range: 97..135,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 105..114,
+                                        id: Name("Exception"),
+                                        ctx: Load,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Import(
-                                        StmtImport {
-                                            node_index: NodeIndex(None),
-                                            range: 120..135,
-                                            names: [
-                                                Alias {
+                            ),
+                            name: None,
+                            body: [
+                                Import(
+                                    StmtImport {
+                                        node_index: NodeIndex(None),
+                                        range: 120..135,
+                                        names: [
+                                            Alias {
+                                                range: 132..135,
+                                                node_index: NodeIndex(None),
+                                                name: Identifier {
+                                                    id: Name("sys"),
                                                     range: 132..135,
                                                     node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("sys"),
-                                                        range: 132..135,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    asname: None,
                                                 },
-                                            ],
-                                            is_lazy: true,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                                                asname: None,
+                                            },
+                                        ],
+                                        is_lazy: true,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],

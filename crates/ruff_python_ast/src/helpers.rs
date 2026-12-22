@@ -701,11 +701,7 @@ where
             }) => {
                 any_over_body(body, &mut *func)
                     || handlers.iter().any(|handler| {
-                        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                            type_,
-                            body,
-                            ..
-                        }) = handler;
+                        let ExceptHandler { type_, body, .. } = handler;
                         type_
                             .as_ref()
                             .is_some_and(|expr| any_over_expr(expr, &mut *func))
@@ -861,17 +857,13 @@ pub const fn is_mutable_iterable_initializer(expr: &Expr) -> bool {
 pub fn extract_handled_exceptions(handlers: &[ExceptHandler]) -> Vec<&Expr> {
     let mut handled_exceptions = Vec::new();
     for handler in handlers {
-        match handler {
-            ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, .. }) => {
-                if let Some(type_) = type_ {
-                    if let Expr::Tuple(tuple) = &**type_ {
-                        for type_ in tuple {
-                            handled_exceptions.push(type_);
-                        }
-                    } else {
-                        handled_exceptions.push(type_);
-                    }
+        if let Some(type_) = &handler.type_ {
+            if let Expr::Tuple(tuple) = &**type_ {
+                for type_ in tuple {
+                    handled_exceptions.push(type_);
                 }
+            } else {
+                handled_exceptions.push(type_);
             }
         }
     }
