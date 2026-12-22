@@ -72,7 +72,8 @@ pub struct Project {
 /// Resolves the minimum Python version allowed by `requires-python`.
 ///
 /// Returns the lower bound as written, and the oldest supported Python version that it allows.
-/// The two differ when the lower bound is older than the oldest version that ty supports.
+/// The two differ when the lower bound is outside the versions that ty supports: an older lower
+/// bound uses the oldest supported version, and a newer Python 3 lower bound uses the newest.
 pub(super) fn resolve_requires_python_lower_bound(
     requires_python: &RangedValue<VersionSpecifiers>,
 ) -> Result<Option<(PythonVersion, RangedValue<SupportedPythonVersion>)>, ResolveRequiresPythonError>
@@ -120,7 +121,14 @@ pub(super) fn resolve_requires_python_lower_bound(
 
     let lower_bound = PythonVersion::from((major, minor));
     let supported_version = SupportedPythonVersion::iter()
-        .find(|supported_version| supported_version.to_python_version() >= lower_bound);
+        .find(|supported_version| supported_version.to_python_version() >= lower_bound)
+        // A Python 3 version newer than ty supports, such as `>=3.99`, uses the newest supported
+        // version. A newer major version, such as `>=4`, has no supported version.
+        .or_else(|| {
+            (major == 3)
+                .then(|| SupportedPythonVersion::iter().next_back())
+                .flatten()
+        });
 
     let Some(supported_version) = supported_version else {
         return Err(ResolveRequiresPythonError::NoSupportedVersion(
