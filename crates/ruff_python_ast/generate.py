@@ -1212,7 +1212,7 @@ def generate_arena(ast: Ast) -> tuple[str, str]:
                     out.append(
                         f"pub(super) fn {accessor}(self) -> super::Interval {{ super::Interval::decode({raw}) }}"
                     )
-                if field.doc:
+                if field.doc is not None:
                     write_rustdoc(out, field.doc)
                 if f.name == "iter":
                     out.append(
