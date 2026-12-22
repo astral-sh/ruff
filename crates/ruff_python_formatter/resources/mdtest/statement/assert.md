@@ -360,3 +360,59 @@ assert package.files == [
     },
 ]
 ```
+
+## Long comments in a list
+
+```toml
+line-width = 24
+```
+
+Wrapping the comparison only adds indentation to a comment on a list item. In preview, we
+keep the comparison on the first line.
+
+```py
+assert items == [
+    "a",  # first item in the result
+]
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (
+    items
+    == [
+        "a",  # first item in the result
+    ]
+)
+```
+
+In preview, a comment on the opening bracket can also overflow. Here the code through
+`[` takes exactly 24 columns.
+
+```py
+assert actual_items == [  # expected
+    "a",
+]
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+assert (
+    actual_items
+    == [  # expected
+        "a",
+    ]
+)
+```
+
+With one more character in the name, the code itself exceeds the limit and we wrap
+the comparison in both modes.
+
+```py
+assert (
+    current_items
+    == [  # expected
+        "a",
+    ]
+)
+```

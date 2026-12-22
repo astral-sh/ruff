@@ -1381,7 +1381,10 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             FormatElement::Tag(StartLineSuffix { reserved_width }) => {
                 if *reserved_width > 0 {
                     self.state.line_width += reserved_width;
-                    if self.state.line_width > self.options().line_width.into() {
+                    if self.state.line_width > self.options().line_width.into()
+                        && !(self.options().allow_line_suffix_overflow
+                            && args.measure_mode().allows_text_overflow())
+                    {
                         return Ok(Fits::No);
                     }
                 }

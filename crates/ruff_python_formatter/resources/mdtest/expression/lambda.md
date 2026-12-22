@@ -518,6 +518,36 @@ and the body beside `y`.
 )
 ```
 
+## Comment after the colon in an assigned lambda
+
+```toml
+line-width = 24
+```
+
+The comment moves to the opening parenthesis of the body. In preview, it can overflow
+without forcing a break before `lambda`.
+
+```py
+long_name = (
+    lambda:  # note
+        1
+)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+long_name = (
+    lambda: (  # note
+        1
+    )
+)
+
+# --- preview
+long_name = lambda: (  # note
+    1
+)
+```
+
 ## Comments around the body
 
 When we wrap the sum, the comment after `z` moves to the closing parenthesis of `lambda y`'s
