@@ -26,7 +26,7 @@ PEP 695 syntax forbids bounds and constraints on a `ParamSpec`. After an invalid
 ```py
 # error: [invalid-syntax] "A variadic type parameter cannot have a bound"
 def foo[**P: int, T](value: T) -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
     reveal_type(value)  # revealed: T@foo
 ```
 
