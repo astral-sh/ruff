@@ -2911,7 +2911,7 @@ fn dependency_implicit_instance_attribute() -> anyhow::Result<()> {
     };
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -2939,7 +2939,7 @@ fn dependency_implicit_instance_attribute() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3013,7 +3013,7 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
     };
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3043,7 +3043,7 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3120,7 +3120,7 @@ fn dependency_implicit_class_member() -> anyhow::Result<()> {
     };
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3152,7 +3152,7 @@ fn dependency_implicit_class_member() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3198,7 +3198,7 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(foo_call),
         &events,
     );
@@ -3229,7 +3229,7 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(foo_call),
         &events,
     );

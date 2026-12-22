@@ -53,7 +53,7 @@ use crate::predicate::{
     MappingPatternEntryPredicateKind, MappingPatternPredicateKind, PatternPredicate,
     PatternPredicateKind, Predicate, PredicateNode, PredicateOrLiteral, ScopedPredicateId,
     SequencePatternPredicateKind, StarImportContext, StarImportPlaceholderPredicate, StatementCall,
-    SubjectElementPatternPredicate,
+    SubjectElementPatternPredicate, WhileConditionOnEntry,
 };
 use crate::re_exports::exported_names;
 use crate::reachability_constraints::{
@@ -1922,14 +1922,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         (loop_header_id, bound_place_ids, loop_min_definition_id)
     }
 
-    /// Adds a predicate for the first evaluation of a `while` condition. Returns `None` unless
-    /// the loop rebinds a name in the test and we can evaluate every operand using the bindings
-    /// at loop entry.
-    fn add_while_entry_predicate(
-        &mut self,
+    /// Returns whether to evaluate the first `while` test separately. We do this when the loop
+    /// rebinds a name read by the test and we can evaluate every operand using the bindings at
+    /// loop entry.
+    fn needs_while_entry_predicate(
+        &self,
         test: &ast::Expr,
         bound_places: &FxHashSet<ScopedPlaceId>,
-    ) -> Option<ScopedPredicateId> {
+    ) -> bool {
         let mut condition = test;
         while let ast::Expr::UnaryOp(unary) = condition
             && unary.op == ast::UnaryOp::Not
@@ -1957,27 +1957,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     if matches!(unary.op, ast::UnaryOp::USub | ast::UnaryOp::UAdd)
                         && unary.operand.is_number_literal_expr() => {}
                 _ if operand.is_literal_expr() => {}
-                _ => return None,
+                _ => return false,
             }
         }
-        if !reads_loop_binding {
-            return None;
-        }
-
-        // Call `Expression::new` directly to keep the first test out of `expressions_by_node`.
-        // Registering it there would replace the ordinary condition used for diagnostics and
-        // editor queries.
-        let entry = Expression::new(
-            self.db,
-            self.current_scope_id(),
-            AstNodeRef::new(self.module, test),
-            None,
-            ExpressionKind::WhileConditionOnEntry,
-        );
-        Some(self.add_predicate(PredicateOrLiteral::Predicate(Predicate {
-            node: PredicateNode::Expression(entry),
-            is_positive: true,
-        })))
+        reads_loop_binding
     }
 
     /// Build a `LoopHeader` that tracks all the variables bound in a loop, which will be visible
@@ -2511,7 +2494,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         PossiblyNarrowedPlacesBuilder::new(self.db, place_table)
                             .pattern(pattern, module)
                     }
-                    PredicateNode::SubjectElementPattern(_)
+                    PredicateNode::WhileConditionOnEntry(_)
+                    | PredicateNode::SubjectElementPattern(_)
                     | PredicateNode::IsNonTerminalCall(_)
                     | PredicateNode::ContextManagerSuppresses { .. }
                     | PredicateNode::IsNonEmptyIterable(_)
@@ -4999,14 +4983,24 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 // Reachability of the body depends on the first test. Narrowing inside it
                 // must still account for values from every iteration.
-                let entry_predicate = match (&maybe_loop_header_info, predicate) {
-                    (Some((_, places, _)), PredicateOrLiteral::Predicate(_)) => {
-                        self.add_while_entry_predicate(test, places)
-                    }
-                    _ => None,
+                let entry_predicate_id = if let Some((header, places, _)) = &maybe_loop_header_info
+                    && let PredicateOrLiteral::Predicate(Predicate {
+                        node: PredicateNode::Expression(expression),
+                        ..
+                    }) = predicate
+                    && self.needs_while_entry_predicate(test, places)
+                {
+                    let entry = WhileConditionOnEntry::new(self.db, expression, *header);
+                    let predicate = Predicate {
+                        node: PredicateNode::WhileConditionOnEntry(entry),
+                        is_positive: true,
+                    };
+                    Some(self.add_predicate(PredicateOrLiteral::Predicate(predicate)))
+                } else {
+                    None
                 };
-                let initial_test =
-                    self.record_reachability_constraint_id(entry_predicate.unwrap_or(predicate_id));
+                let initial_test = self
+                    .record_reachability_constraint_id(entry_predicate_id.unwrap_or(predicate_id));
 
                 self.visit_body(body);
                 let this_loop = self.pop_loop(outer_loop);
@@ -5035,7 +5029,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // though in `while x == y: y += 1` the same binding of `x` can reach both tests.
                 let exit_predicate = self.add_negated_predicate(predicate);
 
-                if entry_predicate.is_some() || self.current_scope().is_global() {
+                if entry_predicate_id.is_some() || self.current_scope().is_global() {
                     // Keep the zero-iteration path conditional on the first test so we can
                     // discard it when the body is guaranteed to execute.
                     //

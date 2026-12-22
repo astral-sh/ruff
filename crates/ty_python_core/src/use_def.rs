@@ -254,7 +254,6 @@ use std::ops::Index;
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-use ruff_db::parsed::ParsedModuleRef;
 use ruff_index::{FrozenIndexVec, Idx, IndexSlice, IndexVec, newtype_index};
 use ruff_python_ast::NodeIndex;
 use ruff_text_size::TextRange;
@@ -321,7 +320,7 @@ pub(super) enum ImportedQualifierAction {
 
 /// Identifies a [`LoopHeader`] within a single scope's [`UseDefMap`].
 #[newtype_index]
-#[derive(get_size2::GetSize)]
+#[derive(get_size2::GetSize, salsa::SalsaValue)]
 pub struct LoopHeaderId;
 
 /// Uniquely identifies an interned [`Bindings`] entry in [`UseDefMap::interned_bindings`].
@@ -1377,24 +1376,23 @@ impl<'db> UseDefMap<'db> {
             .map(|id| BindingsSnapshotId(Some(id)))
     }
 
-    /// Returns the bindings that reach a name on the first evaluation of a `while` condition.
-    /// `test` identifies the entire condition in `module`, and `use_id` identifies the name.
+    /// Returns a snapshot of the bindings that reach `use_id` on the first evaluation of the
+    /// `while` condition for `header`. Both IDs must belong to this scope.
     ///
-    /// If the loop rebinds the name, we return a snapshot even when the name is initially
-    /// unbound. Otherwise, we return `None` because the bindings at the use already describe
-    /// the first read.
+    /// If this loop's header reaches the use, we return a snapshot even when the name is
+    /// initially unbound. Otherwise, we return `None` because the bindings at the use already
+    /// describe the first read.
     pub fn loop_entry_for_use(
         &self,
         db: &'db dyn Db,
         use_id: ScopedUseId,
-        module: &ParsedModuleRef,
-        test: NodeIndex,
+        header: LoopHeaderId,
     ) -> Option<BindingsSnapshotId> {
         self.bindings_at_use(use_id).find_map(|binding| {
             if binding.kind == BindingKind::LoopHeader
                 && let Some(definition) = binding.binding.definition()
                 && let DefinitionKind::LoopHeader(kind) = definition.kind(db)
-                && kind.has_while_test(module, test)
+                && kind.loop_header_id() == header
             {
                 // The first test of an inner loop can still see assignments from earlier
                 // iterations of an enclosing loop, so only look past this loop's header.
@@ -1409,10 +1407,10 @@ impl<'db> UseDefMap<'db> {
         &self,
         snapshot: BindingsSnapshotId,
     ) -> BindingWithConstraintsIterator<'_, 'db> {
-        let bindings = snapshot.0.map_or_else(
-            || ALWAYS_UNBOUND_BINDINGS.as_slice(),
-            |id| &self.interned_bindings[id],
-        );
+        let bindings = snapshot
+            .0
+            .map(|id| &self.interned_bindings[id])
+            .unwrap_or_else(|| ALWAYS_UNBOUND_BINDINGS.as_slice());
         self.bindings_iterator(bindings, BoundnessAnalysis::BasedOnUnboundVisibility)
     }
 

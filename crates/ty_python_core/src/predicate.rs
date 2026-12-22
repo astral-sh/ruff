@@ -7,18 +7,17 @@
 //! - [_Reachability constraints_][crate::reachability_constraints] determine the
 //!   static reachability of a binding, and the reachability of a statement or expression.
 
-use crate::Program;
 use ruff_db::PythonFile;
 use ruff_db::files::File;
 use ruff_index::{FrozenIndexVec, Idx, IndexVec};
 use ruff_python_ast::{self as ast, Singleton, name::Name};
 
-use crate::ProgramFile;
 use crate::ast_ids::ExpressionNodeKey;
 use crate::db::Db;
 use crate::expression::Expression;
 use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
+use crate::{LoopHeaderId, Program, ProgramFile};
 
 // A scoped identifier for each `Predicate` in a scope.
 #[derive(Clone, Debug, Copy, PartialOrd, Ord, PartialEq, Eq, Hash, get_size2::GetSize)]
@@ -100,6 +99,23 @@ impl PredicateOrLiteral<'_> {
     }
 }
 
+/// The inference key for the first evaluation of a `while` condition.
+///
+/// On the first test, assignments from previous iterations of this loop can't reach the
+/// condition. The header identifies which loop's bindings to exclude in a nested loop.
+/// Pairing the [`Expression`] with its header lets us cache the first test separately from
+/// inference across all iterations without storing a header ID on every expression.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+pub struct WhileConditionOnEntry<'db> {
+    #[returns(copy)]
+    pub expression: Expression<'db>,
+    #[returns(copy)]
+    pub header: LoopHeaderId,
+}
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for WhileConditionOnEntry<'_> {}
+
 /// A call-completion query key owned by the semantic index that creates its expressions.
 ///
 /// Creating it while building predicates lets cached queries use its ID directly, without looking
@@ -164,6 +180,9 @@ impl<'ast> StatementCall<'ast> {
 pub enum PredicateNode<'db> {
     /// The truthiness of an expression in its evaluation context.
     Expression(Expression<'db>),
+    /// Whether the loop body is reachable on the first test. Narrowing uses the ordinary
+    /// predicate because the body can see different values on later iterations.
+    WhileConditionOnEntry(WhileConditionOnEntry<'db>),
     /// Whether a context manager's exit return type allows an exception to be suppressed.
     ///
     /// Resolved during type inference because the context manager's type is unavailable during
@@ -202,6 +221,22 @@ pub enum PredicateNode<'db> {
     FlowAlternative(ScopeId<'db>),
     SubjectElementPattern(SubjectElementPatternPredicate<'db>),
     StarImportPlaceholder(StarImportPlaceholderPredicate<'db>),
+}
+
+impl<'db> PredicateNode<'db> {
+    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+        match self {
+            Self::Expression(expression)
+            | Self::ContextManagerSuppresses { expression, .. }
+            | Self::IsNonEmptyIterable(expression) => expression.scope(db),
+            Self::WhileConditionOnEntry(entry) => entry.expression(db).scope(db),
+            Self::IsNonTerminalCall(call) => call.callable(db).scope(db),
+            Self::Pattern(pattern) => pattern.scope(db),
+            Self::FlowAlternative(scope) => scope,
+            Self::SubjectElementPattern(element) => element.pattern.scope(db),
+            Self::StarImportPlaceholder(predicate) => predicate.import.scope(db),
+        }
+    }
 }
 
 /// A pattern predicate applied to one expression in a sequence-display subject.

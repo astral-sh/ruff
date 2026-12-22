@@ -113,7 +113,8 @@ pub(crate) fn infer_narrowing_constraints<'db>(
             .and_then(|constraints| constraints.get(&place).cloned());
             (positive, None)
         }
-        PredicateNode::ContextManagerSuppresses { .. }
+        PredicateNode::WhileConditionOnEntry(_)
+        | PredicateNode::ContextManagerSuppresses { .. }
         | PredicateNode::IsNonTerminalCall(_)
         | PredicateNode::IsNonEmptyIterable(_)
         | PredicateNode::FlowAlternative(_)
@@ -1784,7 +1785,8 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
             PredicateNode::SubjectElementPattern(subject_element) => {
                 self.evaluate_subject_element_pattern(subject_element)
             }
-            PredicateNode::ContextManagerSuppresses { .. }
+            PredicateNode::WhileConditionOnEntry(_)
+            | PredicateNode::ContextManagerSuppresses { .. }
             | PredicateNode::IsNonTerminalCall(_) => return None,
             PredicateNode::IsNonEmptyIterable(_) => return None,
             PredicateNode::FlowAlternative(_) => return None,
@@ -3580,19 +3582,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
     }
 
     fn scope(&self) -> ScopeId<'db> {
-        let db = self.db;
-        match self.predicate {
-            PredicateNode::Expression(expression)
-            | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
-            PredicateNode::Pattern(pattern) => pattern.scope(db),
-            PredicateNode::FlowAlternative(scope) => scope,
-            PredicateNode::SubjectElementPattern(subject_element) => {
-                subject_element.pattern.scope(db)
-            }
-            PredicateNode::IsNonTerminalCall(call) => call.callable(db).scope(db),
-            PredicateNode::IsNonEmptyIterable(expression) => expression.scope(db),
-            PredicateNode::StarImportPlaceholder(predicate) => predicate.import.scope(db),
-        }
+        self.predicate.scope(self.db)
     }
 
     fn comparison_soundness_policy(&self) -> ComparisonSoundnessPolicy {

@@ -96,13 +96,6 @@ pub enum ExpressionKind {
         context: ExpressionContext,
         in_loop: bool,
     },
-    /// The first evaluation of a `while` condition, before any bindings from this loop
-    /// can reach it. The ordinary predicate also sees bindings from previous iterations.
-    ///
-    /// To exclude only this loop's bindings, [`crate::UseDefMap::loop_entry_for_use`] identifies
-    /// its header by the condition's node index. Storing a `LoopHeaderId` here would make
-    /// `ExpressionKind` larger for every tracked expression.
-    WhileConditionOnEntry,
     /// The callable part of a call, such as `list[T]` in `list[T]()`.
     ///
     /// Type variables used to specialize the callable must already be bound. A constructor call

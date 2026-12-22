@@ -207,7 +207,7 @@ use crate::{
         class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, enum_has_distinct_member_equality,
         equality_truthiness, expand_type, infer_narrowing_constraints, infer_predicate_truthiness,
-        infer_same_file_expression_type, mapping_pattern_type,
+        infer_same_file_expression_type, infer_while_entry_truthiness, mapping_pattern_type,
         narrow::failed_match_guard_constraint, pattern_binding_fallthrough_type,
         same_enum_or_pattern_type, sequence_pattern_type_builder, singleton_pattern_type,
     },
@@ -615,19 +615,6 @@ const INITIAL_CHECKPOINT_MASK: u32 = !(REACHABILITY_CHECKPOINT_INTERVAL - 1);
 const CHECKPOINT_MASK_SHIFT: u32 = 3;
 const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
 
-fn predicate_scope<'db>(db: &'db dyn Db, predicate: &Predicate<'db>) -> ScopeId<'db> {
-    match predicate.node {
-        PredicateNode::Expression(expression)
-        | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
-        PredicateNode::IsNonTerminalCall(call) => call.callable(db).scope(db),
-        PredicateNode::Pattern(pattern) => pattern.scope(db),
-        PredicateNode::FlowAlternative(scope) => scope,
-        PredicateNode::SubjectElementPattern(subject_element) => subject_element.pattern.scope(db),
-        PredicateNode::IsNonEmptyIterable(expression) => expression.scope(db),
-        PredicateNode::StarImportPlaceholder(star_import) => star_import.import.scope(db),
-    }
-}
-
 /// Infers complete blocks of call predicates at or before the given predicate, in source order.
 ///
 /// Predicate IDs are assigned in source order, but the decision diagrams intentionally order
@@ -779,13 +766,10 @@ fn evaluate_reachability_constraint<'db>(
     // the scope from the predicate when evaluating a different graph.
     let evaluator = PredicateEvaluator::for_graph(predicates, constraints, cache);
     let scope = if let Some(cache) = evaluator.cache {
-        debug_assert_eq!(
-            cache.primary_scope,
-            predicate_scope(db, &predicates[root.atom()])
-        );
+        debug_assert_eq!(cache.primary_scope, predicates[root.atom()].node.scope(db));
         cache.primary_scope
     } else {
-        predicate_scope(db, &predicates[root.atom()])
+        predicates[root.atom()].node.scope(db)
     };
     let mode = evaluator.mode();
     // Warming the local call cache would infer calls we can assume returned.
@@ -1645,7 +1629,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                     {
                         let checkpoint = evaluate_projected_narrowing_checkpoint(
                             db,
-                            predicate_scope(db, &predicate),
+                            predicate.node.scope(db),
                             self.place,
                             id,
                             self.base_ty,
@@ -2170,6 +2154,9 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
     match predicate.node {
         PredicateNode::Expression(expression) => {
             infer_predicate_truthiness(db, expression).negate_if(!predicate.is_positive)
+        }
+        PredicateNode::WhileConditionOnEntry(entry) => {
+            infer_while_entry_truthiness(db, entry).negate_if(!predicate.is_positive)
         }
         PredicateNode::ContextManagerSuppresses {
             expression,

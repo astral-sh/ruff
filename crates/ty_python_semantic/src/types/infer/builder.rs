@@ -30,9 +30,10 @@ use ty_python_core::statement::StatementInner;
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpectedTypeUse, ExpressionInference,
-    ExpressionInferenceExtra, FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference,
-    InferenceRegion, OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra,
-    infer_deferred_types, infer_definition_types, infer_expression_types, infer_unpack_types,
+    ExpressionInferenceExtra, ExpressionInferenceMode, FrozenMap, FrozenSet, FrozenValueMap,
+    FunctionDecoratorInference, InferenceRegion, OtherDefinitionInferenceExtra, ScopeInference,
+    ScopeInferenceExtra, infer_deferred_types, infer_definition_types, infer_expression_types,
+    infer_unpack_types,
 };
 use crate::diagnostic::format_enumeration;
 use crate::place::{
@@ -1321,8 +1322,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
             InferenceRegion::Deferred(definition) => self.infer_region_deferred(definition),
-            InferenceRegion::Expression(expression, tcx) => {
-                self.infer_region_expression(expression, tcx);
+            InferenceRegion::Expression(expression, mode) => {
+                self.infer_region_expression(expression, mode);
             }
         }
     }
@@ -1707,25 +1708,36 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    fn infer_region_expression(&mut self, expression: Expression<'db>, tcx: TypeContext<'db>) {
+    fn infer_region_expression(
+        &mut self,
+        expression: Expression<'db>,
+        mode: ExpressionInferenceMode<'db>,
+    ) {
         self.setup_dataclass_field_specifiers();
+
+        let tcx = match mode {
+            ExpressionInferenceMode::AtUse(tcx) => tcx,
+            ExpressionInferenceMode::AtLoopEntry(_) => {
+                // We infer the first test for reachability. Leave diagnostics to ordinary
+                // inference, which also checks values from later iterations.
+                self.context.suppress_diagnostics();
+                TypeContext::default()
+            }
+        };
 
         let node = expression.node_ref(self.db()).node(self.module());
         match expression.kind(self.db()) {
             ExpressionKind::Callee => {
                 self.context.inference_flags |= InferenceFlags::CHECK_UNBOUND_TYPEVARS;
+                self.infer_expression_impl(node, tcx);
             }
-            ExpressionKind::WhileConditionOnEntry => {
-                // The ordinary condition covers every iteration and reports its diagnostics.
-                self.context.suppress_diagnostics();
+            ExpressionKind::Normal | ExpressionKind::Predicate { .. } => {
+                self.infer_expression_impl(node, tcx);
             }
             ExpressionKind::TypeExpression => {
                 self.infer_type_expression(node);
-                return;
             }
-            ExpressionKind::Normal | ExpressionKind::Predicate { .. } => {}
         }
-        self.infer_expression_impl(node, tcx);
     }
 
     /// Resolve the declarations that guide inference of the value. Once inferred, pass its
@@ -10790,18 +10802,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             PlaceLoadMode::StringAnnotation
         } else if self.is_deferred() {
             PlaceLoadMode::Deferred
-        } else if let InferenceRegion::Expression(expression, _) = self.region
-            && expression.kind(self.db()) == ExpressionKind::WhileConditionOnEntry
+        } else if let InferenceRegion::Expression(_, ExpressionInferenceMode::AtLoopEntry(header)) =
+            self.region
             && let Some(operand) = source_place.operand()
             && let Some(snapshot) = self
                 .index
                 .use_def_map(self.db(), operand.scope)
-                .loop_entry_for_use(
-                    self.db(),
-                    operand.use_id,
-                    self.module(),
-                    expression.node_ref(self.db()).index(),
-                )
+                .loop_entry_for_use(self.db(), operand.use_id, header)
         {
             PlaceLoadMode::AtNameSnapshot(snapshot)
         } else {
