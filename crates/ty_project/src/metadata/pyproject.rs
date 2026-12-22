@@ -364,13 +364,6 @@ mod tests {
         PyProject::deserialize_toml(content, Some(&Version::from_str(running).unwrap()))
     }
 
-    /// A mismatch doesn't stop ty from loading a configuration it understands.
-    #[test]
-    fn required_version_mismatch_still_parses() {
-        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\n";
-        assert!(parse(content, "0.0.4").is_ok());
-    }
-
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";

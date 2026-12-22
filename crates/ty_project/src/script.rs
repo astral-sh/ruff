@@ -14,7 +14,6 @@ use ty_python_semantic::dependency::DependencyMetadata;
 
 use crate::metadata::options::{AnalysisOptionsContext, OptionDiagnostic, Options, OptionsContext};
 use crate::metadata::pyproject::{Tool, required_version_mismatch};
-use crate::metadata::required_version::running_version;
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{DependencyMetadataError, UvMetadata, add_uv_setting_info, script_environment};
 use crate::{Db, ProjectMetadata};
@@ -127,7 +126,7 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
             && matches!(required_version.source(), ValueSource::ScriptMetadata(_))
         {
             let mut errors = Vec::new();
-            options.lint_required_version(db, running_version().as_ref(), &mut errors);
+            options.lint_required_version(db, &mut errors);
             diagnostics.extend(errors.iter().map(OptionDiagnostic::to_diagnostic));
         }
 
@@ -276,9 +275,7 @@ fn script_metadata(db: &dyn Db, file: File) -> Option<Box<Result<ScriptMetadata,
             let mut diagnostic = invalid_script_metadata_diagnostic(file, error.message(), range);
             // Metadata written for a newer ty often fails to parse because of options this version
             // doesn't know about.
-            if let Some(mismatch) =
-                required_version_mismatch(tag.metadata(), running_version().as_ref())
-            {
+            if let Some(mismatch) = required_version_mismatch(tag.metadata(), db.ty_version()) {
                 diagnostic.sub(SubDiagnostic::new(
                     SubDiagnosticSeverity::Info,
                     mismatch.to_string(),

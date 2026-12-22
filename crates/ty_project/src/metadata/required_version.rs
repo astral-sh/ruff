@@ -106,7 +106,10 @@ pub(crate) fn running_version() -> Option<Version> {
 
 #[cfg(test)]
 mod tests {
+    use insta::assert_snapshot;
+
     use super::*;
+    use crate::test::ProjectTest;
 
     fn version(value: &str) -> Version {
         Version::from_str(value).unwrap()
@@ -134,12 +137,180 @@ mod tests {
     }
 
     #[test]
-    fn error_message() {
-        let required = RequiredVersion::from_str(">=0.1").unwrap();
-        let error = required.check(Some(&version("0.0.5"))).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Required ty version `>=0.1` does not match the running version `0.0.5`"
+    fn matching_version() {
+        let test = ProjectTest::builder()
+            .ty_version("0.0.5")
+            .source("ty.toml", r#"required-version = "0.0.5""#)
+            .source("main.py", "")
+            .build();
+
+        assert_snapshot!(test.render_diagnostics(), @"");
+    }
+
+    /// A mismatch is reported in addition to the diagnostics from checking the project with the
+    /// configured settings.
+    #[test]
+    fn mismatch_still_checks_project() {
+        let test = ProjectTest::builder()
+            .ty_version("0.0.4")
+            .source(
+                "pyproject.toml",
+                r#"
+                [tool.ty]
+                required-version = ">=0.0.5"
+
+                [tool.ty.rules]
+                division-by-zero = "warn"
+                "#,
+            )
+            .source("main.py", "1 / 0")
+            .build();
+
+        assert_snapshot!(test.render_diagnostics(), @r#"
+        warning[division-by-zero]: Cannot divide object of type `Literal[1]` by zero
+         --> main.py:1:1
+          |
+        1 | 1 / 0
+          | ^^^^^
+
+        error[required-version-mismatch]: Required ty version `>=0.0.5` does not match the running version `0.0.4`
+         --> pyproject.toml:3:20
+          |
+        3 | required-version = ">=0.0.5"
+          |                    ^^^^^^^^^
+        info: Results may differ from a run with a matching version of ty.
+        "#);
+    }
+
+    #[test]
+    fn cli_overrides_project() {
+        let mut builder = ProjectTest::builder();
+        builder
+            .ty_version("0.0.4")
+            .source("ty.toml", r#"required-version = ">=0.0.5""#)
+            .source("main.py", "");
+
+        assert_snapshot!(builder.build().render_diagnostics(), @r#"
+        error[required-version-mismatch]: Required ty version `>=0.0.5` does not match the running version `0.0.4`
+         --> ty.toml:1:20
+          |
+        1 | required-version = ">=0.0.5"
+          |                    ^^^^^^^^^
+        info: Results may differ from a run with a matching version of ty.
+        "#);
+
+        builder.config(r#"required-version = ">=0""#);
+
+        assert_snapshot!(builder.build().render_diagnostics(), @"");
+    }
+
+    #[test]
+    fn project_overrides_user() {
+        let mut builder = ProjectTest::builder();
+        builder
+            .ty_version("0.0.4")
+            .source("/config/ty/ty.toml", r#"required-version = ">=999""#)
+            .source("main.py", "");
+
+        // Without a project requirement, the user-level one applies.
+        assert_snapshot!(builder.build().render_diagnostics(), @r#"
+        error[required-version-mismatch]: Required ty version `>=999` does not match the running version `0.0.4`
+         --> /config/ty/ty.toml:1:20
+          |
+        1 | required-version = ">=999"
+          |                    ^^^^^^^
+        info: Results may differ from a run with a matching version of ty.
+        "#);
+
+        builder.source("ty.toml", r#"required-version = "0.0.4""#);
+
+        assert_snapshot!(builder.build().render_diagnostics(), @"");
+    }
+
+    #[test]
+    fn cli_overrides_script() {
+        let mut builder = ProjectTest::builder();
+        builder.ty_version("0.0.4").source(
+            "script.py",
+            r#"
+            # /// script
+            # dependencies = []
+            #
+            # [tool.ty]
+            # required-version = ">=0.0.5"
+            # ///
+            "#,
         );
+
+        assert_snapshot!(builder.build().render_diagnostics(), @r#"
+        error[required-version-mismatch]: Required ty version `>=0.0.5` does not match the running version `0.0.4`
+         --> script.py:6:22
+          |
+        6 | # required-version = ">=0.0.5"
+          |                      ^^^^^^^^^
+        info: Results may differ from a run with a matching version of ty.
+        "#);
+
+        builder.config(r#"required-version = ">=0""#);
+
+        assert_snapshot!(builder.build().render_diagnostics(), @"");
+    }
+
+    /// The project reports a mismatch with its own requirement. Scripts that inherit the
+    /// requirement don't report it again.
+    #[test]
+    fn script_inherits_project_requirement() {
+        let test = ProjectTest::builder()
+            .ty_version("0.0.4")
+            .source("ty.toml", r#"required-version = ">=0.0.5""#)
+            .source(
+                "script.py",
+                r#"
+                # /// script
+                # dependencies = []
+                #
+                # [tool.ty.rules]
+                # division-by-zero = "warn"
+                # ///
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.render_diagnostics(), @r#"
+        error[required-version-mismatch]: Required ty version `>=0.0.5` does not match the running version `0.0.4`
+         --> ty.toml:1:20
+          |
+        1 | required-version = ">=0.0.5"
+          |                    ^^^^^^^^^
+        info: Results may differ from a run with a matching version of ty.
+        "#);
+    }
+
+    #[test]
+    fn mismatch_reported_with_script_parse_error() {
+        let test = ProjectTest::builder()
+            .ty_version("0.0.4")
+            .source(
+                "script.py",
+                r#"
+                # /// script
+                # dependencies = []
+                #
+                # [tool.ty]
+                # required-version = ">=0.0.5"
+                # new-option = true
+                # ///
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.render_diagnostics(), @"
+        error[invalid-script-metadata]: unknown field `new-option`, expected one of `baseline`, `project-manager`, `environment`, `src`, `rules`, `terminal`, `analysis`, `overrides`, `required-version`
+         --> script.py:7:3
+          |
+        7 | # new-option = true
+          |   ^^^^^^^^^^
+        info: Required ty version `>=0.0.5` does not match the running version `0.0.4`
+        ");
     }
 }

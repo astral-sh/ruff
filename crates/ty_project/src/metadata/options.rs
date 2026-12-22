@@ -616,7 +616,7 @@ impl Options {
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
         let mut diagnostics = Vec::new();
-        self.lint_required_version(db, running_version().as_ref(), &mut diagnostics);
+        self.lint_required_version(db, &mut diagnostics);
 
         let rules = self.rules.or_default().to_rule_selection(db);
 
@@ -708,7 +708,7 @@ impl Options {
         diagnostics
     }
 
-    /// Reports an error if `running_version` doesn't satisfy `required-version`.
+    /// Reports an error if the running version of ty doesn't satisfy `required-version`.
     ///
     /// This is a diagnostic rather than a hard error, so that ty still checks the project with
     /// the configured settings: in an editor, a mismatch shouldn't disable the language server.
@@ -718,11 +718,10 @@ impl Options {
     pub(crate) fn lint_required_version(
         &self,
         db: &dyn Db,
-        running_version: Option<&Version>,
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) {
         if let Some(required_version) = &self.required_version
-            && let Err(mismatch) = required_version.check(running_version)
+            && let Err(mismatch) = required_version.check(db.ty_version())
         {
             diagnostics.push(
                 OptionDiagnostic::new(
@@ -2897,53 +2896,13 @@ mod tests {
     use std::str::FromStr;
 
     use pep440_rs::Version;
-    use ruff_db::diagnostic::{DiagnosticId, Severity};
-    use ruff_db::system::SystemPathBuf;
     use ruff_ranged_value::{ValueSource, ValueSourceGuard};
 
-    use super::{OptionDiagnostic, Options, TyTomlError};
-    use crate::ProjectMetadata;
-    use crate::db::testing::TestDb;
-
-    fn version(value: &str) -> Version {
-        Version::from_str(value).unwrap()
-    }
+    use super::{Options, TyTomlError};
 
     fn parse(content: &str, running: &str) -> Result<Options, TyTomlError> {
         let _guard = ValueSourceGuard::new(ValueSource::Cli, true);
-        Options::parse_toml(content, Some(&version(running)))
-    }
-
-    fn required_version_diagnostics(content: &str, running: &str) -> Vec<OptionDiagnostic> {
-        let options = Options::from_toml_str(content, ValueSource::Cli).unwrap();
-        let root = SystemPathBuf::from(if cfg!(windows) { "C:/app" } else { "/app" });
-        let db = TestDb::new(ProjectMetadata::new("app", root));
-        let mut diagnostics = Vec::new();
-        options.lint_required_version(&db, Some(&version(running)), &mut diagnostics);
-        diagnostics
-    }
-
-    #[test]
-    fn required_version_match_reports_nothing() {
-        assert!(required_version_diagnostics("required-version = \"0.0.5\"", "0.0.5").is_empty());
-    }
-
-    #[test]
-    fn required_version_mismatch_reports_error() {
-        let diagnostics = required_version_diagnostics("required-version = \">=0.0.5\"", "0.0.4");
-        assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].id, DiagnosticId::RequiredVersionMismatch);
-        assert_eq!(diagnostics[0].severity, Severity::Error);
-        assert_eq!(
-            diagnostics[0].message,
-            "Required ty version `>=0.0.5` does not match the running version `0.0.4`"
-        );
-    }
-
-    /// A mismatch doesn't stop ty from loading a configuration it understands.
-    #[test]
-    fn required_version_mismatch_still_parses() {
-        assert!(parse("required-version = \"0.0.5\"", "0.0.4").is_ok());
+        Options::parse_toml(content, Some(&Version::from_str(running).unwrap()))
     }
 
     #[test]
