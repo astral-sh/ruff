@@ -1,3 +1,9 @@
+//! A utility visitor for testing, which attempts to "pull a type" for each expression and
+//! definition it visits in an AST.
+//!
+//! The `corpus` integration test calls [`pull_types`] directly. The `mdtest` integration test
+//! calls it via [`crate::run`] for ty fixtures and [`crate::run_ruff_pull_types`] for Ruff fixtures.
+
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::{
     self as ast, visitor::source_order, visitor::source_order::SourceOrderVisitor,

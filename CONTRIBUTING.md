@@ -333,7 +333,9 @@ max-line-length = 100
 ```
 ````
 
-Mdtests are run as part of a normal `cargo test` invocation as part of the `ruff_mdtest` crate.
+Mdtests are run as part of a normal `cargo test` invocation from the workspace root.
+Although the files live in `crates/ruff_linter/resources/mdtest`, the `ruff_mdtest` crate runs them,
+so `cargo test -p ruff_linter` skips them. Use `cargo test-linter` to run the tests for both crates.
 
 #### Testing preview behavior
 
