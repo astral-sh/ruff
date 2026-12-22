@@ -12,7 +12,7 @@ use crate::{
     diagnostic::LintEnabled,
     place::{
         Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
-        implicit_reexport, module_defines_dunder_all, module_may_define_getattr,
+        implicit_reexport, module_may_define_getattr,
     },
     reachability::evaluate_reachability_with_cache,
     types::{
@@ -26,7 +26,7 @@ use crate::{
         infer_definition_types,
     },
 };
-use ty_python_core::{ProgramFile, definition::Definition};
+use ty_python_core::definition::Definition;
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Binds an imported value without declaring its type, while preserving inherited `Final`
@@ -126,25 +126,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
     }
 
-    /// Returns the file to check when `implicit-reexport` is enabled and the
-    /// name comes from another runtime module. Stub lookup already excludes
-    /// imports that the stub doesn't explicitly re-export.
-    fn reexport_source(&self, module: Module<'db>) -> Option<ProgramFile<'db>> {
-        if !self.context.is_lint_enabled(&IMPLICIT_REEXPORT) {
-            return None;
-        }
-        let db = self.db();
-        let file = module.file(db)?;
-        if file.is_stub(db) || file == self.file() {
-            return None;
-        }
-        Some(
-            self.program_environment()
-                .program(db)
-                .program_file(db, file),
-        )
-    }
-
     /// Checks a named import or attribute read without changing its inferred type.
     /// Returns `true` on the first implicit re-export so a union receiver can
     /// stop after one diagnostic.
@@ -164,47 +145,37 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         name: &ast::Identifier,
         member: Place<'db>,
     ) -> bool {
-        let db = self.db();
-        if let Some(file) = self.reexport_source(module)
-            && let Some(import) = implicit_reexport(db, file, name, member)
-        {
-            self.report_implicit_reexport(module.name(db), name, name, import);
-            return true;
+        if !self.context.is_lint_enabled(&IMPLICIT_REEXPORT) {
+            return false;
         }
-        false
-    }
-
-    /// Highlights the use in the importing module and the import that introduced
-    /// the name in the exporting module. For `from api import *`, `target` is
-    /// the `*` and `name` identifies one implicit re-export it brings into scope.
-    fn report_implicit_reexport(
-        &self,
-        module_name: &ModuleName,
-        name: &str,
-        target: &ast::Identifier,
-        import: Definition<'db>,
-    ) {
-        let Some(builder) = self.context.report_lint(&IMPLICIT_REEXPORT, target) else {
-            return;
-        };
         let db = self.db();
-        let mut diagnostic = builder.into_diagnostic(format_args!(
-            "Module `{module_name}` does not explicitly export `{name}`"
-        ));
-        if target == "*" {
-            diagnostic.set_primary_annotation_message(format_args!(
-                "This wildcard import includes `{name}`"
+        let Some(file) = module.file(db) else {
+            return false;
+        };
+        // Stub lookup already excludes imports that the stub doesn't explicitly re-export.
+        if file.is_stub(db) || file == self.file() {
+            return false;
+        }
+
+        let file = self
+            .program_environment()
+            .program(db)
+            .program_file(db, file);
+        let Some(import) = implicit_reexport(db, file, name, member) else {
+            return false;
+        };
+        if let Some(builder) = self.context.report_lint(&IMPLICIT_REEXPORT, name) {
+            let module_name = module.name(db);
+            let mut diagnostic = builder.into_diagnostic(format_args!(
+                "Module `{module_name}` does not explicitly export `{name}`"
             ));
-            diagnostic.help(format_args!(
-                "Import the names you need directly or list all public names in `{module_name}.__all__`"
-            ));
-        } else {
+            let span = Span::from(import.file(db)).with_range(import_target_range(db, import));
+            diagnostic.annotate(Annotation::secondary(span).message("Imported here"));
             diagnostic.help(format_args!(
                 "Import the name directly from its defining module or add `{name}` to `{module_name}.__all__`"
             ));
         }
-        let span = Span::from(import.file(db)).with_range(import_target_range(db, import));
-        diagnostic.annotate(Annotation::secondary(span).message("Imported here"));
+        true
     }
 
     fn report_import_not_found(
@@ -449,20 +420,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let places = self.index.place_table(scope);
         let use_def = self.index.use_def_map(db, scope);
 
-        // Every name imported via `__all__` is explicit, even if the list is computed.
-        let mut reexports = self
-            .reexport_source(module)
-            .filter(|&file| {
-                let replacements = &self.settings().replace_imports_with_any;
-                !replacements.matches(module.name(db)).is_include()
-                    && !module_defines_dunder_all(db, env, file)
-            })
-            .map(|file| (file, self.import_member_lookup(module)));
-
         for &definition in definitions {
             let symbol = definition.place(db).expect_symbol();
-            let infer = infer_all || declarations.may_declare(places.symbol(symbol));
-            if !infer && reexports.is_none() {
+            if !infer_all && !declarations.may_declare(places.symbol(symbol)) {
                 continue;
             }
 
@@ -482,20 +442,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 continue;
             }
 
-            // Report at most one implicit re-export per wildcard import, even for
-            // names whose bindings we only infer on demand.
-            if let Some((file, lookup)) = reexports
-                && let name = places.symbol(symbol).name()
-                && let Ok(resolved) = lookup.static_member(db, env, name)
-                && let Some(import) = implicit_reexport(db, file, name, resolved.member(db).place)
-            {
-                self.report_implicit_reexport(module.name(db), name, &alias.name, import);
-                reexports = None;
-            }
-
-            if infer {
-                self.extend_definition(definition, infer_definition_types(db, definition));
-            }
+            self.extend_definition(definition, infer_definition_types(db, definition));
         }
     }
 
@@ -667,19 +614,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         self.add_imported_binding(alias, definition, ty, member.qualifiers, provenance);
     }
 
-    /// Builds the lookup shared by named and wildcard imports. Only packages
-    /// with an explicitly imported child can have a member shadowed by that child.
-    fn import_member_lookup(&self, module: Module<'db>) -> ModuleMemberLookup<'db> {
-        let db = self.db();
-        // The index records every ancestor of an explicit import.
-        let check_children =
-            module.kind(db).is_package() && self.index.imported_modules().contains(module.name(db));
-        ModuleMemberLookup {
-            module,
-            importing_file: check_children.then_some(self.program_file()),
-        }
-    }
-
     /// Resolves a name imported by a `from` statement, preferring a submodule over a
     /// package's `__getattr__` fallback when there is no explicit attribute.
     fn resolve_import_from_member(
@@ -690,10 +624,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) -> PlaceAndQualifiers<'db> {
         let db = self.db();
         let module_name = module.name(db);
-        let module_literal = || {
-            let importing_file = module.kind(db).is_package().then_some(self.program_file());
-            ModuleLiteralType::new(db, module, importing_file)
-        };
+        let importing_file = module.kind(db).is_package().then_some(self.program_file());
+        let module_literal = || ModuleLiteralType::new(db, module, importing_file);
 
         // Avoid looking up attributes on a module if a module imports from itself
         // at the module-global scope, where the import definition itself is one of the
@@ -710,7 +642,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // First try loading the requested attribute from the module.
         if !skip_self_referential_member_lookup {
-            let lookup = self.import_member_lookup(module);
+            // The index records every ancestor of an explicit import. If the package is
+            // absent, no explicitly imported child can shadow one of its attributes.
+            // A missing attribute still falls back to submodule resolution below.
+            let lookup = ModuleMemberLookup {
+                module,
+                importing_file: importing_file
+                    .filter(|_| self.index.imported_modules().contains(module_name)),
+            };
             let result = lookup.static_member(db, self.program_environment(), name);
             let error = result.err();
             let member = result

@@ -584,8 +584,13 @@ reveal_type(Y)  # revealed: bool
 
 ### Implicit re-exports from `.py` files
 
-Without `__all__`, `from b import *` imports every public name in `b`, including `X`. Enabling
-[`implicit-reexport`](conventions.md#wildcard-imports) flags the import but leaves `X` in scope.
+Without `__all__`, `from b import *` brings every public name in `b` into scope, including `X`. We
+skip wildcard imports when checking for implicit re-exports.
+
+```toml
+[rules]
+implicit-reexport = "error"
+```
 
 `a.py`:
 
@@ -602,7 +607,7 @@ from a import X
 `c.py`:
 
 ```py
-from b import *
+from b import *  # ok
 
 reveal_type(X)  # revealed: bool
 ```
