@@ -642,8 +642,20 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 let prefix =
                     format_with(|f| write!(f, [before_operator, space(), operator, space()]));
 
-                // A forced break inside an interpolation (for example a magic trailing
-                // comma) prevents flattening the string, even when joining adjacent parts.
+                // A magic trailing comma, a comment, or a multiline debug expression can
+                // force an interpolation to break. Use the regular f/t-string layout and
+                // don't join adjacent parts, even if the joined string would fit.
+                //
+                // ```python
+                // a["bbbbb"] = f"abcd{[
+                //     1,
+                //     2,
+                // ]}" "more"
+                // ```
+                //
+                // Decide this before formatting the target. Inspecting it here and then
+                // formatting it again in the fallback would lose its comments because
+                // the first pass already marked them as formatted.
                 if (format_interpolated_string.is_some()
                     || format_implicit_flat
                         .as_ref()
@@ -669,7 +681,23 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 let prefer_flat = is_split_assignment_value_first_enabled(f.context());
                 let inline_comments =
                     (!inline_comments.is_empty()).then(|| inline_comments.memoized());
+
+                // First try to fit the last target and the value on a single line.
+                // This assignment fits exactly at width 18.
+                //
+                // ```python
+                // a["bbbbb"] = value
+                // ```
                 let single_line = format_with(|f| write!(f, [format_value, inline_comments]));
+
+                // At width 14, the opening parenthesis still fits. Keep the target flat
+                // and parenthesize the value.
+                //
+                // ```python
+                // a["bbbbb"] = (
+                //     value
+                // )
+                // ```
                 let wrapped = format_with(|f| {
                     write!(
                         f,
@@ -681,8 +709,26 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     )
                 });
 
+                // At width 13, even the opening parenthesis would overflow. Once the
+                // target splits, `FirstLine` falls back to the first variant, avoiding
+                // unnecessary parentheses around the value.
+                //
+                // ```python
+                // a[
+                //     "bbbbb"
+                // ] = value
+                // ```
                 if value.is_call_expr() || value.is_subscript_expr() || value.is_attribute_expr() {
-                    // Prefer a break inside the value's own delimiters over wrapping it.
+                    // For calls, prefer breaking after the opening parenthesis over
+                    // parenthesizing the entire call. For subscripts, try breaking
+                    // inside the brackets first. An attribute chain can also break
+                    // inside a call or subscript earlier in the chain, as here at width 14.
+                    //
+                    // ```python
+                    // x[i] = foo(
+                    //     long_arg
+                    // ).bar
+                    // ```
                     best_fitting![
                         single_line,
                         group(&format_value).should_expand(true),
@@ -702,6 +748,16 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .fmt(f)
                     });
 
+                    // At width 21, the joined string and its comment don't fit together
+                    // even on their own line. Keep the parts separate and leave the
+                    // comment outside the parentheses.
+                    //
+                    // ```python
+                    // table[long_index] = (
+                    //     "hello "
+                    //     "world"
+                    // )  # msg
+                    // ```
                     let multiline = format_with(|f| {
                         write!(
                             f,
@@ -716,13 +772,66 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         )
                     });
 
-                    // Even when the target breaks, try joining the string before
-                    // falling back to the original parts.
+                    // A break in the target tells us nothing about whether the joined
+                    // string fits. `AllLines` retries the same layouts after splitting
+                    // the target. For `table[long_index].value` at width 24, we can
+                    // still join the parts and inline the comment inside the parentheses.
+                    //
+                    // ```python
+                    // table[
+                    //     long_index
+                    // ].value = (
+                    //     "hello world"  # msg
+                    // )
+                    // ```
+                    //
+                    // At width 20, expand both the target and the string.
+                    //
+                    // ```python
+                    // table[
+                    //     long_index
+                    // ].value = (
+                    //     "hello "
+                    //     "world"
+                    // )  # msg
+                    // ```
                     best_fitting![single_line, wrapped, multiline]
                         .with_mode(BestFittingMode::AllLines)
                         .with_prefix(&prefix, prefer_flat)
                         .fmt(f)
                 } else if let Some(format_interpolated_string) = &format_interpolated_string {
+                    // Try flattening the interpolation before letting the regular f/t-string
+                    // formatter break inside the braces. Consider this input.
+                    //
+                    // ```python
+                    // table[long_index].value = t"pre {
+                    //     a + b
+                    // } end"
+                    // ```
+                    //
+                    // At width 22 the target must split, but the flattened string fits
+                    // on its own line.
+                    //
+                    // ```python
+                    // table[
+                    //     long_index
+                    // ].value = (
+                    //     t"pre {a + b} end"
+                    // )
+                    // ```
+                    //
+                    // At width 20 the string itself must break. The braces already allow
+                    // the break, so there's no need to parenthesize the string.
+                    // With a shorter target like `x[i]`, the same break inside the
+                    // interpolation lets the target stay flat.
+                    //
+                    // ```python
+                    // table[
+                    //     long_index
+                    // ].value = t"pre {
+                    //     a + b
+                    // } end"
+                    // ```
                     best_fitting![
                         single_line,
                         wrapped,

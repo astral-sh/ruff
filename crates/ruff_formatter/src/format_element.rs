@@ -333,6 +333,10 @@ pub enum BestFittingPrefix {
 }
 
 /// An optional shared prefix followed by variants from least to most expanded.
+///
+/// The first variant takes up the most space horizontally. Each subsequent
+/// variant can trade more lines for less horizontal space. The prefix belongs
+/// to every layout and doesn't count toward the minimum of two variants.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct BestFittingVariants(Box<[FormatElement]>);
 
@@ -358,12 +362,15 @@ impl BestFittingVariants {
         Self(variants.into_boxed_slice())
     }
 
-    /// Returns the last variant, excluding the shared prefix.
+    /// Returns the most expanded variant, excluding the shared prefix.
+    /// The printer measures the prefix separately when it tries this variant.
     pub fn most_expanded(&self) -> &[FormatElement] {
         self.into_iter().next_back().unwrap()
     }
 
-    /// Returns the prefix (if present) and the first variant as one contiguous slice.
+    /// Returns the least expanded variant together with its prefix. A forced
+    /// break in either part forces the whole layout to break, so callers like
+    /// `will_break` need to inspect both.
     pub(crate) fn most_flat(&self) -> &[FormatElement] {
         let mut entries = self.into_iter();
         let prefix_len = entries.take_prefix().map_or(0, |(_, prefix)| prefix.len());

@@ -84,6 +84,7 @@ pub enum Tag {
     StartFitsExpanded(FitsExpanded),
     EndFitsExpanded,
 
+    /// Marks the start of a best-fitting variant or its shared prefix.
     /// Only the first entry can be a prefix shared by the following variants.
     StartBestFittingEntry(Option<BestFittingPrefix>),
     EndBestFittingEntry,

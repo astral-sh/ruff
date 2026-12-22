@@ -2735,6 +2735,9 @@ impl<Context> Format<Context> for BestFitting<'_, Context> {
             buffer.write_fmt(Arguments::from(&content))?;
             buffer.write_element(FormatElement::Tag(EndBestFittingEntry));
 
+            // Skip all flat layouts if the prefix must break, e.g. because of a
+            // magic trailing comma in an assignment target. Without `fits_expanded`,
+            // the two flat layouts are identical, so we only need to try one.
             let prefix = if buffer.will_break() {
                 BestFittingPrefix::Expanded
             } else if prefer_flat && has_fits_expanded(&buffer) {

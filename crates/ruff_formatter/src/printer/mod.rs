@@ -613,6 +613,9 @@ impl<'a> Printer<'a> {
 
                 let mut candidates = entries.clone();
                 while let Some(current) = candidates.next() {
+                    // The most expanded variant is the unconditional fallback only
+                    // after exhausting the prefix layouts. With a flat prefix it
+                    // still has to fit, or we need to try breaking the prefix.
                     if candidates.is_empty() && (prefix.is_none() || phase.mode().is_expanded()) {
                         break 'choose (expanded, current, expanded);
                     }
@@ -640,6 +643,8 @@ impl<'a> Printer<'a> {
         };
 
         // Include the chosen variant in any lookahead while printing the prefix.
+        // Skip its start tag so we can supply the chosen arguments ourselves.
+        // Keep the end tag so `print_entry_content` pops them at the right time.
         queue.extend_back(&variant[1..]);
         stack.push(kind, variant_args);
         if let Some(prefix) = prefix {
@@ -1159,6 +1164,8 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             entry.first(),
             Some(FormatElement::Tag(Tag::StartBestFittingEntry(_)))
         ));
+        // Override the entry's arguments just as in `print_best_fitting`. The
+        // matching end tag restores the enclosing mode before measuring what follows.
         self.stack.push(TagKind::BestFittingEntry, args);
         self.queue.extend_back(&entry[1..]);
     }
