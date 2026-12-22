@@ -321,17 +321,29 @@ pub enum BestFittingMode {
     AllLines,
 }
 
-/// The different variants for this element.
-/// The first element is the one that takes up the most space horizontally (the most flat),
-/// The last element takes up the least space horizontally (but most horizontal space).
+/// How the printer measures the prefix shared by a set of variants.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum BestFittingPrefix {
+    /// Allow nested `fits_expanded` regions to break.
+    Normal,
+    /// Try all variants without breaking inside `fits_expanded` before allowing those breaks.
+    PreferFlat,
+    /// A forced line break in the prefix rules out the flat layouts.
+    Expanded,
+}
+
+/// An optional shared prefix followed by variants from least to most expanded.
+///
+/// The first variant takes up the most space horizontally. Each subsequent
+/// variant can trade more lines for less horizontal space. The prefix belongs
+/// to every layout and doesn't count toward the minimum of two variants.
 #[derive(Clone, Eq, PartialEq, Debug)]
 pub struct BestFittingVariants(Box<[FormatElement]>);
 
 impl BestFittingVariants {
     /// Creates a new best fitting IR with the given variants.
     ///
-    /// Callers are required to ensure that the number of variants given
-    /// is at least 2 when using `most_expanded` or `most_flag`.
+    /// Callers must provide at least two variants in addition to any shared prefix.
     ///
     /// You're looking for a way to create a `BestFitting` object, use the `best_fitting![least_expanded, most_expanded]` macro.
     #[doc(hidden)]
@@ -339,7 +351,10 @@ impl BestFittingVariants {
         debug_assert!(
             variants
                 .iter()
-                .filter(|element| matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry)))
+                .filter(|element| matches!(
+                    element,
+                    FormatElement::Tag(Tag::StartBestFittingEntry(None))
+                ))
                 .count()
                 >= 2,
             "Requires at least the least expanded and most expanded variants"
@@ -347,42 +362,19 @@ impl BestFittingVariants {
         Self(variants.into_boxed_slice())
     }
 
-    /// Returns the most expanded variant
-    ///
-    /// # Panics
-    ///
-    /// When the number of variants is less than two.
+    /// Returns the most expanded variant, excluding the shared prefix.
+    /// The printer measures the prefix separately when it tries this variant.
     pub fn most_expanded(&self) -> &[FormatElement] {
-        assert!(
-            self.as_slice()
-                .iter()
-                .filter(|element| matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry)))
-                .count()
-                >= 2,
-            "Requires at least the least expanded and most expanded variants"
-        );
-        self.into_iter().last().unwrap()
+        self.into_iter().next_back().unwrap()
     }
 
-    fn as_slice(&self) -> &[FormatElement] {
-        &self.0
-    }
-
-    /// Returns the least expanded variant
-    ///
-    /// # Panics
-    ///
-    /// When the number of variants is less than two.
+    /// Returns the least expanded variant together with its prefix. A forced
+    /// break in either part forces the whole layout to break, so callers like
+    /// `will_break` need to inspect both.
     pub(crate) fn most_flat(&self) -> &[FormatElement] {
-        assert!(
-            self.as_slice()
-                .iter()
-                .filter(|element| matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry)))
-                .count()
-                >= 2,
-            "Requires at least the least expanded and most expanded variants"
-        );
-        self.into_iter().next().unwrap()
+        let mut entries = self.into_iter();
+        let prefix_len = entries.take_prefix().map_or(0, |(_, prefix)| prefix.len());
+        &self[..prefix_len + entries.next().unwrap().len()]
     }
 }
 
@@ -390,12 +382,29 @@ impl Deref for BestFittingVariants {
     type Target = [FormatElement];
 
     fn deref(&self) -> &Self::Target {
-        self.as_slice()
+        &self.0
     }
 }
 
+#[derive(Clone)]
 pub struct BestFittingVariantsIter<'a> {
     elements: &'a [FormatElement],
+}
+
+impl<'a> BestFittingVariantsIter<'a> {
+    pub(crate) fn take_prefix(&mut self) -> Option<(BestFittingPrefix, &'a [FormatElement])> {
+        if let Some(FormatElement::Tag(Tag::StartBestFittingEntry(Some(mode)))) =
+            self.elements.first()
+        {
+            Some((*mode, self.next().unwrap()))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.elements.is_empty()
+    }
 }
 
 impl<'a> IntoIterator for &'a BestFittingVariants {
@@ -412,7 +421,7 @@ impl<'a> Iterator for BestFittingVariantsIter<'a> {
 
     fn next(&mut self) -> Option<Self::Item> {
         match self.elements.first()? {
-            FormatElement::Tag(Tag::StartBestFittingEntry) => {
+            FormatElement::Tag(Tag::StartBestFittingEntry(_)) => {
                 let end = self
                     .elements
                     .iter()
@@ -441,7 +450,7 @@ impl<'a> Iterator for BestFittingVariantsIter<'a> {
 impl DoubleEndedIterator for BestFittingVariantsIter<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         let start_position = self.elements.iter().rposition(|element| {
-            matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry))
+            matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry(_)))
         })?;
 
         let (rest, variant) = self.elements.split_at(start_position);
