@@ -1,0 +1,108 @@
+name: Measure ty build times
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [alex/ty-optional-server]
+    paths: [".github/workflows/ty-server-build-timings.yaml"]
+
+concurrency:
+  group: ty-build-timings-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_DEV_LTO: "false"
+  CARGO_PROFILE_DEV_OPT_LEVEL: 0
+  CARGO_PROFILE_PROFILING_DEBUG: line-tables-only
+
+jobs:
+  measure:
+    if: github.event.pull_request.head.repo.full_name == 'astral-sh/ruff' && github.head_ref == 'alex/ty-server-build-timings'
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [ecosystem, conformance, fuzz]
+        trial: [1, 2, 3, 4]
+        include:
+          - workload: ecosystem
+            runner: github-ubuntu-24.04-x86_64-32
+          - workload: conformance
+            runner: depot-ubuntu-22.04-8
+          - workload: fuzz
+            runner: depot-ubuntu-22.04-16
+    name: ${{ matrix.workload }} trial ${{ matrix.trial }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch dependencies before timing
+        run: |
+          rustc -Vv
+          nproc
+          cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Compare builds on the same runner
+        shell: bash
+        env:
+          WORKLOAD: ${{ matrix.workload }}
+          TRIAL: ${{ matrix.trial }}
+        run: |
+          profile=profiling
+          if [[ "$WORKLOAD" == conformance ]]; then
+            profile=dev
+          fi
+
+          case "$TRIAL" in
+            1|3) variants=(before after) ;;
+            2|4) variants=(after before) ;;
+          esac
+          if [[ "$WORKLOAD" == fuzz ]]; then
+            case "$TRIAL" in
+              1|2) variants+=(package) ;;
+              3|4) variants=(package "${variants[@]}") ;;
+            esac
+          fi
+
+          {
+            echo '| Build | Recompiled | Wall (s) | User (s) | System (s) |'
+            echo '| --- | --- | ---: | ---: | ---: |'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          measure() {
+            local phase=$1
+            local TIMEFORMAT='%3R %3U %3S'
+            local wall user system
+            echo "Building $variant ($phase)"
+            { time cargo build --offline --locked --profile "$profile" "${flags[@]}" 2>&1; } 2> "$RUNNER_TEMP/time"
+            read -r wall user system < "$RUNNER_TEMP/time"
+            echo "TIMING $variant $phase $wall $user $system"
+            echo "| $variant | $phase | $wall | $user | $system |" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          for variant in "${variants[@]}"; do
+            export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$variant"
+            flags=(--package ty)
+            if [[ "$variant" == after ]]; then
+              flags+=(--no-default-features)
+            elif [[ "$variant" == before && "$WORKLOAD" == fuzz ]]; then
+              flags=(--bin ty)
+            fi
+
+            measure cold
+            if [[ "$WORKLOAD" == conformance ]]; then
+              find crates -name '*.rs' -type f -exec touch {} +
+              measure workspace
+            fi
+            if [[ "$WORKLOAD" != ecosystem ]]; then
+              touch crates/ty_python_semantic/src/lib.rs
+              measure ty_python_semantic
+              touch crates/ty_project/src/lib.rs
+              measure ty_project
+            fi
+          done
