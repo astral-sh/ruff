@@ -4383,10 +4383,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVarTuple
+        <TypeVarTuple instance 'AB'>
         ---------------------------------------------
-        ```python
-        TypeVarTuple
+        ```xml
+        <TypeVarTuple instance 'AB'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is
