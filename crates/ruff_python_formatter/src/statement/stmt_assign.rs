@@ -1,8 +1,10 @@
 use ruff_formatter::{FormatError, RemoveSoftLinesBuffer, format_args, write};
+use ruff_python_ast::helpers::is_dotted_name;
 use ruff_python_ast::{
     AnyNodeRef, Expr, ExprAttribute, ExprCall, FString, Operator, StmtAssign, StringLike, TString,
     TypeParams,
 };
+use ruff_text_size::Ranged;
 
 use crate::builders::parenthesize_if_expands;
 use crate::comments::{
@@ -19,6 +21,7 @@ use crate::expression::{
 };
 use crate::other::interpolated_string::InterpolatedStringLayout;
 use crate::prelude::*;
+use crate::preview::is_split_assignment_value_first_enabled;
 use crate::statement::trailing_semicolon;
 use crate::string::StringLikeExtensions;
 use crate::string::implicit::{
@@ -613,6 +616,37 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 // Prevent inline comments to be formatted as part of the expression.
                 inline_comments.mark_formatted();
 
+                // A dotted name has no earlier call or subscript that could break first.
+                // Keep commented values on the same path across formatting passes. A
+                // comment on the callee or subscript base can move to the end of the
+                // value or inside the delimiters, and trailing comments can merge.
+                if is_split_assignment_value_first_enabled(f.context())
+                    && match value {
+                        Expr::Call(call) => is_dotted_name(&call.func),
+                        Expr::Subscript(subscript) => is_dotted_name(&subscript.value),
+                        _ => false,
+                    }
+                    && !expression_comments.has_trailing()
+                    && !comments.has_trailing(*statement)
+                    && !f.context().trivia().comments().intersects(value.range())
+                {
+                    let target_id = f.group_id("assignment_target");
+                    let rhs = value.format().with_options(Parentheses::Never).memoized();
+
+                    return write!(
+                        f,
+                        [
+                            group(before_operator).with_id(Some(target_id)),
+                            space(),
+                            operator,
+                            space(),
+                            if_group_fits_on_line(&parenthesize_if_prefix_overflows(&rhs))
+                                .with_group_id(Some(target_id)),
+                            if_group_breaks(&rhs).with_group_id(Some(target_id))
+                        ]
+                    );
+                }
+
                 let last_target = before_operator.memoized();
                 let last_target_breaks = last_target.inspect(f)?.will_break();
 
@@ -1040,6 +1074,31 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
             }
         }
     }
+}
+
+/// A call may fit up to its opening delimiter even if its arguments need to break.
+/// End the group before the value so the fit check sees its first available break.
+/// For `a[i] = foo(x)`, the opening group stays flat if `a[i] = foo(` fits. Otherwise
+/// the group inserts an opening parenthesis and the value starts on the next line.
+fn parenthesize_if_prefix_overflows<'ast>(
+    value: &impl Format<PyFormatContext<'ast>>,
+) -> impl Format<PyFormatContext<'ast>> {
+    format_with(move |f: &mut PyFormatter| {
+        let id = f.group_id("assignment_value");
+        write!(
+            f,
+            [
+                group(&if_group_breaks(&format_args![
+                    token("("),
+                    indent(&soft_line_break())
+                ]))
+                .with_id(Some(id)),
+                indent_if_group_breaks(value, id),
+                if_group_breaks(&format_args![hard_line_break(), token(")")])
+                    .with_group_id(Some(id))
+            ]
+        )
+    })
 }
 
 #[derive(Debug, Copy, Clone)]

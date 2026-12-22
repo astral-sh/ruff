@@ -20,3 +20,8 @@ pub(crate) const fn is_hug_parens_with_braces_and_square_brackets_enabled(
 pub(crate) const fn is_fluent_layout_split_first_call_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Prefer breaking a call or subscript before splitting its assignment target.
+pub(crate) const fn is_split_assignment_value_first_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
