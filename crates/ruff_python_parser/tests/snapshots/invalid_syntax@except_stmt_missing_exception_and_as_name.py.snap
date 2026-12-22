@@ -24,6 +24,7 @@ Module(
                     ],
                     handlers: [
                         ExceptHandler {
+                            is_star: false,
                             range: 14..33,
                             node_index: NodeIndex(None),
                             type_: None,
@@ -40,7 +41,6 @@ Module(
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
         ],

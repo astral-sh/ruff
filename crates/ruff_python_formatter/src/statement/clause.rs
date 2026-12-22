@@ -176,6 +176,7 @@ impl<'a> ClauseHeader<'a> {
             }
 
             ClauseHeader::ExceptHandler(ExceptHandler {
+                is_star: _,
                 type_: type_expr,
                 range: _,
                 node_index: _,

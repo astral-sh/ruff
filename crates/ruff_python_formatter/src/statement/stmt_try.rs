@@ -21,7 +21,6 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
             handlers,
             orelse,
             finalbody,
-            is_star,
             range: _,
             node_index: _,
         } = item;
@@ -35,7 +34,7 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
 
         for handler in handlers {
             let handler_comments = comments_info.leading(handler);
-            let except_handler_kind = if *is_star {
+            let except_handler_kind = if handler.is_star {
                 ExceptHandlerKind::Starred
             } else {
                 ExceptHandlerKind::Regular

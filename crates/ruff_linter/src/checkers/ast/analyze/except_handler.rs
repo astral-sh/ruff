@@ -10,6 +10,7 @@ use crate::rules::{
 /// Run lint rules over an [`ExceptHandler`] syntax node.
 pub(crate) fn except_handler(except_handler: &ExceptHandler, checker: &Checker) {
     let ExceptHandler {
+        is_star,
         type_,
         name,
         body,
@@ -20,7 +21,12 @@ pub(crate) fn except_handler(except_handler: &ExceptHandler, checker: &Checker) 
         pycodestyle::rules::bare_except(checker, type_.as_deref(), body, except_handler);
     }
     if checker.is_rule_enabled(Rule::RaiseWithoutFromInsideExcept) {
-        flake8_bugbear::rules::raise_without_from_inside_except(checker, name.as_deref(), body);
+        flake8_bugbear::rules::raise_without_from_inside_except(
+            checker,
+            name.as_deref(),
+            body,
+            *is_star,
+        );
     }
     if checker.is_rule_enabled(Rule::CatchExceptionOrBaseException) {
         flake8_blind_except::rules::catch_exception_or_base_exception(

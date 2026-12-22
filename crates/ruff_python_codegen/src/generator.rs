@@ -589,7 +589,6 @@ impl<'a> Generator<'a> {
                 handlers,
                 orelse,
                 finalbody,
-                is_star,
                 range: _,
                 node_index: _,
             }) => {
@@ -600,7 +599,7 @@ impl<'a> Generator<'a> {
 
                 for handler in handlers {
                     statement!({
-                        self.unparse_except_handler(handler, *is_star);
+                        self.unparse_except_handler(handler);
                     });
                 }
 
@@ -739,8 +738,9 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn unparse_except_handler(&mut self, ast: &ExceptHandler, star: bool) {
+    fn unparse_except_handler(&mut self, ast: &ExceptHandler) {
         let ExceptHandler {
+            is_star,
             type_,
             name,
             body,
@@ -748,7 +748,7 @@ impl<'a> Generator<'a> {
             node_index: _,
         } = ast;
         self.p("except");
-        if star {
+        if *is_star {
             self.p("*");
         }
         if let Some(type_) = type_ {

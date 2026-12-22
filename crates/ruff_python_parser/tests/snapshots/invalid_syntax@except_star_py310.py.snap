@@ -8,12 +8,12 @@ input_file: crates/ruff_python_parser/resources/inline/err/except_star_py310.py
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..126,
+        range: 0..137,
         body: [
             Try(
                 StmtTry {
                     node_index: NodeIndex(None),
-                    range: 44..125,
+                    range: 44..136,
                     body: [
                         Expr(
                             StmtExpr {
@@ -30,6 +30,7 @@ Module(
                     ],
                     handlers: [
                         ExceptHandler {
+                            is_star: true,
                             range: 53..76,
                             node_index: NodeIndex(None),
                             type_: Some(
@@ -59,6 +60,7 @@ Module(
                             ],
                         },
                         ExceptHandler {
+                            is_star: true,
                             range: 77..98,
                             node_index: NodeIndex(None),
                             type_: Some(
@@ -88,15 +90,34 @@ Module(
                             ],
                         },
                         ExceptHandler {
-                            range: 99..125,
+                            is_star: true,
+                            range: 99..136,
                             node_index: NodeIndex(None),
                             type_: Some(
-                                Name(
-                                    ExprName {
+                                Tuple(
+                                    ExprTuple {
                                         node_index: NodeIndex(None),
-                                        range: 115..120,
-                                        id: Name("Error"),
+                                        range: 115..131,
+                                        elts: [
+                                            Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 115..120,
+                                                    id: Name("Error"),
+                                                    ctx: Load,
+                                                },
+                                            ),
+                                            Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 122..131,
+                                                    id: Name("TypeError"),
+                                                    ctx: Load,
+                                                },
+                                            ),
+                                        ],
                                         ctx: Load,
+                                        parenthesized: false,
                                     },
                                 ),
                             ),
@@ -105,11 +126,11 @@ Module(
                                 Expr(
                                     StmtExpr {
                                         node_index: NodeIndex(None),
-                                        range: 122..125,
+                                        range: 133..136,
                                         value: EllipsisLiteral(
                                             ExprEllipsisLiteral {
                                                 node_index: NodeIndex(None),
-                                                range: 122..125,
+                                                range: 133..136,
                                             },
                                         ),
                                     },
@@ -119,7 +140,6 @@ Module(
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
         ],
@@ -134,7 +154,7 @@ Module(
 3 | except* ValueError: ...
   |       ^ Syntax Error: Cannot use `except*` on Python 3.10 (syntax was added in Python 3.11)
 4 | except* KeyError: ...
-5 | except    *     Error: ...
+5 | except    *     Error, TypeError: ...
   |
 
 
@@ -143,12 +163,19 @@ Module(
 3 | except* ValueError: ...
 4 | except* KeyError: ...
   |       ^ Syntax Error: Cannot use `except*` on Python 3.10 (syntax was added in Python 3.11)
-5 | except    *     Error: ...
+5 | except    *     Error, TypeError: ...
   |
 
 
   |
 3 | except* ValueError: ...
 4 | except* KeyError: ...
-5 | except    *     Error: ...
+5 | except    *     Error, TypeError: ...
   |           ^ Syntax Error: Cannot use `except*` on Python 3.10 (syntax was added in Python 3.11)
+
+
+  |
+3 | except* ValueError: ...
+4 | except* KeyError: ...
+5 | except    *     Error, TypeError: ...
+  |                 ^^^^^^^^^^^^^^^^ Syntax Error: Multiple exception types must be parenthesized on Python 3.10 (syntax was added in Python 3.14)

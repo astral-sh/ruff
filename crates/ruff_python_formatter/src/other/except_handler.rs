@@ -36,6 +36,7 @@ impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
     fn fmt_fields(&self, item: &ExceptHandler, f: &mut PyFormatter) -> FormatResult<()> {
         let except_handler_kind = self.except_handler_kind;
         let ExceptHandler {
+            is_star: _,
             range: _,
             node_index: _,
             type_,

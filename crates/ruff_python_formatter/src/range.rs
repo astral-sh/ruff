@@ -414,7 +414,6 @@ impl SourceOrderVisitor<'_> for NarrowRange<'_> {
                 handlers,
                 orelse,
                 finalbody,
-                is_star: _,
                 range: _,
                 node_index: _,
             }) => {

@@ -290,7 +290,6 @@ pub fn walk_stmt<V: Transformer + ?Sized>(visitor: &V, stmt: &mut Stmt) {
             handlers,
             orelse,
             finalbody,
-            is_star: _,
             range: _,
             node_index: _,
         }) => {

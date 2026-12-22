@@ -354,7 +354,7 @@ pub(crate) enum DefinitionNodeRef<'ast, 'db> {
     LambdaParameter(LambdaParameterDefinitionNodeRef<'ast>),
     WithItem(WithItemDefinitionNodeRef<'ast, 'db>),
     MatchPattern(MatchPatternDefinitionNodeRef<'ast, 'db>),
-    ExceptHandler(ExceptHandlerDefinitionNodeRef<'ast>),
+    ExceptHandler(&'ast ast::ExceptHandler),
     TypeVar(&'ast ast::TypeParamTypeVar),
     ParamSpec(&'ast ast::TypeParamParamSpec),
     TypeVarTuple(&'ast ast::TypeParamTypeVarTuple),
@@ -552,12 +552,6 @@ pub(crate) struct ForStmtDefinitionNodeRef<'ast, 'db> {
     pub(crate) unpack: Option<(UnpackPosition, Unpack<'db>)>,
     pub(crate) node: &'ast ast::StmtFor,
     pub(crate) target: &'ast ast::Expr,
-}
-
-#[derive(Copy, Clone, Debug)]
-pub(crate) struct ExceptHandlerDefinitionNodeRef<'ast> {
-    pub(crate) handler: &'ast ast::ExceptHandler,
-    pub(crate) is_star: bool,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -780,13 +774,9 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 identifier: AstNodeRef::new(parsed, identifier),
                 predicate,
             }),
-            DefinitionNodeRef::ExceptHandler(ExceptHandlerDefinitionNodeRef {
-                handler,
-                is_star,
-            }) => DefinitionKind::ExceptHandler(ExceptHandlerDefinitionKind {
-                handler: AstNodeRef::new(parsed, handler),
-                is_star,
-            }),
+            DefinitionNodeRef::ExceptHandler(handler) => {
+                DefinitionKind::ExceptHandler(AstNodeRef::new(parsed, handler))
+            }
             DefinitionNodeRef::TypeVar(node) => {
                 DefinitionKind::TypeVar(AstNodeRef::new(parsed, node))
             }
@@ -872,7 +862,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
             Self::MatchPattern(MatchPatternDefinitionNodeRef { identifier, .. }) => {
                 identifier.into()
             }
-            Self::ExceptHandler(ExceptHandlerDefinitionNodeRef { handler, .. }) => handler.into(),
+            Self::ExceptHandler(handler) => handler.into(),
             Self::TypeVar(node) => node.into(),
             Self::ParamSpec(node) => node.into(),
             Self::TypeVarTuple(node) => node.into(),
@@ -946,7 +936,7 @@ pub enum DefinitionKind<'db> {
     LambdaParameter(LambdaParameterDefinitionNodeKind),
     WithItem(WithItemDefinitionKind<'db>),
     MatchPattern(MatchPatternDefinitionKind<'db>),
-    ExceptHandler(ExceptHandlerDefinitionKind),
+    ExceptHandler(AstNodeRef<ast::ExceptHandler>),
     TypeVar(AstNodeRef<ast::TypeParamTypeVar>),
     ParamSpec(AstNodeRef<ast::TypeParamParamSpec>),
     TypeVarTuple(AstNodeRef<ast::TypeParamTypeVarTuple>),
@@ -1599,29 +1589,6 @@ impl<'db> ForStmtDefinitionKind<'db> {
 
     pub const fn is_async(&self) -> bool {
         self.is_async
-    }
-}
-
-#[derive(Clone, Debug, get_size2::GetSize)]
-pub struct ExceptHandlerDefinitionKind {
-    handler: AstNodeRef<ast::ExceptHandler>,
-    is_star: bool,
-}
-
-impl ExceptHandlerDefinitionKind {
-    pub fn node<'ast>(&self, module: &'ast ParsedModuleRef) -> &'ast ast::ExceptHandler {
-        self.handler.node(module)
-    }
-
-    pub fn handled_exceptions<'ast>(
-        &self,
-        module: &'ast ParsedModuleRef,
-    ) -> Option<&'ast ast::Expr> {
-        self.node(module).type_.as_deref()
-    }
-
-    pub fn is_star(&self) -> bool {
-        self.is_star
     }
 }
 

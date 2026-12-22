@@ -9319,7 +9319,6 @@ pub struct StmtTry {
     pub handlers: Vec<crate::ExceptHandler>,
     pub orelse: thin_vec::ThinVec<Stmt>,
     pub finalbody: thin_vec::ThinVec<Stmt>,
-    pub is_star: bool,
 }
 
 /// See also [Assert](https://docs.python.org/3/library/ast.html#ast.Assert)
@@ -10271,7 +10270,6 @@ impl StmtTry {
             handlers,
             orelse,
             finalbody,
-            is_star: _,
             range: _,
             node_index: _,
         } = self;

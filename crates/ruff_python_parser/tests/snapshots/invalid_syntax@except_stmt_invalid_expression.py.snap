@@ -24,6 +24,7 @@ Module(
                     ],
                     handlers: [
                         ExceptHandler {
+                            is_star: false,
                             range: 14..38,
                             node_index: NodeIndex(None),
                             type_: Some(
@@ -57,7 +58,6 @@ Module(
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -74,6 +74,7 @@ Module(
                     ],
                     handlers: [
                         ExceptHandler {
+                            is_star: true,
                             range: 53..73,
                             node_index: NodeIndex(None),
                             type_: Some(
@@ -106,7 +107,6 @@ Module(
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
         ],

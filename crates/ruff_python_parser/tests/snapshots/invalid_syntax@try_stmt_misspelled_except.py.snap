@@ -25,7 +25,6 @@ Module(
                     handlers: [],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             AnnAssign(
@@ -103,6 +102,7 @@ Module(
                     ],
                     handlers: [
                         ExceptHandler {
+                            is_star: false,
                             range: 97..113,
                             node_index: NodeIndex(None),
                             type_: None,
@@ -119,7 +119,6 @@ Module(
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             AnnAssign(

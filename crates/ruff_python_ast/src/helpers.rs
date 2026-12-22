@@ -695,7 +695,6 @@ where
                 handlers,
                 orelse,
                 finalbody,
-                is_star: _,
                 range: _,
                 node_index: _,
             }) => {

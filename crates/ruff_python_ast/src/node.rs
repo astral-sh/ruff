@@ -205,6 +205,7 @@ impl ast::ExceptHandler {
         V: SourceOrderVisitor<'a> + ?Sized,
     {
         let ast::ExceptHandler {
+            is_star: _,
             range: _,
             node_index: _,
             type_,

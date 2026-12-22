@@ -3017,6 +3017,11 @@ pub struct Comprehension {
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct ExceptHandler {
+    /// Whether this clause uses `except*`.
+    ///
+    /// Python requires all handlers in a `try` statement to agree. During error
+    /// recovery, each handler records what was written in its own header.
+    pub is_star: bool,
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
     pub type_: Option<Box<Expr>>,

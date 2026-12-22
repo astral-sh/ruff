@@ -206,7 +206,6 @@ fields = [
   { name = "handlers", type = "ExceptHandler*" },
   { name = "orelse", type = "ThinVec<Stmt>" },
   { name = "finalbody", type = "ThinVec<Stmt>" },
-  { name = "is_star", type = "bool" },
 ]
 
 [Stmt.nodes.StmtAssert]
