@@ -6,11 +6,11 @@ use std::num::NonZeroU8;
 use Tag::*;
 use ruff_text_size::TextRange;
 
+use crate::Buffer;
 use crate::format_element::tag::{Condition, Tag};
 use crate::prelude::tag::{DedentMode, GroupMode, LabelId};
 use crate::prelude::*;
 use crate::{Argument, Arguments, FormatContext, FormatOptions, GroupId, TextSize, write};
-use crate::{Buffer, VecBuffer};
 
 /// A line break that only gets printed if the enclosing `Group` doesn't fit on a single line.
 /// It's omitted if the enclosing `Group` fits on a single line.
@@ -1428,10 +1428,6 @@ impl<Context> Group<'_, Context> {
 
     /// Changes the [`PrintMode`] of the group from [`Flat`](PrintMode::Flat) to [`Expanded`](PrintMode::Expanded).
     /// The result is that any soft-line break gets printed as a regular line break.
-    ///
-    /// This is useful for content rendered inside of a [`FormatElement::BestFitting`] that prints each variant
-    /// in [`PrintMode::Flat`] to change some content to be printed in [`Expanded`](PrintMode::Expanded) regardless.
-    /// See the documentation of the [`best_fitting`] macro for an example.
     #[must_use]
     pub fn should_expand(mut self, should_expand: bool) -> Self {
         self.should_expand = should_expand;
@@ -1471,41 +1467,6 @@ impl<Context> std::fmt::Debug for Group<'_, Context> {
 
 /// Content that may get parenthesized if it exceeds the configured line width but only if the parenthesized
 /// layout doesn't exceed the line width too, in which case it falls back to the flat layout.
-///
-/// This IR is identical to the following [`best_fitting`] layout but is implemented as custom IR for
-/// better performance.
-///
-/// ```rust
-/// # use ruff_formatter::prelude::*;
-/// # use ruff_formatter::format_args;
-///
-/// let format_expression = format_with(|f: &mut Formatter<SimpleFormatContext>| token("A long string").fmt(f));
-/// let _ = best_fitting![
-///     // ---------------------------------------------------------------------
-///     // Variant 1:
-///     // Try to fit the expression without any parentheses
-///     group(&format_expression),
-///     // ---------------------------------------------------------------------
-///     // Variant 2:
-///     // Try to fit the expression by adding parentheses and indenting the expression.
-///     group(&format_args![
-///         token("("),
-///         soft_block_indent(&format_expression),
-///         token(")")
-///     ])
-///     .should_expand(true),
-///     // ---------------------------------------------------------------------
-///     // Variant 3: Fallback, no parentheses
-///     // Expression doesn't fit regardless of adding the parentheses. Remove the parentheses again.
-///     group(&format_expression).should_expand(true)
-/// ]
-/// // Measure all lines, to avoid that the printer decides that this fits right after hitting
-/// // the `(`.
-/// .with_mode(BestFittingMode::AllLines)        ;
-/// ```
-///
-/// The element breaks from left-to-right because it uses the unintended version as *expanded* layout, the same as the above showed best fitting example.
-///
 /// ## Examples
 ///
 /// ### Content that fits into the configured line width.
@@ -2173,8 +2134,7 @@ impl<Context> std::fmt::Debug for IndentIfGroupBreaks<'_, Context> {
 /// the content inside of the [`fits_expanded`] to exceed the configured line width. The content
 /// coming before and after [`fits_expanded`] must fit into the configured line width.
 ///
-/// The [`fits_expanded`] acts as a expands boundary similar to best fitting,
-/// meaning that a [`hard_line_break`] will not cause the parent group to expand.
+/// A [`hard_line_break`] inside [`fits_expanded`] does not cause the parent group to expand.
 ///
 /// Useful in conjunction with a group with a condition.
 ///
@@ -2567,170 +2527,6 @@ impl<'a, 'buf, 'state, Context> FillBuilder<'a, 'buf, 'state, Context> {
     }
 }
 
-/// The first variant is the most flat, and the last is the most expanded variant.
-/// See [`best_fitting!`] macro for a more in-detail documentation
-#[derive(Copy, Clone)]
-pub struct BestFitting<'a, Context> {
-    variants: Arguments<'a, Context>,
-    mode: BestFittingMode,
-}
-
-impl<'a, Context> BestFitting<'a, Context> {
-    /// Creates a new best fitting IR with the given variants.
-    ///
-    /// Callers are required to ensure that the number of variants given
-    /// is at least 2.
-    ///
-    /// You're looking for a way to create a `BestFitting` object, use the `best_fitting![least_expanded, most_expanded]` macro.
-    ///
-    /// # Panics
-    ///
-    /// When the slice contains less than two variants.
-    pub const fn from_arguments_unchecked(variants: Arguments<'a, Context>) -> Self {
-        assert!(
-            variants.0.len() >= 2,
-            "Requires at least the least expanded and most expanded variants"
-        );
-
-        Self {
-            variants,
-            mode: BestFittingMode::FirstLine,
-        }
-    }
-
-    /// Changes the mode used by this best fitting element to determine whether a variant fits.
-    ///
-    /// ## Examples
-    ///
-    /// ### All Lines
-    ///
-    /// ```
-    /// use ruff_formatter::{Formatted, LineWidth, format, format_args, SimpleFormatOptions};
-    /// use ruff_formatter::prelude::*;
-    ///
-    /// # fn main() -> FormatResult<()> {
-    /// let formatted = format!(
-    ///     SimpleFormatContext::default(),
-    ///     [
-    ///         best_fitting!(
-    ///             // Everything fits on a single line
-    ///             format_args!(
-    ///                 group(&format_args![
-    ///                     token("["),
-    ///                         soft_block_indent(&format_args![
-    ///                         token("1,"),
-    ///                         soft_line_break_or_space(),
-    ///                         token("2,"),
-    ///                         soft_line_break_or_space(),
-    ///                         token("3"),
-    ///                     ]),
-    ///                     token("]")
-    ///                 ]),
-    ///                 space(),
-    ///                 token("+"),
-    ///                 space(),
-    ///                 token("aVeryLongIdentifier")
-    ///             ),
-    ///
-    ///             // Breaks after `[` and prints each elements on a single line
-    ///             // The group is necessary because the variant, by default is printed in flat mode and a
-    ///             // hard line break indicates that the content doesn't fit.
-    ///             format_args!(
-    ///                 token("["),
-    ///                 group(&block_indent(&format_args![token("1,"), hard_line_break(), token("2,"), hard_line_break(), token("3")])).should_expand(true),
-    ///                 token("]"),
-    ///                 space(),
-    ///                 token("+"),
-    ///                 space(),
-    ///                 token("aVeryLongIdentifier")
-    ///             ),
-    ///
-    ///             // Adds parentheses and indents the body, breaks after the operator
-    ///             format_args!(
-    ///                 token("("),
-    ///                 block_indent(&format_args![
-    ///                     token("["),
-    ///                     block_indent(&format_args![
-    ///                         token("1,"),
-    ///                         hard_line_break(),
-    ///                         token("2,"),
-    ///                         hard_line_break(),
-    ///                         token("3"),
-    ///                     ]),
-    ///                     token("]"),
-    ///                     hard_line_break(),
-    ///                     token("+"),
-    ///                     space(),
-    ///                     token("aVeryLongIdentifier")
-    ///                 ]),
-    ///                 token(")")
-    ///             )
-    ///         ).with_mode(BestFittingMode::AllLines)
-    ///     ]
-    /// )?;
-    ///
-    /// let document = formatted.into_document();
-    ///
-    /// // Takes the first variant if everything fits on a single line
-    /// assert_eq!(
-    ///     "[1, 2, 3] + aVeryLongIdentifier",
-    ///     Formatted::new(document.clone(), SimpleFormatContext::default())
-    ///         .print()?
-    ///         .as_code()
-    /// );
-    ///
-    /// // It takes the second if the first variant doesn't fit on a single line. The second variant
-    /// // has some additional line breaks to make sure inner groups don't break
-    /// assert_eq!(
-    ///     "[\n\t1,\n\t2,\n\t3\n] + aVeryLongIdentifier",
-    ///     Formatted::new(document.clone(), SimpleFormatContext::new(SimpleFormatOptions { line_width: 23.try_into().unwrap(), ..SimpleFormatOptions::default() }))
-    ///         .print()?
-    ///         .as_code()
-    /// );
-    ///
-    /// // Prints the last option as last resort
-    /// assert_eq!(
-    ///     "(\n\t[\n\t\t1,\n\t\t2,\n\t\t3\n\t]\n\t+ aVeryLongIdentifier\n)",
-    ///     Formatted::new(document.clone(), SimpleFormatContext::new(SimpleFormatOptions { line_width: 22.try_into().unwrap(), ..SimpleFormatOptions::default() }))
-    ///         .print()?
-    ///         .as_code()
-    /// );
-    /// # Ok(())
-    /// # }
-    /// ```
-    #[must_use]
-    pub fn with_mode(mut self, mode: BestFittingMode) -> Self {
-        self.mode = mode;
-        self
-    }
-}
-
-impl<Context> Format<Context> for BestFitting<'_, Context> {
-    fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
-        let variants = self.variants.items();
-
-        let mut buffer = VecBuffer::with_capacity(variants.len() * 8, f.state_mut());
-
-        for variant in variants {
-            buffer.write_element(FormatElement::Tag(StartBestFittingEntry));
-            buffer.write_fmt(Arguments::from(variant))?;
-            buffer.write_element(FormatElement::Tag(EndBestFittingEntry));
-        }
-
-        // OK because the constructor guarantees that there are always at
-        // least two variants.
-        let variants = BestFittingVariants::from_vec_unchecked(buffer.into_vec());
-        let element = FormatElement::BestFitting {
-            variants,
-            mode: self.mode,
-        };
-
-        f.write_element(element);
-
-        Ok(())
-    }
-}
-
 /// Keep the prefix flat while trying the body flat, optionally expanded, then
 /// parenthesized on its own lines. If even the opening parenthesis won't fit,
 /// expand the prefix and print the body normally. A forced break in the prefix
@@ -2755,6 +2551,38 @@ pub fn parenthesize_suffix<'a, C>(
             f.write_element(FormatElement::Tag(StartLayout(layout)));
         }
         body.fmt(f)?;
+        f.write_element(FormatElement::Tag(EndLayout(layout)));
+        Ok(())
+    })
+}
+
+/// Try the compact spelling bare and parenthesized before using the natural
+/// spelling. Resolve the body before expanding an optional prefix. The prefix
+/// flag means that it contains a forced break and must start expanded.
+///
+/// Only the final natural spelling may overflow. All earlier attempts check
+/// every line, including the closing parenthesis and trailing comments.
+pub fn compact_or_expand<'a, C>(
+    prefix: Option<(&'a dyn Format<C>, bool)>,
+    compact: &'a impl Format<C>,
+    natural: &'a impl Format<C>,
+) -> impl Format<C> {
+    format_with(move |f: &mut Formatter<C>| {
+        let layout = tag::Layout::Compact {
+            has_prefix: prefix.is_some(),
+            forced: prefix.is_some_and(|(_, forced)| forced),
+        };
+        f.write_element(FormatElement::Tag(StartLayout(layout)));
+        if let Some((prefix, _)) = prefix {
+            prefix.fmt(f)?;
+            f.write_element(FormatElement::SplitPoint);
+        }
+        f.write_element(FormatElement::Tag(StartSpelling(tag::Spelling::Compact)));
+        compact.fmt(f)?;
+        f.write_element(FormatElement::Tag(EndSpelling(tag::Spelling::Compact)));
+        f.write_element(FormatElement::Tag(StartSpelling(tag::Spelling::Natural)));
+        natural.fmt(f)?;
+        f.write_element(FormatElement::Tag(EndSpelling(tag::Spelling::Natural)));
         f.write_element(FormatElement::Tag(EndLayout(layout)));
         Ok(())
     })

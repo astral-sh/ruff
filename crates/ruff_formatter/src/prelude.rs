@@ -8,5 +8,5 @@ pub use crate::printer::PrinterOptions;
 
 pub use crate::{
     Buffer as _, BufferExtensions, Format, Format as _, FormatResult, FormatRule,
-    FormatWithRule as _, SimpleFormatContext, best_fitting, dbg_write, format, format_args, write,
+    FormatWithRule as _, SimpleFormatContext, dbg_write, format, format_args, write,
 };

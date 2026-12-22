@@ -1,6 +1,6 @@
 use super::{Arguments, FormatElement, Formatter, write};
-use crate::format_element::Interned;
-use crate::format_element::tag::Layout;
+use crate::format_element::tag::{Condition, Layout, Spelling};
+use crate::format_element::{Interned, PrintMode};
 use crate::prelude::{LineMode, Tag};
 use crate::{FormatResult, FormatState};
 use rustc_hash::FxHashMap;
@@ -392,8 +392,7 @@ fn clean_interned(
     } else {
         let mut state = RemoveSoftLineBreaksState::default();
 
-        // Find the first soft line break element, interned element, or best-fitting element that
-        // must be changed
+        // Find the first element that needs to change.
         let result = interned
             .iter()
             .enumerate()
@@ -416,11 +415,6 @@ fn clean_interned(
                         Some((cleaned, &interned[index + 1..]))
                     }
                 }
-                FormatElement::BestFitting { .. } => {
-                    let mut cleaned = Vec::new();
-                    cleaned.extend_from_slice(&interned[..index]);
-                    Some((cleaned, &interned[index..]))
-                }
 
                 element => {
                     if state.should_drop(element) {
@@ -437,8 +431,7 @@ fn clean_interned(
         let result = match result {
             // Copy the whole interned buffer so that becomes possible to change the necessary elements.
             Some((mut cleaned, rest)) => {
-                let mut element_stack = rest.iter().rev().collect::<Vec<_>>();
-                while let Some(element) = element_stack.pop() {
+                for element in rest {
                     if state.should_drop(element) {
                         continue;
                     }
@@ -453,10 +446,6 @@ fn clean_interned(
                                 interned_cache,
                             )));
                         }
-                        FormatElement::BestFitting { variants, mode: _ } => {
-                            element_stack.extend(variants.most_flat().iter().rev());
-                        }
-
                         element => cleaned.push(element.clone()),
                     }
                 }
@@ -485,13 +474,6 @@ impl<Context> Buffer for RemoveSoftLinesBuffer<'_, Context> {
             FormatElement::Interned(interned) => {
                 FormatElement::Interned(self.clean_interned(&interned))
             }
-            FormatElement::BestFitting { variants, mode: _ } => {
-                for element in variants.most_flat() {
-                    self.write_element(element.clone());
-                }
-                return;
-            }
-
             element => element,
         };
 
@@ -528,8 +510,8 @@ impl<Context> Buffer for RemoveSoftLinesBuffer<'_, Context> {
 enum RemoveSoftLineBreaksState {
     #[default]
     Default,
-    InIfGroupBreaks {
-        conditional_content_level: NonZeroUsize,
+    Skipping {
+        depth: NonZeroUsize,
     },
 }
 
@@ -542,45 +524,41 @@ impl RemoveSoftLineBreaksState {
                 // The flat layout prints the prefix and body consecutively.
                 FormatElement::SplitPoint
                 | FormatElement::Tag(
-                    Tag::StartLayout(Layout::FirstLine { .. })
-                    | Tag::EndLayout(Layout::FirstLine { .. }),
+                    Tag::StartLayout(Layout::FirstLine { .. } | Layout::Compact { .. })
+                    | Tag::EndLayout(Layout::FirstLine { .. } | Layout::Compact { .. }),
                 ) => true,
 
-                // This buffer already picked the flattest entry.
-                FormatElement::Tag(Tag::StartBestFittingEntry | Tag::EndBestFittingEntry) => true,
-
-                // Entered the start of an `if_group_breaks` or `if_group_fits`
-                // For `if_group_breaks`: Remove the start and end tag and all content in between.
-                // For `if_group_fits_on_line`: Unwrap the content. This is important because the enclosing group
-                // might still *expand* if the content exceeds the line width limit, in which case the
-                // `if_group_fits_on_line` content would be removed.
-                FormatElement::Tag(Tag::StartConditionalContent(condition)) => {
-                    if condition.mode.is_expanded() {
-                        *self = Self::InIfGroupBreaks {
-                            conditional_content_level: NonZeroUsize::new(1).unwrap(),
-                        };
-                    }
+                // Flattening keeps the compact spelling and any content for flat groups.
+                // Remove their tags so that expanding an outer group cannot hide this content.
+                FormatElement::Tag(
+                    Tag::StartConditionalContent(Condition {
+                        mode: PrintMode::Expanded,
+                        ..
+                    })
+                    | Tag::StartSpelling(Spelling::Natural),
+                ) => {
+                    *self = Self::Skipping {
+                        depth: NonZeroUsize::MIN,
+                    };
                     true
                 }
-                FormatElement::Tag(Tag::EndConditionalContent) => true,
+                FormatElement::Tag(
+                    Tag::StartConditionalContent(_)
+                    | Tag::StartSpelling(Spelling::Compact)
+                    | Tag::EndConditionalContent
+                    | Tag::EndSpelling(_),
+                ) => true,
                 _ => false,
             },
-            Self::InIfGroupBreaks {
-                conditional_content_level,
-            } => {
+            Self::Skipping { depth } => {
                 match element {
-                    // A nested `if_group_breaks` or `if_group_fits_on_line`
-                    FormatElement::Tag(Tag::StartConditionalContent(_)) => {
-                        *conditional_content_level = conditional_content_level.saturating_add(1);
+                    FormatElement::Tag(Tag::StartConditionalContent(_) | Tag::StartSpelling(_)) => {
+                        *depth = depth.saturating_add(1);
                     }
-                    // The end of an `if_group_breaks` or `if_group_fits_on_line`.
-                    FormatElement::Tag(Tag::EndConditionalContent) => {
-                        if let Some(level) = NonZeroUsize::new(conditional_content_level.get() - 1)
-                        {
-                            *conditional_content_level = level;
+                    FormatElement::Tag(Tag::EndConditionalContent | Tag::EndSpelling(_)) => {
+                        if let Some(level) = NonZeroUsize::new(depth.get() - 1) {
+                            *depth = level;
                         } else {
-                            // Found the end tag of the initial `if_group_breaks`. Skip this element but retain
-                            // the elements coming after
                             *self = RemoveSoftLineBreaksState::Default;
                         }
                     }

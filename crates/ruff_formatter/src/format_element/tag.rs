@@ -3,6 +3,13 @@ use crate::{GroupId, TextSize};
 use std::cell::Cell;
 use std::num::NonZeroU8;
 
+/// These branches read their enclosing layout's plan, even inside a wrapped body.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Spelling {
+    Compact,
+    Natural,
+}
+
 /// How to choose a layout for a single body and an optional prefix.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Layout {
@@ -11,6 +18,8 @@ pub enum Layout {
     FirstLine { has_prefix: bool, split_body: bool },
     /// Only keep a wrapper if the entire result fits, otherwise revert to flat.
     AllLines { id: Option<GroupId> },
+    /// A compact spelling can be wrapped before switching to its natural spelling.
+    Compact { has_prefix: bool, forced: bool },
 }
 
 /// A Tag marking the start and end of some content to which some special formatting should be applied.
@@ -62,6 +71,8 @@ pub enum Tag {
     /// is printed on a single line or multiple lines. See [`crate::builders::if_group_breaks`] for examples.
     StartConditionalContent(Condition),
     EndConditionalContent,
+    StartSpelling(Spelling),
+    EndSpelling(Spelling),
 
     /// Optimized version of [`Tag::StartConditionalContent`] for the case where some content
     /// should be indented if the specified group breaks.
@@ -98,10 +109,6 @@ pub enum Tag {
 
     StartFitsExpanded(FitsExpanded),
     EndFitsExpanded,
-
-    /// Marks the start and end of a best-fitting variant.
-    StartBestFittingEntry,
-    EndBestFittingEntry,
 }
 
 impl Tag {
@@ -116,6 +123,7 @@ impl Tag {
                 | Tag::StartGroup(_)
                 | Tag::StartConditionalGroup(_)
                 | Tag::StartConditionalContent(_)
+                | Tag::StartSpelling(_)
                 | Tag::StartIndentIfGroupBreaks(_)
                 | Tag::StartFill
                 | Tag::StartEntry
@@ -123,7 +131,6 @@ impl Tag {
                 | Tag::StartVerbatim(_)
                 | Tag::StartLabelled(_)
                 | Tag::StartFitsExpanded(_)
-                | Tag::StartBestFittingEntry
         )
     }
 
@@ -143,6 +150,7 @@ impl Tag {
             StartLayout(_) | EndLayout(_) => TagKind::Layout,
             StartGroup(_) | EndGroup => TagKind::Group,
             StartConditionalGroup(_) | EndConditionalGroup => TagKind::ConditionalGroup,
+            StartSpelling(_) | EndSpelling(_) => TagKind::Spelling,
             StartConditionalContent(_) | EndConditionalContent => TagKind::ConditionalContent,
             StartIndentIfGroupBreaks(_) | EndIndentIfGroupBreaks => TagKind::IndentIfGroupBreaks,
             StartFill | EndFill => TagKind::Fill,
@@ -151,7 +159,6 @@ impl Tag {
             StartVerbatim(_) | EndVerbatim => TagKind::Verbatim,
             StartLabelled(_) | EndLabelled => TagKind::Labelled,
             StartFitsExpanded { .. } | EndFitsExpanded => TagKind::FitsExpanded,
-            StartBestFittingEntry | EndBestFittingEntry => TagKind::BestFittingEntry,
         }
     }
 }
@@ -169,6 +176,7 @@ pub enum TagKind {
     Group,
     ConditionalGroup,
     ConditionalContent,
+    Spelling,
     IndentIfGroupBreaks,
     Fill,
     Entry,
@@ -176,7 +184,6 @@ pub enum TagKind {
     Verbatim,
     Labelled,
     FitsExpanded,
-    BestFittingEntry,
 }
 
 #[derive(Debug, Copy, Default, Clone, Eq, PartialEq)]

@@ -8,7 +8,7 @@ use ruff_text_size::{TextLen, TextSize};
 
 use crate::format_element::document::Document;
 use crate::format_element::tag::{Condition, GroupMode, Layout};
-use crate::format_element::{BestFittingMode, BestFittingVariants, LineMode, PrintMode};
+use crate::format_element::{LineMode, PrintMode};
 use crate::prelude::tag::{DedentMode, Tag, TagKind, VerbatimKind};
 use crate::prelude::{TextWidth, tag};
 use crate::printer::call_stack::{
@@ -56,6 +56,20 @@ fn split_point<'a>(stack: &mut impl CallStack, queue: &mut impl Queue<'a>) -> Pr
     let args = stack.pop(TagKind::Layout)?;
     start_layout(stack, queue, args.with_plan(args.plan, false), false);
     Ok(())
+}
+
+fn start_spelling<'a>(
+    stack: &mut impl CallStack,
+    queue: &mut impl Queue<'a>,
+    spelling: tag::Spelling,
+) {
+    let args = stack.top();
+    let natural = matches!(args.plan, SplitPlan::Natural | SplitPlan::BreakPrefix);
+    if natural == (spelling == tag::Spelling::Natural) {
+        stack.push(TagKind::Spelling, args);
+    } else {
+        queue.skip_content(TagKind::Spelling);
+    }
 }
 
 fn end_layout<'a>(stack: &mut impl CallStack, queue: &mut impl Queue<'a>) -> PrintResult<()> {
@@ -140,6 +154,7 @@ impl<'a> Printer<'a> {
         let args = stack.top();
 
         match element {
+            FormatElement::Tag(StartSpelling(spelling)) => start_spelling(stack, queue, *spelling),
             FormatElement::Tag(StartLayout(layout)) => self.print_layout(*layout, queue, stack)?,
             FormatElement::SplitPoint => split_point(stack, queue)?,
             FormatElement::Tag(EndLayout(_)) => end_layout(stack, queue)?,
@@ -197,10 +212,6 @@ impl<'a> Printer<'a> {
             FormatElement::LineSuffixBoundary => {
                 const HARD_BREAK: &FormatElement = &FormatElement::Line(LineMode::Hard);
                 self.flush_line_suffixes(queue, stack, Some(HARD_BREAK));
-            }
-
-            FormatElement::BestFitting { variants, mode } => {
-                self.print_best_fitting(variants, *mode, queue, stack)?;
             }
 
             FormatElement::Interned(content) => {
@@ -336,7 +347,7 @@ impl<'a> Printer<'a> {
                 stack.push(TagKind::FitsExpanded, args);
             }
 
-            FormatElement::Tag(tag @ (StartLabelled(_) | StartEntry | StartBestFittingEntry)) => {
+            FormatElement::Tag(tag @ (StartLabelled(_) | StartEntry)) => {
                 stack.push(tag.kind(), args);
             }
 
@@ -348,18 +359,72 @@ impl<'a> Printer<'a> {
                 | EndIndent
                 | EndDedent
                 | EndAlign
+                | EndSpelling(_)
                 | EndConditionalContent
                 | EndIndentIfGroupBreaks
                 | EndFitsExpanded
                 | EndVerbatim
                 | EndLineSuffix
-                | EndBestFittingEntry
                 | EndFill),
             ) => {
                 stack.pop(tag.kind())?;
             }
         }
 
+        Ok(())
+    }
+
+    /// Try both spellings with the prefix flat before allowing the prefix to break.
+    /// Once the prefix can break, the natural spelling is the unconditional fallback.
+    fn print_compact(
+        &mut self,
+        has_prefix: bool,
+        forced: bool,
+        queue: &mut PrintQueue<'a>,
+        stack: &mut PrintCallStack,
+    ) -> PrintResult<()> {
+        let args = stack.top();
+        let measured = args.mode().is_flat() && self.state.measured_group_fits;
+        self.state.measured_group_fits = true;
+        for prefix in [PrintMode::Flat, PrintMode::Expanded] {
+            if (prefix.is_flat() && forced) || (prefix.is_expanded() && !has_prefix) {
+                continue;
+            }
+            for plan in [SplitPlan::Flat, SplitPlan::Wrap, SplitPlan::Natural] {
+                let mut trial = args.with_plan(plan, has_prefix);
+                if has_prefix {
+                    trial = trial.with_print_mode(prefix);
+                }
+                // Measure the natural spelling only if we can still retry with a split prefix.
+                if plan == SplitPlan::Natural && (!has_prefix || prefix.is_expanded()) {
+                    break;
+                }
+                if !measured {
+                    let opened = start_layout(
+                        stack,
+                        queue,
+                        trial.with_measure_mode(MeasureMode::AllLines),
+                        has_prefix,
+                    );
+                    let fits = self.fits(queue, stack);
+                    if opened {
+                        queue.pop_slice();
+                    }
+                    stack.pop(TagKind::Layout)?;
+                    if !fits? {
+                        continue;
+                    }
+                }
+                start_layout(stack, queue, trial, has_prefix);
+                return Ok(());
+            }
+        }
+        start_layout(
+            stack,
+            queue,
+            args.with_plan(SplitPlan::BreakPrefix, has_prefix),
+            has_prefix,
+        );
         Ok(())
     }
 
@@ -387,6 +452,9 @@ impl<'a> Printer<'a> {
                 },
             ),
             Layout::AllLines { id } => (false, false, id, SplitPlan::Flat),
+            Layout::Compact { has_prefix, forced } => {
+                return self.print_compact(has_prefix, forced, queue, stack);
+            }
         };
         let mut selected = SplitPlan::Flat;
         if !(args.mode().is_flat() && self.state.measured_group_fits) {
@@ -413,7 +481,7 @@ impl<'a> Printer<'a> {
                             .with_print_mode(args.mode())
                             .with_measure_mode(MeasureMode::AllLines)
                     }
-                    Layout::AllLines { .. } => trial,
+                    Layout::AllLines { .. } | Layout::Compact { .. } => trial,
                 };
                 let opened = start_layout(stack, queue, trial, has_prefix);
                 let fits = self.fits(queue, stack);
@@ -586,78 +654,6 @@ impl<'a> Printer<'a> {
             true
         } else {
             false
-        }
-    }
-
-    fn print_best_fitting(
-        &mut self,
-        variants: &'a BestFittingVariants,
-        mode: BestFittingMode,
-        queue: &mut PrintQueue<'a>,
-        stack: &mut PrintCallStack,
-    ) -> PrintResult<()> {
-        let args = stack.top();
-
-        if args.mode().is_flat() && self.state.measured_group_fits {
-            queue.extend_back(variants.most_flat());
-            self.print_entry(queue, stack, args, TagKind::BestFittingEntry)
-        } else {
-            self.state.measured_group_fits = true;
-            let mut variants_iter = variants.into_iter();
-            let mut current = variants_iter.next().unwrap();
-
-            for next in variants_iter {
-                // Test if this variant fits and if so, use it. Otherwise try the next
-                // variant.
-
-                // Try to fit only the first variant on a single line
-                if !matches!(
-                    current.first(),
-                    Some(&FormatElement::Tag(Tag::StartBestFittingEntry))
-                ) {
-                    return invalid_start_tag(TagKind::BestFittingEntry, current.first());
-                }
-
-                // Skip the first element because we want to override the args for the entry and the
-                // args must be popped from the stack as soon as it sees the matching end entry.
-                let content = &current[1..];
-
-                let entry_args = args
-                    .with_print_mode(PrintMode::Flat)
-                    .with_measure_mode(MeasureMode::from(mode));
-
-                queue.extend_back(content);
-                stack.push(TagKind::BestFittingEntry, entry_args);
-                let variant_fits = self.fits(queue, stack)?;
-                stack.pop(TagKind::BestFittingEntry)?;
-
-                // Remove the content slice because printing needs the variant WITH the start entry
-                let popped_slice = queue.pop_slice();
-                debug_assert_eq!(popped_slice, Some(content));
-
-                if variant_fits {
-                    queue.extend_back(current);
-                    return self.print_entry(
-                        queue,
-                        stack,
-                        args.with_print_mode(PrintMode::Flat),
-                        TagKind::BestFittingEntry,
-                    );
-                }
-
-                current = next;
-            }
-
-            // At this stage current is the most expanded.
-
-            // No variant fits, take the last (most expanded) as fallback
-            queue.extend_back(current);
-            self.print_entry(
-                queue,
-                stack,
-                args.with_print_mode(PrintMode::Expanded),
-                TagKind::BestFittingEntry,
-            )
         }
     }
 
@@ -847,10 +843,10 @@ impl<'a> Printer<'a> {
 
         while let Some(element) = queue.pop() {
             match element {
-                FormatElement::Tag(Tag::StartEntry | Tag::StartBestFittingEntry) => {
+                FormatElement::Tag(Tag::StartEntry) => {
                     depth += 1;
                 }
-                FormatElement::Tag(end_tag @ (Tag::EndEntry | Tag::EndBestFittingEntry)) => {
+                FormatElement::Tag(end_tag @ Tag::EndEntry) => {
                     depth -= 1;
                     // Reached the end entry, pop the entry from the stack and return.
                     if depth == 0 {
@@ -1297,6 +1293,23 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                         };
                         start_layout(&mut self.stack, &mut self.queue, nested, has_prefix);
                     }
+                    Layout::Compact { has_prefix, forced } => {
+                        if forced && self.must_be_flat {
+                            return Ok(Fits::No);
+                        }
+                        let nested = if args.mode().is_flat() {
+                            args.with_plan(SplitPlan::Flat, has_prefix)
+                                .with_print_mode(if forced {
+                                    PrintMode::Expanded
+                                } else {
+                                    PrintMode::Flat
+                                })
+                                .with_measure_mode(MeasureMode::AllLines)
+                        } else {
+                            args.with_plan(SplitPlan::BreakPrefix, has_prefix)
+                        };
+                        start_layout(&mut self.stack, &mut self.queue, nested, has_prefix);
+                    }
                     Layout::AllLines { id } => {
                         // An outer fit check sees the bare body in its inherited mode.
                         if let Some(id) = id {
@@ -1315,7 +1328,9 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
             FormatElement::SplitPoint => split_point(&mut self.stack, &mut self.queue)?,
             FormatElement::Tag(EndLayout(layout)) => {
-                if matches!(layout, Layout::AllLines { .. }) && args.plan == SplitPlan::Wrap {
+                if matches!(layout, Layout::AllLines { .. } | Layout::Compact { .. })
+                    && args.plan == SplitPlan::Wrap
+                {
                     // Include comments and other trailing content on the closing line.
                     self.stack.pop(TagKind::Indent)?;
                     let outer = self.stack.pop(TagKind::Layout)?;
@@ -1326,26 +1341,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 end_layout(&mut self.stack, &mut self.queue)?;
             }
             FormatElement::SourcePosition(_) => {}
-
-            FormatElement::BestFitting { variants, mode } => {
-                let (slice, args) = match args.mode() {
-                    PrintMode::Flat => (
-                        variants.most_flat(),
-                        args.with_measure_mode(MeasureMode::from(*mode)),
-                    ),
-                    PrintMode::Expanded => (variants.most_expanded(), args),
-                };
-
-                if !matches!(
-                    slice.first(),
-                    Some(FormatElement::Tag(Tag::StartBestFittingEntry))
-                ) {
-                    return invalid_start_tag(TagKind::BestFittingEntry, slice.first());
-                }
-
-                self.stack.push(TagKind::BestFittingEntry, args);
-                self.queue.extend_back(&slice[1..]);
-            }
 
             FormatElement::Interned(content) => self.queue.extend_back(content),
 
@@ -1392,6 +1387,9 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 self.stack.push(TagKind::ConditionalGroup, args);
             }
 
+            FormatElement::Tag(StartSpelling(spelling)) => {
+                start_spelling(&mut self.stack, &mut self.queue, *spelling);
+            }
             FormatElement::Tag(StartConditionalContent(condition)) => {
                 let print_mode = match condition.group_id {
                     None => args.mode(),
@@ -1480,11 +1478,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Tag(
-                tag @ (StartFill
-                | StartVerbatim(_)
-                | StartLabelled(_)
-                | StartEntry
-                | StartBestFittingEntry),
+                tag @ (StartFill | StartVerbatim(_) | StartLabelled(_) | StartEntry),
             ) => {
                 self.stack.push(tag.kind(), args);
             }
@@ -1497,11 +1491,11 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 | EndGroup
                 | EndConditionalGroup
                 | EndIndentIfGroupBreaks
+                | EndSpelling(_)
                 | EndConditionalContent
                 | EndAlign
                 | EndDedent
                 | EndIndent
-                | EndBestFittingEntry
                 | EndFitsExpanded),
             ) => {
                 self.stack.pop(tag.kind())?;
@@ -1522,8 +1516,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             return Fits::No;
         }
 
-        // Continue printing groups in expanded mode if measuring a `best_fitting` element where
-        // a group expands.
         let print_mode = if group_mode.is_flat() {
             args.mode()
         } else {
@@ -1699,15 +1691,6 @@ impl MeasureMode {
     /// Returns `true` if this mode allows text exceeding the configured line width.
     const fn allows_text_overflow(self) -> bool {
         matches!(self, MeasureMode::AllLinesAllowTextOverflow)
-    }
-}
-
-impl From<BestFittingMode> for MeasureMode {
-    fn from(value: BestFittingMode) -> Self {
-        match value {
-            BestFittingMode::FirstLine => Self::FirstLine,
-            BestFittingMode::AllLines => Self::AllLines,
-        }
     }
 }
 
@@ -2070,6 +2053,111 @@ two lines`,
         );
     }
 
+    #[test]
+    fn compact_retries_the_prefix_only_after_testing_both_spellings() {
+        let content = format_with(|f| {
+            compact_or_expand(
+                Some((
+                    &format_args![
+                        group(&format_args![
+                            token("d["),
+                            soft_block_indent(&token("ij")),
+                            token("]")
+                        ]),
+                        token(" += ")
+                    ],
+                    false,
+                )),
+                &token("\"abcd\""),
+                &format_args![
+                    token("("),
+                    block_indent(&format_args![
+                        token("\"ab\""),
+                        hard_line_break(),
+                        token("\"cd\"")
+                    ]),
+                    token(")")
+                ],
+            )
+            .fmt(f)
+        });
+        assert_eq!(at_width(&content, 15).as_code(), "d[ij] += \"abcd\"");
+        assert_eq!(
+            at_width(&content, 10).as_code(),
+            "d[ij] += (\n  \"abcd\"\n)"
+        );
+        assert_eq!(
+            at_width(&content, 9).as_code(),
+            "d[\n  ij\n] += (\n  \"abcd\"\n)"
+        );
+        assert_eq!(
+            at_width(&content, 7).as_code(),
+            "d[\n  ij\n] += (\n  \"ab\"\n  \"cd\"\n)"
+        );
+    }
+
+    #[test]
+    fn compact_inspection_ignores_the_unused_fallback() {
+        let doc = crate::format!(
+            SimpleFormatContext::default(),
+            [compact_or_expand(None, &token("ok"), &hard_line_break())]
+        )
+        .unwrap();
+        assert!(!doc.document().will_break());
+        assert_eq!(doc.print().unwrap().as_code(), "ok");
+    }
+
+    #[test]
+    fn removing_soft_lines_skips_nested_natural_spellings() {
+        let doc = format_with(|f| {
+            let mut buffer = RemoveSoftLinesBuffer::new(f);
+            write!(
+                buffer,
+                [
+                    compact_or_expand(
+                        None,
+                        &token("joined"),
+                        &format_args![
+                            compact_or_expand(None, &token("inner"), &hard_line_break()),
+                            token("tail")
+                        ],
+                    ),
+                    token("!")
+                ]
+            )
+        });
+        assert_eq!(at_width(&doc, 3).as_code(), "joined!");
+    }
+
+    #[test]
+    fn compact_lookahead_cannot_overwrite_an_earlier_occurrence() {
+        let compact = token("a");
+        let natural = token("N");
+        let doc = compact_or_expand(None, &compact, &natural).memoized();
+        assert_eq!(at_width(&format_args![doc, doc], 80).as_code(), "aa");
+    }
+
+    #[test]
+    fn compact_forced_prefix_starts_a_new_fill_line() {
+        let content = format_with(|f| {
+            f.fill()
+                .entry(&soft_line_break_or_space(), &token("one"))
+                .entry(
+                    &soft_line_break_or_space(),
+                    &compact_or_expand(
+                        Some((
+                            &format_args![token("b"), soft_line_break(), token("c=")],
+                            true,
+                        )),
+                        &token("d"),
+                        &token("N"),
+                    ),
+                )
+                .finish()
+        });
+        assert_eq!(at_width(&content, 80).as_code(), "one\nb\nc=d");
+    }
+
     fn at_width(root: &dyn Format<SimpleFormatContext>, width: u16) -> Printed {
         format_with_options(
             root,
@@ -2154,15 +2242,15 @@ two lines`,
     #[test]
     fn outer_measurement_sees_the_bare_expression_even_in_expanded_mode() {
         let printed = at_width(
-            &best_fitting![
-                group(&format_args![
+            &compact_or_expand(
+                None,
+                &group(&format_args![
                     token("x = "),
                     best_fit_parenthesize(&token("longword"))
                 ])
                 .should_expand(true),
-                token("fallback")
-            ]
-            .with_mode(BestFittingMode::AllLines),
+                &token("fallback"),
+            ),
             10,
         );
 

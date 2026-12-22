@@ -25,6 +25,8 @@ pub(super) enum SplitPlan {
     Flat,
     SplitBody,
     Wrap,
+    /// Natural body under a still-flat prefix.
+    Natural,
     BreakPrefix,
 }
 
@@ -85,7 +87,9 @@ impl PrintElementArgs {
     pub(super) fn with_plan(mut self, plan: SplitPlan, has_prefix: bool) -> Self {
         self.plan = plan;
         self.with_print_mode(
-            if plan == SplitPlan::BreakPrefix || (!has_prefix && plan != SplitPlan::Flat) {
+            if plan == SplitPlan::BreakPrefix
+                || (!has_prefix && matches!(plan, SplitPlan::SplitBody | SplitPlan::Wrap))
+            {
                 PrintMode::Expanded
             } else {
                 PrintMode::Flat

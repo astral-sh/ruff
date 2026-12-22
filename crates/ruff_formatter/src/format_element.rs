@@ -3,7 +3,6 @@ pub mod tag;
 
 use std::borrow::Cow;
 use std::hash::{Hash, Hasher};
-use std::iter::FusedIterator;
 use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::rc::Rc;
@@ -57,15 +56,8 @@ pub enum FormatElement {
     LineSuffixBoundary,
 
     /// An interned format element. Useful when the same content must be emitted multiple times to avoid
-    /// deep cloning the IR when using the `best_fitting!` macro or `if_group_fits_on_line` and `if_group_breaks`.
+    /// deep cloning the IR when using `if_group_fits_on_line` and `if_group_breaks`.
     Interned(Interned),
-
-    /// A list of different variants representing the same content. The printer picks the best fitting content.
-    /// Line breaks inside of a best fitting don't propagate to parent groups.
-    BestFitting {
-        variants: BestFittingVariants,
-        mode: BestFittingMode,
-    },
 
     /// A [Tag] that marks the start/end of some content to which some special formatting is applied.
     Tag(Tag),
@@ -96,11 +88,6 @@ impl std::fmt::Debug for FormatElement {
                 .field(text_width)
                 .finish(),
             FormatElement::LineSuffixBoundary => write!(fmt, "LineSuffixBoundary"),
-            FormatElement::BestFitting { variants, mode } => fmt
-                .debug_struct("BestFitting")
-                .field("variants", variants)
-                .field("mode", &mode)
-                .finish(),
             FormatElement::Interned(interned) => fmt.debug_list().entries(&**interned).finish(),
             FormatElement::Tag(tag) => fmt.debug_tuple("Tag").field(tag).finish(),
             FormatElement::SourcePosition(position) => {
@@ -262,18 +249,15 @@ impl FormatElement {
 impl FormatElements for FormatElement {
     fn will_break(&self) -> bool {
         match self {
-            FormatElement::ExpandParent => true,
+            FormatElement::ExpandParent
+            | FormatElement::Tag(Tag::StartLayout(tag::Layout::Compact { forced: true, .. })) => {
+                true
+            }
             FormatElement::Tag(Tag::StartGroup(group)) => !group.mode().is_flat(),
             FormatElement::Line(line_mode) => matches!(line_mode, LineMode::Hard | LineMode::Empty),
             FormatElement::Text { text_width, .. } => text_width.is_multiline(),
             FormatElement::SourceCodeSlice { text_width, .. } => text_width.is_multiline(),
             FormatElement::Interned(interned) => interned.will_break(),
-            // Traverse into the most flat version because the content is guaranteed to expand when even
-            // the most flat version contains some content that forces a break.
-            FormatElement::BestFitting {
-                variants: best_fitting,
-                ..
-            } => best_fitting.most_flat().will_break(),
             FormatElement::LineSuffixBoundary
             | FormatElement::Space
             | FormatElement::Tag(_)
@@ -302,160 +286,6 @@ impl FormatElements for FormatElement {
         }
     }
 }
-
-/// Mode used to determine if any variant (except the most expanded) fits for [`BestFittingVariants`].
-#[repr(u8)]
-#[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
-pub enum BestFittingMode {
-    /// The variant fits if the content up to the first hard or a soft line break inside a [`Group`] with
-    /// [`PrintMode::Expanded`] fits on the line. The default mode.
-    ///
-    /// [`Group`]: tag::Group
-    #[default]
-    FirstLine,
-
-    /// A variant fits if all lines fit into the configured print width. A line ends if by any
-    /// hard or a soft line break inside a [`Group`] with [`PrintMode::Expanded`].
-    /// The content doesn't fit if there's any hard line break  outside a [`Group`] with [`PrintMode::Expanded`]
-    /// (a hard line break in content that should be considered in [`PrintMode::Flat`].
-    ///
-    /// Use this mode with caution as it requires measuring all content of the variant which is more
-    /// expensive than using [`BestFittingMode::FirstLine`].
-    ///
-    /// [`Group`]: tag::Group
-    AllLines,
-}
-
-/// The different variants for this element.
-/// The first element is the one that takes up the most space horizontally (the most flat),
-/// The last element takes up the least space horizontally (but most horizontal space).
-#[derive(Clone, Eq, PartialEq, Debug)]
-pub struct BestFittingVariants(Box<[FormatElement]>);
-
-impl BestFittingVariants {
-    /// Creates a new best fitting IR with the given variants.
-    ///
-    /// Callers are required to ensure that the number of variants given
-    /// is at least 2 when using `most_expanded` or `most_flag`.
-    ///
-    /// You're looking for a way to create a `BestFitting` object, use the `best_fitting![least_expanded, most_expanded]` macro.
-    #[doc(hidden)]
-    pub(crate) fn from_vec_unchecked(variants: Vec<FormatElement>) -> Self {
-        debug_assert!(
-            variants
-                .iter()
-                .filter(|element| matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry)))
-                .count()
-                >= 2,
-            "Requires at least the least expanded and most expanded variants"
-        );
-        Self(variants.into_boxed_slice())
-    }
-
-    /// Returns the most expanded variant
-    ///
-    /// # Panics
-    ///
-    /// When the number of variants is less than two.
-    pub fn most_expanded(&self) -> &[FormatElement] {
-        assert!(
-            self.as_slice()
-                .iter()
-                .filter(|element| matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry)))
-                .count()
-                >= 2,
-            "Requires at least the least expanded and most expanded variants"
-        );
-        self.into_iter().last().unwrap()
-    }
-
-    fn as_slice(&self) -> &[FormatElement] {
-        &self.0
-    }
-
-    /// Returns the least expanded variant
-    ///
-    /// # Panics
-    ///
-    /// When the number of variants is less than two.
-    pub(crate) fn most_flat(&self) -> &[FormatElement] {
-        assert!(
-            self.as_slice()
-                .iter()
-                .filter(|element| matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry)))
-                .count()
-                >= 2,
-            "Requires at least the least expanded and most expanded variants"
-        );
-        self.into_iter().next().unwrap()
-    }
-}
-
-impl Deref for BestFittingVariants {
-    type Target = [FormatElement];
-
-    fn deref(&self) -> &Self::Target {
-        self.as_slice()
-    }
-}
-
-pub struct BestFittingVariantsIter<'a> {
-    elements: &'a [FormatElement],
-}
-
-impl<'a> IntoIterator for &'a BestFittingVariants {
-    type Item = &'a [FormatElement];
-    type IntoIter = BestFittingVariantsIter<'a>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        BestFittingVariantsIter { elements: &self.0 }
-    }
-}
-
-impl<'a> Iterator for BestFittingVariantsIter<'a> {
-    type Item = &'a [FormatElement];
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match self.elements.first()? {
-            FormatElement::Tag(Tag::StartBestFittingEntry) => {
-                let end = self
-                    .elements
-                    .iter()
-                    .position(|element| {
-                        matches!(element, FormatElement::Tag(Tag::EndBestFittingEntry))
-                    })
-                    .map_or(self.elements.len(), |position| position + 1);
-
-                let (variant, rest) = self.elements.split_at(end);
-                self.elements = rest;
-
-                Some(variant)
-            }
-            _ => None,
-        }
-    }
-
-    fn last(mut self) -> Option<Self::Item>
-    where
-        Self: Sized,
-    {
-        self.next_back()
-    }
-}
-
-impl DoubleEndedIterator for BestFittingVariantsIter<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let start_position = self.elements.iter().rposition(|element| {
-            matches!(element, FormatElement::Tag(Tag::StartBestFittingEntry))
-        })?;
-
-        let (rest, variant) = self.elements.split_at(start_position);
-        self.elements = rest;
-        Some(variant)
-    }
-}
-
-impl FusedIterator for BestFittingVariantsIter<'_> {}
 
 pub trait FormatElements {
     /// Returns true if this [`FormatElement`] is guaranteed to break across multiple lines by the printer.
@@ -604,14 +434,13 @@ mod sizes {
     // be recomputed at a later point in time?
     // You reduced the size of a format element? Excellent work!
 
-    use super::{BestFittingVariants, Interned, TextWidth};
+    use super::{Interned, TextWidth};
     use static_assertions::assert_eq_size;
 
     assert_eq_size!(ruff_text_size::TextRange, [u8; 8]);
     assert_eq_size!(TextWidth, [u8; 4]);
     assert_eq_size!(super::tag::VerbatimKind, [u8; 8]);
     assert_eq_size!(Interned, [u8; 16]);
-    assert_eq_size!(BestFittingVariants, [u8; 16]);
 
     #[cfg(not(debug_assertions))]
     assert_eq_size!(crate::SourceCodeSlice, [u8; 8]);

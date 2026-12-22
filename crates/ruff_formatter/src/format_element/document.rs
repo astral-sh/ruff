@@ -3,7 +3,7 @@ use std::ops::Deref;
 
 use rustc_hash::FxHashMap;
 
-use crate::format_element::tag::{Condition, DedentMode};
+use crate::format_element::tag::{Condition, DedentMode, Spelling};
 use crate::prelude::tag::GroupMode;
 use crate::prelude::*;
 use crate::source_code::SourceCode;
@@ -26,7 +26,7 @@ impl Document {
     /// - a non-soft [line break](FormatElement::Line) with mode [`LineMode::Hard`], [`LineMode::Empty`], or [`LineMode::Literal`].
     /// - a [`FormatElement::ExpandParent`]
     ///
-    /// Expansion stops at [`FormatElement::BestFitting`] and [`Tag::StartLayout`].
+    /// Expansion stops at [`Tag::StartLayout`].
     /// The printer chooses how to break their contents independently of the enclosing group.
     pub(crate) fn propagate_expand(&mut self) {
         #[derive(Debug)]
@@ -37,7 +37,6 @@ impl Document {
                 tag: &'a tag::FitsExpanded,
                 expands_before: bool,
             },
-            BestFitting,
             Layout {
                 expanded: bool,
             },
@@ -97,13 +96,6 @@ impl Document {
                             checked_interned.insert(interned, interned_expands);
                             interned_expands
                         }
-                    }
-                    FormatElement::BestFitting { variants, mode: _ } => {
-                        enclosing.push(Enclosing::BestFitting);
-
-                        propagate_expands(variants, enclosing, checked_interned);
-                        enclosing.pop();
-                        continue;
                     }
                     FormatElement::Tag(Tag::StartFitsExpanded(fits_expanded)) => {
                         enclosing.push(Enclosing::FitsExpanded {
@@ -352,31 +344,6 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                     write!(f, [token("line_suffix_boundary")])?;
                 }
 
-                FormatElement::BestFitting { variants, mode } => {
-                    write!(f, [token("best_fitting(")])?;
-
-                    if *mode != BestFittingMode::FirstLine {
-                        write!(f, [text(&std::format!("mode: {mode:?}, "))])?;
-                    }
-
-                    write!(f, [token("[")])?;
-                    f.write_elements([
-                        FormatElement::Tag(StartIndent),
-                        FormatElement::Line(LineMode::Hard),
-                    ]);
-
-                    for variant in variants {
-                        write!(f, [variant, hard_line_break()])?;
-                    }
-
-                    f.write_elements([
-                        FormatElement::Tag(EndIndent),
-                        FormatElement::Line(LineMode::Hard),
-                    ]);
-
-                    write!(f, [token("])")])?;
-                }
-
                 FormatElement::Interned(interned) => {
                     let interned_elements = &mut f.context_mut().printed_interned_elements;
 
@@ -545,6 +512,8 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             )?;
                         }
 
+                        StartSpelling(Spelling::Compact) => write!(f, [token("compact(")])?,
+                        StartSpelling(Spelling::Natural) => write!(f, [token("natural(")])?,
                         StartConditionalContent(condition) => {
                             match condition.mode {
                                 PrintMode::Flat => {
@@ -601,13 +570,14 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             }
                         }
 
-                        StartEntry | StartBestFittingEntry => {
+                        StartEntry => {
                             // handled after the match for all start tags
                         }
-                        EndEntry | EndBestFittingEntry => write!(f, [ContentArrayEnd])?,
+                        EndEntry => write!(f, [ContentArrayEnd])?,
 
                         EndFill
                         | EndLabelled
+                        | EndSpelling(_)
                         | EndConditionalContent
                         | EndIndentIfGroupBreaks
                         | EndAlign
@@ -685,14 +655,17 @@ impl FormatElements for [FormatElement] {
 
         for element in self {
             match element {
-                // Line suffix
-                // Ignore if any of its content breaks
+                // Ignore breaks in suffixes and content omitted from the flattest spelling.
                 FormatElement::Tag(
-                    Tag::StartLineSuffix { reserved_width: _ } | Tag::StartFitsExpanded(_),
+                    Tag::StartLineSuffix { reserved_width: _ }
+                    | Tag::StartFitsExpanded(_)
+                    | Tag::StartSpelling(Spelling::Natural),
                 ) => {
                     ignore_depth += 1;
                 }
-                FormatElement::Tag(Tag::EndLineSuffix | Tag::EndFitsExpanded) => {
+                FormatElement::Tag(
+                    Tag::EndLineSuffix | Tag::EndFitsExpanded | Tag::EndSpelling(Spelling::Natural),
+                ) => {
                     ignore_depth = ignore_depth.saturating_sub(1);
                 }
                 FormatElement::Interned(interned) if ignore_depth == 0 => {

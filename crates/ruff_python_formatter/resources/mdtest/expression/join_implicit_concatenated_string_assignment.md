@@ -1288,3 +1288,26 @@ return (
     f"'{msg.topic}': '{msg.payload}'"  # type: ignore[str-bytes-safe]
 )
 ```
+
+## Joining after a forced break in the target
+
+```toml
+line-width = 12
+```
+
+The trailing comma forces the call in the target to expand. Breaking at the last subscript
+leaves room for the joined string on the same line as the equals sign.
+
+```py
+g[fn(i,)].key[z] = "a" "b"
+```
+
+```py {data-mdtest="snapshot"}
+g[
+    fn(
+        i,
+    )
+].key[
+    z
+] = "ab"
+```
