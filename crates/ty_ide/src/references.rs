@@ -180,7 +180,8 @@ fn references_for_search(
     if search_across_files && (has_fixture_target || is_parameter || is_externally_visible_symbol) {
         let program = file.program(db);
         let files: Vec<_> = if let Some(fixture_resolution) = &search.fixture_resolution {
-            let mut files: FxHashSet<File> = db.project().files(db).iter().collect();
+            let mut files: FxHashSet<File> =
+                crate::project_and_open_files(db).into_iter().collect();
             files.extend(fixture_resolution.files.iter().copied());
             files.extend(
                 pytest_global_plugin_files(db, program)
@@ -197,9 +198,8 @@ fn references_for_search(
             files.remove(&source_file);
             files.into_iter().collect()
         } else {
-            db.project()
-                .files(db)
-                .iter()
+            crate::project_and_open_files(db)
+                .into_iter()
                 .filter(|other| *other != source_file)
                 .collect()
         };

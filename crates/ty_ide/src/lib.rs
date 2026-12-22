@@ -85,6 +85,16 @@ use ty_python_semantic::types::{Type, TypeDefinition};
 
 type FxIndexMap<K, V> = indexmap::IndexMap<K, V, FxBuildHasher>;
 
+/// Iterates over all indexed project files and open files without duplicates.
+pub(crate) fn project_and_open_files(db: &dyn Db) -> Vec<File> {
+    let project = db.project();
+    let indexed = project.files(db);
+    let open = project.open_files(db);
+    let mut files: Vec<File> = indexed.iter().collect();
+    files.extend(open.iter().copied().filter(|file| !indexed.contains(*file)));
+    files
+}
+
 /// Information associated with a text range.
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash)]
 pub struct RangedValue<T> {

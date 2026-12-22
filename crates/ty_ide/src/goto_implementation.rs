@@ -83,10 +83,8 @@ pub fn goto_implementation(
     let source_file = file.file(db);
     let program = file.program(db);
 
-    let mut candidate_files: Vec<File> = db
-        .project()
-        .files(db)
-        .iter()
+    let mut candidate_files: Vec<File> = crate::project_and_open_files(db)
+        .into_iter()
         .filter(|candidate| *candidate != source_file)
         .collect();
     candidate_files.push(source_file);

@@ -3596,4 +3596,45 @@ class C:
             );
         builder
     }
+    #[test]
+    fn references_include_open_file_removed_from_project() {
+        let mut test = CursorTest::builder()
+            .source(
+                "mod.py",
+                "
+                def target<CURSOR>_fn():
+                    pass
+                ",
+            )
+            .source(
+                "use.py",
+                "
+                from mod import target_fn
+
+                target_fn()
+                ",
+            )
+            .build();
+
+        let use_file = test
+            .db
+            .project()
+            .files(&test.db)
+            .iter()
+            .find(|file| file.path(&test.db).as_str().ends_with("use.py"))
+            .unwrap();
+        test.db.project().open_file(&mut test.db, use_file);
+        test.db.project().remove_file(&mut test.db, use_file);
+
+        assert_snapshot!(test.references_without_declaration(), @"
+        info[references]: Found 1 references
+         --> use.py:4:1
+          |
+        4 | target_fn()
+          | ---------
+        ");
+
+        test.db.project().close_file(&mut test.db, use_file);
+        assert_snapshot!(test.references_without_declaration(), @"No references found");
+    }
 }

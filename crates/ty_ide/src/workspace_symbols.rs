@@ -14,10 +14,8 @@ pub fn workspace_symbols(db: &dyn Db, query: &str) -> Vec<WorkspaceSymbolInfo> {
     let workspace_symbols_span = tracing::debug_span!("workspace_symbols");
     let _span = workspace_symbols_span.enter();
 
-    let project = db.project();
     let query = QueryPattern::fuzzy(query);
-    let files = project.files(db);
-    let files: Vec<_> = files.iter().collect();
+    let files = crate::project_and_open_files(db);
 
     files
         .into_par_iter()
