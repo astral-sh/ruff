@@ -2025,9 +2025,8 @@ two lines`,
 
     #[test]
     fn token_if_breaks_uses_the_enclosing_group_when_measuring_and_printing() {
-        // The outer comma always prints, so the inner group needs four columns to stay flat.
-        for (width, expected) in [(4, "a b,"), (3, "a\nb!,")] {
-            let printed = format_with_options(
+        let print = |width| {
+            format_with_options(
                 &group(&format_args![
                     group(&format_args![
                         token("a"),
@@ -2039,9 +2038,12 @@ two lines`,
                 ])
                 .should_expand(true),
                 PrinterOptions::default().with_line_width(LineWidth::try_from(width).unwrap()),
-            );
-            assert_eq!(printed.as_code(), expected);
-        }
+            )
+        };
+
+        // The outer comma always prints, so the inner group needs four columns to stay flat.
+        assert_eq!(print(4).as_code(), "a b,");
+        assert_eq!(print(3).as_code(), "a\nb!,");
     }
 
     #[test]
