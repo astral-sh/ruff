@@ -582,11 +582,10 @@ reveal_type(___thunder___)  # revealed: Unknown
 reveal_type(Y)  # revealed: bool
 ```
 
-### All public symbols are considered re-exported from `.py` files
+### Implicit re-exports from `.py` files
 
-In a `.py` file without `__all__`, a `*` import includes public names that the module imports for
-its own use. Here, `X` is bound in `c.py` even though `b.py` does not explicitly re-export it. The
-opt-in `implicit-reexport` rule reports the wildcard import without changing the type of `X`.
+Without `__all__`, `from b import *` imports every public name in `b`, including `X`. Enabling
+[`implicit-reexport`](conventions.md#wildcard-imports) flags the import but leaves `X` in scope.
 
 `a.py`:
 
