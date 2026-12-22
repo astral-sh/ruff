@@ -2642,6 +2642,29 @@ fn benchmark_independent_attribute_exclusions(criterion: &mut Criterion) {
     );
 }
 
+/// Benchmark type checking a sequence of `while hasattr(...): break` loops.
+/// Each loop checks a different attribute of `x` and leaves `x` unchanged. If ty
+/// retains both outcomes of each check, every loop doubles the number of
+/// alternatives in the type of `x` at the return statement.
+fn benchmark_while_hasattr_break(criterion: &mut Criterion) {
+    let code = "
+        def f(x: str):
+            while hasattr(x, 'a'): break
+            while hasattr(x, 'b'): break
+            while hasattr(x, 'c'): break
+            while hasattr(x, 'd'): break
+            while hasattr(x, 'e'): break
+            while hasattr(x, 'f'): break
+            while hasattr(x, 'g'): break
+            while hasattr(x, 'h'): break
+            while hasattr(x, 'i'): break
+            while hasattr(x, 'j'): break
+            return x
+    ";
+
+    benchmark_micro_case(criterion, "ty_micro[while_hasattr_break]", code);
+}
+
 const NUM_LITERAL_FALLTHROUGH_ARMS: usize = 40;
 const NUM_LITERAL_OR_PATTERN_ALTERNATIVES: usize = 23;
 
@@ -4167,6 +4190,7 @@ criterion_group!(
     benchmark_generic_class_pattern_fallthrough,
     benchmark_replacing_class_exclusions,
     benchmark_independent_attribute_exclusions,
+    benchmark_while_hasattr_break,
     benchmark_literal_match_fallthrough,
     benchmark_int_match_fallthrough,
     benchmark_returning_match_cases,

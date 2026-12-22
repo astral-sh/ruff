@@ -5011,9 +5011,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     test,
                 ));
 
-                // Give the failed test a fresh predicate ID for both reachability and narrowing.
-                // Reusing the ID from the body would make the two outcomes contradictory, even
-                // though in `while x == y: y += 1` the same binding of `x` can reach both tests.
+                // A later test needs a fresh predicate ID for reachability. Reusing the ID
+                // from the body would make the two outcomes contradictory, even though in
+                // `while x == y: y += 1` the same binding of `x` can reach both tests.
                 let exit_predicate = self.add_negated_predicate(predicate);
 
                 if entry_predicate_id.is_some() || self.current_scope().is_global() {
@@ -5024,20 +5024,25 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // Importers assume the module finished initializing. Knowing that the loop
                     // exited doesn't tell them whether a name assigned in the body was ever bound.
                     self.record_reachability_constraint_id(exit_predicate);
+                    let places = self.compute_possibly_narrowed_places(&predicate);
+                    self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
                     let after_body = self.flow_restore(pre_loop);
 
-                    // On this path the failed test was the first test.
+                    // On this path the failed test was the first test. Reuse its narrowing
+                    // predicate so the two outcomes cancel if the body immediately breaks.
                     self.record_negated_reachability_constraint(initial_test);
+                    self.current_use_def_map_mut()
+                        .record_negated_narrowing_constraint_for_places(predicate_id, &places);
                     let no_iteration = self.flow_restore(after_body);
                     self.flow_merge(no_iteration);
                 } else {
                     // Merge before testing for loop exit to keep local reachability graphs small.
+                    // The pre-loop path removes the body's positive narrowing from unchanged
+                    // bindings, so we can reuse the original predicate for negative narrowing.
                     self.flow_merge(pre_loop);
                     self.record_reachability_constraint_id(exit_predicate);
+                    self.record_negated_narrowing_constraint(predicate, predicate_id);
                 }
-
-                let places = self.compute_possibly_narrowed_places(&predicate);
-                self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
 
                 self.visit_body(orelse);
 
