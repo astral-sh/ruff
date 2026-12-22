@@ -12,12 +12,14 @@ use ruff_python_ast::{
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_module_resolver::file_to_module;
-use ty_python_core::ProgramFile;
+use ty_python_core::{ProgramFile, semantic_index};
 use ty_python_semantic::importer::{ImportAction, ImportRequest, Importer};
 use ty_python_semantic::types::ide_support::{
     inlay_hint_call_argument_details, inlay_hint_parameter_type, inlay_hint_return_type,
 };
-use ty_python_semantic::types::{Type, TypeDetail, TypeDisplayDetails, is_valid_annotation_target};
+use ty_python_semantic::types::{
+    KnownInstanceType, Type, TypeDetail, TypeDisplayDetails, is_valid_annotation_target,
+};
 use ty_python_semantic::{HasType, SemanticModel};
 
 #[derive(Debug, Clone)]
@@ -37,6 +39,16 @@ impl InlayHint {
         tokens: &Tokens,
     ) -> Option<Self> {
         let InlayHintImportContext { db, file, .. } = context;
+
+        // A hint like `T: <TypeVar instance 'T'>` repeats the declaration in `T = TypeVar("T")`.
+        // Compare definitions so that `Alias = T` still gets a hint identifying `T`.
+        if let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = ty
+            && let Expr::Name(name) = expr
+            && let Some(definition) = typevar.definition(db)
+            && semantic_index(db, file).try_definition(db, name) == Some(definition)
+        {
+            return None;
+        }
 
         let env = ProgramEnvironment::from_file(file);
         // Render the type to a string, and get subspans for all the types that make it up
@@ -7364,6 +7376,33 @@ Source with applied edits:
         5 |
           |
         ");
+    }
+
+    // The hint for `other` should show the field's type without offering to insert it
+    // as an annotation, since `<TypeVar instance 'T'>` isn't valid Python syntax.
+    #[test]
+    fn field_with_typevar_default_has_no_annotation_edit() {
+        let test = inlay_hint_test(
+            "
+            from dataclasses import dataclass, field
+            from typing import TypeVar
+
+            T = TypeVar('T')
+
+            @dataclass
+            class C:
+                item: object = field(default=T)
+                <START>other = item<END>
+            ",
+        );
+
+        let hints = test.collect_hints(&InlayHintSettings::default());
+        assert_eq!(hints.len(), 1);
+        assert_eq!(
+            hints[0].display().to_string(),
+            ": dataclasses.Field[<TypeVar instance 'T'>]"
+        );
+        assert!(hints[0].text_edits.is_empty());
     }
 
     #[test]

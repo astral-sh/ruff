@@ -11,7 +11,7 @@ A PEP 695 type variable tuple is introduced with a single starred type parameter
 
 ```py
 def foo[*Ts](*args: *Ts) -> None:
-    reveal_type(Ts)  # revealed: TypeVarTuple
+    reveal_type(Ts)  # revealed: <TypeVarTuple instance 'Ts'>
     reveal_type(args)  # revealed: tuple[*Ts@foo]
 ```
 

@@ -29,7 +29,7 @@ from typing import TypeVarTuple
 
 Ts = TypeVarTuple("Ts")
 reveal_type(type(Ts))  # revealed: <class 'TypeVarTuple'>
-reveal_type(Ts)  # revealed: TypeVarTuple
+reveal_type(Ts)  # revealed: <TypeVarTuple instance 'Ts'>
 reveal_type(Ts.__name__)  # revealed: Literal["Ts"]
 ```
 

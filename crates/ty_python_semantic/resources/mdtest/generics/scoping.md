@@ -394,10 +394,10 @@ x: Callable[[T], T] = lambda obj: obj
 def test(y: Callable[[T], T]):
     # revealed: None
     reveal_type(generic_context(x))
-    # revealed: (TypeVar, /) -> TypeVar
+    # revealed: (<TypeVar instance 'T'>, /) -> <TypeVar instance 'T'>
     reveal_type(x)
     # error: [invalid-argument-type]
-    # revealed: TypeVar
+    # revealed: <TypeVar instance 'T'>
     reveal_type(x(42))
 
     # revealed: None

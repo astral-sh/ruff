@@ -19,7 +19,7 @@ from typing import Annotated
 
 def f[T]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__name__)  # revealed: Literal["T"]
 
     # For types containing `T`, ty's display can differ from Python's `repr()`. The spelling of
@@ -40,7 +40,7 @@ python-version = "3.13"
 ```py
 def f[T = int]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__default__)  # revealed: int
     reveal_type(T.__bound__)  # revealed: None
     reveal_type(T.__constraints__)  # revealed: tuple[()]
@@ -296,7 +296,7 @@ def g[T2, U: (str, bytes) = T2](): ...
 ```py
 def f[T: int]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__bound__)  # revealed: int
     reveal_type(T.__constraints__)  # revealed: tuple[()]
 
@@ -309,7 +309,7 @@ def g[S]():
 ```py
 def f[T: (int, str)]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__constraints__)  # revealed: tuple[int, str]
     reveal_type(T.__bound__)  # revealed: None
 

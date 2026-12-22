@@ -321,7 +321,8 @@ impl<'db> TypeVarInstance<'db> {
         self.identity(db).name(db)
     }
 
-    pub(crate) fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+    /// Returns the definition that introduced this type variable, or `None` if ty synthesized it.
+    pub fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
         self.identity(db).definition(db)
     }
 
@@ -1802,11 +1803,11 @@ impl TypeVarKind<'_> {
         }
     }
 
-    pub(super) const fn is_paramspec(self) -> bool {
+    const fn is_paramspec(self) -> bool {
         matches!(self, Self::LegacyParamSpec | Self::Pep695ParamSpec)
     }
 
-    pub(super) const fn is_typevartuple(self) -> bool {
+    const fn is_typevartuple(self) -> bool {
         matches!(self, Self::LegacyTypeVarTuple | Self::Pep695TypeVarTuple)
     }
 }
