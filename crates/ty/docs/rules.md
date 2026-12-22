@@ -1238,7 +1238,10 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/1.6.0">1.6.0</a> 
 
 
 Checks for named imports and attribute accesses that rely on a Python module implicitly re-exporting
-a name it imports from another module. The rule skips wildcard imports (`from module import *`).
+a name it imports from another module.
+
+The rule skips wildcard imports (`from module import *`). It also skips modules that define
+`__all__` when ty can't determine which names it contains.
 
 **Why is this bad?**
 

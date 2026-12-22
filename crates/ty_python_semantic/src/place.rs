@@ -29,6 +29,7 @@ use ty_python_core::reachability_constraints::{
 };
 use ty_python_core::scope::ScopeId;
 use ty_python_core::static_dunder_all::{ModuleGetAttr, static_dunder_all};
+use ty_python_core::symbol::Symbol;
 use ty_python_core::{
     BindingKind, BindingWithConstraints, BindingWithConstraintsIterator, BoundnessAnalysis,
     DeclarationSources, DeclarationWithConstraint, DeclarationsIterator, FileScopeId,
@@ -2434,20 +2435,31 @@ pub(crate) fn implicit_reexport<'db>(
     if place.origin.is_declared() {
         return None;
     }
-    match place.provenance {
+    let import = match place.provenance {
         // Submodules and names supplied by `__getattr__` have no source binding.
         Provenance::Unknown => return None,
         Provenance::SingleDefinition(definition) => {
-            return (!is_reexported(db, definition)).then_some(definition);
+            (!definition.is_reexported(db)).then_some(definition)
         }
-        Provenance::MultipleDefinitions => {}
+        Provenance::MultipleDefinitions => {
+            definitions::definitions_for_module_global(db, file, name)?
+                .definitions()
+                .iter()
+                .copied()
+                .find(|definition| !definition.is_reexported(db))
+        }
+    }?;
+
+    let has_dunder_all = place_table(db, global_scope(db, file))
+        .symbol_by_name("__all__")
+        .is_some_and(Symbol::is_bound);
+    if !has_dunder_all {
+        return Some(import);
     }
 
-    definitions::definitions_for_module_global(db, file, name)?
-        .definitions()
-        .iter()
-        .copied()
-        .find(|&definition| !is_reexported(db, definition))
+    // If we can't determine the contents of `__all__`, the module may explicitly export `name`.
+    let exports = dunder_all_names(db, file)?;
+    (!exports.contains(name)).then_some(import)
 }
 
 // Returns `true` if the `definition` is re-exported.
