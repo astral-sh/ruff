@@ -391,12 +391,6 @@ fn clean_interned(
             .iter()
             .enumerate()
             .find_map(|(index, element)| match element {
-                FormatElement::Line(LineMode::SoftOrSpace) => {
-                    let mut cleaned = Vec::new();
-                    let (before, after) = interned.split_at(index);
-                    cleaned.extend_from_slice(before);
-                    Some((cleaned, &after[1..]))
-                }
                 FormatElement::Interned(inner) => {
                     let cleaned_inner = clean_interned(inner, interned_cache);
 
@@ -409,7 +403,8 @@ fn clean_interned(
                         Some((cleaned, &interned[index + 1..]))
                     }
                 }
-                FormatElement::BestFitting { .. } => {
+                FormatElement::Line(LineMode::SoftOrSpace) | FormatElement::BestFitting { .. } => {
+                    // Leave the first element that needs rewriting for the loop below.
                     let mut cleaned = Vec::new();
                     cleaned.extend_from_slice(&interned[..index]);
                     Some((cleaned, &interned[index..]))
@@ -723,6 +718,27 @@ mod tests {
 
         let formatted = format!(SimpleFormatContext::default(), [content])?;
         assert_eq!(formatted.print()?.as_code(), "ab");
+        Ok(())
+    }
+
+    #[test]
+    fn remove_soft_lines_preserves_interned_soft_or_space() -> FormatResult<()> {
+        let content = format_with(|f| {
+            let mut buffer = RemoveSoftLinesBuffer::new(f);
+            write!(
+                buffer,
+                [
+                    token("a"),
+                    soft_line_indent_or_space(
+                        &format_args![soft_line_break_or_space(), soft_line_break()].memoized()
+                    ),
+                    token("b")
+                ]
+            )
+        });
+
+        let formatted = format!(SimpleFormatContext::default(), [content])?;
+        assert_eq!(formatted.print()?.as_code(), "a  b");
         Ok(())
     }
 
