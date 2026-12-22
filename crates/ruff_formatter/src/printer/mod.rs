@@ -123,22 +123,8 @@ impl<'a> Printer<'a> {
                     if line_mode == &LineMode::SoftOrSpace {
                         self.print_text(Text::Token(" "));
                     }
-                } else if self.state.line_suffixes.has_pending() {
-                    self.flush_line_suffixes(queue, stack, Some(element));
                 } else {
-                    // Only print a newline if the current line isn't already empty
-                    if !self.state.buffer[self.state.line_start..].is_empty() {
-                        self.push_marker();
-                        self.print_char('\n');
-                    }
-
-                    // Print a second line break if this is an empty line
-                    if line_mode == &LineMode::Empty {
-                        self.push_marker();
-                        self.print_char('\n');
-                    }
-
-                    self.state.pending_indent = args.indentation();
+                    self.print_line_break(element, stack, queue);
                 }
             }
 
@@ -281,6 +267,23 @@ impl<'a> Printer<'a> {
                 self.print_fill_entries(queue, stack)?;
             }
 
+            FormatElement::Tag(tag @ (StartSoftBlock | EndSoftBlock)) => {
+                if tag.is_start() {
+                    stack.push(
+                        TagKind::SoftBlock,
+                        args.increment_indent_level(self.options.indent_style()),
+                    );
+                } else {
+                    stack.pop(TagKind::SoftBlock)?;
+                }
+
+                // A pending line suffix must be printed before the break, just as for an
+                // explicit soft line. Only the break should be replayed after the suffix.
+                if args.mode().is_expanded() {
+                    self.print_line_break(&FormatElement::Line(LineMode::Soft), stack, queue);
+                }
+            }
+
             FormatElement::Tag(StartIndent) => {
                 stack.push(
                     TagKind::Indent,
@@ -390,6 +393,33 @@ impl<'a> Printer<'a> {
         }
 
         Ok(())
+    }
+
+    #[inline]
+    fn print_line_break(
+        &mut self,
+        line_break: &'a FormatElement,
+        stack: &mut PrintCallStack,
+        queue: &mut PrintQueue<'a>,
+    ) {
+        if self.state.line_suffixes.has_pending() {
+            self.flush_line_suffixes(queue, stack, Some(line_break));
+            return;
+        }
+
+        // Only print a newline if the current line isn't already empty
+        if !self.state.buffer[self.state.line_start..].is_empty() {
+            self.push_marker();
+            self.print_char('\n');
+        }
+
+        // Print a second line break if this is an empty line
+        if matches!(line_break, FormatElement::Line(LineMode::Empty)) {
+            self.push_marker();
+            self.print_char('\n');
+        }
+
+        self.state.pending_indent = stack.top().indentation();
     }
 
     fn fits(&mut self, queue: &PrintQueue<'a>, stack: &PrintCallStack) -> PrintResult<bool> {
@@ -1172,37 +1202,20 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
         match element {
             FormatElement::Space => return Ok(self.fits_text(Text::Token(" "), args)),
 
-            FormatElement::Line(line_mode) => {
-                match args.mode() {
-                    PrintMode::Flat => match line_mode {
-                        LineMode::SoftOrSpace => return Ok(self.fits_text(Text::Token(" "), args)),
-                        LineMode::Soft => {}
-                        LineMode::Hard | LineMode::Empty => {
-                            return Ok(if self.must_be_flat {
-                                Fits::No
-                            } else {
-                                Fits::Yes
-                            });
-                        }
-                    },
-                    PrintMode::Expanded => {
-                        match args.measure_mode() {
-                            MeasureMode::FirstLine => {
-                                // Reachable if the restQueue contains an element with mode expanded because Expanded
-                                // is what the mode's initialized to by default
-                                // This means, the printer is outside of the current element at this point and any
-                                // line break should be printed as regular line break
-                                return Ok(Fits::Yes);
-                            }
-                            MeasureMode::AllLines | MeasureMode::AllLinesAllowTextOverflow => {
-                                // Continue measuring on the next line
-                                self.state.line_width = 0;
-                                self.state.pending_indent = args.indentation();
-                            }
-                        }
+            FormatElement::Line(line_mode) => match args.mode() {
+                PrintMode::Flat => match line_mode {
+                    LineMode::SoftOrSpace => return Ok(self.fits_text(Text::Token(" "), args)),
+                    LineMode::Soft => {}
+                    LineMode::Hard | LineMode::Empty => {
+                        return Ok(if self.must_be_flat {
+                            Fits::No
+                        } else {
+                            Fits::Yes
+                        });
                     }
-                }
-            }
+                },
+                PrintMode::Expanded => return Ok(self.fits_expanded_line_break(args)),
+            },
 
             FormatElement::Token { text } => return Ok(self.fits_text(Text::Token(text), args)),
             FormatElement::Text { text, text_width } => {
@@ -1259,6 +1272,20 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Interned(content) => self.queue.extend_back(content),
+
+            FormatElement::Tag(tag @ (StartSoftBlock | EndSoftBlock)) => {
+                if tag.is_start() {
+                    self.stack.push(
+                        TagKind::SoftBlock,
+                        args.increment_indent_level(self.options().indent_style()),
+                    );
+                } else {
+                    self.stack.pop(TagKind::SoftBlock)?;
+                }
+                if args.mode().is_expanded() {
+                    return Ok(self.fits_expanded_line_break(self.stack.top()));
+                }
+            }
 
             FormatElement::Tag(StartIndent) => {
                 self.stack.push(
@@ -1452,6 +1479,21 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
         }
 
         Ok(Fits::Maybe)
+    }
+
+    #[inline]
+    fn fits_expanded_line_break(&mut self, args: PrintElementArgs) -> Fits {
+        match args.measure_mode() {
+            // The rest of the queue can contain a break outside the group being measured.
+            // In expanded mode that break ends the line, even for a soft line.
+            MeasureMode::FirstLine => Fits::Yes,
+            MeasureMode::AllLines | MeasureMode::AllLinesAllowTextOverflow => {
+                // Continue measuring on the next line
+                self.state.line_width = 0;
+                self.state.pending_indent = args.indentation();
+                Fits::Maybe
+            }
+        }
     }
 
     fn fits_group(
@@ -1671,8 +1713,8 @@ mod tests {
     use crate::printer::{LineEnding, Printer, PrinterOptions};
     use crate::source_code::SourceCode;
     use crate::{
-        Document, FormatState, IndentStyle, IndentWidth, LineWidth, Printed, VecBuffer,
-        format_args, write,
+        Document, FormatState, IndentStyle, IndentWidth, LineWidth, Printed, RemoveSoftLinesBuffer,
+        VecBuffer, format_args, write,
     };
 
     fn format(root: &dyn Format<SimpleFormatContext>) -> Printed {
@@ -1737,6 +1779,94 @@ mod tests {
 a",
             formatted.as_code()
         );
+    }
+
+    #[test]
+    fn soft_block_flushes_line_suffixes_at_both_ends() {
+        let printed = format(&format_args![
+            token("f("),
+            line_suffix(&token("  # opening"), 0),
+            soft_block_indent(&format_args![
+                token("arg"),
+                line_suffix(&token("  # trailing"), 0),
+            ]),
+            token(")"),
+            hard_line_break(),
+            token("next"),
+        ]);
+
+        assert_eq!(
+            printed.as_code(),
+            "f(  # opening\n  arg  # trailing\n)\nnext"
+        );
+    }
+
+    #[test]
+    fn soft_block_at_end_of_interned_content_keeps_the_closing_delimiter() {
+        let printed = format(&format_args![
+            token("f("),
+            soft_block_indent(&token("arg")).memoized(),
+            token(")"),
+        ]);
+
+        assert_eq!(printed.as_code(), "f(\n  arg\n)");
+    }
+
+    #[test]
+    fn soft_block_measures_both_indentation_levels() {
+        // The indented argument needs five columns. The closing line only needs four.
+        for (width, expected) in [(4, "x"), (5, "f(\n  arg\n).go")] {
+            let printed = format_with_options(
+                &best_fitting![
+                    group(&format_args![
+                        token("f("),
+                        soft_block_indent(&token("arg")),
+                        token(").go")
+                    ])
+                    .should_expand(true),
+                    token("x"),
+                ]
+                .with_mode(BestFittingMode::AllLines),
+                PrinterOptions {
+                    indent_style: IndentStyle::Space,
+                    line_width: LineWidth::try_from(width).unwrap(),
+                    ..PrinterOptions::default()
+                },
+            );
+
+            assert_eq!(printed.as_code(), expected);
+        }
+    }
+
+    #[test]
+    fn removing_soft_lines_preserves_indentation_inside_soft_blocks() {
+        let block = format_with(|f| {
+            write!(
+                f,
+                [soft_block_indent(&format_args![
+                    token("a"),
+                    hard_line_break(),
+                    token("b")
+                ])]
+            )
+        });
+        let printed = format(&format_with(|f| {
+            let mut buffer = RemoveSoftLinesBuffer::new(f);
+            write!(
+                buffer,
+                [
+                    token("("),
+                    block,
+                    token(")"),
+                    hard_line_break(),
+                    token("["),
+                    (&block).memoized(),
+                    token("]")
+                ]
+            )
+        }));
+
+        assert_eq!(printed.as_code(), "(a\n  b)\n[a\n  b]");
     }
 
     #[test]
