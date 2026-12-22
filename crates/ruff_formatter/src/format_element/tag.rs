@@ -96,6 +96,7 @@ pub enum Tag {
     /// See [`crate::builders::best_fit_parenthesize`] for an in-depth explanation.
     StartBestFitParenthesize {
         id: Option<GroupId>,
+        flat_children: bool,
     },
     EndBestFitParenthesize,
 }

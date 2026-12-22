@@ -435,12 +435,10 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     } else if let Some(format_interpolated_string) = format_interpolated_string {
                         inline_comments.mark_formatted();
 
-                        let interpolated_string_flat = format_with(|f| {
-                            let mut buffer = RemoveSoftLinesBuffer::new(&mut *f);
+                        let mut buffer = ruff_formatter::VecBuffer::new(f.state_mut());
+                        write!(buffer, [format_interpolated_string])?;
+                        let string = buffer.into_vec();
 
-                            write!(buffer, [format_interpolated_string])
-                        })
-                        .memoized();
                         // F/T-String containing an interpolation with a magic trailing comma, a comment, or a
                         // multiline debug interpolation should never be joined. Use the default layout.
                         // ```python
@@ -448,7 +446,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         //     1, 2,
                         // ]} bbbb"
                         // ```
-                        if interpolated_string_flat.inspect(f)?.will_break() {
+                        if string.as_slice().will_break() {
                             inline_comments.mark_unformatted();
 
                             return write!(
@@ -471,29 +469,14 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         // ```python
                         // aaaaaaaaaaaaaaaaaa = f"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeee"
                         // ```
-                        let single_line =
-                            format_with(|f| write!(f, [interpolated_string_flat, inline_comments]));
-
+                        //
                         // Parenthesize the t-string and flatten the t-string.
                         // ```python
                         // aaaaaaaaaaaaaaaaaa = (
                         //     t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{expression}moreeeeeeeeeeeeeeeee"
                         // )
                         // ```
-                        let joined_parenthesized = format_with(|f| {
-                            group(&format_args![
-                                token("("),
-                                soft_block_indent(&format_args![
-                                    interpolated_string_flat,
-                                    inline_comments
-                                ]),
-                                token(")"),
-                            ])
-                            .with_id(Some(group_id))
-                            .should_expand(true)
-                            .fmt(f)
-                        });
-
+                        //
                         // Avoid flattening or parenthesizing the f/t-string, keep the original
                         // f/t-string formatting.
                         // ```python
@@ -501,16 +484,12 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         //     expression
                         // }moreeeeeeeeeeeeeeeee"
                         // ```
-                        let format_interpolated_string = format_with(|f| {
-                            write!(f, [format_interpolated_string, inline_comments])
-                        });
-
-                        best_fitting![
-                            single_line,
-                            joined_parenthesized,
-                            format_interpolated_string
-                        ]
-                        .with_mode(BestFittingMode::AllLines)
+                        best_fit_parenthesize(&format_once(|f| {
+                            f.write_elements(string);
+                            inline_comments.fmt(f)
+                        }))
+                        .with_flat_children()
+                        .with_group_id(Some(group_id))
                         .fmt(f)?;
                     } else {
                         best_fit_parenthesize(&format_once(|f| {

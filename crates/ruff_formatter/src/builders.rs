@@ -1612,6 +1612,7 @@ pub fn best_fit_parenthesize<Context>(
     content: &impl Format<Context>,
 ) -> BestFitParenthesize<'_, Context> {
     BestFitParenthesize {
+        flat_children: false,
         content: Argument::new(content),
         group_id: None,
     }
@@ -1619,11 +1620,26 @@ pub fn best_fit_parenthesize<Context>(
 
 #[derive(Copy, Clone)]
 pub struct BestFitParenthesize<'a, Context> {
+    flat_children: bool,
     content: Argument<'a, Context>,
     group_id: Option<GroupId>,
 }
 
 impl<Context> BestFitParenthesize<'_, Context> {
+    /// Only add parentheses if the enclosed groups can stay flat.
+    ///
+    /// Line breaks directly inside the parentheses still expand. For example,
+    /// put a soft line break between two grouped operands to let the operator
+    /// start a new line without breaking either operand. If an operand would
+    /// still need to break, omit the parentheses and let the groups decide
+    /// where to break. Use [`Self::with_group_id`] to condition the separator
+    /// on whether the parentheses were added.
+    #[must_use]
+    pub fn with_flat_children(mut self) -> Self {
+        self.flat_children = true;
+        self
+    }
+
     /// Optional ID that can be used in conditional content that supports [`Condition`] to gate content
     /// depending on whether the parentheses are rendered (flat: no parentheses, expanded: parentheses).
     #[must_use]
@@ -1636,6 +1652,7 @@ impl<Context> BestFitParenthesize<'_, Context> {
 impl<Context> Format<Context> for BestFitParenthesize<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
         f.write_element(FormatElement::Tag(StartBestFitParenthesize {
+            flat_children: self.flat_children,
             id: self.group_id,
         }));
 
@@ -1650,6 +1667,7 @@ impl<Context> Format<Context> for BestFitParenthesize<'_, Context> {
 impl<Context> std::fmt::Debug for BestFitParenthesize<'_, Context> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BestFitParenthesize")
+            .field("flat_children", &self.flat_children)
             .field("group_id", &self.group_id)
             .field("content", &"{{content}}")
             .finish()

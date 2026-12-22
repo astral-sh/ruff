@@ -541,8 +541,11 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             }
                         }
 
-                        StartBestFitParenthesize { id } => {
+                        StartBestFitParenthesize { id, flat_children } => {
                             write!(f, [token("best_fit_parenthesize(")])?;
+                            if *flat_children {
+                                write!(f, [token("flat_children: true,"), space()])?;
+                            }
 
                             if let Some(group_id) = id {
                                 write!(

@@ -206,7 +206,7 @@ impl<'a> Printer<'a> {
                 stack.push(TagKind::Group, args.with_print_mode(print_mode));
             }
 
-            FormatElement::Tag(StartBestFitParenthesize { id }) => {
+            FormatElement::Tag(StartBestFitParenthesize { id, flat_children }) => {
                 const OPEN_PAREN: FormatElement = FormatElement::Token { text: "(" };
                 const INDENT: FormatElement = FormatElement::Tag(Tag::StartIndent);
                 const HARD_LINE_BREAK: FormatElement = FormatElement::Line(LineMode::Hard);
@@ -230,10 +230,13 @@ impl<'a> Printer<'a> {
                             .insert_print_mode(*id, PrintMode::Expanded);
                     }
 
-                    stack.push(
-                        TagKind::BestFitParenthesize,
-                        args.with_measure_mode(MeasureMode::AllLines),
-                    );
+                    let wrapped = if *flat_children {
+                        args.with_print_mode(PrintMode::Expanded)
+                            .with_measure_mode(MeasureMode::AllLinesFlatGroups)
+                    } else {
+                        args.with_measure_mode(MeasureMode::AllLines)
+                    };
+                    stack.push(TagKind::BestFitParenthesize, wrapped);
 
                     queue.extend_back(&[OPEN_PAREN, INDENT, HARD_LINE_BREAK]);
                     let fits_expanded = self.fits(queue, stack)?;
@@ -256,14 +259,24 @@ impl<'a> Printer<'a> {
                     queue.extend_back(&[OPEN_PAREN, INDENT, HARD_LINE_BREAK]);
                 }
 
+                // If neither layout fits, the id still reports no parentheses.
+                // Give the children their own fit decisions in the original column.
+                let content_mode = if *flat_children && !fits_flat && print_mode.is_flat() {
+                    self.state.measured_group_fits = false;
+                    PrintMode::Expanded
+                } else {
+                    print_mode
+                };
                 stack.push(
                     TagKind::BestFitParenthesize,
-                    args.with_print_mode(print_mode),
+                    args.with_print_mode(content_mode),
                 );
             }
 
             FormatElement::Tag(EndBestFitParenthesize) => {
-                if args.mode().is_expanded() {
+                // Only the parenthesized layout pushed an indent. The unwrapped
+                // fallback can also print its children in expanded mode.
+                if stack.top_kind() == Some(TagKind::Indent) {
                     const HARD_LINE_BREAK: FormatElement = FormatElement::Line(LineMode::Hard);
                     const CLOSE_PAREN: FormatElement = FormatElement::Token { text: ")" };
 
@@ -1274,7 +1287,9 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                                 // line break should be printed as regular line break
                                 return Ok(Fits::Yes);
                             }
-                            MeasureMode::AllLines | MeasureMode::AllLinesAllowTextOverflow => {
+                            MeasureMode::AllLines
+                            | MeasureMode::AllLinesFlatGroups
+                            | MeasureMode::AllLinesAllowTextOverflow => {
                                 // Continue measuring on the next line
                                 self.state.line_width = 0;
                                 self.state.pending_indent = args.indentation();
@@ -1392,7 +1407,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 return Ok(self.fits_group(TagKind::Group, group.mode(), group.id(), args));
             }
 
-            FormatElement::Tag(StartBestFitParenthesize { id }) => {
+            FormatElement::Tag(StartBestFitParenthesize { id, .. }) => {
                 if let Some(id) = id {
                     self.printer
                         .state
@@ -1511,7 +1526,14 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                             None => true,
                         };
 
-                        if condition_met && args.measure_mode() != MeasureMode::FlatPrefix {
+                        // A fit that requires flat children must account for
+                        // every token, even inside a fits_expanded region.
+                        if condition_met
+                            && !matches!(
+                                args.measure_mode(),
+                                MeasureMode::AllLinesFlatGroups | MeasureMode::FlatPrefix
+                            )
+                        {
                             // Measure in fully expanded mode and allow overflows
                             self.stack.push(
                                 TagKind::FitsExpanded,
@@ -1569,16 +1591,18 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
         id: Option<GroupId>,
         args: PrintElementArgs,
     ) -> Fits {
-        if self.must_be_flat && !group_mode.is_flat() {
-            return Fits::No;
-        }
-
-        // Continue printing groups in expanded mode if measuring a `best_fitting` element where
-        // a group expands.
-        let print_mode = if group_mode.is_flat() {
-            args.mode()
-        } else {
+        // A break between operands is allowed in the wrapped layout. A
+        // forced break inside either operand rules that layout out.
+        let flat_children = args.measure_mode() == MeasureMode::AllLinesFlatGroups;
+        let print_mode = if !group_mode.is_flat() {
+            if self.must_be_flat || flat_children {
+                return Fits::No;
+            }
             PrintMode::Expanded
+        } else if flat_children {
+            PrintMode::Flat
+        } else {
+            args.mode()
         };
 
         self.stack.push(kind, args.with_print_mode(print_mode));
@@ -1625,6 +1649,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                                         };
                                     }
                                     MeasureMode::AllLines
+                                    | MeasureMode::AllLinesFlatGroups
                                     | MeasureMode::AllLinesAllowTextOverflow => {
                                         self.state.line_width = 0;
                                         continue;
@@ -1743,6 +1768,9 @@ enum MeasureMode {
     /// a hard line break or a soft line break in [`PrintMode::Expanded`].
     AllLines,
 
+    /// Expand direct breaks inside the parentheses, but measure child groups flat.
+    AllLinesFlatGroups,
+
     /// Measures all lines and allows lines to exceed the configured line width. Useful when it only matters
     /// whether the content *before* and *after* fits.
     AllLinesAllowTextOverflow,
@@ -1804,6 +1832,127 @@ mod tests {
         Printer::new(SourceCode::default(), options)
             .print(formatted.document())
             .expect("Document to be valid")
+    }
+
+    #[test]
+    fn parenthesize_only_if_the_child_fits_flat() {
+        for (width, expected) in [
+            (14, "x = [abc, def]"),
+            (12, "x = (\n  [abc, def]\n)"),
+            (11, "x = [\n  abc, def\n]"),
+        ] {
+            let printed = format_with_options(
+                &format_args![
+                    token("x = "),
+                    best_fit_parenthesize(&group(&format_args![
+                        token("["),
+                        soft_block_indent(&token("abc, def")),
+                        token("]")
+                    ]))
+                    .with_flat_children()
+                ],
+                PrinterOptions {
+                    line_width: LineWidth::try_from(width).unwrap(),
+                    indent_style: IndentStyle::Space,
+                    indent_width: IndentWidth::try_from(2).unwrap(),
+                    ..PrinterOptions::default()
+                },
+            );
+            assert_eq!(printed.as_code(), expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn parenthesize_only_if_both_operands_fit_flat() {
+        for (width, expected) in [
+            (16, "[a] + [bbb, ccc]"),
+            (14, "(\n  [a]\n  + [bbb, ccc]\n)"),
+            (13, "[a] + [\n  bbb, ccc\n]"),
+        ] {
+            let operands = format_with(|f| {
+                let id = f.group_id("operands");
+                best_fit_parenthesize(&format_args![
+                    group(&token("[a]")),
+                    if_group_breaks(&soft_line_break()).with_group_id(Some(id)),
+                    if_group_fits_on_line(&space()).with_group_id(Some(id)),
+                    token("+ "),
+                    group(&format_args![
+                        token("["),
+                        soft_block_indent(&token("bbb, ccc")),
+                        token("]")
+                    ])
+                ])
+                .with_group_id(Some(id))
+                .with_flat_children()
+                .fmt(f)
+            });
+            let printed = format_with_options(
+                &operands,
+                PrinterOptions {
+                    line_width: LineWidth::try_from(width).unwrap(),
+                    indent_style: IndentStyle::Space,
+                    indent_width: IndentWidth::try_from(2).unwrap(),
+                    ..PrinterOptions::default()
+                },
+            );
+            assert_eq!(printed.as_code(), expected, "width {width}");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_child_must_fit_even_inside_fits_expanded() {
+        let printed = format_with_options(
+            &format_args![
+                token("x = "),
+                best_fit_parenthesize(&group(&format_args![
+                    token("[abc,"),
+                    fits_expanded(&group(&format_args![
+                        soft_line_break_or_space(),
+                        token("xyz")
+                    ])),
+                    token("]")
+                ]))
+                .with_flat_children()
+            ],
+            PrinterOptions {
+                line_width: LineWidth::try_from(8).unwrap(),
+                indent_style: IndentStyle::Space,
+                indent_width: IndentWidth::try_from(2).unwrap(),
+                ..PrinterOptions::default()
+            },
+        );
+        assert_eq!(printed.as_code(), "x = [abc,\nxyz]");
+    }
+
+    #[test]
+    fn a_forced_child_break_keeps_the_enclosing_indent() {
+        let printed = format_with_options(
+            &format_args![
+                token("if ok:"),
+                indent(&format_args![
+                    hard_line_break(),
+                    token("value = "),
+                    best_fit_parenthesize(
+                        &group(&format_args![
+                            token("[abc,"),
+                            soft_line_break(),
+                            token("def]")
+                        ])
+                        .should_expand(true)
+                    )
+                    .with_flat_children(),
+                    hard_line_break(),
+                    token("next")
+                ])
+            ],
+            PrinterOptions {
+                line_width: LineWidth::try_from(12).unwrap(),
+                indent_style: IndentStyle::Space,
+                indent_width: IndentWidth::try_from(2).unwrap(),
+                ..PrinterOptions::default()
+            },
+        );
+        assert_eq!(printed.as_code(), "if ok:\n  value = [abc,\n  def]\n  next");
     }
 
     #[test]
