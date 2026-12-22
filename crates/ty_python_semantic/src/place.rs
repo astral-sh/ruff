@@ -2420,35 +2420,21 @@ fn is_non_exported<'db>(
 ///     from v1 import User
 /// ```
 ///
-/// A declaration on every path supplies the module's public type independently
-/// of the imports. For inferred types, [`Provenance::MultipleDefinitions`]
-/// requires a second lookup to identify the individual bindings.
+/// For a single definition, the caller has already ruled out redundant aliases.
+/// For [`Provenance::MultipleDefinitions`], pass `None` to look up the individual bindings.
 pub(crate) fn implicit_reexport<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     name: &str,
-    member: Place<'db>,
+    import: Option<Definition<'db>>,
 ) -> Option<Definition<'db>> {
-    let Place::Defined(place) = member else {
-        return None;
-    };
-    if place.origin.is_declared() {
-        return None;
-    }
-    let import = match place.provenance {
-        // Submodules and names supplied by `__getattr__` have no source binding.
-        Provenance::Unknown => return None,
-        Provenance::SingleDefinition(definition) => {
-            (!definition.is_reexported(db)).then_some(definition)
-        }
-        Provenance::MultipleDefinitions => {
-            definitions::definitions_for_module_global(db, file, name)?
-                .definitions()
-                .iter()
-                .copied()
-                .find(|definition| !definition.is_reexported(db))
-        }
-    }?;
+    let import = import.or_else(|| {
+        definitions::definitions_for_module_global(db, file, name)?
+            .definitions()
+            .iter()
+            .copied()
+            .find(|definition| !definition.is_reexported(db))
+    })?;
 
     let has_dunder_all = place_table(db, global_scope(db, file))
         .symbol_by_name("__all__")

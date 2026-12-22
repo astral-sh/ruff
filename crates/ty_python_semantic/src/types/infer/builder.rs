@@ -11311,12 +11311,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if assigned_type.is_none() && !attribute.ctx.is_del() {
             if let Type::ModuleLiteral(module) = value_type {
                 self.check_implicit_reexport(module.module(db), attr, fallback_place.place);
-            } else if let Type::Union(union) = value_type
-                && self.context.is_lint_enabled(&diagnostic::IMPLICIT_REEXPORT)
-            {
+            } else if let Type::Union(union) = value_type {
                 // The combined member loses the link from each module to its definition.
                 for &element in union.elements(db) {
                     if let Type::ModuleLiteral(module) = element
+                        && self.context.is_lint_enabled(&diagnostic::IMPLICIT_REEXPORT)
                         && let member = element.member(db, env, attr)
                         && self.check_implicit_reexport(module.module(db), attr, member.place)
                     {

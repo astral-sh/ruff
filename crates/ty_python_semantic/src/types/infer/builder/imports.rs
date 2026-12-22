@@ -1,3 +1,4 @@
+use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, Span};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -145,10 +146,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         name: &ast::Identifier,
         member: Place<'db>,
     ) -> bool {
-        if !self.context.is_lint_enabled(&IMPLICIT_REEXPORT) {
+        let Place::Defined(place) = member else {
+            return false;
+        };
+        // A declaration on every path supplies the public type independently of the imports.
+        if place.origin.is_declared() {
             return false;
         }
         let db = self.db();
+        // The index marks non-imports and redundant aliases as re-exported. Check this
+        // first so ordinary attribute reads don't depend on the file's lint settings.
+        let import = match place.provenance {
+            // Submodules and names supplied by `__getattr__` have no source binding.
+            Provenance::Unknown => return false,
+            Provenance::SingleDefinition(definition) if definition.is_reexported(db) => {
+                return false;
+            }
+            Provenance::SingleDefinition(definition) => Some(definition),
+            Provenance::MultipleDefinitions => None,
+        };
+        if !self.context.is_lint_enabled(&IMPLICIT_REEXPORT) {
+            return false;
+        }
         let Some(file) = module.file(db) else {
             return false;
         };
@@ -161,7 +180,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .program_environment()
             .program(db)
             .program_file(db, file);
-        let Some(import) = implicit_reexport(db, file, name, member) else {
+        let Some(import) = implicit_reexport(db, file, name, import) else {
             return false;
         };
         if let Some(builder) = self.context.report_lint(&IMPLICIT_REEXPORT, name) {
@@ -169,7 +188,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Module `{module_name}` does not explicitly export `{name}`"
             ));
-            let span = Span::from(import.file(db)).with_range(import_target_range(db, import));
+            let range = import_target_range(db, import.python_file(db), import);
+            let span = Span::from(import.file(db)).with_range(range);
             diagnostic.annotate(Annotation::secondary(span).message("Imported here"));
             diagnostic.help(format_args!(
                 "Import the name directly from its defining module or add `{name}` to `{module_name}.__all__`"
@@ -848,11 +868,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 }
 
-/// Returns the range of the import alias in the exporting module. Tracking
-/// this query keeps the caller from depending directly on that module's AST.
+/// Returns the range of the import alias without making the caller depend on the
+/// exporting module's AST. Including the file in the key keeps this rarely used
+/// query out of the Salsa memo table for `Definition`.
 #[salsa::tracked(returns(copy), heap_size = ruff_memory_usage::heap_size)]
-fn import_target_range<'db>(db: &'db dyn Db, import: Definition<'db>) -> TextRange {
-    let module = parsed_module(db, import.python_file(db)).load(db);
+fn import_target_range<'db>(
+    db: &'db dyn Db,
+    file: PythonFile<'db>,
+    import: Definition<'db>,
+) -> TextRange {
+    let module = parsed_module(db, file).load(db);
     import.kind(db).target_range(&module)
 }
 
