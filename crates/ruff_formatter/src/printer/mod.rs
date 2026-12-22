@@ -1728,8 +1728,8 @@ mod tests {
     use crate::printer::{LineEnding, Printer, PrinterOptions};
     use crate::source_code::SourceCode;
     use crate::{
-        Document, FormatState, IndentStyle, IndentWidth, LineWidth, Printed, VecBuffer,
-        format_args, write,
+        Document, FormatState, IndentStyle, IndentWidth, LineWidth, Printed, RemoveSoftLinesBuffer,
+        VecBuffer, format_args, write,
     };
 
     fn format(root: &dyn Format<SimpleFormatContext>) -> Printed {
@@ -2167,6 +2167,45 @@ two lines`,
         );
 
         assert_eq!(printed.as_code(), "fallback");
+    }
+
+    #[test]
+    fn forced_prefix_break_leaves_the_body_free_to_split() {
+        let doc = format_with(|f| {
+            parenthesize_suffix(
+                Some(&format_once(|f| {
+                    write!(f, [token("x"), hard_line_break(), token("y = ")])
+                })),
+                &group(&format_args![
+                    token("foo("),
+                    soft_block_indent(&token("x")),
+                    token(")")
+                ]),
+                true,
+            )
+            .fmt(f)
+        });
+        assert_eq!(at_width(&doc, 7).as_code(), "x\ny = foo(\n  x\n)");
+    }
+
+    #[test]
+    fn suffix_layout_writes_the_prefix_through_the_buffer_adapter() {
+        let doc = format_with(|f| {
+            let mut buffer = RemoveSoftLinesBuffer::new(f);
+            write!(
+                buffer,
+                [parenthesize_suffix(
+                    Some(&format_args![
+                        token("a"),
+                        soft_line_break_or_space(),
+                        token("b=")
+                    ]),
+                    &token("c"),
+                    false,
+                )]
+            )
+        });
+        assert_eq!(at_width(&doc, 8).as_code(), "a b=c");
     }
 
     #[test]

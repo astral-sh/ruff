@@ -172,6 +172,37 @@ impl<'buf, 'state, Context> Formatter<'buf, 'state, Context> {
         FillBuilder::new(self)
     }
 
+    /// Write a provisional layout around the prefix. If it already breaks,
+    /// leave only its content so the body can choose its own breaks.
+    pub(crate) fn start_if_flat(
+        &mut self,
+        layout: tag::Layout,
+        prefix: &dyn Format<Context>,
+    ) -> FormatResult<bool> {
+        let start = FormatElement::Tag(Tag::StartLayout(layout));
+        if let FormatterBuffer::Vec(buffer) = &mut self.buffer {
+            let index = buffer.len();
+            buffer.write_element(start);
+            prefix.fmt(&mut Formatter::new_vec(buffer))?;
+            if buffer[index + 1..].will_break() {
+                buffer.remove_element(index);
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+
+        // Inspect the raw prefix before a buffer adapter filters its elements.
+        let mut buffer = VecBuffer::new(self.state_mut());
+        prefix.fmt(&mut Formatter::new_vec(&mut buffer))?;
+        let flat = !buffer.will_break();
+        let prefix = buffer.into_vec();
+        if flat {
+            self.write_element(start);
+        }
+        self.write_elements(prefix);
+        Ok(flat)
+    }
+
     /// Formats `content` into an interned element without writing it to the formatter's buffer.
     pub(crate) fn intern(
         &mut self,

@@ -197,6 +197,10 @@ impl<'a, Context> VecBuffer<'a, Context> {
         self.elements
     }
 
+    pub(crate) fn remove_element(&mut self, index: usize) {
+        self.elements.remove(index);
+    }
+
     /// Takes the elements without consuming self
     pub fn take_vec(&mut self) -> Vec<FormatElement> {
         std::mem::take(&mut self.elements)

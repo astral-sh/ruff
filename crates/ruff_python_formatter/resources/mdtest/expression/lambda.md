@@ -2291,3 +2291,20 @@ class CantFormat:
             f"list of args long={list(map(lambda arg: str(arg), self.args))})"
         )
 ```
+
+## Forced break in a lambda inside a subscript
+
+The trailing comma forces the call in the lambda body to expand. The subscript also expands,
+leaving the annotation on one line and the comment after the closing bracket.
+
+```toml
+line-width = 28
+```
+
+```py
+x: A | list[B] = handlers[
+    lambda z: f(
+        z,
+    )
+]  # rhs
+```

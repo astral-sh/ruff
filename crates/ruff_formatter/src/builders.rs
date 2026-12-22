@@ -2733,8 +2733,9 @@ impl<Context> Format<Context> for BestFitting<'_, Context> {
 
 /// Keep the prefix flat while trying the body flat, optionally expanded, then
 /// parenthesized on its own lines. If even the opening parenthesis won't fit,
-/// expand the prefix and print the body normally. With no prefix the wrapped
-/// body is the fallback. Each part is formatted once.
+/// expand the prefix and print the body normally. A forced break in the prefix
+/// skips the trials entirely. With no prefix the wrapped body is the fallback.
+/// Each part is formatted once.
 pub fn parenthesize_suffix<'a, C>(
     prefix: Option<&'a dyn Format<C>>,
     body: &'a impl Format<C>,
@@ -2745,10 +2746,13 @@ pub fn parenthesize_suffix<'a, C>(
             has_prefix: prefix.is_some(),
             split_body,
         };
-        f.write_element(FormatElement::Tag(StartLayout(layout)));
         if let Some(prefix) = prefix {
-            prefix.fmt(f)?;
+            if !f.start_if_flat(layout, prefix)? {
+                return body.fmt(f);
+            }
             f.write_element(FormatElement::SplitPoint);
+        } else {
+            f.write_element(FormatElement::Tag(StartLayout(layout)));
         }
         body.fmt(f)?;
         f.write_element(FormatElement::Tag(EndLayout(layout)));

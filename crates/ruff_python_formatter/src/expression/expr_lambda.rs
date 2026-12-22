@@ -402,12 +402,20 @@ impl Format<PyFormatContext<'_>> for FormatBody<'_> {
         // )
         // ```
         else if matches!(body, Expr::Call(_) | Expr::Subscript(_)) {
-            let unparenthesized = body.format().with_options(Parentheses::Never).memoized();
-            if unparenthesized.inspect(f)?.will_break() {
+            let mut recording = f.start_recording();
+            write!(
+                recording,
+                [parenthesize_suffix(
+                    None,
+                    &body.format().with_options(Parentheses::Never),
+                    true
+                )]
+            )?;
+            // Forced breaks stop at the layout boundary. Propagate them to the lambda group too.
+            if recording.stop().will_break() {
                 expand_parent().fmt(f)?;
             }
-
-            parenthesize_suffix(None, &unparenthesized, true).fmt(f)
+            Ok(())
         }
         // For other cases with their own parentheses, such as lists, sets, dicts, tuples,
         // etc., we can just format the body directly. Their own formatting results in the

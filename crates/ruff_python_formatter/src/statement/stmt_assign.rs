@@ -613,31 +613,13 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 // Prevent inline comments to be formatted as part of the expression.
                 inline_comments.mark_formatted();
 
-                let last_target = before_operator.memoized();
-                let last_target_breaks = last_target.inspect(f)?.will_break();
-
                 if format_implicit_flat.is_none() && format_interpolated_string.is_none() {
-                    // If the target already breaks, only the fallback can apply.
-                    if last_target_breaks {
-                        return write!(
-                            f,
-                            [
-                                last_target,
-                                space(),
-                                operator,
-                                space(),
-                                value.format().with_options(Parentheses::Never),
-                                inline_comments
-                            ]
-                        );
-                    }
-
                     // Try breaking inside the value's own delimiters before wrapping it.
                     let split_value = value.is_call_expr()
                         || value.is_subscript_expr()
                         || value.is_attribute_expr();
                     return parenthesize_suffix(
-                        Some(&format_args![last_target, space(), operator, space()]),
+                        Some(&format_args![before_operator, space(), operator, space()]),
                         &format_args![
                             value.format().with_options(Parentheses::Never),
                             inline_comments
@@ -646,6 +628,9 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     )
                     .fmt(f);
                 }
+
+                let last_target = before_operator.memoized();
+                let last_target_breaks = last_target.inspect(f)?.will_break();
 
                 // Joined and expanded strings have different contents, so they still
                 // need separate alternatives.
