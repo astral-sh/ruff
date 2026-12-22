@@ -67,6 +67,8 @@ pub enum Tag {
     /// the associated line suffix during measurement.
     StartLineSuffix {
         reserved_width: u32,
+        /// Whether the suffix can overflow when measuring expanded content with `fits_expanded`.
+        allow_overflow: bool,
     },
     EndLineSuffix,
 
@@ -140,7 +142,7 @@ impl Tag {
             StartIndentIfGroupBreaks(_) | EndIndentIfGroupBreaks => TagKind::IndentIfGroupBreaks,
             StartFill | EndFill => TagKind::Fill,
             StartEntry | EndEntry => TagKind::Entry,
-            StartLineSuffix { reserved_width: _ } | EndLineSuffix => TagKind::LineSuffix,
+            StartLineSuffix { .. } | EndLineSuffix => TagKind::LineSuffix,
             StartVerbatim(_) | EndVerbatim => TagKind::Verbatim,
             StartLabelled(_) | EndLabelled => TagKind::Labelled,
             StartFitsExpanded { .. } | EndFitsExpanded => TagKind::FitsExpanded,

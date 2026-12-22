@@ -7,8 +7,6 @@ use ruff_formatter::{FormatOptions, IndentStyle, IndentWidth, LineWidth};
 use ruff_macros::CacheKey;
 use ruff_python_ast::{self as ast, PySourceType};
 
-use crate::preview::is_line_suffix_overflow_enabled;
-
 /// Resolved options for formatting one individual file. The difference to `FormatterSettings`
 /// is that `FormatterSettings` stores the settings for multiple files (the entire project, a subdirectory, ..)
 #[derive(Clone, Debug)]
@@ -253,7 +251,6 @@ impl FormatOptions for PyFormatOptions {
             line_width: self.line_width,
             line_ending: self.line_ending,
             indent_style: self.indent_style,
-            allow_line_suffix_overflow: is_line_suffix_overflow_enabled(self),
         }
     }
 }

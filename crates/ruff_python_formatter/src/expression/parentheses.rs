@@ -3,9 +3,7 @@ use ruff_formatter::{Argument, Arguments, format_args, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::{Ranged, TextRange};
 
-use crate::comments::{
-    SourceComment, dangling_comments, dangling_open_parenthesis_comments, trailing_comments,
-};
+use crate::comments::{SourceComment, dangling_comments, dangling_open_parenthesis_comments};
 use crate::context::{NodeLevel, WithNodeLevel};
 use crate::prelude::*;
 
@@ -411,8 +409,7 @@ impl Format<PyFormatContext<'_>> for FormatEmptyParenthesized<'_> {
         );
         group(&format_args![
             token(self.left),
-            // end-of-line comments
-            trailing_comments(&self.comments[..end_of_line_split]),
+            dangling_open_parenthesis_comments(&self.comments[..end_of_line_split]),
             // Avoid unstable formatting with
             // ```python
             // x = () - (#

@@ -329,7 +329,7 @@ impl<'a> Printer<'a> {
                 stack.push(TagKind::IndentIfGroupBreaks, args);
             }
 
-            FormatElement::Tag(StartLineSuffix { reserved_width }) => {
+            FormatElement::Tag(StartLineSuffix { reserved_width, .. }) => {
                 debug_assert!(
                     !stack.contains(TagKind::LineSuffix),
                     "Line suffixes cannot be nested"
@@ -1378,12 +1378,14 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 }
             }
 
-            FormatElement::Tag(StartLineSuffix { reserved_width }) => {
+            FormatElement::Tag(StartLineSuffix {
+                reserved_width,
+                allow_overflow,
+            }) => {
                 if *reserved_width > 0 {
                     self.state.line_width += reserved_width;
                     if self.state.line_width > self.options().line_width.into()
-                        && !(self.options().allow_line_suffix_overflow
-                            && args.measure_mode().allows_text_overflow())
+                        && !(*allow_overflow && args.measure_mode().allows_text_overflow())
                     {
                         return Ok(Fits::No);
                     }

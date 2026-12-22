@@ -5,7 +5,7 @@
 //! for which specific feature this preview check is for. Having named functions simplifies the promotion:
 //! Simply delete the function and let Rust tell you which checks you have to remove.
 
-use crate::{PyFormatContext, PyFormatOptions};
+use crate::PyFormatContext;
 
 /// Returns `true` if the [`hug_parens_with_braces_and_square_brackets`](https://github.com/astral-sh/ruff/issues/8279) preview style is enabled.
 pub(crate) const fn is_hug_parens_with_braces_and_square_brackets_enabled(
@@ -23,6 +23,6 @@ pub(crate) const fn is_fluent_layout_split_first_call_enabled(context: &PyFormat
 
 /// Returns `true` if the [`line_suffix_overflow`](https://github.com/astral-sh/ruff/pull/TODO)
 /// preview style is enabled.
-pub(crate) const fn is_line_suffix_overflow_enabled(options: &PyFormatOptions) -> bool {
-    options.preview().is_enabled()
+pub(crate) const fn is_line_suffix_overflow_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
 }

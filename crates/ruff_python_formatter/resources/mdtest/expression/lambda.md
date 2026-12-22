@@ -518,14 +518,14 @@ and the body beside `y`.
 )
 ```
 
-## Comment after the colon in an assigned lambda
+## Comments on the opening delimiter of the body
 
 ```toml
 line-width = 24
 ```
 
-The comment moves to the opening parenthesis of the body. In preview, it can overflow
-without forcing a break before `lambda`.
+The comment moves to the opening parenthesis of the body. We break before `lambda` to
+leave room for it.
 
 ```py
 long_name = (
@@ -535,16 +535,19 @@ long_name = (
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 long_name = (
     lambda: (  # note
         1
     )
 )
+```
 
-# --- preview
-long_name = lambda: (  # note
-    1
+We also leave room for a comment on the opening bracket of an empty list.
+
+```py
+long_name = (
+    lambda: [  # note
+    ]
 )
 ```
 

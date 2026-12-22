@@ -386,31 +386,17 @@ assert (
 )
 ```
 
-In preview, a comment on the opening bracket can also overflow. Here the code through
-`[` takes exactly 24 columns.
+A comment on the opening bracket fits if we move `== [` to its own line.
 
 ```py
-assert actual_items == [  # expected
+assert items == [  # expected
     "a",
 ]
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 assert (
-    actual_items
-    == [  # expected
-        "a",
-    ]
-)
-```
-
-With one more character in the name, the code itself exceeds the limit and we wrap
-the comparison in both modes.
-
-```py
-assert (
-    current_items
+    items
     == [  # expected
         "a",
     ]

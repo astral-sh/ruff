@@ -537,6 +537,7 @@ where
     LineSuffix {
         content: Argument::new(inner),
         reserved_width,
+        allow_overflow: false,
     }
 }
 
@@ -544,12 +545,24 @@ where
 pub struct LineSuffix<'a, Context> {
     content: Argument<'a, Context>,
     reserved_width: u32,
+    allow_overflow: bool,
+}
+
+impl<Context> LineSuffix<'_, Context> {
+    /// Allow the suffix to overflow wherever [`fits_expanded`] allows text to overflow.
+    /// Its reserved width still counts when measuring the rest of the line.
+    #[must_use]
+    pub fn with_overflow(mut self, allow_overflow: bool) -> Self {
+        self.allow_overflow = allow_overflow;
+        self
+    }
 }
 
 impl<Context> Format<Context> for LineSuffix<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
         f.write_element(FormatElement::Tag(StartLineSuffix {
             reserved_width: self.reserved_width,
+            allow_overflow: self.allow_overflow,
         }));
         Arguments::from(&self.content).fmt(f)?;
         f.write_element(FormatElement::Tag(EndLineSuffix));

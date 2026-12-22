@@ -11,6 +11,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange};
 use crate::comments::SourceComment;
 use crate::context::NodeLevel;
 use crate::prelude::*;
+use crate::preview::is_line_suffix_overflow_enabled;
 use crate::statement::suite::should_insert_blank_line_after_class_in_stub_file;
 
 /// Formats the leading comments of a node.
@@ -182,7 +183,8 @@ impl Format<PyFormatContext<'_>> for FormatTrailingComments<'_> {
                 //     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 // )  # Some comment
                 // ```
-                trailing_end_of_line_comment(trailing).fmt(f)?;
+                let allow_overflow = is_line_suffix_overflow_enabled(f.context());
+                trailing_end_of_line_comment(trailing, allow_overflow).fmt(f)?;
             }
 
             trailing.mark_formatted();
@@ -281,7 +283,9 @@ impl Format<PyFormatContext<'_>> for FormatDanglingOpenParenthesisComments<'_> {
                 "Expected dangling comment to be at the end of the line"
             );
 
-            trailing_end_of_line_comment(comment).fmt(f)?;
+            // Breaking the enclosing expression can still make room for a comment
+            // on the opening delimiter.
+            trailing_end_of_line_comment(comment, false).fmt(f)?;
             comment.mark_formatted();
         }
 
@@ -362,12 +366,17 @@ impl Format<PyFormatContext<'_>> for FormatEmptyLines {
 /// * Expands parent node.
 const fn trailing_end_of_line_comment(
     comment: &SourceComment,
+    allow_overflow: bool,
 ) -> FormatTrailingEndOfLineComment<'_> {
-    FormatTrailingEndOfLineComment { comment }
+    FormatTrailingEndOfLineComment {
+        comment,
+        allow_overflow,
+    }
 }
 
 pub(crate) struct FormatTrailingEndOfLineComment<'a> {
     comment: &'a SourceComment,
+    allow_overflow: bool,
 }
 
 impl Format<PyFormatContext<'_>> for FormatTrailingEndOfLineComment<'_> {
@@ -406,7 +415,8 @@ impl Format<PyFormatContext<'_>> for FormatTrailingEndOfLineComment<'_> {
                         format_normalized_comment(normalized_comment, slice.range())
                     ],
                     reserved_width
-                ),
+                )
+                .with_overflow(self.allow_overflow),
                 expand_parent()
             ]
         )

@@ -14,9 +14,6 @@ pub struct PrinterOptions {
 
     /// The type of line ending to apply to the printed input
     pub line_ending: LineEnding,
-
-    /// Allow line suffixes to overflow wherever `fits_expanded` allows text to overflow.
-    pub allow_line_suffix_overflow: bool,
 }
 
 impl<'a, O> From<&'a O> for PrinterOptions

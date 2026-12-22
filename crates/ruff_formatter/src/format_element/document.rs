@@ -474,7 +474,10 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             )?;
                         }
 
-                        StartLineSuffix { reserved_width } => {
+                        StartLineSuffix {
+                            reserved_width,
+                            allow_overflow,
+                        } => {
                             write!(
                                 f,
                                 [
@@ -484,6 +487,9 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                                     space(),
                                 ]
                             )?;
+                            if *allow_overflow {
+                                write!(f, [token("allow_overflow: true,"), space()])?;
+                            }
                         }
 
                         StartVerbatim(_) => {
@@ -699,9 +705,7 @@ impl FormatElements for [FormatElement] {
             match element {
                 // Line suffix
                 // Ignore if any of its content breaks
-                FormatElement::Tag(
-                    Tag::StartLineSuffix { reserved_width: _ } | Tag::StartFitsExpanded(_),
-                ) => {
+                FormatElement::Tag(Tag::StartLineSuffix { .. } | Tag::StartFitsExpanded(_)) => {
                     ignore_depth += 1;
                 }
                 FormatElement::Tag(Tag::EndLineSuffix | Tag::EndFitsExpanded) => {
