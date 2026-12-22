@@ -154,8 +154,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return false;
         }
         let db = self.db();
-        // The index marks non-imports and redundant aliases as re-exported. Check this
-        // first so ordinary attribute reads don't depend on the file's lint settings.
+        // Rule out ordinary module attributes before calling `is_lint_enabled`.
+        // Even when the rule is disabled, that call can make the current Salsa
+        // query depend on the file's lint settings.
         let import = match place.provenance {
             // Submodules and names supplied by `__getattr__` have no source binding.
             Provenance::Unknown => return false,
