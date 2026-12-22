@@ -156,7 +156,7 @@ impl<'a> Printer<'a> {
                 }
             }
 
-            FormatElement::Marker(id) => stack.enter_tail(*id)?,
+            FormatElement::Marker(_) => stack.enter_tail()?,
             FormatElement::ExpandParent => {
                 // Handled in `Document::propagate_expands()
             }
@@ -185,10 +185,7 @@ impl<'a> Printer<'a> {
             FormatElement::Tag(StartGroup(group)) => {
                 // A nested group inside an already-flat layout should stay flat.
                 // Only the group doing the measurement can release its tail.
-                let mut args = args;
-                if !args.mode().is_flat() || !self.state.measured_group_fits {
-                    args.marker = group.id();
-                }
+                let owns_tail = !args.mode().is_flat() || !self.state.measured_group_fits;
                 let flat = args.flat_group_args(group);
                 let print_mode = match group.mode() {
                     GroupMode::Expand | GroupMode::Propagated => PrintMode::Expanded,
@@ -203,7 +200,7 @@ impl<'a> Printer<'a> {
 
                 // The restriction belongs to this group's flat layout only.
                 let args = if print_mode.is_flat() { flat } else { args };
-                stack.push(TagKind::Group, args.with_print_mode(print_mode));
+                stack.push_frame(TagKind::Group, args.with_print_mode(print_mode), owns_tail);
             }
 
             FormatElement::Tag(StartBestFitParenthesize { id, flat_children }) => {
@@ -472,7 +469,11 @@ impl<'a> Printer<'a> {
 
                 // Measure to see if the group fits up on a single line. If that's the case,
                 // print the group in "flat" mode, otherwise continue in expanded mode
-                stack.push(kind, args.with_print_mode(PrintMode::Flat));
+                stack.push_frame(
+                    kind,
+                    args.with_print_mode(PrintMode::Flat),
+                    kind == TagKind::Group,
+                );
                 let fits = self.fits(queue, stack)?;
                 stack.pop(kind)?;
 
@@ -1331,7 +1332,7 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 }
             }
 
-            FormatElement::Marker(id) => self.stack.enter_tail(*id)?,
+            FormatElement::Marker(_) => self.stack.enter_tail()?,
             FormatElement::SourcePosition(_) => {}
 
             FormatElement::BestFitting { variants, mode } => {
@@ -2041,6 +2042,40 @@ mod tests {
                 ])
                 .fmt(f)
             });
+            let result = format_with_options(
+                &doc,
+                PrinterOptions {
+                    line_width: LineWidth::try_from(width).unwrap(),
+                    ..PrinterOptions::default()
+                },
+            );
+            assert_eq!(result.as_code(), expected);
+        }
+    }
+
+    #[test]
+    fn nested_markers_only_release_their_own_tail() {
+        let doc = format_with(|f| {
+            let outer = f.group_id("outer");
+            let inner = f.group_id("inner");
+            group_with_tail(
+                outer,
+                &format_args![
+                    token("a"),
+                    group_with_tail(
+                        inner,
+                        &token("b"),
+                        &format_args![soft_line_break_or_space(), token("c")],
+                    ),
+                ],
+                &format_args![soft_line_break_or_space(), token("end")],
+            )
+            .fmt(f)
+        });
+
+        // At width 4 the outer head fits, so the inner group must stay flat.
+        // At width 3 the outer head breaks and the inner group gets its own trial.
+        for (width, expected) in [(4, "ab c\nend"), (3, "ab\nc\nend")] {
             let result = format_with_options(
                 &doc,
                 PrinterOptions {
