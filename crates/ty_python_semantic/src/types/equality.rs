@@ -26,10 +26,9 @@ use super::{
 
 mod enums;
 
+pub(crate) use self::enums::enum_has_distinct_member_equality;
 use self::enums::evaluate_enum_comparison;
-pub(super) use self::enums::{
-    complement_member_truthiness, enum_has_distinct_member_equality, enum_value_comparison_pairs,
-};
+pub(super) use self::enums::{complement_member_truthiness, enum_value_comparison_pairs};
 
 /// The result of evaluating a runtime comparison between two types.
 ///

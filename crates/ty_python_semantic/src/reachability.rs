@@ -205,11 +205,11 @@ use crate::{
         CallableType, ComparisonSoundnessPolicy, EnumClassLiteral, IntersectionType,
         KnownInstanceType, NarrowingConstraint, SpecialFormType, Type, TypeContext, UnionType,
         class_pattern_coverage_target, definite_match_pattern_type,
-        definite_match_pattern_type_for_subject, equality_truthiness, expand_type,
-        infer_narrowing_constraints, infer_predicate_truthiness, infer_same_file_expression_type,
-        mapping_pattern_type, narrow::failed_match_guard_constraint,
-        pattern_binding_fallthrough_type, same_enum_or_pattern_type, sequence_pattern_type_builder,
-        singleton_pattern_type,
+        definite_match_pattern_type_for_subject, enum_has_distinct_member_equality,
+        equality_truthiness, expand_type, infer_narrowing_constraints, infer_predicate_truthiness,
+        infer_same_file_expression_type, mapping_pattern_type,
+        narrow::failed_match_guard_constraint, pattern_binding_fallthrough_type,
+        same_enum_or_pattern_type, sequence_pattern_type_builder, singleton_pattern_type,
     },
 };
 use ruff_index::{Idx, IndexSlice};
@@ -490,6 +490,9 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
     subject_ty: Type<'db>,
 ) -> Option<Truthiness> {
     let (enum_class, remaining_names) = enum_literal_subject_names(db, subject_ty)?;
+    if !enum_has_distinct_member_equality(db, enum_class) {
+        return None;
+    }
     let current_coverage = enum_member_pattern_coverage(db, env, enum_class, kind);
     let current_names = &current_coverage.definitely_matched;
     if current_names.is_empty() {

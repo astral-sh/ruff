@@ -1298,7 +1298,7 @@ struct SameEnumComparisonProfile {
 }
 
 /// Whether equality between values of this enum is equivalent to canonical member identity.
-pub(in crate::types) fn enum_has_distinct_member_equality(
+pub(crate) fn enum_has_distinct_member_equality(
     db: &dyn Db,
     enum_class: EnumClassLiteral<'_>,
 ) -> bool {
