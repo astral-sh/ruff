@@ -1,11 +1,13 @@
+use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{self as ast, Expr, ExprAttribute};
 use ruff_python_semantic::Modules;
 use ruff_text_size::Ranged;
 
-use crate::Violation;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
+use crate::importer::ImportRequest;
+use crate::{Edit, Fix, FixAvailability, Violation};
 
 /// ## What it does
 /// Checks for uses of `.split(os.sep)`
@@ -58,9 +60,15 @@ use crate::codes::Category;
 pub(crate) struct OsSepSplit;
 
 impl Violation for OsSepSplit {
+    const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
+
     #[derive_message_formats]
     fn message(&self) -> String {
         "Replace `.split(os.sep)` with `Path.parts`".to_string()
+    }
+
+    fn fix_title(&self) -> Option<String> {
+        Some("Replace with `Path(...).parts`".to_string())
     }
 }
 
@@ -70,7 +78,7 @@ pub(crate) fn os_sep_split(checker: &Checker, call: &ast::ExprCall) {
         return;
     }
 
-    let Expr::Attribute(ExprAttribute { attr, .. }) = call.func.as_ref() else {
+    let Expr::Attribute(ExprAttribute { value, attr, .. }) = call.func.as_ref() else {
         return;
     };
 
@@ -95,5 +103,24 @@ pub(crate) fn os_sep_split(checker: &Checker, call: &ast::ExprCall) {
         return;
     }
 
-    checker.report_diagnostic(OsSepSplit, attr.range());
+    let mut diagnostic = checker.report_diagnostic(OsSepSplit, attr.range());
+    diagnostic.try_set_fix(|| {
+        let (import_edit, binding) = checker.importer().get_or_import_symbol(
+            &ImportRequest::import("pathlib", "Path"),
+            call.start(),
+            checker.semantic(),
+        )?;
+
+        Ok(Fix::applicable_edits(
+            Edit::range_replacement(
+                format!(
+                    "{binding}({}).parts",
+                    checker.locator().slice(value.as_ref())
+                ),
+                call.range(),
+            ),
+            [import_edit],
+            Applicability::DisplayOnly,
+        ))
+    });
 }

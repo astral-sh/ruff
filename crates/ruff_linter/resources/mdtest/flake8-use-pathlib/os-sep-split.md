@@ -26,6 +26,19 @@ error[PTH206]: Replace `.split(os.sep)` with `Path.parts`
   |
 8 | "foo/bar/".split(os.sep)
   |            ^^^^^
+help: Replace with `Path(...).parts`
+   |
+3  | from os import sep
+4  + import pathlib
+5  |
+6  | file_name = "foo/bar"
+7  |
+8  | # snapshot: os-sep-split
+   - "foo/bar/".split(os.sep)
+9  + pathlib.Path("foo/bar/").parts
+10 | # error: 12 [os-sep-split] "Replace `.split(os.sep)` with `Path.parts`"
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
 
 Keyword arguments, indexing and slicing do not change the check.
@@ -71,4 +84,45 @@ Other separators and calls specifying a maximum number of splits are accepted.
 "foo/bar/".split(os.sep, 1)
 
 "foo/bar/".split(1, sep=os.sep)
+```
+
+When `Path` has already been imported, the suggestion reuses it.
+
+```py
+from pathlib import Path
+
+# snapshot: os-sep-split
+file_name.split(os.sep)
+
+# snapshot: os-sep-split
+(os.path.abspath(file_name)).split(os.sep)
+```
+
+```snapshot
+error[PTH206]: Replace `.split(os.sep)` with `Path.parts`
+  --> src/mdtest_snippet.py:42:11
+   |
+42 | file_name.split(os.sep)
+   |           ^^^^^
+help: Replace with `Path(...).parts`
+   |
+41 | # snapshot: os-sep-split
+   - file_name.split(os.sep)
+42 + Path(file_name).parts
+43 |
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+error[PTH206]: Replace `.split(os.sep)` with `Path.parts`
+  --> src/mdtest_snippet.py:45:30
+   |
+45 | (os.path.abspath(file_name)).split(os.sep)
+   |                              ^^^^^
+help: Replace with `Path(...).parts`
+   |
+44 | # snapshot: os-sep-split
+   - (os.path.abspath(file_name)).split(os.sep)
+45 + Path(os.path.abspath(file_name)).parts
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
