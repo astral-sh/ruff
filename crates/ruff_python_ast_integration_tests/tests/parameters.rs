@@ -82,10 +82,13 @@ fn positional_parameters_after_kwargs() {
     assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
     let written = parameters.iter().map(|p| p.name().as_str());
     let bound = parameters
-        .iter_in_binding_order()
-        .map(|p| p.name().as_str());
+        .iter_in_binding_order_with_indices()
+        .map(|(index, p)| (index, p.name().as_str()));
     assert_eq!(written.collect::<Vec<_>>(), ["kw", "p", "x", "args", "y"]);
-    assert_eq!(bound.collect::<Vec<_>>(), ["p", "x", "args", "y", "kw"]);
+    assert_eq!(
+        bound.collect::<Vec<_>>(),
+        [(1, "p"), (2, "x"), (3, "args"), (4, "y"), (0, "kw")]
+    );
 }
 
 #[test]
@@ -112,13 +115,13 @@ fn repeated_variadic_parameters() {
     let parameters = function_parameters("def f(*first, *second, **old, **last): ...");
     let written = parameters.iter().map(|p| p.name().as_str());
     let bound = parameters
-        .iter_in_binding_order()
-        .map(|p| p.name().as_str());
+        .iter_in_binding_order_with_indices()
+        .map(|(index, p)| (index, p.name().as_str()));
     assert_eq!(
         written.collect::<Vec<_>>(),
         ["first", "second", "old", "last"]
     );
-    assert_eq!(bound.collect::<Vec<_>>(), ["first", "last"]);
+    assert_eq!(bound.collect::<Vec<_>>(), [(0, "first"), (3, "last")]);
     assert!(parameters.find("second").is_some());
     assert!(parameters.find("old").is_some());
 

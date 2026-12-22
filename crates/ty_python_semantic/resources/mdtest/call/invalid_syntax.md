@@ -45,6 +45,31 @@ def f(**kw: int, x: str) -> int:
 reveal_type(f(1))  # revealed: int
 ```
 
+The diagnostic points to `x` in the original definition even after binding `self` and moving `x`
+before `**kw`.
+
+```py
+class C:
+    # error: [invalid-syntax] "Parameter cannot follow var-keyword parameter"
+    def method(self, **kw: int, x: str) -> None: ...
+
+# snapshot: invalid-argument-type
+C().method(1)
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to bound method `C.method` is incorrect
+  --> src/mdtest_snippet.py:12:12
+   |
+12 | C().method(1)
+   |            ^ Expected `str`, found `Literal[1]`
+info: Method defined here
+ --> src/mdtest_snippet.py:9:9
+  |
+9 |     def method(self, **kw: int, x: str) -> None: ...
+  |         ^^^^^^                  ------ Parameter declared here
+```
+
 ## Non-defaulted after defaulted
 
 We emit a syntax diagnostic for this, but it doesn't cause any problems for binding.

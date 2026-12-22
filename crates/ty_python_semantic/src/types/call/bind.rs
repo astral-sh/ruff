@@ -9326,6 +9326,9 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                             argument_index.and_then(|index| sources.get(index))
                         {
                             parameter.signature_parameter_index = source.parameter_index;
+                            parameter.source_parameter_index = self.signature.parameters()
+                                [source.parameter_index]
+                                .source_parameter_index();
                         }
                     }
 
@@ -9901,8 +9904,8 @@ pub(crate) struct Binding<'db> {
 
     /// The number of leading source parameters consumed while constructing this binding.
     ///
-    /// Parameter matching uses indexes into the rewritten signature, while diagnostic spans use
-    /// this offset to recover indexes into the original function definition.
+    /// Forwarded `ParamSpec` arguments can lack a source index. Use this offset to
+    /// find the corresponding parameter in the original signature.
     source_parameter_index_offset: usize,
 
     /// The type that is (hopefully) callable.
@@ -11248,14 +11251,7 @@ impl<'db> Binding<'db> {
                 reported.push(error);
             }
 
-            error.report_diagnostic(
-                context,
-                node,
-                callable_ty,
-                compound_diag,
-                matching_overload,
-                self.source_parameter_index_offset,
-            );
+            error.report_diagnostic(context, node, callable_ty, compound_diag, matching_overload);
         }
     }
 
@@ -11715,33 +11711,36 @@ impl<'db> ForwardedParameterSource<'db> {
         db: &'db dyn Db,
         parameter: &ParameterContext,
     ) -> Option<usize> {
-        let parameter_index = parameter
-            .source_parameter_index
-            .unwrap_or(parameter.signature_parameter_index + self.parameter_index_offset);
-        self.function
+        let parameters = self
+            .function
             .signature(db)
             .overloads
             .get(self.overload_index)?
-            .parameters()
-            .iter()
-            .any(|source_parameter| {
-                source_parameter.source_parameter_index() == Some(parameter_index)
-            })
-            .then_some(parameter_index)
+            .parameters();
+        if let Some(index) = parameter.source_parameter_index {
+            return parameters
+                .iter()
+                .any(|source| source.source_parameter_index() == Some(index))
+                .then_some(index);
+        }
+
+        // A synthesized parameter may only have a position in the forwarded signature.
+        // Restore the omitted prefix before looking up its declaration.
+        parameters
+            .get(parameter.signature_parameter_index + self.parameter_index_offset)?
+            .source_parameter_index()
     }
 
     /// Locates the matched source overload after restoring omitted receiver and prefix parameters.
     fn parameter_span(self, db: &'db dyn Db, parameter: &ParameterContext) -> (Span, Span) {
-        let parameter_index = self
-            .source_parameter_index(db, parameter)
-            .unwrap_or(parameter.signature_parameter_index + self.parameter_index_offset);
+        let parameter_index = self.source_parameter_index(db, parameter);
         let (overloads, implementation) = self.function.overloads_and_implementation(db);
         overloads
             .get(self.overload_index)
             .copied()
             .or(implementation)
-            .map(|overload| overload.parameter_span(db, Some(parameter_index)))
-            .unwrap_or_else(|| self.function.parameter_span(db, Some(parameter_index)))
+            .map(|overload| overload.parameter_span(db, parameter_index))
+            .unwrap_or_else(|| self.function.parameter_span(db, parameter_index))
     }
 }
 
@@ -12090,7 +12089,6 @@ impl<'db> BindingError<'db> {
         callable_ty: Type<'db>,
         compound_diag: Option<&CompoundDiagnostic<'_, 'db>>,
         matching_overload: Option<&MatchingOverloadLiteral<'_>>,
-        source_parameter_index_offset: usize,
     ) {
         let db = context.db();
         let env = context.program_environment();
@@ -12198,21 +12196,19 @@ impl<'db> BindingError<'db> {
                                 .signature(db)
                                 .parameters()
                                 .iter()
-                                .position(|candidate| {
+                                .find(|candidate| {
                                     if argument_is_positional {
                                         candidate.is_variadic()
                                     } else {
                                         candidate.is_keyword_variadic()
                                     }
                                 })
-                                .unwrap_or(parameter.signature_parameter_index)
+                                .and_then(Parameter::source_parameter_index)
                         } else {
-                            parameter.signature_parameter_index
+                            parameter.source_parameter_index
                         };
-                        let (name_span, parameter_span) = overload_literal.parameter_span(
-                            context.db(),
-                            Some(parameter_index + source_parameter_index_offset),
-                        );
+                        let (name_span, parameter_span) =
+                            overload_literal.parameter_span(db, parameter_index);
                         sub.annotate(Annotation::primary(name_span));
                         sub.annotate(
                             Annotation::secondary(parameter_span)
@@ -12244,10 +12240,8 @@ impl<'db> BindingError<'db> {
                         }
                     }
                 } else if parameter_source.is_none()
-                    && let Some((name_span, parameter_span)) = callable_ty.parameter_span(
-                        context.db(),
-                        Some(parameter.signature_parameter_index + source_parameter_index_offset),
-                    )
+                    && let Some((name_span, parameter_span)) =
+                        callable_ty.parameter_span(context.db(), parameter.source_parameter_index)
                 {
                     let mut sub = SubDiagnostic::new(
                         SubDiagnosticSeverity::Info,
@@ -12345,10 +12339,10 @@ impl<'db> BindingError<'db> {
                     } else {
                         let span = callable_ty.parameter_span(
                             context.db(),
-                            (parameters.0.len() == 1).then(|| {
-                                parameters.0[0].signature_parameter_index
-                                    + source_parameter_index_offset
-                            }),
+                            match parameters.0.as_slice() {
+                                [parameter] => parameter.source_parameter_index,
+                                _ => None,
+                            },
                         );
                         if let Some((_, parameter_span)) = span {
                             let mut sub = SubDiagnostic::new(
@@ -12634,7 +12628,6 @@ impl<'db> BindingError<'db> {
                     callable_ty,
                     compound_diag,
                     matching_overload,
-                    source_parameter_index_offset,
                 );
             }
 
@@ -12645,7 +12638,6 @@ impl<'db> BindingError<'db> {
                     callable_ty,
                     compound_diag,
                     matching_overload,
-                    source_parameter_index_offset,
                 );
             }
 
@@ -12656,7 +12648,6 @@ impl<'db> BindingError<'db> {
                     callable_ty,
                     compound_diag,
                     matching_overload,
-                    source_parameter_index_offset,
                 );
             }
 

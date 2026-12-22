@@ -3651,21 +3651,37 @@ impl Parameters {
     /// the first `*args` and the last `**kwargs`. For `def f(*a, *b, **c, **d): ...`,
     /// it yields `a` and `d`. Use [`Self::iter`] to visit all four parameters.
     pub fn iter_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
+        self.iter_in_binding_order_with_indices()
+            .map(|(_, parameter)| parameter)
+    }
+
+    /// Iterates parameters in [binding order](Self::iter_in_binding_order) with their
+    /// zero-based indices in source order.
+    ///
+    /// For `def f(**kwargs, x): ...`, this yields `(1, x)` and then `(0, kwargs)`.
+    pub fn iter_in_binding_order_with_indices(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (usize, &Parameter)> {
         // Only malformed signatures need regrouping. Repeated variadic parameters
         // also need the fallback even when they're already in order.
         if self.iter().is_sorted_by(|left, right| {
             left.kind < right.kind || (left.kind == right.kind && !left.is_variadic())
         }) {
-            return itertools::Either::Left(self.iter());
+            return itertools::Either::Left(self.iter().enumerate());
         }
 
         itertools::Either::Right(
             self.iter()
-                .filter(|p| p.is_positional_only())
-                .chain(self.iter_positional_or_keyword())
-                .chain(self.vararg())
-                .chain(self.iter_keyword_only())
-                .chain(self.find_kwarg()),
+                .enumerate()
+                .filter(|(_, p)| p.is_positional_only())
+                .chain(
+                    self.iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.is_positional_or_keyword()),
+                )
+                .chain(self.iter().enumerate().find(|(_, p)| p.is_vararg()))
+                .chain(self.iter().enumerate().filter(|(_, p)| p.is_keyword_only()))
+                .chain(self.iter().enumerate().rfind(|(_, p)| p.is_kwarg())),
         )
     }
 

@@ -262,26 +262,6 @@ pub(crate) fn is_implicit_classmethod(function_name: &str) -> bool {
     matches!(function_name, "__init_subclass__" | "__class_getitem__")
 }
 
-/// Looks up the AST parameter at a given index in the signature.
-pub(super) fn parameter_at_index<'a>(
-    module: &ParsedModuleRef,
-    parameters: &'a ast::Parameters,
-    index: usize,
-) -> Option<&'a ast::Parameter> {
-    let parameter = parameters.items.get(index)?;
-    if module.has_valid_syntax() {
-        return Some(parameter);
-    }
-
-    // A leading positional parameter or `*args` always binds first. A leading
-    // `**kwargs` or keyword-only parameter can move later in binding order.
-    // For example, in `def f(**kwargs, x): ...`, `x` binds first.
-    if index == 0 && (parameter.is_positional() || parameter.is_vararg()) {
-        return Some(parameter);
-    }
-    parameters.iter_in_binding_order().nth(index)
-}
-
 /// Look up the function that owns this body scope without querying the semantic index again.
 fn function_node_ref<'db>(
     index: &'db SemanticIndex<'db>,
@@ -864,10 +844,8 @@ impl<'db> OverloadLiteral<'db> {
         let module = parsed_module(db, self.python_file(db)).load(db);
         let func_def = self.node(db, file, &module);
         let range = parameter_index
-            .and_then(|parameter_index| {
-                parameter_at_index(&module, &func_def.parameters, parameter_index)
-                    .map(Ranged::range)
-            })
+            .and_then(|index| func_def.parameters.items.get(index))
+            .map(Ranged::range)
             .unwrap_or(func_def.parameters.range);
         let name_span = span.clone().with_range(func_def.name.range);
         let parameter_span = span.with_range(range);

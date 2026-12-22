@@ -9,7 +9,7 @@ use crate::{
             INVALID_LEGACY_POSITIONAL_PARAMETER, INVALID_TYPE_VARIABLE_DEFAULT,
             UNBOUND_TYPE_VARIABLE,
         },
-        function::{FunctionDecorators, FunctionType, OverloadLiteral, parameter_at_index},
+        function::{FunctionDecorators, FunctionType, OverloadLiteral},
         generics::GenericContext,
         infer_definition_types,
         list_members::all_end_of_scope_members,
@@ -237,12 +237,11 @@ fn check_method_typevar_variance<'db>(
         let range = signature
             .and_then(|signature| {
                 let parameters = signature.parameters().iter().filter_map(|parameter| {
-                    let annotation = parameter_at_index(
-                        context.module(),
-                        &node.parameters,
-                        parameter.source_parameter_index()?,
-                    )?
-                    .annotation()?;
+                    let annotation = node
+                        .parameters
+                        .items
+                        .get(parameter.source_parameter_index()?)?
+                        .annotation()?;
                     // `P.args` and `P.kwargs` both consume `P`, despite having distinct identities.
                     let parameter_type = match parameter.annotated_type() {
                         Type::TypeVar(typevar) if typevar.paramspec_attr(db).is_some() => {
