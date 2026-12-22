@@ -55,12 +55,54 @@ pub(crate) fn replaceable_by_pathlib(
                 return;
             }
 
-            checker.report_diagnostic_if_enabled(
+            if let Some(mut diagnostic) = checker.report_diagnostic_if_enabled(
                 Glob {
                     function: function.to_string(),
                 },
                 range,
-            );
+            ) {
+                if call.arguments.args.len() <= 1
+                    && let Some(pathname) = call.arguments.find_argument_value("pathname", 0)
+                    && !pathname.is_starred_expr()
+                    && !is_keyword_only_argument_non_default(&call.arguments, "recursive")
+                    && !is_keyword_only_argument_non_default(&call.arguments, "include_hidden")
+                    && call.arguments.keywords.iter().all(|kw| {
+                        kw.arg.as_deref().is_some_and(|name| {
+                            matches!(
+                                name,
+                                "pathname" | "root_dir" | "dir_fd" | "recursive" | "include_hidden"
+                            )
+                        })
+                    })
+                {
+                    let root_dir = call
+                        .arguments
+                        .find_keyword("root_dir")
+                        .filter(|kw| !kw.value.is_none_literal_expr())
+                        .map(|kw| checker.locator().slice(&kw.value))
+                        .unwrap_or("");
+
+                    diagnostic.try_set_fix(|| {
+                        let (import_edit, binding) = checker.importer().get_or_import_symbol(
+                            &ImportRequest::import("pathlib", "Path"),
+                            call.start(),
+                            checker.semantic(),
+                        )?;
+
+                        Ok(Fix::applicable_edits(
+                            Edit::range_replacement(
+                                format!(
+                                    "{binding}({root_dir}).glob({})",
+                                    checker.locator().slice(pathname)
+                                ),
+                                call.range(),
+                            ),
+                            [import_edit],
+                            Applicability::DisplayOnly,
+                        ))
+                    });
+                }
+            }
         }
         // PTH208
         ["os", "listdir"] => {
