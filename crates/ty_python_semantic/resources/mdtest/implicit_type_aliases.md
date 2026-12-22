@@ -3232,6 +3232,31 @@ def invalid() -> Root:
     return (1, None, (None, ((("bad", None, None), None),)))  # error: [invalid-explicit-return]
 ```
 
+### Recursive aliases inside `type[...]`
+
+`type[...]` applies to each member of a union separately. We do not support `type[type[...]]` yet,
+but this does not affect the other members of the union.
+
+```py
+from typing import TypeVar, Union
+
+T = TypeVar("T")
+Direct = Union[T, type["Direct"], list["Direct[T]"]]
+
+def inspect(direct: Direct[int]):
+    reveal_type(direct)  # revealed: Direct[int]
+```
+
+The recursion can also go through another alias.
+
+```py
+C = Union[T, "D", list["C[T]"]]
+D = type[C]
+
+def inspect_mutual(c: C[int]):
+    reveal_type(c)  # revealed: C[int]
+```
+
 ### Shared references with changing type arguments
 
 Each alias binds its own type parameter. Traversing a branch wraps that parameter in a list, whether

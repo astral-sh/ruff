@@ -1821,12 +1821,25 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 }
                 _ => slice_ty,
             };
-            SubclassOfType::try_from_instance(db, env, slice_ty).unwrap_or_else(|unsupported| {
-                match unsupported {
-                    Type::Callable(_) => invalid_type_argument(builder, slice),
-                    _ => todo_type!("unsupported type[X] special form"),
-                }
-            })
+            let mut has_callable = false;
+            let mut subclass_of = |ty: Type<'db>| {
+                SubclassOfType::try_from_instance(db, env, ty).unwrap_or_else(|unsupported| {
+                    has_callable |= matches!(unsupported, Type::Callable(_));
+                    todo_type!("unsupported type[X] special form")
+                })
+            };
+            // Convert each union element separately. If one unsupported element replaced the whole
+            // result, `A = Union[T, "B", list["A[T]"]]; B = type[A]` would never converge: `B`
+            // would alternate between a union and a single `Todo` as `A` gains and loses `type[...]`.
+            let ty = match slice_ty {
+                Type::Union(union) => union.map(db, env, |element| subclass_of(*element)),
+                _ => subclass_of(slice_ty),
+            };
+            if has_callable {
+                invalid_type_argument(builder, slice)
+            } else {
+                ty
+            }
         };
 
         let infer_type_argument = |builder: &mut Self, slice: &ast::Expr| {
