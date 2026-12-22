@@ -773,7 +773,7 @@ impl<'db> Type<'db> {
     }
 
     /// Display the value of a literal without the surrounding `Literal[...]`.
-    pub(super) fn display_literal_value_with<'env>(
+    pub(crate) fn display_literal_value_with<'env>(
         self,
         db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,

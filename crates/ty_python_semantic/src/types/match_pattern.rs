@@ -1,6 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use crate::{Db, FxOrderSet, ProgramEnvironment};
+use crate::{Db, FxIndexMap, FxOrderSet, ProgramEnvironment};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashMap;
@@ -12,6 +12,7 @@ use ty_python_core::predicate::{
 
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
+use crate::types::enums::enum_member_literals;
 use crate::types::equality::{
     ComparisonSoundnessPolicy, enum_has_distinct_member_equality, evaluate_type_equality,
     is_same_enum_domain,
@@ -22,9 +23,9 @@ use crate::types::tuple::TupleType;
 use crate::types::visitor::any_over_type;
 use crate::types::{
     CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
-    IntersectionType, KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type,
-    TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type,
-    equality_truthiness, infer_same_file_expression_type,
+    IntersectionType, KnownClass, LiteralValueTypeKind, Parameter, Parameters, Signature,
+    SpecialFormType, Type, TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionType,
+    binding_type, equality_truthiness, infer_same_file_expression_type,
 };
 
 /// Identifies a pattern by its address and subject type without hashing the pattern subtree.
@@ -1494,4 +1495,182 @@ fn build_definite_sequence_pattern_type<'db>(
             element_types.into_iter(),
         ))
     }
+}
+
+/// Controls whether [`match_subject_values`] requires an exhaustive enumeration of every possible
+/// value or allows partial results.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MatchValueMode {
+    /// Return `None` if any branch has values that cannot be enumerated (such as `int` or `Flag`).
+    Exhaustive,
+    /// Collect all enumerable values, skipping non-finite branches and including named `Flag` members.
+    Completion,
+}
+
+pub(crate) fn match_subject_values<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    mode: MatchValueMode,
+) -> Option<Vec<Type<'db>>> {
+    // Three inline slots balance detector size against heap allocations for active visits.
+    // In 115 calls to `match_subject_values` in `non_exhaustive_match.md`, the third slot reduced
+    // the number of calls where the active visit stack spilled to the heap from 12 to 4.
+    // A fourth slot reduced it to 1. Each extra slot added 64 bytes per detector on aarch64
+    // Linux. Ecosystem profiling also led to a capacity of three for single `Type` keys in
+    // https://github.com/astral-sh/ruff/pull/26181.
+    type ValuesVisitor<'db> = CycleDetector<'db, (), Type<'db>, Option<Vec<Type<'db>>>, 3>;
+
+    fn union_values<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        elements: impl IntoIterator<Item = Type<'db>>,
+        mode: MatchValueMode,
+        visitor: &ValuesVisitor<'db>,
+    ) -> Option<Vec<Type<'db>>> {
+        // Different union elements can yield the same value with different flags.
+        // For example, `True` is promotable when expanding `bool` and unpromotable
+        // in `Literal[True]`. Key by literal kind to ignore these flags and keep
+        // each value's first occurrence. Only Python's `None` has no literal kind here.
+        let mut values = FxIndexMap::default();
+        for element in elements {
+            let Some(literals) = visit(db, env, element, mode, visitor) else {
+                if mode == MatchValueMode::Exhaustive {
+                    return None;
+                }
+                continue;
+            };
+            for value in literals {
+                values.entry(value.as_literal_value_kind()).or_insert(value);
+            }
+        }
+        Some(values.into_values().collect())
+    }
+
+    // Reuse completed expansions because a type variable's bound can reach the same
+    // alias along exponentially many paths.
+    fn visit<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        mode: MatchValueMode,
+        visitor: &ValuesVisitor<'db>,
+    ) -> Option<Vec<Type<'db>>> {
+        let recurse = |ty| visit(db, env, ty, mode, visitor);
+
+        match ty {
+            Type::Union(union) => visitor.visit(db, ty, || {
+                union_values(db, env, union.elements(db).iter().copied(), mode, visitor)
+            }),
+
+            Type::Intersection(intersection) => visitor.visit(db, ty, || {
+                let mut candidates = match mode {
+                    MatchValueMode::Exhaustive => {
+                        intersection.iter_positive(db).find_map(recurse)?
+                    }
+                    MatchValueMode::Completion => {
+                        union_values(db, env, intersection.iter_positive(db), mode, visitor)?
+                    }
+                };
+                candidates.retain(|candidate| !candidate.is_disjoint_from(db, env, ty));
+                Some(candidates)
+            }),
+
+            Type::NominalInstance(_) if ty.is_none(db) => Some(vec![ty]),
+
+            Type::NominalInstance(_) if ty.is_bool(db) => {
+                Some(vec![Type::bool_literal(true), Type::bool_literal(false)])
+            }
+
+            Type::NominalInstance(instance) => {
+                let class = instance.class_literal(db, env);
+                match mode {
+                    MatchValueMode::Exhaustive => {
+                        enum_member_literals(db, class).map(Iterator::collect)
+                    }
+                    MatchValueMode::Completion => {
+                        Some(class.into_enum_class(db)?.member_literals(db).collect())
+                    }
+                }
+            }
+
+            Type::LiteralValue(literal) => match literal.kind() {
+                LiteralValueTypeKind::Int(_)
+                | LiteralValueTypeKind::Bool(_)
+                | LiteralValueTypeKind::String(_)
+                | LiteralValueTypeKind::Bytes(_)
+                | LiteralValueTypeKind::Enum(_) => Some(vec![ty]),
+                LiteralValueTypeKind::LiteralString => None,
+            },
+
+            Type::EnumComplement(complement) => visitor.visit(db, ty, || {
+                let mut values = Vec::new();
+                for value in complement.remaining_literal_types(db, env) {
+                    if !value.is_never() {
+                        values.extend(recurse(value)?);
+                    }
+                }
+                Some(values)
+            }),
+
+            Type::TypeAlias(alias) => visitor.visit(db, ty, || recurse(alias.value_type(db))),
+
+            Type::Recursive(recursive) => visitor.visit(db, ty, || {
+                let unfolded = recursive
+                    .unfold(db, &recursive.environment(db))
+                    .into_unfolded()?;
+                recurse(unfolded)
+            }),
+
+            Type::TypeVar(typevar) => visitor.visit(db, ty, || {
+                let bounds = typevar.typevar(db).bound_or_constraints(db, env)?;
+                if mode == MatchValueMode::Completion
+                    && let TypeVarBoundOrConstraints::Constraints(constraints) = bounds
+                {
+                    return union_values(
+                        db,
+                        env,
+                        constraints.elements(db).iter().copied(),
+                        mode,
+                        visitor,
+                    );
+                }
+                recurse(bounds.as_type(db, env))
+            }),
+
+            Type::NewTypeInstance(newtype) => {
+                visitor.visit(db, ty, || recurse(newtype.concrete_base_type(db)))
+            }
+
+            Type::Dynamic(_)
+            | Type::Divergent(_)
+            | Type::RecursiveVar(_)
+            | Type::Never
+            | Type::FunctionLiteral(_)
+            | Type::BoundMethod(_)
+            | Type::KnownBoundMethod(_)
+            | Type::WrapperDescriptor(_)
+            | Type::DataclassDecorator(_)
+            | Type::DataclassTransformer(_)
+            | Type::Callable(_)
+            | Type::ModuleLiteral(_)
+            | Type::ClassLiteral(_)
+            | Type::GenericAlias(_)
+            | Type::SubclassOf(_)
+            | Type::ProtocolInstance(_)
+            | Type::SpecialForm(_)
+            | Type::KnownInstance(_)
+            | Type::PropertyInstance(_)
+            | Type::SlotDescriptor(_)
+            | Type::AlwaysTruthy
+            | Type::AlwaysFalsy
+            | Type::BoundSuper(_)
+            | Type::TypeIs(_)
+            | Type::TypeGuard(_)
+            | Type::TypeForm(_)
+            | Type::TypedDict(_) => None,
+        }
+    }
+
+    visit(db, env, ty, mode, &ValuesVisitor::new(None)).filter(|values| !values.is_empty())
 }

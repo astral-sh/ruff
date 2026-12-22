@@ -309,6 +309,16 @@ pub(crate) fn type_narrowed_after_pattern<'db>(
         type_narrowed_after_pattern(db, checkpoint, expansion);
     }
     let incoming = type_narrowed_by_previous_patterns(db, predicate, expansion);
+    match_case_fallthrough_type(db, predicate, incoming)
+}
+
+/// Return the values of `incoming` that can reach the next case: those the case's pattern doesn't
+/// match, plus those its guard rejects.
+pub(crate) fn match_case_fallthrough_type<'db>(
+    db: &'db dyn Db,
+    predicate: PatternPredicate<'db>,
+    incoming: Type<'db>,
+) -> Type<'db> {
     let on_pattern_failure = type_narrowed_by_pattern(db, predicate, incoming);
 
     // If pattern failure already leaves the entire incoming type, guard failure cannot add any
