@@ -247,6 +247,89 @@ help: Convert to f-string
   |
 ```
 
+## Arguments that would misparse are parenthesized
+
+Inside a replacement field, a leading `{` is read as an escaped brace and a lambda's `:` is read as
+the start of the format specifier, so such arguments are wrapped in parentheses.
+
+```py
+"{}".format(lambda: 1)  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:1:1
+  |
+1 | "{}".format(lambda: 1)  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+  - "{}".format(lambda: 1)  # snapshot: str-format
+1 + f"{(lambda: 1)}"  # snapshot: str-format
+2 | "{.__name__}".format(lambda: 1)  # snapshot: str-format
+  |
+```
+
+A lambda is also wrapped when the field accesses an attribute:
+
+```py
+"{.__name__}".format(lambda: 1)  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | "{.__name__}".format(lambda: 1)  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+1 | "{}".format(lambda: 1)  # snapshot: str-format
+  - "{.__name__}".format(lambda: 1)  # snapshot: str-format
+2 + f"{(lambda: 1).__name__}"  # snapshot: str-format
+3 | "{}".format({} | {})  # snapshot: str-format
+  |
+```
+
+An argument that merely starts with a dictionary or set display needs parentheses too:
+
+```py
+"{}".format({} | {})  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:3:1
+  |
+3 | "{}".format({} | {})  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+2 | "{.__name__}".format(lambda: 1)  # snapshot: str-format
+  - "{}".format({} | {})  # snapshot: str-format
+3 + f"{({} | {})}"  # snapshot: str-format
+4 | "{}".format({1: 2}.keys())  # snapshot: str-format
+  |
+```
+
+```py
+"{}".format({1: 2}.keys())  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | "{}".format({1: 2}.keys())  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+3 | "{}".format({} | {})  # snapshot: str-format
+  - "{}".format({1: 2}.keys())  # snapshot: str-format
+4 + f"{({1: 2}.keys())}"  # snapshot: str-format
+  |
+```
+
 ## Valid conversions are unaffected
 
 ```py
