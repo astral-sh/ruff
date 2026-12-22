@@ -42,25 +42,23 @@ from math import Iterable
 reveal_type(Iterable)  # revealed: Unknown
 ```
 
-## Implicit re-exports in runtime modules
+## Implicit re-exports in Python modules
 
-By default, names imported in a `.py` file are available to other modules without an explicit
-re-export.
+By default, `from api import Path` works even if `api.py` only imported `Path` for its own use. We
+call this an **implicit re-export**.
 
 `api.py`:
 
 ```py
-import math
+from pathlib import Path
 ```
-
-`main.py`:
 
 ```py
 import api
-from api import math
+from api import Path
 
-reveal_type(math)  # revealed: <module 'math'>
-reveal_type(api.math)  # revealed: <module 'math'>
+reveal_type(Path)  # revealed: <class 'Path'>
+reveal_type(api.Path)  # revealed: <class 'Path'>
 ```
 
 ## Checking for implicit re-exports
@@ -70,109 +68,87 @@ reveal_type(api.math)  # revealed: <module 'math'>
 implicit-reexport = "error"
 ```
 
-### Named imports and module attributes
+### Named imports and attribute access
 
-The rule reports uses of implicitly re-exported names while preserving their types.
-
-`models.py`:
-
-```py
-class User: ...
-```
+If `api` stops using `Path` and removes the import, `main.py` breaks. With `implicit-reexport`
+enabled, we flag the import in `main.py` but still infer the type of `FilePath`.
 
 `api.py`:
 
 ```py
-import models
-from models import User
+from pathlib import Path
 ```
 
 `main.py`:
 
 ```py
-import api
+from api import Path as FilePath  # snapshot: implicit-reexport
 
-# snapshot: implicit-reexport
-from api import User
-from api import models as data  # error: [implicit-reexport]
-
-reveal_type(User)  # revealed: <class 'User'>
-reveal_type(data)  # revealed: <module 'models'>
-# error: [implicit-reexport]
-reveal_type(api.User)  # revealed: <class 'User'>
-
-def make_user() -> api.User:  # error: [implicit-reexport]
-    return User()
+reveal_type(FilePath)  # revealed: <class 'Path'>
 ```
 
 ```snapshot
-error[implicit-reexport]: Module `api` does not explicitly export `User`
- --> src/main.py:4:17
+error[implicit-reexport]: Module `api` does not explicitly export `Path`
+ --> src/main.py:1:17
   |
-4 | from api import User
+1 | from api import Path as FilePath  # snapshot: implicit-reexport
   |                 ^^^^
   |
- ::: src/api.py:2:20
+ ::: src/api.py:1:21
   |
-2 | from models import User
-  |                    ---- Imported here
-help: Import the name directly from its defining module or add `User` to `api.__all__`
+1 | from pathlib import Path
+  |                     ---- Imported here
+help: Import the name directly from its defining module or add `Path` to `api.__all__`
 ```
 
-### Attribute access on a union of modules
+We also check attribute access, including in type annotations. If both `api` and `cli` implicitly
+re-export `Path`, we report a single error for `module.Path`.
 
-One attribute access produces one diagnostic even when both modules implicitly re-export the name.
-
-`a.py`:
+`cli.py`:
 
 ```py
-import math
+from pathlib import Path
 ```
 
-`b.py`:
-
 ```py
-import math
-```
+import api
+import cli
 
-`main.py`:
+# error: [implicit-reexport]
+reveal_type(api.Path)  # revealed: <class 'Path'>
 
-```py
-import a
-import b
+def read(path: api.Path) -> str:  # error: [implicit-reexport]
+    return path.read_text()
 
-def f(flag: bool):
-    module = a if flag else b
-    return module.math.sqrt(4)  # error: [implicit-reexport]
+module = api if input() else cli
+module.Path(".")  # error: [implicit-reexport]
 ```
 
 ### Explicit re-exports
 
-A redundant alias or an entry in `__all__` marks a re-export as explicit. Renaming an import alone
-doesn't.
+A redundant alias like `Path as Path` makes a re-export explicit. If `api` renames an import, it can
+explicitly re-export it by listing the new name in `__all__`, as it does for `cwd`.
 
 `api.py`:
 
 ```py
-import math as math
-import sys as system
-import os as operating_system
+import os as os
 from pathlib import Path as Path
+from os import getcwd as cwd, listdir as ls
 
-__all__ = ["system"]
+__all__ = ["cwd"]
 ```
 
-`main.py`:
-
 ```py
-from api import math, system, Path  # ok
-from api import operating_system  # error: [implicit-reexport]
+from api import os, Path, cwd  # ok
+from api import ls  # error: [implicit-reexport]
 from api import *  # ok
 ```
 
 ### Wildcard imports
 
-A wildcard import produces one diagnostic even when it imports multiple implicit re-exports.
+`api` implicitly re-exports both `math` and `sys`. We report a single error on the `*` and use
+`math` as an example.
 
 `api.py`:
 
@@ -204,237 +180,176 @@ error[implicit-reexport]: Module `api` does not explicitly export `math`
 help: Import the names you need directly or list all public names in `api.__all__`
 ```
 
-### Wildcard imports with a computed `__all__`
+### A computed `__all__`
 
-When the exporting module always defines `__all__`, the wildcard imports only names it explicitly
-lists. Even if ty can't determine the contents of the list, it shouldn't flag `_math`.
+Here `api` builds `__all__` from its public names, leaving out `_math`. Even when we can't determine
+the contents of `__all__`, we know that every name it lists is an explicit export.
 
 `api.py`:
 
 ```py
 import math as _math
 
-x = 1
-__all__ = [name for name in ("x",)]
+pi = _math.pi
+__all__ = [name for name in globals() if not name.startswith("_")]
 ```
-
-`main.py`:
 
 ```py
 from api import *  # ok
 
-reveal_type(x)  # revealed: Literal[1]
+reveal_type(pi)  # revealed: float
+```
+
+### Reassigning an imported name
+
+`settings` overrides `retries`, so only `timeout` is an implicit re-export. Once the caller assigns
+to `settings.timeout`, subsequent reads see the new value.
+
+`defaults.py`:
+
+```py
+retries: int = 3
+timeout: int = 30
+```
+
+`settings.py`:
+
+```py
+from defaults import retries, timeout
+
+retries = 0
+```
+
+```py
+import settings
+from settings import retries  # ok
+
+reveal_type(retries)  # revealed: Literal[0]
+
+# error: [implicit-reexport]
+reveal_type(settings.timeout)  # revealed: int
+
+settings.timeout = 5
+reveal_type(settings.timeout)  # revealed: Literal[5]
+```
+
+### Conditional imports
+
+We flag the import of `retries` even though only one branch imports it from `defaults`. Both
+branches contribute to its inferred type. We allow the import of `timeout` because `settings`
+declares its type on both branches.
+
+`defaults.py`:
+
+```py
+retries = 3
+timeout = 30
+```
+
+`settings.py`:
+
+```py
+if input():
+    retries = 0
+    timeout: int = 5
+else:
+    timeout: int
+    from defaults import retries, timeout
+```
+
+```py
+from settings import retries  # error: [implicit-reexport]
+from settings import timeout  # ok
+
+reveal_type(retries)  # revealed: Literal[0, 3]
+reveal_type(timeout)  # revealed: int
+```
+
+### Module-level `__getattr__`
+
+`settings` looks up `HOME` in the environment. Only `os` comes from an import.
+
+`settings.py`:
+
+```py
+import os
+
+def __getattr__(name: str) -> str:
+    return os.environ[name]
+```
+
+```py
+import settings
+from settings import HOME
+from settings import os  # error: [implicit-reexport]
+
+reveal_type(HOME)  # revealed: str
+reveal_type(settings.HOME)  # revealed: str
 ```
 
 ### Package submodules
 
-A submodule can be imported directly even if the package also imports it. Replacing the submodule's
-type with `Any` preserves this behavior.
+`from pkg import client` imports the submodule directly. It doesn't depend on the import in
+`pkg/__init__.py`. The same holds for `generated` when we replace its type with `Any`.
 
 ```toml
 [rules]
 implicit-reexport = "error"
 
 [analysis]
-replace-imports-with-any = ["pkg.child"]
+replace-imports-with-any = ["pkg.generated"]
 ```
 
 `pkg/__init__.py`:
 
 ```py
-from . import other
-import pkg.child as child
+from . import client
+import pkg.generated as generated
 ```
 
-`pkg/child.py`:
+`pkg/client.py`:
 
 ```py
 ```
 
-`pkg/other.py`:
+`pkg/generated.py`:
 
 ```py
 ```
 
-`main.py`:
-
 ```py
-from pkg import other, child
+from pkg import client, generated
 
-reveal_type(other)  # revealed: <module 'pkg.other'>
-reveal_type(child)  # revealed: Any
+reveal_type(client)  # revealed: <module 'pkg.client'>
+reveal_type(generated)  # revealed: Any
 ```
 
-### A submodule shadows an imported name
+### A submodule shadows an import
 
-Importing `pkg.child` makes the submodule available even though the package also binds `child` to an
-unrelated import.
+Initially, `pkg.json` refers to the standard library module. After `import pkg.json`, both forms of
+`from` import give us the submodule.
 
 `pkg/__init__.py`:
 
 ```py
-import math as child
+import json
 ```
 
-`pkg/child.py`:
+`pkg/json.py`:
 
 ```py
 ```
 
-`main.py`:
-
 ```py
-import pkg.child
-from pkg import child
+import pkg.json
+from pkg import json  # ok
+
+reveal_type(pkg.json)  # revealed: <module 'pkg.json'>
+reveal_type(json)  # revealed: <module 'pkg.json'>
+
 from pkg import *  # ok
 
-reveal_type(pkg.child)  # revealed: <module 'pkg.child'>
-reveal_type(child)  # revealed: <module 'pkg.child'>
-```
-
-### Module-level `__getattr__`
-
-A module can provide attributes dynamically without importing them.
-
-`api.py`:
-
-```py
-import math
-
-def __getattr__(name: str) -> int:
-    return 0
-```
-
-`main.py`:
-
-```py
-import api
-from api import dynamic
-from api import math  # error: [implicit-reexport]
-
-reveal_type(dynamic)  # revealed: int
-reveal_type(api.dynamic)  # revealed: int
-reveal_type(math)  # revealed: <module 'math'>
-```
-
-### Overwritten imports
-
-Only the binding that reaches the end of the module is visible to importers.
-
-`api.py`:
-
-```py
-import math
-
-math = 0
-```
-
-`main.py`:
-
-```py
-from api import math  # ok
-from api import *  # ok
-
-reveal_type(math)  # revealed: Literal[0]
-```
-
-### Overwriting an attribute in the importing module
-
-After the caller assigns to `api.value`, reading it uses the caller's value.
-
-`source.py`:
-
-```py
-value: int = 1
-```
-
-`api.py`:
-
-```py
-from source import value
-```
-
-`main.py`:
-
-```py
-import api
-
-api.value = 2
-reveal_type(api.value)  # revealed: Literal[2]
-```
-
-### Declared names
-
-A declaration supplies the public type even if an import later binds the name. The same applies when
-both branches declare the name.
-
-`source.py`:
-
-```py
-x = 1
-y = 2
-```
-
-`api.py`:
-
-```py
-x: int = 0
-if input():
-    y: int = 0
-else:
-    y: int = 1
-from source import x, y
-```
-
-`main.py`:
-
-```py
-from api import x, y  # ok
-
-reveal_type(x)  # revealed: int
-reveal_type(y)  # revealed: int
-```
-
-### Conditional re-exports
-
-When just one branch relies on an implicit re-export, both branches still contribute to the type.
-
-`api.py`:
-
-```py
-def coinflip() -> bool:
-    return True
-
-if coinflip():
-    import math
-else:
-    math = None
-```
-
-`main.py`:
-
-```py
-from api import math  # error: [implicit-reexport]
-
-reveal_type(math)  # revealed: <module 'math'> | None
-```
-
-### Stub files
-
-Names that a stub imports without re-exporting remain unavailable.
-
-`api.pyi`:
-
-```pyi
-import math
-```
-
-`main.py`:
-
-```py
-from api import math  # error: [missing-module-member]
-
-reveal_type(math)  # revealed: Unknown
+reveal_type(json)  # revealed: <module 'pkg.json'>
 ```
 
 ## Re-exported symbols in stub files
@@ -467,7 +382,13 @@ from typing import Any as Any, Literal as Literal
 
 ## Non-exported symbols in stub files
 
-Here, none of the symbols are being re-exported in the stub file.
+An import in a stub is private unless the stub explicitly re-exports it. Even with
+`implicit-reexport` enabled, we report a missing member and infer `Unknown`.
+
+```toml
+[rules]
+implicit-reexport = "error"
+```
 
 ```py
 # error: 15 [missing-module-member] "Module `b` has no member `foo`"
