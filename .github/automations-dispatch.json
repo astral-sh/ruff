@@ -30,7 +30,7 @@
       "allow_draft": true,
       "workflow": "promote-pull-request.yml",
       "inputs": {
-        "promotion_label": "/label/name"
+        "promotion-label": "/label/name"
       }
     },
     {
