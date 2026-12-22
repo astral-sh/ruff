@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{self as ast, Expr, ExprLambda, Parameter, visitor};
+use ruff_python_ast::{self as ast, ArgOrKeyword, Expr, ExprLambda, visitor};
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
@@ -94,17 +94,6 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
         }
     }
 
-    // If at least one of the lambda parameters has a default value, abort. We can't know if the
-    // defaults provided by the lambda are the same as the defaults provided by the inner
-    // function.
-    if parameters.as_ref().is_some_and(|parameters| {
-        parameters
-            .iter_positional_or_keyword()
-            .any(Parameter::has_default)
-    }) {
-        return;
-    }
-
     match parameters.as_ref() {
         None => {
             if !arguments.is_empty() {
@@ -112,93 +101,46 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
             }
         }
         Some(parameters) => {
-            // Collect all starred arguments (e.g., `lambda *args: func(*args)`).
-            let call_varargs: Vec<&Expr> = arguments
-                .args
-                .iter()
-                .filter_map(|arg| {
-                    if let Expr::Starred(ast::ExprStarred { value, .. }) = arg {
-                        Some(value.as_ref())
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>();
-
-            // Collect all keyword arguments (e.g., `lambda x, y: func(x=x, y=y)`).
-            let call_kwargs: Vec<&Expr> = arguments
-                .keywords
-                .iter()
-                .map(|kw| &kw.value)
-                .collect::<Vec<_>>();
-
-            // Collect all positional arguments (e.g., `lambda x, y: func(x, y)`).
-            let call_posargs: Vec<&Expr> = arguments
-                .args
-                .iter()
-                .filter(|arg| !arg.is_starred_expr())
-                .collect::<Vec<_>>();
-
+            let mut positional = parameters.iter_positional_or_keyword();
+            let mut starred = None;
+            let mut keyword = None;
+            for argument in arguments.iter_source_order() {
+                let (slot, value) = match argument {
+                    ArgOrKeyword::Arg(arg) => match arg {
+                        // Match positional arguments in order (e.g., `lambda x, y: func(x, y)`).
+                        Expr::Name(name) => {
+                            let Some(parameter) = positional.next() else {
+                                return;
+                            };
+                            // We can't know if the defaults provided by the lambda are the same as
+                            // the defaults provided by the inner function.
+                            if parameter.has_default()
+                                || parameter.name.as_str() != name.id.as_str()
+                            {
+                                return;
+                            }
+                            continue;
+                        }
+                        // Ex) `lambda *args: func(*args)`
+                        Expr::Starred(arg) => (&mut starred, arg.value.as_ref()),
+                        _ => return,
+                    },
+                    // A call can pass keywords by name (e.g., `lambda x, y: func(x=x, y=y)`)
+                    // or unpack them (e.g., `lambda **kwargs: func(**kwargs)`).
+                    ArgOrKeyword::Keyword(arg) => (&mut keyword, &arg.value),
+                };
+                let Some(name) = value.as_name_expr() else {
+                    return;
+                };
+                if slot.replace(name.id.as_str()).is_some() {
+                    return;
+                }
+            }
             let (vararg, kwarg) = parameters.variadics();
-
-            // Ex) `lambda **kwargs: func(**kwargs)`
-            match kwarg {
-                None => {
-                    if !call_kwargs.is_empty() {
-                        return;
-                    }
-                }
-                Some(kwarg) => {
-                    let [call_kwarg] = &call_kwargs[..] else {
-                        return;
-                    };
-
-                    let Expr::Name(ast::ExprName { id, .. }) = call_kwarg else {
-                        return;
-                    };
-
-                    if id.as_str() != kwarg.name.as_str() {
-                        return;
-                    }
-                }
-            }
-
-            // Ex) `lambda *args: func(*args)`
-            match vararg {
-                None => {
-                    if !call_varargs.is_empty() {
-                        return;
-                    }
-                }
-                Some(vararg) => {
-                    let [call_vararg] = &call_varargs[..] else {
-                        return;
-                    };
-
-                    let Expr::Name(ast::ExprName { id, .. }) = call_vararg else {
-                        return;
-                    };
-
-                    if id.as_str() != vararg.name.as_str() {
-                        return;
-                    }
-                }
-            }
-
-            // Ex) `lambda x, y: func(x, y)`
-            let mut lambda_posargs = parameters.iter_positional_or_keyword();
-            for arg in call_posargs {
-                let Some(param) = lambda_posargs.next() else {
-                    return;
-                };
-                let Expr::Name(ast::ExprName { id, .. }) = arg else {
-                    return;
-                };
-                if id.as_str() != param.name.as_str() {
-                    return;
-                }
-            }
-            if lambda_posargs.next().is_some() {
+            if positional.next().is_some()
+                || vararg.map(|param| param.name.as_str()) != starred
+                || kwarg.map(|param| param.name.as_str()) != keyword
+            {
                 return;
             }
         }
