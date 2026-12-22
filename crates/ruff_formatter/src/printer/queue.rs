@@ -81,8 +81,9 @@ impl<'a> Queue<'a> for PrintQueue<'a> {
         elements.next().or_else(
             #[cold]
             || loop {
-                // Replaying the last line break of a slice after a line suffix
-                // can leave multiple exhausted slices above the remaining content.
+                // Popping the last element of a slice leaves the exhausted slice
+                // on the stack. Another slice can be pushed on top of it before
+                // the next pop, so multiple consecutive slices may be exhausted.
                 self.element_slices.pop();
                 let elements = self.element_slices.last_mut()?;
                 if let Some(element) = elements.next() {
