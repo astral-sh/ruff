@@ -579,6 +579,19 @@ impl<'db> KnownInstanceType<'db> {
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
         match self {
+            KnownInstanceType::TypeVar(_)
+                if matches!(
+                    type_mapping,
+                    TypeMapping::Promote(
+                        PromotionMode::On,
+                        PromotionKind::Regular {
+                            promote_typevars: true
+                        }
+                    )
+                ) =>
+            {
+                self.instance_fallback(db, visitor.env)
+            }
             KnownInstanceType::TypeVar(typevar) => match type_mapping {
                 TypeMapping::BindLegacyTypevars(binding_context) => {
                     Type::TypeVar(BoundTypeVarInstance::new(
@@ -634,7 +647,7 @@ impl<'db> KnownInstanceType<'db> {
                 ))
             }
             KnownInstanceType::Range { .. } => match type_mapping {
-                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular) => {
+                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. }) => {
                     self.instance_fallback(db, visitor.env)
                 }
                 _ => Type::KnownInstance(self),

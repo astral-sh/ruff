@@ -20,6 +20,7 @@ from typing import Annotated
 def f[T]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
     reveal_type(T)  # revealed: <TypeVar instance 'T'>
+    reveal_type([T])  # revealed: list[TypeVar]
     reveal_type(T.__name__)  # revealed: Literal["T"]
 
     # For types containing `T`, ty's display can differ from Python's `repr()`. The spelling of
