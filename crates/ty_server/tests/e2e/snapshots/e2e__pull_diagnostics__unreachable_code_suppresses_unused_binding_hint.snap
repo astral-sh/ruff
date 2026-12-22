@@ -16,6 +16,25 @@ expression: diagnostics
           "character": 9
         }
       },
+      "severity": 2,
+      "code": "unreachable-code",
+      "codeDescription": {
+        "href": "https://ty.dev/rules#unreachable-code"
+      },
+      "source": "ty",
+      "message": "This statement will never run"
+    },
+    {
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 4
+        },
+        "end": {
+          "line": 2,
+          "character": 9
+        }
+      },
       "severity": 4,
       "source": "ty",
       "message": "Code is always unreachable",

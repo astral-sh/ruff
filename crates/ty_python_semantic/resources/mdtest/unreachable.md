@@ -7,47 +7,299 @@ do not emit (incorrect) diagnostics in unreachable code.
 
 ## Detecting unreachable code
 
-In this section, we look at various scenarios how sections of code can become unreachable. We should
-eventually introduce a new diagnostic that would detect unreachable code. In an editor/LSP context,
-there are ways to 'gray out' sections of code, which is helpful for blocks of code that are not
-'dead' code, but inactive under certain conditions, like platform-specific code.
+ty reports `unreachable-code` on the first statement after an unconditional exit from a block. In an
+editor, ty grays out the entire unreachable region. It also grays out code that is unreachable only
+under certain conditions, like platform-specific code.
 
 ### Terminal statements
 
-In the following examples, the `print` statements are definitely unreachable.
+Statements after a `return`, `raise`, `break`, or `continue` in the same block are unreachable.
 
 ```py
 def f1():
     return
-
-    # TODO: we should mark this as unreachable
-    print("unreachable")
+    print("unreachable")  # error: [unreachable-code]
 
 def f2():
-    raise Exception()
+    raise TypeError
+    print("unreachable")  # snapshot: unreachable-code
+```
 
-    # TODO: we should mark this as unreachable
-    print("unreachable")
+```snapshot
+warning[unreachable-code]: Code is unreachable
+ --> src/mdtest_snippet.py:7:5
+  |
+6 |     raise TypeError
+  |     --------------- Execution cannot continue past this statement
+7 |     print("unreachable")  # snapshot: unreachable-code
+  |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+```
 
+```py
 def f3():
     while True:
         break
-
-        # TODO: we should mark this as unreachable
-        print("unreachable")
+        print("unreachable")  # error: [unreachable-code]
+    print("reachable")  # ok
 
 def f4():
     for _ in range(10):
         continue
+        print("unreachable")  # error: [unreachable-code]
+```
 
-        # TODO: we should mark this as unreachable
-        print("unreachable")
+An `if` statement can also prevent execution from continuing if every branch exits. We report only
+the first unreachable statement in each block, even if another terminal statement follows.
+
+```py
+def f(flag: bool):
+    if flag:
+        return
+        print("unreachable")  # ty: ignore[unreachable-code]
+    else:
+        raise ValueError
+    print("unreachable")  # snapshot: unreachable-code
+    return
+    print("still unreachable")
+```
+
+```snapshot
+warning[unreachable-code]: Code is unreachable
+  --> src/mdtest_snippet.py:24:5
+   |
+20 |         return
+   |         ------ All branches have terminal statements
+21 |         print("unreachable")  # ty: ignore[unreachable-code]
+22 |     else:
+23 |         raise ValueError
+   |         ---------------- Another branch exits here
+24 |     print("unreachable")  # snapshot: unreachable-code
+   |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+```
+
+Whether an `assert` raises depends on its condition. The `unreachable-code` rule doesn't evaluate
+that condition, even when it's the literal `False`.
+
+```toml
+[rules]
+# Enabled to show how it interacts with `unreachable-code`.
+redundant-condition-strict = "error"
+```
+
+```py
+def literal():
+    # TODO: Report `redundant-condition` or `redundant-condition-strict` here.
+    assert False
+    print("unreachable")  # ok
+
+def variable():
+    not_true = False
+    # TODO: Report `redundant-condition` or `redundant-condition-strict` here.
+    assert not_true
+    print("unreachable")  # ok
+```
+
+### Exhaustive `match` statements
+
+An unguarded wildcard matches every remaining value. If every case returns, the statement after the
+`match` is unreachable.
+
+```py
+def f(x):
+    match x:
+        case int():
+            return
+        case _:
+            return
+    print("unreachable")  # snapshot: unreachable-code
+```
+
+```snapshot
+warning[unreachable-code]: Code is unreachable
+ --> src/mdtest_snippet.py:7:5
+  |
+4 |             return
+  |             ------ All branches have terminal statements
+5 |         case _:
+6 |             return
+  |             ------ Another branch exits here
+7 |     print("unreachable")  # snapshot: unreachable-code
+  |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+```
+
+A guard on the wildcard can leave some values unmatched.
+
+```py
+def g(x):
+    match x:
+        case int():
+            return
+        case _ if x:
+            return
+    print("reachable")  # ok
+```
+
+### Nested exits
+
+We highlight the entire first unreachable statement and at most three exits across all branches,
+including nested branches.
+
+```py
+def parse(parts: list[str]):
+    match parts:
+        case [value]:
+            try:
+                number = int(value)
+            except ValueError:
+                return None
+            else:
+                return number
+        case []:
+            raise ValueError("Missing value")
+        case _:
+            raise ValueError("Too many values")
+    # snapshot: unreachable-code
+    print(
+        "unreachable",
+    )
+```
+
+```snapshot
+warning[unreachable-code]: Code is unreachable
+  --> src/mdtest_snippet.py:15:5
+   |
+ 7 |                   return None
+   |                   ----------- All branches have terminal statements
+ 8 |               else:
+ 9 |                   return number
+   |                   ------------- Another branch exits here
+10 |           case []:
+11 |               raise ValueError("Missing value")
+   |               --------------------------------- Another branch exits here
+12 |           case _:
+13 |               raise ValueError("Too many values")
+14 |       # snapshot: unreachable-code
+15 | /     print(
+16 | |         "unreachable",
+17 | |     )
+   | |_____^ This statement will never run
+```
+
+### Exception handlers
+
+An exception handler can let execution continue after a `return` if evaluating the return value can
+raise. Returning a literal cannot raise, so the handler in `constant` provides no path to the
+following `print`.
+
+```py
+def parse(value: str):
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    print("invalid integer")  # ok
+
+def constant():
+    try:
+        return 1
+    except ValueError:
+        pass
+    print("unreachable")  # snapshot: unreachable-code
+```
+
+```snapshot
+warning[unreachable-code]: Code is unreachable
+  --> src/mdtest_snippet.py:13:5
+   |
+10 |         return 1
+   |         -------- Execution cannot continue past this statement
+11 |     except ValueError:
+12 |         pass
+13 |     print("unreachable")  # snapshot: unreachable-code
+   |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+info: No exception can escape the `try` block, so no `except` clause can run
+```
+
+### Exits in `finally`
+
+A terminal statement in `finally` overrides any pending return from the `try` block.
+
+```py
+def f():
+    try:
+        return 1
+    finally:
+        raise RuntimeError
+    print("unreachable")  # snapshot: unreachable-code
+```
+
+```snapshot
+warning[unreachable-code]: Code is unreachable
+ --> src/mdtest_snippet.py:6:5
+  |
+4 |     finally:
+  |     ------- This `finally` block always runs
+5 |         raise RuntimeError
+  |         ------------------ Execution cannot continue past this statement
+6 |     print("unreachable")  # snapshot: unreachable-code
+  |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+```
+
+### Empty generators
+
+We allow the unreachable `yield` here because it makes `empty` a generator function.
+
+```py
+def empty():
+    return
+    yield  # ok
+```
+
+### Syntax errors in terminal statements
+
+The `return` still exits the function even though its expression contains an invalid `await`.
+
+```py
+async def fetch() -> int:
+    return 42
+
+def f():
+    return await fetch()  # error: [invalid-syntax] "`await` outside of an asynchronous function"
+    print("unreachable")  # error: [unreachable-code]
+```
+
+Both branches appear to exit, but the `continue` has no enclosing loop. We report the misplaced
+`continue` without also warning about the statement after the `if`.
+
+```py
+def g(flag: bool):
+    if flag:
+        continue  # error: [invalid-syntax] "`continue` outside loop"
+    else:
+        return
+    print("after the if")  # ok
 ```
 
 ### Infinite loops
 
+When a loop's condition is always true and there's no reachable `break`, `redundant-condition` or
+`redundant-condition-strict` can flag the condition and point to the unreachable statement after the
+loop. We don't also report `unreachable-code` on that statement.
+
+```toml
+[rules]
+# Enabled to show how it interacts with `unreachable-code`.
+redundant-condition-strict = "error"
+```
+
 ```py
-def f1():
+def variable():
+    always = True
+    while always:  # error: [redundant-condition-strict]
+        pass
+    print("unreachable")  # ok
+
+def literal():
     while True:
         pass
 
@@ -57,15 +309,28 @@ def f1():
 
 ### Statically known branches
 
-In the following examples, the `print` statements are also unreachable, but it requires type
-inference to determine that:
+The `unreachable-code` rule skips whole branches, which may be deliberately disabled.
+
+```toml
+[rules]
+# Enabled to show how it interacts with `unreachable-code`.
+redundant-condition-strict = "error"
+```
 
 ```py
 def f1():
-    if 2 + 3 > 10:
-        # TODO: we should mark this as unreachable
-        print("unreachable")
+    if 2 + 3 > 10:  # error: [redundant-condition-strict]
+        print("unreachable")  # ok
 
+    if False:
+        print("unreachable")  # ok
+        print("still unreachable")  # ok
+```
+
+When a branch that exits is always taken, a future rule should flag the unreachable code after the
+`if` statement. Detecting these cases requires evaluating the conditions.
+
+```py
 def f2():
     if True:
         return
@@ -87,8 +352,9 @@ def f3():
 
 ### `Never` / `NoReturn`
 
-If a function is annotated with a return type of `Never` or `NoReturn`, we can consider all code
-after the call to that function unreachable.
+If a function is annotated with a return type of `Never` or `NoReturn`, we can consider the rest of
+the block after the call unreachable. This requires type inference, so we don't report
+`unreachable-code`.
 
 ```py
 from typing_extensions import NoReturn
@@ -328,22 +594,19 @@ On the other hand, it could be argued that code like `1 + "a"` is incorrect, no 
 reachable or not. Some developers like to use things like early `return` statements while debugging,
 and for this use case, it is helpful to still see some diagnostics in unreachable sections.
 
-We currently follow the second approach, but we do not attempt to provide the full set of
-diagnostics in unreachable sections. In fact, a large number of diagnostics are suppressed in
-unreachable code, simply due to the fact that we infer `Never` for most of the symbols.
+ty can warn that a statement is unreachable while suppressing diagnostics about the expressions
+within it. For example, we suppress the error for `1 + "a"` in an unreachable branch.
 
 ### Use of variables in unreachable code
 
-We should not emit any diagnostics for uses of symbols in unreachable code:
+Using `x` in an unreachable statement causes no additional diagnostic.
 
 ```py
 def f():
     x = 1
     return
 
-    print("unreachable")
-
-    print(x)
+    print(x)  # error: [unreachable-code]
 ```
 
 ### Use of variable in nested function
@@ -519,7 +782,7 @@ if False:
 
 def f():
     return
-    does_not_exist
+    does_not_exist  # error: [unreachable-code]
 ```
 
 ### Attributes
@@ -619,9 +882,9 @@ if sys.version_info >= (3, 11):
             return self
 ```
 
-### Use of unreachable symbols in type annotations, or as class bases
+### Unreachable uses of symbols in type annotations and class bases
 
-We should not show any diagnostics in type annotations inside unreachable sections.
+We suppress diagnostics about the use of `C` in unreachable type annotations and class bases.
 
 ```py
 def _():
@@ -630,7 +893,7 @@ def _():
 
     return
 
-    c1: C = C()
+    c1: C = C()  # error: [unreachable-code]
     c2: C.Inner = C.Inner()
     c3: tuple[C, C] = (C(), C())
     c4: tuple[C.Inner, C.Inner] = (C.Inner(), C.Inner())
@@ -638,10 +901,9 @@ def _():
     class Sub(C): ...
 ```
 
-### No diagnostics for unreachable statements
+### Suppressing errors within unreachable statements
 
-Our current strategy is to silence diagnostics unconditionally, even if the expression itself is
-obviously wrong in isolation:
+We silence all diagnostics in unreachable code except `unreachable-code` and `revealed-type`.
 
 ```py
 if False:
@@ -650,7 +912,7 @@ if False:
 def f():
     return
 
-    1 / 0
+    1 / 0  # error: [unreachable-code]
 ```
 
 ### Conflicting type information
@@ -723,7 +985,7 @@ being unreachable:
 ```py
 raise RuntimeError
 
-class AwesomeAPI: ...
+class AwesomeAPI: ...  # error: [unreachable-code]
 ```
 
 `main.py`:

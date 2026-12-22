@@ -1939,6 +1939,16 @@
             }
           ]
         },
+        "unreachable-code": {
+          "title": "detects accidentally unreachable code",
+          "description": "## What it does\n\nDetects code after a `return`, `raise`, `break`, or `continue` in the same block. This includes code\nafter a compound statement such as an `if`/`else` when every branch exits. ty reports the first\nunreachable statement in each block.\n\nThe rule skips cases where proving that a statement is unreachable requires evaluating a condition\nor inferring a type. These include branches disabled with `if False`, code after `while True` loops\nwithout a `break`, and code after `assert False` or a call that returns `Never`.\n\nA function can contain an unreachable `yield` so that calling it returns an empty generator. The\nrule allows a standalone `yield` if it's the only `yield` in the function and the only unreachable\nstatement in its block.\n\n## Why is this bad?\n\nUnreachable code can indicate a misplaced `return` or an indentation error.\n\n## Example\n\n```py\ndef greet(name: str) -> None:\n    if not name:\n        raise ValueError(\"Missing name\")\n        print(f\"Hello, {name}!\")  # error: [unreachable-code]\n```\n\nMove the greeting outside the `if` block so that it runs when a name is provided.\n\n```py\ndef greet(name: str) -> None:\n    if not name:\n        raise ValueError(\"Missing name\")\n    print(f\"Hello, {name}!\")\n```\n\n## See also\n\nTo find code made unreachable by a condition that's always true or always false, see\n`redundant-condition` and `redundant-condition-strict`.",
+          "default": "warn",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
         "unresolved-global": {
           "title": "detects `global` statements with no definition in the global scope",
           "description": "## What it does\n\nDetects variables declared as `global` in an inner scope that have no explicit bindings or\ndeclarations in the global scope.\n\n## Why is this bad?\n\nFunction bodies with `global` statements can run in any order (or not at all), which makes it hard\nfor static analysis tools to infer the types of globals without explicit definitions or\ndeclarations.\n\n## Example\n\n### Assigning without a global-scope declaration\n\n```python\ndef f():\n    # unresolved global\n    global x  # error\n    x = 42\n\n\ndef g():\n    print(x)  # unresolved reference\n```\n\n### Use instead\n\n#### Declare the global\n\n```python\nx: int\n\n\ndef f():\n    global x\n    x = 42\n\n\ndef g():\n    print(x)\n```\n\n#### Initialize the global\n\n```python\nx: int | None = None\n\n\ndef f():\n    global x\n    x = 42\n\n\ndef g():\n    print(x)\n```",

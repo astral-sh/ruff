@@ -227,6 +227,7 @@ while True:
         else:
             x = "C"
             break
+        # error: [unreachable-code]
         reveal_type(x)  # revealed: Never
     reveal_type(x)  # revealed: Literal["C"]
     if random():

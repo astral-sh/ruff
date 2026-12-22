@@ -781,7 +781,7 @@ for _ in [1]:
             break
     finally:
         pass
-    after_break = 1
+    after_break = 1  # error: [unreachable-code]
 
 after_break  # error: [unresolved-reference]
 ```
@@ -795,7 +795,7 @@ for _ in [1]:
             continue
     finally:
         pass
-    after_continue = 1
+    after_continue = 1  # error: [unreachable-code]
 
 after_continue  # error: [unresolved-reference]
 ```
@@ -1658,7 +1658,7 @@ def f(cond: bool) -> str:
     if cond:
         reveal_type(x)  # revealed: Literal["before"]
         return "a"
-        x = "after-return"
+        x = "after-return"  # error: [unreachable-code]
         reveal_type(x)  # revealed: Never
     else:
         x = "else"

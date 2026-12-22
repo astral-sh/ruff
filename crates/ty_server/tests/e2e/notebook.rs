@@ -159,6 +159,8 @@ fn publish_unreachable_code_diagnostics_open() -> anyhow::Result<()> {
     Ok(())
 }
 
+// The warning marks the first unreachable statement, while the editor hint
+// covers all unreachable statements, including those in later cells.
 #[test]
 fn publish_unreachable_code_across_cells() -> anyhow::Result<()> {
     let mut server = TestServerBuilder::new()?
@@ -175,6 +177,25 @@ fn publish_unreachable_code_across_cells() -> anyhow::Result<()> {
     assert_json_snapshot!(diagnostics, @r#"
     {
       "vscode-notebook-cell://test.ipynb#0": [
+        {
+          "range": {
+            "start": {
+              "line": 1,
+              "character": 0
+            },
+            "end": {
+              "line": 1,
+              "character": 5
+            }
+          },
+          "severity": 2,
+          "code": "unreachable-code",
+          "codeDescription": {
+            "href": "https://ty.dev/rules#unreachable-code"
+          },
+          "source": "ty",
+          "message": "This statement will never run"
+        },
         {
           "range": {
             "start": {
