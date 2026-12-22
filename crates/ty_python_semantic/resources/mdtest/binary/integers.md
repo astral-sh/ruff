@@ -42,7 +42,7 @@ def both(x: int):
 
 # The subtraction gives i64::MIN. Negating that result still gives an exact literal,
 # even though it exceeds i64::MAX.
-reveal_type(-(-9223372036854775807 - 1))  # revealed: Literal[0x8000000000000000]
+reveal_type(-(-9223372036854775807 - 1))  # revealed: Literal[9223372036854775808]
 ```
 
 When an operand exceeds the signed 64-bit range, we usually infer the result type without computing

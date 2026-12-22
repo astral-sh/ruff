@@ -194,7 +194,7 @@ literals redundant, regardless of order.
 
 ```py
 def _(values: Nines | Ones | Nines, literals_first: Nines | Ones | int, int_first: int | Nines | Ones):
-    reveal_type(values)  # revealed: Literal[0x2f050fe938943acc45f65567fffffffff, 0x343e8374e9884154bf837b571c71c71c7]
+    reveal_type(values)  # revealed: Literal[999999999999999999999999999999999999999, 1111111111111111111111111111111111111111]
     reveal_type(literals_first)  # revealed: int
     reveal_type(int_first)  # revealed: int
 ```

@@ -150,7 +150,7 @@ pub struct DisplaySettings<'db> {
     qualified: Rc<FxHashMap<&'db str, QualificationLevel>>,
     /// Unambiguous abbreviations for this display. Integers absent from the map are
     /// displayed in full, and `None` disables abbreviation for all integers.
-    integer_abbreviations: Option<Rc<FxHashMap<BigIntLiteral<'db>, AbbreviatedInt>>>,
+    integer_abbreviations: Option<Rc<FxHashMap<BigIntLiteral<'db>, AbbreviatedInt<'db>>>>,
     /// Whether long unions and groups of literals are displayed in full.
     preserve_full_unions: bool,
     /// How numeric-tower unions should be displayed.
@@ -604,7 +604,7 @@ struct DisplaySettingsBuilder<'a, 'db> {
     visited_types: RefCell<FxHashSet<Type<'db>>>,
     names: RefCell<FxHashMap<&'db str, AmbiguityState<'db>>>,
     /// An abbreviation maps to `None` once two distinct integers share it.
-    integers: RefCell<FxHashMap<AbbreviatedInt, Option<BigIntLiteral<'db>>>>,
+    integers: RefCell<FxHashMap<AbbreviatedInt<'db>, Option<BigIntLiteral<'db>>>>,
 }
 
 impl<'db> DisplaySettingsBuilder<'_, 'db> {
@@ -1741,7 +1741,15 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                     f.set_invalid_type_annotation();
                     write!(f.with_type(self.ty), "{short}")
                 }
-                LiteralValueTypeKind::Int(n) => write!(f.with_type(self.ty), "{}", n.display(db)),
+                LiteralValueTypeKind::Int(IntLiteralType::Big(value)) => {
+                    if !value.fits_decimal_limit(db) {
+                        f.set_invalid_type_annotation();
+                    }
+                    f.with_type(self.ty).write_str(value.decimal(db))
+                }
+                LiteralValueTypeKind::Int(IntLiteralType::Small(value)) => {
+                    write!(f.with_type(self.ty), "{}", value.as_i64())
+                }
                 LiteralValueTypeKind::Bool(boolean) => {
                     f.with_type(self.ty)
                         .write_str(if boolean { "True" } else { "False" })

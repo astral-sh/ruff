@@ -344,6 +344,11 @@ impl<'db> From<LiteralValueType<'db>> for Type<'db> {
     }
 }
 
+/// We infer `int` for decimal literals above CPython's default digit limit. We still
+/// infer exact values for literals in other bases, but we don't suggest inserting
+/// their decimal spelling into Python source if it would exceed this limit.
+const MAX_DECIMAL_DIGITS: usize = 4_300;
+
 /// An integer literal. Every value that fits in an `i64` is stored inline. All other
 /// values are interned, so equality and hashing never need to look up the value.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
@@ -381,7 +386,7 @@ impl<'db> IntLiteralType<'db> {
             [b'0', b'o' | b'O', ..] => (&text[2..], 8),
             [b'0', b'b' | b'B', ..] => (&text[2..], 2),
             // The parser has already stripped underscores from decimal literals.
-            _ if text.len() <= 4_300 => (text, 10),
+            _ if text.len() <= MAX_DECIMAL_DIGITS => (text, 10),
             _ => return None,
         };
         // Python allows an underscore immediately after a base prefix. `parse_bytes`
@@ -452,15 +457,6 @@ impl<'db> IntLiteralType<'db> {
         Type::LiteralValue(LiteralValueType::promotable(self))
     }
 
-    /// Formats the full integer for display in a type. We use hexadecimal outside the `i64`
-    /// range because it is more compact and takes linear time to produce.
-    pub(super) fn display(self, db: &'db dyn Db) -> impl fmt::Display {
-        fmt::from_fn(move |f| match self {
-            Self::Small(value) => write!(f, "{}", value.as_i64()),
-            Self::Big(value) => write!(f, "{:#x}", value.value(db)),
-        })
-    }
-
     /// Returns the type of Python's decimal string representation of this integer.
     /// We infer an exact string literal for values that fit in an `i64` and `LiteralString`
     /// otherwise to avoid the cost of decimal conversion.
@@ -481,7 +477,7 @@ pub(crate) struct SmallInt {
 }
 
 impl SmallInt {
-    const fn as_i64(self) -> i64 {
+    pub(super) const fn as_i64(self) -> i64 {
         ((self.high as i64) << 32) | self.low as i64
     }
 
@@ -509,25 +505,34 @@ pub(crate) struct BigIntLiteral<'db> {
     value: BigInt,
 }
 
+#[salsa::tracked]
 impl<'db> BigIntLiteral<'db> {
-    /// Abbreviates integers longer than 40 hexadecimal digits for display in diagnostics.
-    pub(super) fn abbreviation(self, db: &'db dyn Db) -> Option<AbbreviatedInt> {
-        let value = self.value(db);
-        let bits = value.bits();
-        let digits = bits.div_ceil(4);
-        if digits <= 40 {
+    /// Returns the full decimal spelling, including the sign for negative values.
+    /// Cache it so checking for ambiguous abbreviations and displaying the type share
+    /// a single conversion, even for very large non-decimal literals.
+    #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+    pub(super) fn decimal(self, db: &'db dyn Db) -> Box<str> {
+        self.value(db).to_str_radix(10).into_boxed_str()
+    }
+
+    /// Returns whether this integer fits ty's digit limit for decimal literals in generated code.
+    pub(super) fn fits_decimal_limit(self, db: &'db dyn Db) -> bool {
+        self.decimal(db).trim_start_matches('-').len() <= MAX_DECIMAL_DIGITS
+    }
+
+    /// Abbreviates integers longer than 40 decimal digits for display in diagnostics.
+    pub(super) fn abbreviation(self, db: &'db dyn Db) -> Option<AbbreviatedInt<'db>> {
+        let decimal = self.decimal(db);
+        let digits = decimal.trim_start_matches('-');
+        if digits.len() <= 40 {
             return None;
         }
 
-        // Each `u32` holds eight hexadecimal digits. Shifting the borrowed magnitude
-        // copies only the words needed for the leading eight digits. The iterator
-        // yields the least significant word first, giving us the trailing eight.
-        let leading = value.magnitude() >> ((digits - 8) * 4);
         Some(AbbreviatedInt {
-            negative: value.sign() == Sign::Minus,
-            leading: u32::try_from(leading).ok()?,
-            trailing: value.iter_u32_digits().next()?,
-            bits,
+            negative: decimal.starts_with('-'),
+            leading: &digits[..8],
+            trailing: &digits[digits.len() - 8..],
+            digits: digits.len(),
         })
     }
 }
@@ -542,22 +547,22 @@ fn bigint_heap_size((value,): &(BigInt,)) -> usize {
 /// The parts of an integer visible in its abbreviated display. Distinct integers with
 /// the same abbreviation need to be displayed in full when they occur together.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-pub(super) struct AbbreviatedInt {
+pub(super) struct AbbreviatedInt<'db> {
     negative: bool,
-    leading: u32,
-    trailing: u32,
-    bits: u64,
+    leading: &'db str,
+    trailing: &'db str,
+    digits: usize,
 }
 
-impl fmt::Display for AbbreviatedInt {
+impl fmt::Display for AbbreviatedInt<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.negative {
             f.write_str("-")?;
         }
         write!(
             f,
-            "0x{:x}…{:08x} ({} bits)",
-            self.leading, self.trailing, self.bits
+            "{}…{} ({} digits)",
+            self.leading, self.trailing, self.digits
         )
     }
 }

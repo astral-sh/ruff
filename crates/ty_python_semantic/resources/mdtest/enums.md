@@ -4105,7 +4105,7 @@ reveal_type(Big.B.value)  # revealed: int
 
 Huge = Enum("Huge", "A B", start=18446744073709551616)
 
-reveal_type(Huge.A.value)  # revealed: Literal[0x10000000000000000]
+reveal_type(Huge.A.value)  # revealed: Literal[18446744073709551616]
 reveal_type(Huge.B.value)  # revealed: int
 
 BigFlag = Flag("BigFlag", "X Y", start=4611686018427387904)

@@ -25,7 +25,7 @@ use crate::types::diagnostic::branch_insertion::append_branches;
 use crate::types::display::DisplaySettings;
 use crate::types::enums::enum_member_literals;
 use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness, is_same_enum_domain};
-use crate::types::literal::LiteralValueTypeKind;
+use crate::types::literal::{IntLiteralType, LiteralValueTypeKind};
 use crate::types::match_pattern::value_pattern_fallthrough_type;
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
@@ -407,6 +407,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         })
                         .as_deref()?;
                     Either::Left(format!("{qualifier}.{name}"))
+                } else if let Some(IntLiteralType::Big(integer)) = value.as_int_literal()
+                    && !integer.fits_decimal_limit(db)
+                {
+                    // We write integer patterns in decimal. CPython may reject the resulting
+                    // pattern even if it accepted the original non-decimal literal.
+                    return None;
                 } else {
                     Either::Right(value.display_literal_value_with(
                         db,
