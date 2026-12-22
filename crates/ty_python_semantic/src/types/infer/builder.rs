@@ -11307,10 +11307,22 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         });
 
-        if let Type::ModuleLiteral(module) = value_type
-            && !attribute.ctx.is_del()
-        {
-            self.check_implicit_reexport(module.module(db), attr, resolved_type.provenance());
+        if assigned_type.is_none() && !attribute.ctx.is_del() {
+            if let Type::ModuleLiteral(module) = value_type {
+                self.check_implicit_reexport(module.module(db), attr, fallback_place.place);
+            } else if let Type::Union(union) = value_type
+                && self.context.is_lint_enabled(&diagnostic::IMPLICIT_REEXPORT)
+            {
+                // The combined member loses the link from each module to its definition.
+                for &element in union.elements(db) {
+                    if let Type::ModuleLiteral(module) = element
+                        && let member = element.member(db, env, attr)
+                        && self.check_implicit_reexport(module.module(db), attr, member.place)
+                    {
+                        break;
+                    }
+                }
+            }
         }
         self.check_deprecated(attr, resolved_type.inner_type());
 
