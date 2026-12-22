@@ -32,7 +32,7 @@ warning[unreachable-code]: Code is unreachable
 6 |     raise TypeError
   |     --------------- Execution cannot continue past this statement
 7 |     print("unreachable")  # snapshot: unreachable-code
-  |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+  |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
 ```py
@@ -74,7 +74,7 @@ warning[unreachable-code]: Code is unreachable
 23 |         raise ValueError
    |         ---------------- Another branch exits here
 24 |     print("unreachable")  # snapshot: unreachable-code
-   |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+   |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
 Whether an `assert` raises depends on its condition. The `unreachable-code` rule doesn't evaluate
@@ -124,7 +124,7 @@ warning[unreachable-code]: Code is unreachable
 6 |             return
   |             ------ Another branch exits here
 7 |     print("unreachable")  # snapshot: unreachable-code
-  |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+  |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
 A guard on the wildcard can leave some values unmatched.
@@ -182,7 +182,7 @@ warning[unreachable-code]: Code is unreachable
 15 | /     print(
 16 | |         "unreachable",
 17 | |     )
-   | |_____^ This statement will never run
+   | |_____^ This statement is unreachable
 ```
 
 ### Exception handlers
@@ -216,7 +216,7 @@ warning[unreachable-code]: Code is unreachable
 11 |     except ValueError:
 12 |         pass
 13 |     print("unreachable")  # snapshot: unreachable-code
-   |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+   |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 info: No exception can escape the `try` block, so no `except` clause can run
 ```
 
@@ -242,7 +242,7 @@ warning[unreachable-code]: Code is unreachable
 5 |         raise RuntimeError
   |         ------------------ Execution cannot continue past this statement
 6 |     print("unreachable")  # snapshot: unreachable-code
-  |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
+  |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
 ### Defensive exits

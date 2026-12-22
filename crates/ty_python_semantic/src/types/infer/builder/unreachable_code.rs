@@ -138,7 +138,7 @@ impl TypeInferenceBuilder<'_, '_> {
         };
 
         let mut diagnostic = builder.into_diagnostic("Code is unreachable");
-        let message = "This statement will never run";
+        let message = "This statement is unreachable";
         diagnostic.set_primary_annotation_message(message);
         diagnostic.set_concise_message(message);
 

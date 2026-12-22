@@ -21,7 +21,7 @@ expression: diagnostics
         "href": "https://ty.dev/rules#unreachable-code"
       },
       "source": "ty",
-      "message": "This statement will never run"
+      "message": "This statement is unreachable"
     },
     {
       "range": {

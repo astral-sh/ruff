@@ -194,7 +194,7 @@ fn publish_unreachable_code_across_cells() -> anyhow::Result<()> {
             "href": "https://ty.dev/rules#unreachable-code"
           },
           "source": "ty",
-          "message": "This statement will never run"
+          "message": "This statement is unreachable"
         },
         {
           "range": {
