@@ -43,7 +43,7 @@ impl InlayHint {
         // A hint like `T: <TypeVar instance 'T'>` repeats the declaration in `T = TypeVar("T")`.
         // Compare definitions so that `Alias = T` still gets a hint identifying `T`.
         if let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = ty
-            && let Expr::Name(name) = expr
+            && let Some(name) = expr.as_name_expr()
             && let Some(definition) = typevar.definition(db)
             && semantic_index(db, file).try_definition(db, name) == Some(definition)
         {
