@@ -118,28 +118,25 @@ Module(
                         node_index: NodeIndex(None),
                         posonlyargs: [],
                         args: [
-                            ParameterWithDefault {
+                            Parameter {
                                 range: 41..45,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
-                                    range: 41..45,
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
+                                    range: 41..42,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 41..42,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Name(
-                                            ExprName {
-                                                node_index: NodeIndex(None),
-                                                range: 44..45,
-                                                id: Name("T"),
-                                                ctx: Load,
-                                            },
-                                        ),
-                                    ),
                                 },
+                                annotation: Some(
+                                    Name(
+                                        ExprName {
+                                            node_index: NodeIndex(None),
+                                            range: 44..45,
+                                            id: Name("T"),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
                                 default: None,
                             },
                         ],

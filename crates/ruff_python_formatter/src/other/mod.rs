@@ -13,7 +13,6 @@ pub(crate) mod interpolated_string_element;
 pub(crate) mod keyword;
 pub(crate) mod match_case;
 pub(crate) mod parameter;
-pub(crate) mod parameter_with_default;
 pub(crate) mod parameters;
 pub(crate) mod string_literal;
 pub(crate) mod t_string;

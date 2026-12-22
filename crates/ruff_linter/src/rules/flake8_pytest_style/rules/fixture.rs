@@ -916,7 +916,7 @@ fn check_test_function_args(checker: &Checker, parameters: &Parameters, decorato
         }
     }
 
-    for parameter in parameters.iter_non_variadic_params() {
+    for parameter in parameters.iter_non_variadic() {
         let name = parameter.name();
         if name.starts_with('_') && !named_parametrize.contains(name.as_str()) {
             checker.report_diagnostic(
@@ -967,7 +967,7 @@ fn check_fixture_decorator_name(checker: &Checker, decorator: &Decorator) {
 
 /// PT021
 fn check_fixture_addfinalizer(checker: &Checker, parameters: &Parameters, body: &[Stmt]) {
-    if !parameters.includes("request") {
+    if parameters.find("request").is_none() {
         return;
     }
 

@@ -1760,20 +1760,15 @@ impl KnownClass {
 
                         // The type of the first parameter if the given scope is function-like (i.e. function or lambda).
                         // `None` if the scope is not function-like, or has no parameters.
-                        let first_param = match scope.node(db) {
+                        let parameters = match scope.node(db) {
                             NodeWithScopeKind::Function(f) => {
-                                f.node(module).parameters.iter().next()
+                                Some(f.node(module).parameters.as_ref())
                             }
-                            NodeWithScopeKind::Lambda(l) => l
-                                .node(module)
-                                .parameters
-                                .as_ref()
-                                .into_iter()
-                                .flatten()
-                                .next(),
+                            NodeWithScopeKind::Lambda(l) => l.node(module).parameters.as_deref(),
                             _ => None,
                         };
-
+                        let first_param = parameters
+                            .and_then(|parameters| parameters.iter_in_binding_order().next());
                         let Some(first_param) = first_param else {
                             BoundSuperError::UnavailableImplicitArguments
                                 .report_diagnostic(context, call_expression.into());

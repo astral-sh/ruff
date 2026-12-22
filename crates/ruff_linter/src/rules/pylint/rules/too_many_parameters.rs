@@ -82,7 +82,7 @@ pub(crate) fn too_many_parameters(checker: &Checker, function_def: &ast::StmtFun
 
     let num_arguments = function_def
         .parameters
-        .iter_non_variadic_params()
+        .iter_non_variadic()
         .filter(|param| !checker.settings().dummy_variable_rgx.is_match(param.name()))
         .count();
 

@@ -112,7 +112,7 @@ impl<'a> Visitor<'a> for NameFinder<'a> {
                 visitor::walk_expr(self, body);
 
                 if let Some(parameters) = parameters {
-                    for parameter in parameters.iter_non_variadic_params() {
+                    for parameter in parameters.iter_non_variadic() {
                         self.names.remove(parameter.name().as_str());
                     }
                 }

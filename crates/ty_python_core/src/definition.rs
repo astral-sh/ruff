@@ -350,7 +350,7 @@ pub(crate) enum DefinitionNodeRef<'ast, 'db> {
     AugmentedAssignment(&'ast ast::StmtAugAssign),
     DictKeyAssignment(DictKeyAssignmentNodeRef<'ast, 'db>),
     Comprehension(ComprehensionDefinitionNodeRef<'ast, 'db>),
-    Parameter(ParameterDefinitionNodeRef<'ast>),
+    Parameter(&'ast ast::Parameter),
     LambdaParameter(LambdaParameterDefinitionNodeRef<'ast>),
     WithItem(WithItemDefinitionNodeRef<'ast, 'db>),
     MatchPattern(MatchPatternDefinitionNodeRef<'ast, 'db>),
@@ -455,8 +455,8 @@ impl<'ast, 'db> From<ComprehensionDefinitionNodeRef<'ast, 'db>> for DefinitionNo
     }
 }
 
-impl<'ast> From<ParameterDefinitionNodeRef<'ast>> for DefinitionNodeRef<'ast, '_> {
-    fn from(node: ParameterDefinitionNodeRef<'ast>) -> Self {
+impl<'ast> From<&'ast ast::Parameter> for DefinitionNodeRef<'ast, '_> {
+    fn from(node: &'ast ast::Parameter) -> Self {
         Self::Parameter(node)
     }
 }
@@ -562,47 +562,9 @@ pub(crate) struct ComprehensionDefinitionNodeRef<'ast, 'db> {
 }
 
 #[derive(Copy, Clone, Debug)]
-pub(crate) enum ParameterDefinitionNodeRef<'ast> {
-    VariadicPositionalParameter(&'ast ast::Parameter),
-    VariadicKeywordParameter(&'ast ast::Parameter),
-    Parameter(&'ast ast::ParameterWithDefault),
-}
-
-impl<'ast> ParameterDefinitionNodeRef<'ast> {
-    pub(super) fn parameter(self) -> &'ast ast::Parameter {
-        match self {
-            Self::VariadicPositionalParameter(node) | Self::VariadicKeywordParameter(node) => node,
-            Self::Parameter(node) => &node.parameter,
-        }
-    }
-
-    fn into_owned(self, parsed: &ParsedModuleRef) -> ParameterDefinitionNodeKind {
-        match self {
-            Self::VariadicPositionalParameter(parameter) => {
-                ParameterDefinitionNodeKind::VariadicPositionalParameter(AstNodeRef::new(
-                    parsed, parameter,
-                ))
-            }
-            Self::VariadicKeywordParameter(parameter) => {
-                ParameterDefinitionNodeKind::VariadicKeywordParameter(AstNodeRef::new(
-                    parsed, parameter,
-                ))
-            }
-            Self::Parameter(parameter) => {
-                ParameterDefinitionNodeKind::Parameter(AstNodeRef::new(parsed, parameter))
-            }
-        }
-    }
-
-    fn key(self) -> DefinitionNodeKey {
-        self.parameter().into()
-    }
-}
-
-#[derive(Copy, Clone, Debug)]
 pub(crate) struct LambdaParameterDefinitionNodeRef<'ast> {
     pub(crate) index: usize,
-    pub(crate) parameter: ParameterDefinitionNodeRef<'ast>,
+    pub(crate) parameter: &'ast ast::Parameter,
     pub(crate) lambda: &'ast ast::ExprLambda,
 }
 
@@ -726,7 +688,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 is_async: node.is_async,
             }),
             DefinitionNodeRef::Parameter(parameter) => {
-                DefinitionKind::Parameter(parameter.into_owned(parsed))
+                DefinitionKind::Parameter(AstNodeRef::new(parsed, parameter))
             }
             DefinitionNodeRef::LambdaParameter(LambdaParameterDefinitionNodeRef {
                 index,
@@ -736,7 +698,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 index: index
                     .try_into()
                     .expect("lambda parameter index should fit in u32"),
-                parameter: parameter.into_owned(parsed),
+                parameter: AstNodeRef::new(parsed, parameter),
                 lambda: AstNodeRef::new(parsed, lambda),
             }),
             DefinitionNodeRef::WithItem(WithItemDefinitionNodeRef {
@@ -829,10 +791,8 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
             Self::Comprehension(ComprehensionDefinitionNodeRef { target, .. }) => {
                 DefinitionNodeKey(NodeKey::from_node(target))
             }
-            Self::LambdaParameter(LambdaParameterDefinitionNodeRef { parameter, .. }) => {
-                parameter.key()
-            }
-            Self::Parameter(parameter) => parameter.key(),
+            Self::LambdaParameter(LambdaParameterDefinitionNodeRef { parameter, .. })
+            | Self::Parameter(parameter) => parameter.into(),
             Self::WithItem(WithItemDefinitionNodeRef {
                 item: _,
                 unpack: _,
@@ -910,7 +870,7 @@ pub enum DefinitionKind<'db> {
     DictKeyAssignment(DictKeyAssignmentKind<'db>),
     For(ForStmtDefinitionKind<'db>),
     Comprehension(ComprehensionDefinitionKind<'db>),
-    Parameter(ParameterDefinitionNodeKind),
+    Parameter(AstNodeRef<ast::Parameter>),
     LambdaParameter(LambdaParameterDefinitionNodeKind),
     WithItem(WithItemDefinitionKind<'db>),
     MatchPattern(MatchPatternDefinitionKind<'db>),
@@ -1011,11 +971,11 @@ impl<'db> DefinitionKind<'db> {
             }
             DefinitionKind::For(for_stmt) => for_stmt.target(module).range(),
             DefinitionKind::Comprehension(comp) => comp.target(module).range(),
-            DefinitionKind::Parameter(parameter) => parameter.target_range(module),
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+            DefinitionKind::Parameter(parameter)
+            | DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
                 ..
-            }) => parameter.target_range(module),
+            }) => parameter.node(module).name.range(),
             DefinitionKind::WithItem(with_item) => with_item.target(module).range(),
             DefinitionKind::MatchPattern(match_pattern) => {
                 match_pattern.identifier.node(module).range()
@@ -1068,11 +1028,11 @@ impl<'db> DefinitionKind<'db> {
             }
             DefinitionKind::For(for_stmt) => for_stmt.target(module).range(),
             DefinitionKind::Comprehension(comp) => comp.target(module).range(),
-            DefinitionKind::Parameter(parameter) => parameter.full_range(module),
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+            DefinitionKind::Parameter(parameter)
+            | DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
                 ..
-            }) => parameter.full_range(module),
+            }) => parameter.node(module).range(),
             DefinitionKind::WithItem(with_item) => with_item.target(module).range(),
             DefinitionKind::MatchPattern(match_pattern) => {
                 match_pattern.identifier.node(module).range()
@@ -1096,11 +1056,19 @@ impl<'db> DefinitionKind<'db> {
             | DefinitionKind::Class(_)
             | DefinitionKind::TypeAlias(_)
             | DefinitionKind::TypeParam(_) => DefinitionCategory::DeclarationAndBinding,
-            DefinitionKind::Parameter(parameter) => parameter.category(module),
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+            DefinitionKind::Parameter(parameter)
+            | DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
                 ..
-            }) => parameter.category(module),
+            }) => {
+                // A parameter always binds a value, but only declares a type if annotated.
+                // The presence of a default is irrelevant.
+                if parameter.node(module).has_annotation() {
+                    DefinitionCategory::DeclarationAndBinding
+                } else {
+                    DefinitionCategory::Binding
+                }
+            }
             // Annotated assignment is always a declaration. It is also a binding if there is a RHS
             // or if we are in a stub file. Unfortunately, it is common for stubs to omit even an `...` value placeholder.
             DefinitionKind::AnnotatedAssignment(ann_assign) => {
@@ -1264,76 +1232,10 @@ impl<'db> ComprehensionDefinitionKind<'db> {
 }
 
 #[derive(Clone, Debug, get_size2::GetSize)]
-pub enum ParameterDefinitionNodeKind {
-    VariadicPositionalParameter(AstNodeRef<ast::Parameter>),
-    VariadicKeywordParameter(AstNodeRef<ast::Parameter>),
-    Parameter(AstNodeRef<ast::ParameterWithDefault>),
-}
-
-impl ParameterDefinitionNodeKind {
-    fn target_range(&self, module: &ParsedModuleRef) -> TextRange {
-        match self {
-            Self::VariadicPositionalParameter(parameter) => parameter.node(module).name.range(),
-            Self::VariadicKeywordParameter(parameter) => parameter.node(module).name.range(),
-            Self::Parameter(parameter) => parameter.node(module).parameter.name.range(),
-        }
-    }
-
-    fn full_range(&self, module: &ParsedModuleRef) -> TextRange {
-        match self {
-            Self::VariadicPositionalParameter(parameter) => parameter.node(module).range(),
-            Self::VariadicKeywordParameter(parameter) => parameter.node(module).range(),
-            Self::Parameter(parameter) => parameter.node(module).parameter.range(),
-        }
-    }
-
-    fn category(&self, module: &ParsedModuleRef) -> DefinitionCategory {
-        match self {
-            // a parameter always binds a value, but is only a declaration if annotated
-            Self::VariadicPositionalParameter(parameter)
-            | Self::VariadicKeywordParameter(parameter) => {
-                if parameter.node(module).annotation.is_some() {
-                    DefinitionCategory::DeclarationAndBinding
-                } else {
-                    DefinitionCategory::Binding
-                }
-            }
-            // presence of a default is irrelevant, same logic as for a no-default parameter
-            Self::Parameter(parameter_with_default) => {
-                if parameter_with_default
-                    .node(module)
-                    .parameter
-                    .annotation
-                    .is_some()
-                {
-                    DefinitionCategory::DeclarationAndBinding
-                } else {
-                    DefinitionCategory::Binding
-                }
-            }
-        }
-    }
-
-    pub fn annotation<'ast>(&self, module: &'ast ParsedModuleRef) -> Option<&'ast ast::Expr> {
-        match self {
-            Self::VariadicPositionalParameter(parameter)
-            | Self::VariadicKeywordParameter(parameter) => {
-                parameter.node(module).annotation.as_deref()
-            }
-            Self::Parameter(parameter_with_default) => parameter_with_default
-                .node(module)
-                .parameter
-                .annotation
-                .as_deref(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, get_size2::GetSize)]
 pub struct LambdaParameterDefinitionNodeKind {
     pub index: u32,
     pub lambda: AstNodeRef<ast::ExprLambda>,
-    pub parameter: ParameterDefinitionNodeKind,
+    pub parameter: AstNodeRef<ast::Parameter>,
 }
 
 #[derive(Clone, Debug, get_size2::GetSize)]
@@ -1704,10 +1606,7 @@ impl DefinitionNodeKey {
 
 impl From<ast::AnyNodeRef<'_>> for DefinitionNodeKey {
     fn from(node: ast::AnyNodeRef<'_>) -> Self {
-        match node {
-            ast::AnyNodeRef::ParameterWithDefault(parameter) => parameter.into(),
-            _ => Self(NodeKey::from_node(node)),
-        }
+        Self(NodeKey::from_node(node))
     }
 }
 
@@ -1792,21 +1691,6 @@ impl From<&ast::StmtFor> for DefinitionNodeKey {
 impl From<&ast::Parameter> for DefinitionNodeKey {
     fn from(node: &ast::Parameter) -> Self {
         Self(NodeKey::from_node(node))
-    }
-}
-
-impl From<&ast::ParameterWithDefault> for DefinitionNodeKey {
-    fn from(node: &ast::ParameterWithDefault) -> Self {
-        Self(NodeKey::from_node(&node.parameter))
-    }
-}
-
-impl From<ast::AnyParameterRef<'_>> for DefinitionNodeKey {
-    fn from(value: ast::AnyParameterRef) -> Self {
-        Self(match value {
-            ast::AnyParameterRef::Variadic(node) => NodeKey::from_node(node),
-            ast::AnyParameterRef::NonVariadic(node) => NodeKey::from_node(&node.parameter),
-        })
     }
 }
 

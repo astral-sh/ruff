@@ -345,12 +345,12 @@ impl<'a> Visitor<'a> for LateBindingVisitor<'a> {
                 // If we're within a nested lambda...
                 if !self.lambdas.is_empty() {
                     // If the name is defined in the current lambda...
-                    if self.parameters.includes(id) {
+                    if self.parameters.find(id).is_some() {
                         // And isn't overridden by any nested lambdas...
                         if !self.lambdas.iter().any(|parameters| {
                             parameters
                                 .as_ref()
-                                .is_some_and(|parameters| parameters.includes(id))
+                                .is_some_and(|parameters| parameters.find(id).is_some())
                         }) {
                             // Then it's late-bound.
                             self.late_bound = true;

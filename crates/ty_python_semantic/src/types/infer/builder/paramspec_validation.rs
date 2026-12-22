@@ -75,9 +75,10 @@ pub(super) fn validate_paramspec_components<'db>(
                 }
             } else {
                 let paramspec_is_bound_by_parameter = parameters
-                    .iter()
-                    .filter_map(ast::AnyParameterRef::annotation)
+                    .iter_non_variadic()
+                    .filter_map(ast::Parameter::annotation)
                     .map(&infer_type)
+                    // A misplaced `P.args` or `P.kwargs` on a regular parameter cannot bind `P` either.
                     .filter(|ty| {
                         !matches!(
                             ty,

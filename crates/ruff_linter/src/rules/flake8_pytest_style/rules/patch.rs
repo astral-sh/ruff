@@ -64,7 +64,7 @@ impl<'a> Visitor<'a> for LambdaBodyVisitor<'a> {
     fn visit_expr(&mut self, expr: &'a Expr) {
         match expr {
             Expr::Name(ast::ExprName { id, .. }) => {
-                if self.parameters.includes(id) {
+                if self.parameters.find(id).is_some() {
                     self.uses_args = true;
                 }
             }

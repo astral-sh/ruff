@@ -155,8 +155,8 @@ fn is_indirect_sequence(expr: &Expr, semantic: &SemanticModel) -> bool {
             return false;
         };
 
-        // If not find in non-default params, it must be varargs or kwargs
-        return function.parameters.find(name).is_none();
+        // The binding is a parameter, so a failed lookup means it is `*args` or `**kwargs`.
+        return function.parameters.find_non_variadic(name).is_none();
     };
 
     // If `binding_value` is found, check if it is a sequence

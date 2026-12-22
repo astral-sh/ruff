@@ -417,12 +417,6 @@ impl<'db> SemanticModel<'db> {
                     .scope(self.db)
                     .file_scope_id(self.db),
             ),
-            ast::AnyNodeRef::ParameterWithDefault(parameter) => Some(
-                parameter
-                    .definition(self)
-                    .scope(self.db)
-                    .file_scope_id(self.db),
-            ),
             ast::AnyNodeRef::ExceptHandler(handler) => handler
                 .optional_definition(self)
                 .map(|definition| definition.scope(self.db).file_scope_id(self.db))
@@ -1102,7 +1096,6 @@ macro_rules! impl_binding_has_ty_def {
 impl_binding_has_ty_def!(ast::StmtFunctionDef);
 impl_binding_has_ty_def!(ast::StmtClassDef);
 impl_binding_has_ty_def!(ast::Parameter);
-impl_binding_has_ty_def!(ast::ParameterWithDefault);
 impl_binding_has_ty_def!(ast::TypeParam);
 impl_binding_has_ty_def!(ast::StmtTypeAlias);
 

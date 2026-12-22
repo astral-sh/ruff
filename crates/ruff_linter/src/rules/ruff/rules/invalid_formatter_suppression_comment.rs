@@ -337,7 +337,6 @@ const fn is_valid_enclosing_node(node: AnyNodeRef) -> bool {
         | AnyNodeRef::Arguments(_)
         | AnyNodeRef::Parameters(_)
         | AnyNodeRef::Parameter(_)
-        | AnyNodeRef::ParameterWithDefault(_)
         | AnyNodeRef::Keyword(_)
         | AnyNodeRef::Alias(_)
         | AnyNodeRef::WithItem(_)

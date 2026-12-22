@@ -57,7 +57,7 @@ use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, DiagnosticId, Severity, Span};
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
-use ruff_python_ast::{self as ast, ParameterWithDefault};
+use ruff_python_ast::{self as ast, Parameter};
 use ruff_text_size::Ranged;
 use salsa::plumbing::AsId;
 use ty_module_resolver::{KnownModule, file_to_module};
@@ -696,7 +696,7 @@ impl<'db> OverloadLiteral<'db> {
             if parameters
                 .args
                 .get(1)
-                .is_some_and(ParameterWithDefault::uses_pep_484_positional_only_convention)
+                .is_some_and(Parameter::uses_pep_484_positional_only_convention)
             {
                 return true;
             }
@@ -848,9 +848,9 @@ impl<'db> OverloadLiteral<'db> {
             .and_then(|parameter_index| {
                 func_def
                     .parameters
-                    .iter()
+                    .iter_in_binding_order()
                     .nth(parameter_index)
-                    .map(|param| param.range())
+                    .map(Ranged::range)
             })
             .unwrap_or(func_def.parameters.range);
         let name_span = span.clone().with_range(func_def.name.range);

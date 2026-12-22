@@ -2,12 +2,11 @@ use anyhow::Result;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
-use ruff_python_ast::ParameterWithDefault;
 use ruff_python_codegen::Stylist;
 use ruff_python_semantic::analyze::class::{IsMetaclass, is_metaclass};
 use ruff_python_semantic::analyze::function_type;
 use ruff_python_semantic::{Scope, ScopeKind, SemanticModel};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::TextRange;
 
 use crate::checkers::ast::{Checker, DiagnosticGuard};
 use crate::codes::Category;
@@ -249,14 +248,7 @@ pub(crate) fn method_receiver_name(checker: &Checker, scope: &Scope) {
         return;
     }
 
-    let Some(ParameterWithDefault {
-        parameter: self_or_cls,
-        ..
-    }) = parameters
-        .posonlyargs
-        .first()
-        .or_else(|| parameters.args.first())
-    else {
+    let Some(self_or_cls) = parameters.first_positional() else {
         return;
     };
 
@@ -270,8 +262,11 @@ pub(crate) fn method_receiver_name(checker: &Checker, scope: &Scope) {
         return;
     }
 
-    let mut diagnostic =
-        function_type.diagnostic_kind(checker, self_or_cls.name.to_string(), self_or_cls.range());
+    let mut diagnostic = function_type.diagnostic_kind(
+        checker,
+        self_or_cls.name.to_string(),
+        self_or_cls.range_without_default(checker.tokens()),
+    );
     diagnostic.try_set_optional_fix(|| {
         rename_parameter(
             checker,

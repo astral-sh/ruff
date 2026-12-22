@@ -933,7 +933,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let db = self.db();
         let annotation = match definition.kind(db) {
             DefinitionKind::AnnotatedAssignment(assignment) => assignment.annotation(module),
-            DefinitionKind::Parameter(parameter) => parameter.annotation(module)?,
+            DefinitionKind::Parameter(parameter) => parameter.node(module).annotation()?,
             _ => return None,
         };
         let declared_type = inferred_declaration(db, definition)

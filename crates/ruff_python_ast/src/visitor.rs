@@ -4,8 +4,8 @@ pub mod source_order;
 pub mod transformer;
 
 use crate::{
-    self as ast, Alias, AnyParameterRef, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension,
-    Decorator, ElifElseClause, ExceptHandler, Expr, ExprContext, FString, FStringPartRef,
+    self as ast, Alias, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
+    ElifElseClause, ExceptHandler, Expr, ExprContext, FString, FStringPartRef,
     InterpolatedStringElement, Keyword, MatchCase, Operator, Parameter, Parameters, Pattern,
     PatternArguments, PatternKeyword, Stmt, StringLiteral, TString, TypeParam, TypeParams, UnaryOp,
     WithItem,
@@ -60,6 +60,7 @@ pub trait Visitor<'a> {
     fn visit_parameters(&mut self, parameters: &'a Parameters) {
         walk_parameters(self, parameters);
     }
+    /// Visits the annotation. [`walk_parameters`] visits all defaults before the first annotation.
     fn visit_parameter(&mut self, parameter: &'a Parameter) {
         walk_parameter(self, parameter);
     }
@@ -665,14 +666,11 @@ pub fn walk_arguments<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, arguments: &
 
 pub fn walk_parameters<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, parameters: &'a Parameters) {
     // Defaults are evaluated before annotations.
-    for default in parameters
-        .iter_non_variadic_params()
-        .filter_map(|param| param.default.as_deref())
-    {
+    for default in parameters.iter_defaults() {
         visitor.visit_expr(default);
     }
 
-    for parameter in parameters.iter().map(AnyParameterRef::as_parameter) {
+    for parameter in parameters {
         visitor.visit_parameter(parameter);
     }
 }

@@ -1,7 +1,7 @@
 use bitflags::bitflags;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{AnyParameterRef, Expr, ExprBinOp, Operator, PythonVersion, StmtFunctionDef};
+use ruff_python_ast::{Expr, ExprBinOp, Operator, PythonVersion, StmtFunctionDef};
 use ruff_python_semantic::analyze::typing::traverse_union;
 use ruff_text_size::{Ranged, TextRange};
 
@@ -88,8 +88,7 @@ pub(crate) fn redundant_numeric_union(checker: &Checker, function_def: &StmtFunc
 
     for annotation in function_def
         .parameters
-        .iter()
-        .filter_map(AnyParameterRef::annotation)
+        .iter_annotations()
         .skip(usize::from(skip_dispatch_annotation))
     {
         check_annotation(checker, annotation);
