@@ -552,7 +552,10 @@ x: int = "foo"  # error: [invalid-assignment]
 
 Workspace test runs include all Markdown tests. The Markdown files live in
 `crates/ty_python_semantic/resources/mdtest`, and the `ty_test` package builds
-the Markdown and corpus test binaries. To run just the Markdown tests, use
+the Markdown and corpus test binaries. Use `cargo test-semantic` to run the tests
+for both `ty_python_semantic` and `ty_test`.
+
+To run just the Markdown tests, use
 
 ```bash
 cargo test -p ty_test --test mdtest

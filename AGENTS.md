@@ -75,13 +75,17 @@ Run the workspace tests except `file_watching` (using `nextest` for faster execu
 INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run --workspace -E 'not binary(=file_watching)'
 ```
 
-Run tests for a specific crate. Keep the filter when substituting another crate, including `ty`:
+Use `-p` to select the packages to test. Keep the filter when substituting another package, including `ty`.
 
 ```sh
-INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_python_semantic -E 'not binary(=file_watching)'
+# ty_test runs the mdtests and corpus tests for ty_python_semantic.
+INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_python_semantic -p ty_test -E 'not binary(=file_watching)'
+
+# ruff_mdtest runs the mdtests for ruff_linter.
+INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ruff_linter -p ruff_mdtest -E 'not binary(=file_watching)'
 ```
 
-Run a single mdtest file. The path to the mdtest file should be relative to the `crates/ty_python_semantic/resources/mdtest` folder. Include `--test mdtest` to avoid building unrelated test binaries:
+Run a single ty mdtest file. The path to the mdtest file should be relative to the `crates/ty_python_semantic/resources/mdtest` folder. Include `--test mdtest` to avoid building unrelated test binaries:
 
 ```sh
 MDTEST_UPDATE_SNAPSHOTS=1 cargo nextest run -p ty_test --test mdtest -- mdtest::<path/to/mdtest_file.md>
@@ -105,13 +109,16 @@ INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo test --wo
 INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty --lib --bins --test cli --test self_environment
 ```
 
-To run tests for one crate, use the `ty` command above for `ty`; for other crates, use:
+For the `ty` crate, use the command above to exclude `file_watching`. For other packages, use `-p` as with `nextest`.
 
 ```sh
-# Run tests for a specific crate.
-INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic
+# Run ty's semantic tests.
+INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic -p ty_test
 
-# Run a single mdtest file.
+# Run Ruff's linter tests.
+INSTA_FORCE_PASS=1 INSTA_UPDATE=always MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ruff_linter -p ruff_mdtest
+
+# Run a single ty mdtest file.
 MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_test --test mdtest -- <path/to/mdtest_file.md>
 
 # Run a specific mdtest within a file.
