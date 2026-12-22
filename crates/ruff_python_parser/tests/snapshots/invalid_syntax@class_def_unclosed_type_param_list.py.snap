@@ -25,31 +25,30 @@ Module(
                             range: 9..17,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                TypeParam {
+                                    range: 10..12,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T1"),
                                         range: 10..12,
-                                        name: Identifier {
-                                            id: Name("T1"),
-                                            range: 10..12,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
-                                    },
-                                ),
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
                                         node_index: NodeIndex(None),
-                                        range: 14..17,
-                                        name: Identifier {
-                                            id: Name("T2"),
-                                            range: 15..17,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: None,
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
+                                TypeParam {
+                                    range: 14..17,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("T2"),
+                                        range: 15..17,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),

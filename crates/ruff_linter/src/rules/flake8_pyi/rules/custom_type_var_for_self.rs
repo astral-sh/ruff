@@ -308,8 +308,9 @@ fn custom_typevar<'a>(
     if binding.kind.is_type_param() {
         return type_params?
             .iter()
-            .filter_map(ast::TypeParam::as_type_var)
-            .any(|ast::TypeParamTypeVar { name, .. }| name.id == typevar_expr.id)
+            .any(|param| {
+                param.kind == ast::TypeParamKind::TypeVar && param.name.id == typevar_expr.id
+            })
             .then_some(TypeVar(binding));
     }
 

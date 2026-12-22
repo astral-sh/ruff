@@ -3,7 +3,7 @@ use std::cell::{Cell, RefCell};
 
 use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::name::Name;
+use ruff_python_ast::{TypeParamKind, name::Name};
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
@@ -663,9 +663,8 @@ impl<'db> TypeVarInstance<'db> {
         let module = parsed_module(db, python_file).load(db);
         let ty = match definition.kind(db) {
             // PEP 695 typevar
-            DefinitionKind::TypeVar(typevar) => {
-                let typevar_node = typevar.node(&module);
-                definition_expression_type(db, definition, typevar_node.bound.as_ref()?)
+            DefinitionKind::TypeParam(param) => {
+                definition_expression_type(db, definition, param.node(&module).bound()?)
             }
             // legacy typevar
             DefinitionKind::Assignment(assignment) => {
@@ -705,10 +704,9 @@ impl<'db> TypeVarInstance<'db> {
         let module = parsed_module(db, python_file).load(db);
         let constraints = match definition.kind(db) {
             // PEP 695 typevar
-            DefinitionKind::TypeVar(typevar) => {
-                let typevar_node = typevar.node(&module);
+            DefinitionKind::TypeParam(param) => {
                 let bound =
-                    definition_expression_type(db, definition, typevar_node.bound.as_ref()?);
+                    definition_expression_type(db, definition, param.node(&module).bound()?);
                 if let Some(tuple) = bound.tuple_instance_spec(db, &env)
                     && let Tuple::Fixed(tuple) = tuple.into_owned()
                 {
@@ -810,10 +808,14 @@ impl<'db> TypeVarInstance<'db> {
         let python_file = program_file.python_file(db);
         let module = parsed_module(db, python_file).load(db);
         let ty = match definition.kind(db) {
-            // PEP 695 typevar
-            DefinitionKind::TypeVar(typevar) => {
-                let typevar_node = typevar.node(&module);
-                definition_expression_type(db, definition, typevar_node.default.as_ref()?)
+            // PEP 695 type parameter
+            DefinitionKind::TypeParam(param) => {
+                let param = param.node(&module);
+                let default_type = definition_expression_type(db, definition, param.default()?);
+                match param.kind {
+                    TypeParamKind::ParamSpec => convert_type_to_paramspec_value(db, default_type),
+                    TypeParamKind::TypeVar | TypeParamKind::TypeVarTuple => default_type,
+                }
             }
             // legacy typevar / ParamSpec
             DefinitionKind::Assignment(assignment) => {
@@ -830,18 +832,6 @@ impl<'db> TypeVarInstance<'db> {
                 } else {
                     default_type
                 }
-            }
-            // PEP 695 ParamSpec
-            DefinitionKind::ParamSpec(paramspec) => {
-                let paramspec_node = paramspec.node(&module);
-                let default_ty =
-                    definition_expression_type(db, definition, paramspec_node.default.as_ref()?);
-                convert_type_to_paramspec_value(db, default_ty)
-            }
-            // PEP 695 TypeVarTuple
-            DefinitionKind::TypeVarTuple(typevartuple) => {
-                let typevartuple_node = typevartuple.node(&module);
-                definition_expression_type(db, definition, typevartuple_node.default.as_ref()?)
             }
             _ => return None,
         };
@@ -1788,6 +1778,16 @@ pub enum TypeVarKind<'db> {
     Pep695TypeVarTuple,
     /// `Alias: typing.TypeAlias = T`
     Pep613Alias,
+}
+
+impl From<TypeParamKind> for TypeVarKind<'_> {
+    fn from(kind: TypeParamKind) -> Self {
+        match kind {
+            TypeParamKind::TypeVar => Self::Pep695TypeVar,
+            TypeParamKind::ParamSpec => Self::Pep695ParamSpec,
+            TypeParamKind::TypeVarTuple => Self::Pep695TypeVarTuple,
+        }
+    }
 }
 
 impl TypeVarKind<'_> {

@@ -428,7 +428,7 @@ impl<'db> SemanticModel<'db> {
                 .map(|definition| definition.scope(self.db).file_scope_id(self.db))
                 .or_else(|| index.try_expression_scope_id(handler.type_.as_deref()?))
                 .or(Some(FileScopeId::global())),
-            ast::AnyNodeRef::TypeParamTypeVar(var) => {
+            ast::AnyNodeRef::TypeParam(var) => {
                 Some(var.definition(self).scope(self.db).file_scope_id(self.db))
             }
 
@@ -1103,9 +1103,7 @@ impl_binding_has_ty_def!(ast::StmtFunctionDef);
 impl_binding_has_ty_def!(ast::StmtClassDef);
 impl_binding_has_ty_def!(ast::Parameter);
 impl_binding_has_ty_def!(ast::ParameterWithDefault);
-impl_binding_has_ty_def!(ast::TypeParamTypeVar);
-impl_binding_has_ty_def!(ast::TypeParamParamSpec);
-impl_binding_has_ty_def!(ast::TypeParamTypeVarTuple);
+impl_binding_has_ty_def!(ast::TypeParam);
 impl_binding_has_ty_def!(ast::StmtTypeAlias);
 
 impl HasType for ast::Alias {

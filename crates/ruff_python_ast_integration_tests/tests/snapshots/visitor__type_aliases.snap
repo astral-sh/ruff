@@ -6,9 +6,9 @@ expression: trace
   - ExprSubscript
     - ExprName
     - ExprName
-  - TypeParamTypeVar
+  - TypeParam
     - ExprName
-  - TypeParamTypeVar
-  - TypeParamTypeVarTuple
-  - TypeParamParamSpec
+  - TypeParam
+  - TypeParam
+  - TypeParam
   - ExprName

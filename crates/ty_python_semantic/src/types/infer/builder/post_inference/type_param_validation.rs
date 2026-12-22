@@ -27,12 +27,12 @@ pub(crate) fn check_single_typevar_tuple_pep695(
         TypeParameterOwner::GenericClass(name) => ("Generic class", name),
         TypeParameterOwner::TypeAlias(name) => ("Type alias", name),
     };
-    let mut first_typevar_tuple: Option<&ast::TypeParamTypeVarTuple> = None;
+    let mut first_typevar_tuple: Option<&ast::TypeParam> = None;
 
-    for type_param in type_params {
-        let ast::TypeParam::TypeVarTuple(typevar_tuple) = type_param else {
+    for typevar_tuple in type_params {
+        if typevar_tuple.kind != ast::TypeParamKind::TypeVarTuple {
             continue;
-        };
+        }
 
         let Some(first_typevar_tuple) = first_typevar_tuple else {
             first_typevar_tuple = Some(typevar_tuple);
@@ -73,14 +73,12 @@ pub(crate) fn check_no_default_after_typevar_tuple_pep695(
         context,
         type_params.iter(),
         |param| {
-            param
-                .as_type_var_tuple()
-                .map(|pack| (&pack.name.id, pack.range()))
+            (param.kind == ast::TypeParamKind::TypeVarTuple)
+                .then_some((&param.name.id, param.range()))
         },
         |param| {
-            let typevar = param.as_type_var()?;
-            typevar.default.as_ref()?;
-            Some((&typevar.name.id, typevar.range()))
+            (param.kind == ast::TypeParamKind::TypeVar && param.default.is_some())
+                .then_some((&param.name.id, param.range()))
         },
     );
 }

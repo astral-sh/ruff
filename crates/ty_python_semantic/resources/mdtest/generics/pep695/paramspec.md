@@ -17,23 +17,16 @@ def foo1[**P]() -> None:
 
 ## Bounds and constraints
 
-`ParamSpec`, when defined using the new syntax, does not allow defining bounds or constraints.
-
-TODO: This results in a lot of syntax errors mainly because the AST doesn't accept them in this
-position. The parser could do a better job in recovering from these errors.
+PEP 695 syntax forbids bounds and constraints on a `ParamSpec`. After an invalid bound on `P`, both
+`P` and the following type parameter `T` remain in scope.
 
 <!-- fmt:off -->
 
 ```py
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-def foo[**P: int]() -> None:
-    # error: [invalid-syntax]
-    pass
+# error: [invalid-syntax] "A variadic type parameter cannot have a bound"
+def foo[**P: int, T](value: T) -> None:
+    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(value)  # revealed: T@foo
 ```
 
 <!-- fmt:on -->

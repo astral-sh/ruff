@@ -1200,7 +1200,7 @@ impl<'m> ContextCursor<'m> {
                 .as_ref()
                 .is_some_and(|name| name.range.contains_range(self.range)),
             ast::AnyNodeRef::Parameter(param) => param.name.range.contains_range(self.range),
-            ast::AnyNodeRef::TypeParamTypeVar(type_param) => {
+            ast::AnyNodeRef::TypeParam(type_param) => {
                 type_param.name.range.contains_range(self.range)
             }
             ast::AnyNodeRef::StmtFor(stmt_for) => {

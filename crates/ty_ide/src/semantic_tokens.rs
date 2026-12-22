@@ -496,9 +496,7 @@ impl<'db> SemanticTokenVisitor<'db> {
                 }
             }
             DefinitionKind::Class(_) => Some((SemanticTokenType::Class, modifiers)),
-            DefinitionKind::TypeVar(_) | DefinitionKind::ParamSpec(_) => {
-                Some((SemanticTokenType::TypeParameter, modifiers))
-            }
+            DefinitionKind::TypeParam(_) => Some((SemanticTokenType::TypeParameter, modifiers)),
             DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(parameter)) => {
                 let parsed = parsed_module(db, definition.python_file(db));
                 let ty = parameter.node(&parsed.load(db)).inferred_type(&model);
@@ -1290,28 +1288,13 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
             SemanticTokenModifier::DEFINITION,
         );
 
-        // Visit bound expression (for TypeVar)
         // TODO: We don't call `walk_type_param` here, because, as of today (20th Oct 2025),
         // `walk_type_param` calls `visit_expr` instead of `visit_annotation`.
-        match type_param {
-            TypeParam::TypeVar(type_var) => {
-                if let Some(bound) = &type_var.bound {
-                    self.visit_annotation(bound);
-                }
-                if let Some(default) = &type_var.default {
-                    self.visit_annotation(default);
-                }
-            }
-            TypeParam::ParamSpec(param_spec) => {
-                if let Some(default) = &param_spec.default {
-                    self.visit_annotation(default);
-                }
-            }
-            TypeParam::TypeVarTuple(type_var_tuple) => {
-                if let Some(default) = &type_var_tuple.default {
-                    self.visit_annotation(default);
-                }
-            }
+        if let Some(bound) = type_param.bound() {
+            self.visit_annotation(bound);
+        }
+        if let Some(default) = type_param.default() {
+            self.visit_annotation(default);
         }
     }
 
@@ -4206,9 +4189,9 @@ class BoundedContainer[T: int, U = str]:
         "Ts" @ 174..176: TypeParameter [definition]
         "args" @ 178..182: Parameter [definition]
         "tuple" @ 184..189: Class
-        "Ts" @ 191..193: Variable
+        "Ts" @ 191..193: TypeParameter
         "tuple" @ 199..204: Class
-        "Ts" @ 206..208: Variable
+        "Ts" @ 206..208: TypeParameter
         "args" @ 222..226: Parameter
         "func_paramspec" @ 266..280: Function [definition]
         "P" @ 283..284: TypeParameter [definition]

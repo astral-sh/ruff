@@ -445,22 +445,12 @@ where
 }
 
 fn any_over_type_param(type_param: &TypeParam, func: &mut dyn FnMut(&Expr) -> bool) -> bool {
-    match type_param {
-        TypeParam::TypeVar(ast::TypeParamTypeVar { bound, default, .. }) => {
-            bound
-                .as_ref()
-                .is_some_and(|value| any_over_expr(value, &mut *func))
-                || default
-                    .as_ref()
-                    .is_some_and(|value| any_over_expr(value, &mut *func))
-        }
-        TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple { default, .. }) => default
-            .as_ref()
-            .is_some_and(|value| any_over_expr(value, &mut *func)),
-        TypeParam::ParamSpec(ast::TypeParamParamSpec { default, .. }) => default
-            .as_ref()
-            .is_some_and(|value| any_over_expr(value, &mut *func)),
-    }
+    type_param
+        .bound()
+        .is_some_and(|expr| any_over_expr(expr, &mut *func))
+        || type_param
+            .default()
+            .is_some_and(|expr| any_over_expr(expr, &mut *func))
 }
 
 fn any_over_pattern(pattern: &Pattern, func: &mut dyn FnMut(&Expr) -> bool) -> bool {
@@ -1821,8 +1811,7 @@ mod tests {
     use crate::helpers::{any_over_stmt, any_over_type_param, resolve_imported_module_path};
     use crate::{
         AtomicNodeIndex, Expr, ExprContext, ExprName, ExprNumberLiteral, Identifier, Int, Number,
-        Stmt, StmtTypeAlias, TypeParam, TypeParamParamSpec, TypeParamTypeVar,
-        TypeParamTypeVarTuple, TypeParams,
+        Stmt, StmtTypeAlias, TypeParam, TypeParamKind, TypeParams,
     };
 
     #[test]
@@ -1883,20 +1872,22 @@ mod tests {
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
         });
-        let type_var_one = TypeParam::TypeVar(TypeParamTypeVar {
+        let type_var_one = TypeParam {
+            kind: TypeParamKind::TypeVar,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             bound: Some(Box::new(constant_one.clone())),
             default: None,
             name: Identifier::new("x", TextRange::default()),
-        });
-        let type_var_two = TypeParam::TypeVar(TypeParamTypeVar {
+        };
+        let type_var_two = TypeParam {
+            kind: TypeParamKind::TypeVar,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             bound: None,
             default: Some(Box::new(constant_two.clone())),
             name: Identifier::new("x", TextRange::default()),
-        });
+        };
         let type_alias = Stmt::TypeAlias(StmtTypeAlias {
             name: Box::new(name.clone()),
             type_params: Some(Box::new(TypeParams {
@@ -1920,13 +1911,14 @@ mod tests {
 
     #[test]
     fn any_over_type_param_type_var() {
-        let type_var_no_bound = TypeParam::TypeVar(TypeParamTypeVar {
+        let type_var_no_bound = TypeParam {
+            kind: TypeParamKind::TypeVar,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             bound: None,
             default: None,
             name: Identifier::new("x", TextRange::default()),
-        });
+        };
         assert!(!any_over_type_param(&type_var_no_bound, &mut |_expr| true));
 
         let constant = Expr::NumberLiteral(ExprNumberLiteral {
@@ -1935,13 +1927,14 @@ mod tests {
             node_index: AtomicNodeIndex::NONE,
         });
 
-        let type_var_with_bound = TypeParam::TypeVar(TypeParamTypeVar {
+        let type_var_with_bound = TypeParam {
+            kind: TypeParamKind::TypeVar,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             bound: Some(Box::new(constant.clone())),
             default: None,
             name: Identifier::new("x", TextRange::default()),
-        });
+        };
         assert!(
             any_over_type_param(&type_var_with_bound, &mut |expr| {
                 assert_eq!(
@@ -1953,13 +1946,14 @@ mod tests {
             "if true is returned from `func` it should be respected"
         );
 
-        let type_var_with_default = TypeParam::TypeVar(TypeParamTypeVar {
+        let type_var_with_default = TypeParam {
+            kind: TypeParamKind::TypeVar,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             default: Some(Box::new(constant.clone())),
             bound: None,
             name: Identifier::new("x", TextRange::default()),
-        });
+        };
         assert!(
             any_over_type_param(&type_var_with_default, &mut |expr| {
                 assert_eq!(
@@ -1974,12 +1968,14 @@ mod tests {
 
     #[test]
     fn any_over_type_param_type_var_tuple() {
-        let type_var_tuple = TypeParam::TypeVarTuple(TypeParamTypeVarTuple {
+        let type_var_tuple = TypeParam {
+            kind: TypeParamKind::TypeVarTuple,
+            bound: None,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             name: Identifier::new("x", TextRange::default()),
             default: None,
-        });
+        };
         assert!(
             !any_over_type_param(&type_var_tuple, &mut |_expr| true),
             "this TypeVarTuple has no expressions to visit"
@@ -1991,12 +1987,14 @@ mod tests {
             node_index: AtomicNodeIndex::NONE,
         });
 
-        let type_var_tuple_with_default = TypeParam::TypeVarTuple(TypeParamTypeVarTuple {
+        let type_var_tuple_with_default = TypeParam {
+            kind: TypeParamKind::TypeVarTuple,
+            bound: None,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             default: Some(Box::new(constant.clone())),
             name: Identifier::new("x", TextRange::default()),
-        });
+        };
         assert!(
             any_over_type_param(&type_var_tuple_with_default, &mut |expr| {
                 assert_eq!(
@@ -2011,12 +2009,14 @@ mod tests {
 
     #[test]
     fn any_over_type_param_param_spec() {
-        let type_param_spec = TypeParam::ParamSpec(TypeParamParamSpec {
+        let type_param_spec = TypeParam {
+            kind: TypeParamKind::ParamSpec,
+            bound: None,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             name: Identifier::new("x", TextRange::default()),
             default: None,
-        });
+        };
         assert!(
             !any_over_type_param(&type_param_spec, &mut |_expr| true),
             "this ParamSpec has no expressions to visit"
@@ -2028,12 +2028,14 @@ mod tests {
             node_index: AtomicNodeIndex::NONE,
         });
 
-        let param_spec_with_default = TypeParam::TypeVarTuple(TypeParamTypeVarTuple {
+        let param_spec_with_default = TypeParam {
+            kind: TypeParamKind::ParamSpec,
+            bound: None,
             range: TextRange::default(),
             node_index: AtomicNodeIndex::NONE,
             default: Some(Box::new(constant.clone())),
             name: Identifier::new("x", TextRange::default()),
-        });
+        };
         assert!(
             any_over_type_param(&param_spec_with_default, &mut |expr| {
                 assert_eq!(

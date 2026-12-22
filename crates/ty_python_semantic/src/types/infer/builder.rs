@@ -1636,14 +1636,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             DefinitionKind::ExceptHandler(handler) => {
                 self.infer_except_handler_definition(handler.node(self.module()), definition);
             }
-            DefinitionKind::TypeVar(node) => {
-                self.infer_typevar_definition(node.node(self.module()), definition);
-            }
-            DefinitionKind::ParamSpec(node) => {
-                self.infer_paramspec_definition(node.node(self.module()), definition);
-            }
-            DefinitionKind::TypeVarTuple(node) => {
-                self.infer_typevartuple_definition(node.node(self.module()), definition);
+            DefinitionKind::TypeParam(node) => {
+                self.infer_type_parameter_definition(node.node(self.module()), definition);
             }
             DefinitionKind::LoopHeader(loop_header) => {
                 self.infer_loop_header_definition(loop_header, definition);
@@ -1688,14 +1682,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             DefinitionKind::Class(class) => {
                 self.infer_class_deferred(definition, class.node(self.module()));
             }
-            DefinitionKind::TypeVar(typevar) => {
-                self.infer_typevar_deferred(typevar.node(self.module()));
-            }
-            DefinitionKind::ParamSpec(paramspec) => {
-                self.infer_paramspec_deferred(paramspec.node(self.module()));
-            }
-            DefinitionKind::TypeVarTuple(typevartuple) => {
-                self.infer_typevartuple_deferred(typevartuple.node(self.module()));
+            DefinitionKind::TypeParam(node) => {
+                self.infer_type_parameter_deferred(node.node(self.module()));
             }
             DefinitionKind::Assignment(assignment) => {
                 self.infer_assignment_deferred(
@@ -11945,11 +11933,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             type_params,
         } = type_parameters;
         for type_param in type_params {
-            match type_param {
-                ast::TypeParam::TypeVar(node) => self.infer_definition(node),
-                ast::TypeParam::ParamSpec(node) => self.infer_definition(node),
-                ast::TypeParam::TypeVarTuple(node) => self.infer_definition(node),
-            }
+            self.infer_definition(type_param);
         }
     }
 

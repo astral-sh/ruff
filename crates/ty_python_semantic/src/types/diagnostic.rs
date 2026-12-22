@@ -2312,9 +2312,7 @@ fn assignment_declaration_annotation<'db>(
         | DefinitionKind::WithItem(_)
         | DefinitionKind::MatchPattern(_)
         | DefinitionKind::ExceptHandler(_)
-        | DefinitionKind::TypeVar(_)
-        | DefinitionKind::ParamSpec(_)
-        | DefinitionKind::TypeVarTuple(_)
+        | DefinitionKind::TypeParam(_)
         | DefinitionKind::LoopHeader(_)
         | DefinitionKind::NestedBindings(_) => None,
     }?;
@@ -2372,9 +2370,7 @@ fn assignment_value_node<'db, 'ast>(
         | DefinitionKind::WithItem(_)
         | DefinitionKind::MatchPattern(_)
         | DefinitionKind::ExceptHandler(_)
-        | DefinitionKind::TypeVar(_)
-        | DefinitionKind::ParamSpec(_)
-        | DefinitionKind::TypeVarTuple(_)
+        | DefinitionKind::TypeParam(_)
         | DefinitionKind::LoopHeader(_)
         | DefinitionKind::NestedBindings(_) => None,
     }

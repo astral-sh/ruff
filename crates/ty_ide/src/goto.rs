@@ -156,29 +156,17 @@ pub(crate) enum GotoTarget<'a> {
     ///                 ^
     PatternMatchAsName(&'a ast::PatternMatchAs),
 
-    /// Go to on the name of a type variable
+    /// Go to on the name of a type parameter
     ///
     /// ```py
     /// type Alias[T: int = bool] = list[T]
     ///            ^
-    /// ```
-    TypeParamTypeVarName(&'a ast::TypeParamTypeVar),
-
-    /// Go to on the name of a type param spec
-    ///
-    /// ```py
     /// type Alias[**P = [int, str]] = Callable[P, int]
     ///              ^
-    /// ```
-    TypeParamParamSpecName(&'a ast::TypeParamParamSpec),
-
-    /// Go to on the name of a type var tuple
-    ///
-    /// ```py
     /// type Alias[*Ts = ()] = tuple[*Ts]
     ///             ^^
     /// ```
-    TypeParamTypeVarTupleName(&'a ast::TypeParamTypeVarTuple),
+    TypeParamName(&'a ast::TypeParam),
 
     NonLocal {
         identifier: &'a ast::Identifier,
@@ -535,8 +523,7 @@ impl GotoTarget<'_> {
             // When asking the type of a callable, usually you want the callable itself?
             // (i.e. the type of `MyClass` in `MyClass()` is `<class MyClass>` and not `() -> MyClass`)
             GotoTarget::Call { callable, .. } => callable.inferred_type(model),
-            GotoTarget::TypeParamTypeVarName(typevar) => typevar.inferred_type(model),
-            GotoTarget::TypeParamParamSpecName(typevar) => typevar.inferred_type(model),
+            GotoTarget::TypeParamName(param) => param.inferred_type(model),
             GotoTarget::ImportModuleComponent {
                 module_name,
                 component_index,
@@ -598,7 +585,6 @@ impl GotoTarget<'_> {
             | GotoTarget::PatternKeywordArgument(_)
             | GotoTarget::PatternMatchStarName(_)
             | GotoTarget::PatternMatchAsName(_)
-            | GotoTarget::TypeParamTypeVarTupleName(_)
             | GotoTarget::NonLocal { .. }
             | GotoTarget::Globals { .. } => None,
         }
@@ -864,36 +850,13 @@ impl GotoTarget<'_> {
                 ))
             }
 
-            // These are declarations of sorts, but they're stmts and not exprs, so look up by ident.
-            GotoTarget::TypeParamTypeVarName(type_var) => {
-                let name = &type_var.name;
-                Some(definitions_for_name(
-                    model,
-                    name.as_str(),
-                    AnyNodeRef::Identifier(name),
-                    alias_resolution,
-                ))
-            }
-
-            GotoTarget::TypeParamParamSpecName(name) => {
-                let name = &name.name;
-                Some(definitions_for_name(
-                    model,
-                    name.as_str(),
-                    AnyNodeRef::Identifier(name),
-                    alias_resolution,
-                ))
-            }
-
-            GotoTarget::TypeParamTypeVarTupleName(name) => {
-                let name = &name.name;
-                Some(definitions_for_name(
-                    model,
-                    name.as_str(),
-                    AnyNodeRef::Identifier(name),
-                    alias_resolution,
-                ))
-            }
+            // Resolve the declaration in the scope recorded for its name.
+            GotoTarget::TypeParamName(param) => Some(definitions_for_name(
+                model,
+                param.name.as_str(),
+                AnyNodeRef::Identifier(&param.name),
+                alias_resolution,
+            )),
 
             GotoTarget::SubscriptStringLiteralKey {
                 subscript,
@@ -956,13 +919,7 @@ impl GotoTarget<'_> {
             GotoTarget::PatternMatchAsName(as_name) => {
                 Some(Cow::Borrowed(as_name.name.as_ref()?.as_str()))
             }
-            GotoTarget::TypeParamTypeVarName(type_var) => {
-                Some(Cow::Borrowed(type_var.name.as_str()))
-            }
-            GotoTarget::TypeParamParamSpecName(spec) => Some(Cow::Borrowed(spec.name.as_str())),
-            GotoTarget::TypeParamTypeVarTupleName(tuple) => {
-                Some(Cow::Borrowed(tuple.name.as_str()))
-            }
+            GotoTarget::TypeParamName(param) => Some(Cow::Borrowed(param.name.as_str())),
             GotoTarget::NonLocal { identifier, .. } => Some(Cow::Borrowed(identifier.as_str())),
             GotoTarget::Globals { identifier, .. } => Some(Cow::Borrowed(identifier.as_str())),
             GotoTarget::BinOp { .. }
@@ -1197,15 +1154,7 @@ impl GotoTarget<'_> {
                 Some(AnyNodeRef::PatternMatchAs(as_pattern)) => {
                     Some(GotoTarget::PatternMatchAsName(as_pattern))
                 }
-                Some(AnyNodeRef::TypeParamTypeVar(var)) => {
-                    Some(GotoTarget::TypeParamTypeVarName(var))
-                }
-                Some(AnyNodeRef::TypeParamParamSpec(bound)) => {
-                    Some(GotoTarget::TypeParamParamSpecName(bound))
-                }
-                Some(AnyNodeRef::TypeParamTypeVarTuple(var_tuple)) => {
-                    Some(GotoTarget::TypeParamTypeVarTupleName(var_tuple))
-                }
+                Some(AnyNodeRef::TypeParam(param)) => Some(GotoTarget::TypeParamName(param)),
                 Some(AnyNodeRef::ExprAttribute(attribute)) => {
                     // Check if this is seemingly a callable being invoked (the `y` in `x.y(...)`)
                     let grandparent_expr = covering_node.ancestors().nth(2);
@@ -1399,9 +1348,7 @@ impl Ranged for GotoTarget<'_> {
             GotoTarget::PatternKeywordArgument(keyword) => keyword.attr.range,
             GotoTarget::PatternMatchStarName(star) => star.name.as_ref().unwrap().range,
             GotoTarget::PatternMatchAsName(as_name) => as_name.name.as_ref().unwrap().range,
-            GotoTarget::TypeParamTypeVarName(type_var) => type_var.name.range,
-            GotoTarget::TypeParamParamSpecName(spec) => spec.name.range,
-            GotoTarget::TypeParamTypeVarTupleName(tuple) => tuple.name.range,
+            GotoTarget::TypeParamName(param) => param.name.range,
             GotoTarget::NonLocal { identifier, .. } => identifier.range,
             GotoTarget::Globals { identifier, .. } => identifier.range,
             GotoTarget::BinOp { operator_range, .. }

@@ -2526,62 +2526,23 @@ impl<'a> Visitor<'a> for Checker<'a> {
 
     fn visit_type_param(&mut self, type_param: &'a ast::TypeParam) {
         // Step 1: Binding
-        match type_param {
-            ast::TypeParam::TypeVar(ast::TypeParamTypeVar { name, .. })
-            | ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple { name, .. })
-            | ast::TypeParam::ParamSpec(ast::TypeParamParamSpec { name, .. }) => {
-                self.add_binding(
-                    name.as_str(),
-                    name.range(),
-                    BindingKind::TypeParam,
-                    BindingFlags::empty(),
-                );
-            }
-        }
+        self.add_binding(
+            type_param.name.as_str(),
+            type_param.name.range(),
+            BindingKind::TypeParam,
+            BindingFlags::empty(),
+        );
+
         // Step 2: Traversal
-        match type_param {
-            ast::TypeParam::TypeVar(ast::TypeParamTypeVar {
-                bound,
-                default,
-                name: _,
-                range: _,
-                node_index: _,
-            }) => {
-                if let Some(expr) = bound {
-                    self.visit
-                        .type_param_definitions
-                        .push((expr, self.semantic.snapshot()));
-                }
-                if let Some(expr) = default {
-                    self.visit
-                        .type_param_definitions
-                        .push((expr, self.semantic.snapshot()));
-                }
-            }
-            ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple {
-                default,
-                name: _,
-                range: _,
-                node_index: _,
-            }) => {
-                if let Some(expr) = default {
-                    self.visit
-                        .type_param_definitions
-                        .push((expr, self.semantic.snapshot()));
-                }
-            }
-            ast::TypeParam::ParamSpec(ast::TypeParamParamSpec {
-                default,
-                name: _,
-                range: _,
-                node_index: _,
-            }) => {
-                if let Some(expr) = default {
-                    self.visit
-                        .type_param_definitions
-                        .push((expr, self.semantic.snapshot()));
-                }
-            }
+        if let Some(expr) = type_param.bound() {
+            self.visit
+                .type_param_definitions
+                .push((expr, self.semantic.snapshot()));
+        }
+        if let Some(expr) = type_param.default() {
+            self.visit
+                .type_param_definitions
+                .push((expr, self.semantic.snapshot()));
         }
     }
 

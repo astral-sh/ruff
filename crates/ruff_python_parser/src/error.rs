@@ -122,6 +122,8 @@ pub enum ParseErrorType {
     EmptyImportNames,
     /// An empty type parameter list was found during parsing.
     EmptyTypeParams,
+    /// A bound was specified for a type variable tuple or parameter specification.
+    VariadicTypeParamWithBound,
 
     /// An unparenthesized named expression was found where it is not allowed.
     UnparenthesizedNamedExpression,
@@ -286,6 +288,9 @@ impl std::fmt::Display for ParseErrorType {
             }
             ParseErrorType::EmptyImportNames => {
                 f.write_str("Expected one or more symbol names after import")
+            }
+            ParseErrorType::VariadicTypeParamWithBound => {
+                f.write_str("A variadic type parameter cannot have a bound")
             }
             ParseErrorType::EmptyTypeParams => f.write_str("Type parameter list cannot be empty"),
             ParseErrorType::ParamAfterVarKeywordParam => {

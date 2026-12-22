@@ -474,6 +474,30 @@ impl ast::TypeParams {
     }
 }
 
+impl ast::TypeParam {
+    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
+    where
+        V: SourceOrderVisitor<'a> + ?Sized,
+    {
+        let ast::TypeParam {
+            range: _,
+            node_index: _,
+            kind: _,
+            name,
+            bound,
+            default,
+        } = self;
+
+        visitor.visit_identifier(name);
+        if let Some(bound) = bound {
+            visitor.visit_expr(bound);
+        }
+        if let Some(default) = default {
+            visitor.visit_expr(default);
+        }
+    }
+}
+
 impl ast::FString {
     pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
     where

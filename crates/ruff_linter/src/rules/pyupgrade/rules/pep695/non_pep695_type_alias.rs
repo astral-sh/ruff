@@ -4,7 +4,9 @@ use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::Name;
 use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{Expr, ExprCall, ExprName, Keyword, StmtAnnAssign, StmtAssign, StmtRef};
+use ruff_python_ast::{
+    Expr, ExprCall, ExprName, Keyword, StmtAnnAssign, StmtAssign, StmtRef, TypeParamKind,
+};
 use ruff_python_edits::unwrapped_call_argument;
 use ruff_text_size::Ranged;
 
@@ -15,8 +17,8 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 use ruff_python_ast::PythonVersion;
 
 use super::{
-    DisplayTypeVars, TypeParamKind, TypeVar, TypeVarLookup, TypeVarReferenceVisitor,
-    expr_name_to_type_var, non_default_follows_default,
+    DisplayTypeVars, TypeVar, TypeVarLookup, TypeVarReferenceVisitor, expr_name_to_type_var,
+    non_default_follows_default,
 };
 
 /// ## What it does

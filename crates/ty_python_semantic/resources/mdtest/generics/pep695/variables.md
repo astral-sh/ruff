@@ -321,6 +321,14 @@ def f[T: (int,)]():
     pass
 ```
 
+We still check the constraint itself, even when the type variable has no default.
+
+```py
+# error: [invalid-type-variable-constraints]
+# error: [unresolved-reference]
+def g[T: (Missing,)](): ...
+```
+
 ### No explicit specialization
 
 A type variable itself cannot be explicitly specialized; the result of the specialization is

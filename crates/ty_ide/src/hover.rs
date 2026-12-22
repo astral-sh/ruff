@@ -4382,7 +4382,22 @@ def function():
             "#,
         );
 
-        assert_snapshot!(test.hover(), @"Hover provided no content");
+        assert_snapshot!(test.hover(), @"
+        TypeVarTuple
+        ---------------------------------------------
+        ```python
+        TypeVarTuple
+        ```
+        ---------------------------------------------
+        info[hover]: Hovered content is
+         --> main.py:2:14
+          |
+        2 | type Alias3[*AB = ()] = tuple[tuple[*AB], tuple[*AB]]
+          |              ^-
+          |              ||
+          |              |Cursor offset
+          |              source
+        ");
     }
 
     #[test]

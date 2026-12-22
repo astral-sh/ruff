@@ -8,7 +8,7 @@ input_file: crates/ruff_python_parser/resources/inline/err/type_param_missing_bo
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..41,
+        range: 0..80,
         body: [
             TypeAlias(
                 StmtTypeAlias {
@@ -27,19 +27,18 @@ Module(
                             range: 6..11,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
+                                TypeParam {
+                                    range: 7..9,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
+                                        range: 7..8,
                                         node_index: NodeIndex(None),
-                                        range: 7..9,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 7..8,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
@@ -70,32 +69,30 @@ Module(
                             range: 24..34,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
+                                TypeParam {
+                                    range: 25..28,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T1"),
+                                        range: 25..27,
                                         node_index: NodeIndex(None),
-                                        range: 25..28,
-                                        name: Identifier {
-                                            id: Name("T1"),
-                                            range: 25..27,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
                                     },
-                                ),
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                    bound: None,
+                                    default: None,
+                                },
+                                TypeParam {
+                                    range: 31..33,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T2"),
                                         range: 31..33,
-                                        name: Identifier {
-                                            id: Name("T2"),
-                                            range: 31..33,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
+                                        node_index: NodeIndex(None),
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
@@ -103,6 +100,102 @@ Module(
                         ExprName {
                             node_index: NodeIndex(None),
                             range: 37..40,
+                            id: Name("int"),
+                            ctx: Load,
+                        },
+                    ),
+                },
+            ),
+            TypeAlias(
+                StmtTypeAlias {
+                    node_index: NodeIndex(None),
+                    range: 41..60,
+                    name: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 46..47,
+                            id: Name("X"),
+                            ctx: Store,
+                        },
+                    ),
+                    type_params: Some(
+                        TypeParams {
+                            range: 47..56,
+                            node_index: NodeIndex(None),
+                            type_params: [
+                                TypeParam {
+                                    range: 48..52,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 49..51,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: None,
+                                },
+                                TypeParam {
+                                    range: 54..55,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
+                                        range: 54..55,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: None,
+                                },
+                            ],
+                        },
+                    ),
+                    value: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 59..60,
+                            id: Name("T"),
+                            ctx: Load,
+                        },
+                    ),
+                },
+            ),
+            TypeAlias(
+                StmtTypeAlias {
+                    node_index: NodeIndex(None),
+                    range: 61..79,
+                    name: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 66..67,
+                            id: Name("X"),
+                            ctx: Store,
+                        },
+                    ),
+                    type_params: Some(
+                        TypeParams {
+                            range: 67..73,
+                            node_index: NodeIndex(None),
+                            type_params: [
+                                TypeParam {
+                                    range: 68..72,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 70..71,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: None,
+                                },
+                            ],
+                        },
+                    ),
+                    value: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 76..79,
                             id: Name("int"),
                             ctx: Load,
                         },
@@ -119,6 +212,7 @@ Module(
 1 | type X[T: ] = int
   |           ^ Syntax Error: Expected an expression
 2 | type X[T1: , T2] = int
+3 | type X[*Ts:, T] = T
   |
 
 
@@ -126,3 +220,22 @@ Module(
 1 | type X[T: ] = int
 2 | type X[T1: , T2] = int
   |            ^ Syntax Error: Expected an expression
+3 | type X[*Ts:, T] = T
+4 | type X[**P:] = int
+  |
+
+
+  |
+1 | type X[T: ] = int
+2 | type X[T1: , T2] = int
+3 | type X[*Ts:, T] = T
+  |           ^ Syntax Error: A variadic type parameter cannot have a bound
+4 | type X[**P:] = int
+  |
+
+
+  |
+2 | type X[T1: , T2] = int
+3 | type X[*Ts:, T] = T
+4 | type X[**P:] = int
+  |           ^ Syntax Error: A variadic type parameter cannot have a bound
