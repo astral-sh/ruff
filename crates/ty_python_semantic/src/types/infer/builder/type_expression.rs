@@ -34,10 +34,11 @@ use ty_python_core::scope::ScopeKind;
 
 use crate::types::{
     BindingContext, CallableType, DynamicType, GenericContext, IntersectionBuilder,
-    IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType, LintDiagnosticGuard,
-    Parameter, Parameters, SpecialFormType, SubclassOfType, Type, TypeCheckDiagnostics,
-    TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder,
-    UnionType, any_over_type, binding_type, todo_type,
+    IntersectionType, InvalidTypeExpression, InvalidTypeExpressionError, KnownClass,
+    KnownInstanceType, LintDiagnosticGuard, ModuleLiteralType, Parameter, Parameters,
+    SpecialFormType, SubclassOfType, Type, TypeCheckDiagnostics, TypeContext, TypeFormType,
+    TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder, UnionType, any_over_type,
+    binding_type, todo_type,
 };
 use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
 
@@ -46,6 +47,13 @@ use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagn
 struct InferredUnionOperand<'db> {
     annotation: Type<'db>,
     runtime_value: Option<Type<'db>>,
+}
+
+/// A name or dotted name that does not denote a type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InvalidTypeReferenceKind {
+    BareDottedName,
+    SubscriptedDottedName,
 }
 
 enum LegacyTypeAliasReference<'db> {
@@ -293,7 +301,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         annotation: &ast::Expr,
     ) -> Type<'db> {
         let db = self.db();
-        let env = self.program_environment();
         let assignment =
             definition.and_then(|definition| type_expression_assignment(db, definition));
         match self.legacy_type_alias_reference(ty, assignment, annotation) {
@@ -306,18 +313,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             LegacyTypeAliasReference::Invalid => return Type::unknown(),
             LegacyTypeAliasReference::ValueFallback => {}
         }
-        if annotation.is_attribute_expr()
-            && let Type::TypeVar(tvar) = ty
-            && tvar.paramspec_attr(self.db()).is_some()
-        {
-            return ty;
-        }
-        let result = ty.default_specialize(db, env).in_type_expression(
-            db,
-            self.scope(),
-            self.typevar_binding_context,
-            self.inference_flags(),
+        let mut flags = self.inference_flags();
+        flags.set(
+            InferenceFlags::IS_PARAMSPEC_COMPONENT_REFERENCE,
+            annotation.is_attribute_expr() && ty.is_paramspec_component(db),
         );
+        let result = ty
+            .default_specialize(db, self.program_environment())
+            .in_type_expression(db, self.scope(), self.typevar_binding_context, flags);
         let definition = assignment.map(|assignment| assignment.definition);
         // Do not add alias diagnostics when value-to-type conversion is still incomplete.
         if result.as_ref().is_ok_and(|result| !result.is_todo())
@@ -328,35 +331,132 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         report_missing_type_arguments(&self.context, ty, annotation);
         let result_ty = result.unwrap_or_else(|error| {
             let causes = self.find_non_alias_diagnostics(ty, definition);
-            for invalid in error.invalid_expressions {
-                if matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_)) {
-                    self.store_type_expression_flags(
-                        annotation,
-                        TypeExpressionFlags::INVALID_BARE_TYPE_VAR_TUPLE,
-                    );
-                }
-                let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation) else {
-                    continue;
-                };
-                let flags = self.inference_flags();
-                let reason = invalid.reason(db, env, flags);
-                let diagnostic = if let Some(causes) = causes {
-                    let mut diagnostic = builder
-                        .with_message_override(
-                            Self::invalid_variable_type_expression_message(annotation),
-                            &Self::invalid_type_alias_message(annotation),
-                        )
-                        .into_diagnostic(reason);
-                    Self::add_non_alias_diagnostics(&mut diagnostic, causes);
-                    diagnostic::add_type_expression_reference_link(diagnostic)
-                } else {
-                    builder.into_diagnostic(reason)
-                };
-                invalid.add_subdiagnostics(db, env, flags, diagnostic, annotation);
-            }
-            error.fallback_type
+            self.report_invalid_name_or_attribute(
+                error,
+                annotation,
+                ty,
+                InvalidTypeReferenceKind::BareDottedName,
+                causes,
+            )
         });
         self.check_type_variable_scope(annotation, result_ty)
+    }
+
+    fn report_invalid_name_or_attribute(
+        &mut self,
+        error: InvalidTypeExpressionError<'db>,
+        expr: &ast::Expr,
+        ty: Type<'db>,
+        reference_kind: InvalidTypeReferenceKind,
+        causes: Option<&TypeCheckDiagnostics>,
+    ) -> Type<'db> {
+        let db = self.db();
+        let env = self.program_environment();
+
+        for invalid in error.invalid_expressions {
+            if matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_)) {
+                self.store_type_expression_flags(
+                    expr,
+                    TypeExpressionFlags::INVALID_BARE_TYPE_VAR_TUPLE,
+                );
+            }
+            let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, expr) else {
+                continue;
+            };
+            let flags = self.inference_flags();
+            let reason = invalid.reason(db, env, flags);
+            let mut diagnostic = if let Some(causes) = causes {
+                let mut diagnostic = builder
+                    .with_message_override(
+                        Self::invalid_variable_type_expression_message(expr),
+                        &Self::invalid_type_alias_message(expr),
+                    )
+                    .into_diagnostic(reason);
+                Self::add_non_alias_diagnostics(&mut diagnostic, causes);
+                diagnostic::add_type_expression_reference_link(diagnostic)
+            } else {
+                builder.into_diagnostic(reason)
+            };
+
+            if let InvalidTypeExpression::InvalidType(Type::ModuleLiteral(module)) = invalid {
+                self.suggest_same_named_module_member(
+                    module,
+                    ty,
+                    expr,
+                    reference_kind,
+                    &mut diagnostic,
+                );
+            }
+            invalid.add_subdiagnostics(db, env, flags, diagnostic);
+        }
+        error.fallback_type
+    }
+
+    /// Suggests a same-named member such as `datetime.datetime` when a module is used as a type.
+    ///
+    /// If the entire unsubscripted reference resolves to the module, offer to append the member's
+    /// name when it denotes a type. If `module` is one branch of a union or the reference is
+    /// subscripted, just mention the class if one exists. The edit could break another branch or
+    /// leave an invalid subscription.
+    fn suggest_same_named_module_member(
+        &self,
+        module: ModuleLiteralType<'db>,
+        ty: Type<'db>,
+        expr: &ast::Expr,
+        reference_kind: InvalidTypeReferenceKind,
+        diagnostic: &mut LintDiagnosticGuard,
+    ) {
+        let db = self.db();
+        let env = self.program_environment();
+        let name = module.module(db).name(db).last_component();
+        let Some(member) = Type::ModuleLiteral(module)
+            .member(db, env, name)
+            .place
+            .ignore_possibly_undefined()
+        else {
+            return;
+        };
+        if member
+            .in_type_expression(db, self.scope(), None, InferenceFlags::empty())
+            .is_err()
+        {
+            return;
+        }
+        match reference_kind {
+            InvalidTypeReferenceKind::BareDottedName => {
+                // Yes, we already know that this error involves a module-literal type, so why do we need
+                // to check whether `ty` is a module-literal type here? The reason is that we distribute
+                // over unions before emitting these errors, and if the inferred type of the object in the
+                // type expression is a union type, we don't want to add an autofix suggesting using the
+                // module's member directly. That could break for other members of the union, which might
+                // not be module-literal types, or might not have the same attribute available.
+                if ty.is_module_literal() {
+                    diagnostic.set_primary_annotation_message(format_args!(
+                        "Did you mean to use the module's member `{name}.{name}`?"
+                    ));
+                    diagnostic.help(format_args!("Replace with `{name}.{name}`"));
+                    diagnostic.set_fix(Fix::unsafe_edit(Edit::insertion(
+                        format!(".{name}"),
+                        expr.end(),
+                    )));
+                } else {
+                    diagnostic.set_primary_annotation_message(format_args!(
+                        "Has type `{}`",
+                        ty.display(db, env)
+                    ));
+                    diagnostic.help(format_args!(
+                        "`{}.{name}` is available and valid as a type",
+                        module.module(db).name(db)
+                    ));
+                }
+            }
+            InvalidTypeReferenceKind::SubscriptedDottedName => {
+                diagnostic.info(format_args!(
+                    "`{}.{name}` is valid as a type, but may not be valid in this location",
+                    module.module(db).name(db)
+                ));
+            }
+        }
     }
 
     fn reject_non_alias_reference(
@@ -2293,13 +2393,37 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 if !self.in_string_annotation() {
                     self.infer_expression(slice, TypeContext::default());
                 }
-                if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
+                let value = &*subscript.value;
+                let mut flags = self.inference_flags();
+                flags.set(
+                    InferenceFlags::IS_PARAMSPEC_COMPONENT_REFERENCE,
+                    value.is_attribute_expr() && value_ty.is_paramspec_component(db),
+                );
+                if is_dotted_name(value)
+                    && let Err(error) = value_ty.default_specialize(db, env).in_type_expression(
+                        db,
+                        self.scope(),
+                        self.typevar_binding_context,
+                        flags,
+                    )
+                {
+                    self.report_invalid_name_or_attribute(
+                        error,
+                        &subscript.value,
+                        value_ty,
+                        InvalidTypeReferenceKind::SubscriptedDottedName,
+                        None,
+                    );
+                } else if let Some(builder) =
+                    self.context.report_lint(&INVALID_TYPE_FORM, subscript)
+                {
                     builder.into_diagnostic(format_args!(
                         "Invalid subscript of object of type `{}` in a {}",
                         value_ty.display(db, env),
                         self.type_expression_context()
                     ));
                 }
+
                 Type::unknown()
             }
         }

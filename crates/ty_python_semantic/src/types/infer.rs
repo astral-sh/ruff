@@ -2403,7 +2403,7 @@ impl<'db> StatementInferenceInner<'db> {
 
 bitflags::bitflags! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub(crate) struct InferenceFlags: u16 {
+    pub(crate) struct InferenceFlags: u32 {
         /// Whether to allow `ParamSpec` in type expressions.
         ///
         /// In most contexts inside type expressions, bare `ParamSpec`s are not allowed.
@@ -2458,6 +2458,11 @@ bitflags::bitflags! {
 
         /// Whether the visitor is currently visiting an explicit `__init__` receiver annotation.
         const IN_INIT_RECEIVER_ANNOTATION = 1 << 15;
+
+        /// Whether an attribute access denotes a `ParamSpec` component such as `P.args`.
+        /// Check before applying defaults so that an attribute of type `P.args | T` isn't
+        /// mistaken for `P.args` when `T` defaults to `Never`.
+        const IS_PARAMSPEC_COMPONENT_REFERENCE = 1 << 16;
     }
 }
 

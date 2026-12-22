@@ -453,6 +453,45 @@ class Foo4[**P]:
         self.kwargs: P.kwargs = kwargs
 ```
 
+The next two regression tests cover edge cases in how ty recognizes `ParamSpec` components.
+
+A nested function can reuse the outer function's `P.args` and `P.kwargs` annotations. `P.args` takes
+no type arguments. The outer parameter `kwargs` has type `P.kwargs`, but its name cannot be used as
+a type annotation.
+
+```py
+def outer[**P](f: Callable[P, int], *args: P.args, **kwargs: P.kwargs) -> None:
+    def inner(
+        # error: [invalid-type-form] "Invalid subscript of object of type `P@outer.args`"
+        *a: P.args[int],
+        # error: [invalid-type-form] "Variable of type `P@outer.kwargs` is not allowed in a parameter annotation"
+        **kw: kwargs,
+    ) -> None: ...
+```
+
+ty rejects `*a: box.value` because `box.value` could hold `fallback` instead of `args`. We check its
+type (`P.args | T`) before applying the default for the legacy type variable `T`. The diagnostic
+shows `P.args` because replacing `T` with `Never` simplifies the union to `P.args`.
+
+```py
+from typing import Never, TypeVar
+
+T = TypeVar("T", default=Never)
+
+class Box[X]:
+    def __init__(self, value: X):
+        self.value = value
+
+class C[**P]:
+    def method(self, fallback: T, *args: P.args, **kwargs: P.kwargs):
+        box = Box(args or fallback)
+        reveal_type(box.value)  # revealed: P@C.args | T@method
+
+        # error: [invalid-type-form] "Variable of type `P@C.args` is not allowed in a parameter annotation"
+        # error: [invalid-paramspec] "`**k: P.kwargs` must be accompanied by `*a: P.args`"
+        def inner(*a: box.value, **k: P.kwargs): ...
+```
+
 ## Class `ParamSpec` bindings remain visible in nested classes
 
 A PEP 695 `ParamSpec` remains bound to the class that declares it when referenced in a nested
