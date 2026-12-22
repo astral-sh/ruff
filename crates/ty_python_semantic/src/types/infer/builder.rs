@@ -2172,9 +2172,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return false;
         }
 
+        // An exact match is always sound. Check it first so this inference query
+        // can avoid a Salsa dependency on the file's lint settings.
+        //
         // N.B. the implementation here is the ~same as for `UNSOUND_YIELD` and `UNSOUND_RETURN`;
         // update those too if updating this!
-        if self.context.is_lint_enabled(&UNSOUND_ASSIGNMENT)
+        if value_ty != target_ty
+            && self.context.is_lint_enabled(&UNSOUND_ASSIGNMENT)
             && !self.file().is_stub(db)
             && target_ty.is_fully_static(db, env)
             && !self.is_in_dataclass_like_class_body()
@@ -10351,7 +10355,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 yielded_ty,
                 GeneratorMismatchKind::YieldType,
             );
-        } else if self.context.is_lint_enabled(&UNSOUND_YIELD)
+        } else if yielded_ty != expected_yield_ty
+            && self.context.is_lint_enabled(&UNSOUND_YIELD)
             && expected_yield_ty.is_fully_static(db, env)
             && !yielded_ty.is_pure_redundant_with(db, env, expected_yield_ty)
         {
@@ -12387,10 +12392,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Infer the return type of a function body based on the types of
     /// expressions in reachable `return` statements.
     fn inferred_return_type(&self) -> Option<Type<'db>> {
-        if !self.settings().return_type_inference.is_active() {
-            return None;
-        }
-
         let db = self.db();
         let function = self.scope().node(db).as_function()?.node(self.module());
 
@@ -12406,6 +12407,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .file_scope_id(db)
                 .is_generator_function(self.index)
         {
+            return None;
+        }
+
+        if !self.settings().return_type_inference.is_active() {
             return None;
         }
 

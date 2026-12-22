@@ -1559,7 +1559,8 @@ pub(in crate::types) fn report_discarded_extra_arguments<'db>(
     arguments: &Arguments,
     bindings: &Bindings<'db>,
 ) {
-    if !context.is_lint_enabled(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT) {
+    if arguments.keywords.is_empty() || !context.is_lint_enabled(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT)
+    {
         return;
     }
 

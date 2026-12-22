@@ -308,7 +308,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 expected_return_ty,
                                 return_statement.ty,
                             );
-                        } else if self.context.is_lint_enabled(&UNSOUND_RETURN)
+                        } else if return_statement.ty != expected_return_ty
+                            && self.context.is_lint_enabled(&UNSOUND_RETURN)
                             && expected_return_ty.is_fully_static(db, env)
                             && !return_statement.ty.is_pure_redundant_with(
                                 db,
@@ -371,7 +372,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         *declared_ty,
                         return_statement.ty,
                     );
-                } else if self.context.is_lint_enabled(&UNSOUND_RETURN)
+                } else if return_statement.ty != *lexical
+                    && self.context.is_lint_enabled(&UNSOUND_RETURN)
                     && public.is_fully_static(db, env)
                     && !accepts(return_statement.ty, TypeRelation::Redundancy { pure: true })
                 {
