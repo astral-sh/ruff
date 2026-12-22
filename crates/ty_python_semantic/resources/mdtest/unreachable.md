@@ -245,6 +245,55 @@ warning[unreachable-code]: Code is unreachable
   |     ^^^^^^^^^^^^^^^^^^^^ This statement will never run
 ```
 
+### Defensive exits
+
+Like `redundant-condition` and `redundant-condition-strict`, we use the last nontrivial statement to
+decide whether the whole block is deliberately unreachable. If someone adds a new command and
+forgets to return an exit code, the `AssertionError` will identify that command. Exempting only the
+`raise` would still leave a warning on the assignment that builds its message.
+
+```py
+import os
+import shlex
+
+def main(argv: list[str]) -> int:
+    match argv:
+        case ["echo", *args]:
+            print(*args)
+            return 0
+        case ["pwd"]:
+            print(os.getcwd())
+            return 0
+        case _:
+            return 2
+
+    message = f"Missing exit code for command {shlex.join(argv)!r}"  # ok
+    raise AssertionError(message)
+```
+
+We treat `return NotImplemented` as a defensive fallback. Both functions below already return from
+every branch, but we only warn about the fallback `return 0`.
+
+```py
+class Version:
+    def __init__(self, major: int, minor: int):
+        self.parts = (major, minor)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Version):
+            return self.parts == other.parts
+        else:
+            return False
+        return NotImplemented  # ok
+
+def exit_code(success: bool) -> int:
+    if success:
+        return 0
+    else:
+        return 1
+    return 0  # error: [unreachable-code]
+```
+
 ### Empty generators
 
 We allow the unreachable `yield` here because it makes `empty` a generator function.

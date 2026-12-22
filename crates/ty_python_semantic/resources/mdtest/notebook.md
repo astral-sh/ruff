@@ -71,6 +71,35 @@ don't report `unreachable-code` on its first statement.
 }
 ```
 
+## Defensive exits in a later cell
+
+The `raise` in the second cell doesn't make the unreachable `print` in the first cell part of a
+defensive check.
+
+```ipynb
+{
+  "cells": [
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": ["raise ValueError\n", "print('unreachable')  # error: [unreachable-code]"]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": ["raise RuntimeError"]
+    }
+  ],
+  "metadata": {},
+  "nbformat": 4,
+  "nbformat_minor": 4
+}
+```
+
 ## IPython escape commands in type alias definitions
 
 In a notebook, the right-hand side of an assignment can be an IPython escape command such as `!pwd`

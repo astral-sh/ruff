@@ -1757,7 +1757,6 @@ for _ in iterable():
         else:
             x = "C"
             break
-        # error: [unreachable-code]
         reveal_type(x)  # revealed: Never
     # We don't know whether a `for` loop will execute its body at all, so "A" is still visible here.
     # Similarly, we don't know when the loop will terminate, so "B" is also visible here despite the
@@ -1769,7 +1768,6 @@ for _ in iterable():
     else:
         x = "E"
         break
-    # error: [unreachable-code]
     reveal_type(x)  # revealed: Never
 reveal_type(x)  # revealed: Literal["A", "D", "E"]
 ```

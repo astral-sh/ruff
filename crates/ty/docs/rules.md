@@ -8421,6 +8421,11 @@ The rule skips cases where proving that a statement is unreachable requires eval
 or inferring a type. These include branches disabled with `if False`, code after `while True` loops
 without a `break`, and code after `assert False` or a call that returns `Never`.
 
+ty also skips unreachable blocks that appear to be deliberate safeguards. It uses the same heuristic
+as [`redundant-condition`](#redundant-condition) and [`redundant-condition-strict`](#redundant-condition-strict) to recognize defensive exits at the end of
+a block. These include a `raise`, an assertion that could fail, a call that never returns (including
+an awaited call), and `return NotImplemented`.
+
 A function can contain an unreachable `yield` so that calling it returns an empty generator. The
 rule allows a standalone `yield` if it's the only `yield` in the function and the only unreachable
 statement in its block.

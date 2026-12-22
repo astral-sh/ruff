@@ -1658,7 +1658,7 @@ def f(cond: bool) -> str:
     if cond:
         reveal_type(x)  # revealed: Literal["before"]
         return "a"
-        x = "after-return"  # error: [unreachable-code]
+        x = "after-return"
         reveal_type(x)  # revealed: Never
     else:
         x = "else"

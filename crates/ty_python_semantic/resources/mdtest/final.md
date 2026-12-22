@@ -1832,7 +1832,7 @@ class RaisesDifferentSub(RaisesDifferentException): ...
 class RaisesMultiple(Protocol):
     def not_abstractmethod(self) -> int:
         raise NotImplementedError
-        raise NotImplementedError  # error: [unreachable-code]
+        raise NotImplementedError
 
 @final
 class RaisesMultipleSub(RaisesMultiple): ...

@@ -31,6 +31,7 @@ use ty_python_core::UseDefMap;
 use ty_python_core::reachability_constraints::ScopedReachabilityConstraintId;
 
 use super::TypeInferenceBuilder;
+use super::suite_exit::{SuiteExitKind, suite_ends_with_exit};
 use crate::types::diagnostic::UNREACHABLE_CODE;
 
 /// Limit the number of exits we highlight so diagnostics stay short even for many branches.
@@ -49,7 +50,7 @@ impl TypeInferenceBuilder<'_, '_> {
 
         let scope = self.scope().file_scope_id(self.db());
         let use_def = self.index.use_def_map(self.db(), scope);
-        let (reachable, unreachable) = split_at_unreachable(use_def, suite);
+        let (reachable, mut unreachable) = split_at_unreachable(use_def, suite);
 
         // If the entire suite is unreachable, the cause lies outside it. For
         // example, the author may have deliberately disabled this debugging code.
@@ -112,11 +113,23 @@ impl TypeInferenceBuilder<'_, '_> {
         let source = source_text(self.db(), self.file());
 
         // In notebooks, an exit in one cell doesn't prevent the user from running the next cell.
-        if let Some(notebook) = source.as_notebook()
-            && notebook
-                .cell_offsets()
-                .has_cell_boundary(TextRange::new(exit.end(), first.start()))
-        {
+        // Only statements in the same cell can be part of a defensive check.
+        if let Some(notebook) = source.as_notebook() {
+            let cells = notebook.cell_offsets();
+            let end = unreachable.partition_point(|stmt| {
+                !cells.has_cell_boundary(TextRange::new(exit.end(), stmt.start()))
+            });
+
+            if end == 0 {
+                return;
+            }
+
+            unreachable = &unreachable[..end];
+        }
+
+        // We use inferred types only to recognize deliberately unreachable code.
+        // The exits above already establish that the rest of the suite is unreachable.
+        if suite_ends_with_exit(self, unreachable, SuiteExitKind::Defensive) {
             return;
         }
 

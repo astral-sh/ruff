@@ -194,6 +194,7 @@ mod non_exhaustive_match;
 mod paramspec_validation;
 mod post_inference;
 mod subscript;
+mod suite_exit;
 mod suspicious_conditions;
 mod type_call;
 mod type_expression;
