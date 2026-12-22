@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use ruff_python_ast::{Decorator, Parameters, Stmt};
+use ruff_python_ast::{Decorator, ParameterKind, Parameters, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier::Identifier;
@@ -148,22 +148,19 @@ pub(crate) fn unexpected_special_method_signature(
         return;
     }
 
-    // Ignore methods with keyword-only parameters or variadic parameters.
-    if !parameters.kwonlyargs.is_empty() || parameters.kwarg.is_some() {
-        return;
-    }
-
-    // Method has no parameter, will be caught by method-without-parameters (E0211/N805).
-    if parameters.args.is_empty() && parameters.vararg.is_none() {
-        return;
-    }
-
-    let actual_params = parameters.args.len() + parameters.posonlyargs.len();
-    let mandatory_params = parameters
-        .args
+    // Ignore methods with keyword-only parameters or `**kwargs`.
+    // Since these are the only parameters allowed after `*args`,
+    // we only need to inspect the last parameter.
+    // Methods with no parameters are caught by method-without-parameters (PLE0211).
+    let has_vararg = match parameters.items.last().map(|p| p.kind) {
+        Some(ParameterKind::Vararg) => true,
+        Some(ParameterKind::PositionalOrKeyword) => false,
+        _ => return,
+    };
+    let actual_params = parameters.len() - usize::from(has_vararg);
+    let mandatory_params = parameters.items[..actual_params]
         .iter()
-        .chain(parameters.posonlyargs.iter())
-        .filter(|arg| arg.default.is_none())
+        .take_while(|arg| !arg.has_default())
         .count();
 
     let Some(expected_params) =
@@ -177,12 +174,12 @@ pub(crate) fn unexpected_special_method_signature(
             if mandatory_params >= min {
                 mandatory_params <= max
             } else {
-                parameters.vararg.is_some() || actual_params <= max
+                has_vararg || actual_params <= max
             }
         }
         ExpectedParams::Fixed(expected) => match expected.cmp(&mandatory_params) {
             Ordering::Less => false,
-            Ordering::Greater => parameters.vararg.is_some() || actual_params >= expected,
+            Ordering::Greater => has_vararg || actual_params >= expected,
             Ordering::Equal => true,
         },
     };

@@ -5813,7 +5813,10 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
 
     fn visit_parameters(&mut self, parameters: &'ast ast::Parameters) {
         // Intentionally avoid walking default expressions, as we handle them in the enclosing
-        // scope.
+        // scope. Index every annotation, even on repeated variadic parameters that don't
+        // introduce a binding.
+        // FIXME: Create definitions for repeated variadic parameters. Currently
+        // only the first `*args` and the last `**kwargs` bind names in the body.
         for parameter in parameters {
             self.visit_parameter(parameter);
         }
@@ -6052,10 +6055,11 @@ impl SemanticSyntaxContext for SemanticIndexBuilder<'_, '_> {
     }
 
     fn is_bound_parameter(&self, name: &str) -> bool {
-        self.scopes[self.current_scope()]
-            .node()
-            .as_function()
-            .is_some_and(|func| func.node(self.module).parameters.find(name).is_some())
+        // A repeated variadic parameter can appear in the AST without binding its name.
+        let table = self.current_place_table();
+        table
+            .symbol_id(name)
+            .is_some_and(|id| table.symbol(id).is_parameter())
     }
 }
 

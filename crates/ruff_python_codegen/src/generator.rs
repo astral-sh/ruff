@@ -1374,31 +1374,27 @@ impl<'a> Generator<'a> {
 
     fn unparse_parameters(&mut self, parameters: &Parameters) {
         let mut first = true;
-        for (i, parameter) in parameters
-            .posonlyargs
-            .iter()
-            .chain(&parameters.args)
-            .enumerate()
-        {
+        let slash_after = parameters.iter().rposition(Parameter::is_positional_only);
+        let mut seen_star = false;
+
+        for (index, parameter) in parameters.iter().enumerate() {
             self.p_delim(&mut first, ", ");
+            match parameter.kind {
+                ast::ParameterKind::Vararg => {
+                    self.p("*");
+                    seen_star = true;
+                }
+                ast::ParameterKind::KeywordOnly if !seen_star => {
+                    self.p("*, ");
+                    seen_star = true;
+                }
+                ast::ParameterKind::Kwarg => self.p("**"),
+                _ => {}
+            }
             self.unparse_parameter(parameter);
-            self.p_if(i + 1 == parameters.posonlyargs.len(), ", /");
-        }
-        if parameters.vararg.is_some() || !parameters.kwonlyargs.is_empty() {
-            self.p_delim(&mut first, ", ");
-            self.p("*");
-        }
-        if let Some(vararg) = &parameters.vararg {
-            self.unparse_parameter(vararg);
-        }
-        for kwarg in &parameters.kwonlyargs {
-            self.p_delim(&mut first, ", ");
-            self.unparse_parameter(kwarg);
-        }
-        if let Some(kwarg) = &parameters.kwarg {
-            self.p_delim(&mut first, ", ");
-            self.p("**");
-            self.unparse_parameter(kwarg);
+            if slash_after == Some(index) {
+                self.p(", /");
+            }
         }
     }
 
@@ -1623,6 +1619,22 @@ mod tests {
         let mut generator = Generator::new(&indentation, line_ending);
         generator.unparse_suite(module.suite());
         generator.generate()
+    }
+
+    #[test]
+    fn recovered_parameters_have_one_positional_separator() {
+        let source = "
+def f(a, **kw, b, /):
+    pass
+"
+        .trim();
+        let parsed = ruff_python_parser::parse_unchecked(source, ParseOptions::from(Mode::Module))
+            .try_into_module()
+            .unwrap();
+        let indentation = Indentation::default();
+        let mut generator = Generator::new(&indentation, LineEnding::Lf);
+        generator.unparse_suite(parsed.suite());
+        assert_eq!(generator.generate(), source);
     }
 
     /// Like [`round_trip`] but configure the [`Generator`] with the requested

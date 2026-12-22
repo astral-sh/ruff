@@ -657,13 +657,13 @@ pub fn walk_arguments<V: Transformer + ?Sized>(visitor: &V, arguments: &mut Argu
 
 pub fn walk_parameters<V: Transformer + ?Sized>(visitor: &V, parameters: &mut Parameters) {
     // Defaults are evaluated before annotations.
-    for parameter in parameters.iter_in_binding_order_mut() {
+    for parameter in &mut parameters.items {
         if let Some(default) = &mut parameter.default {
             visitor.visit_expr(default);
         }
     }
 
-    for parameter in parameters.iter_in_binding_order_mut() {
+    for parameter in &mut parameters.items {
         visitor.visit_parameter(parameter);
     }
 }

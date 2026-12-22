@@ -1372,9 +1372,13 @@ pub(crate) fn check_docstring(
 
     // DOC102
     if checker.is_rule_enabled(Rule::ExtraneousDocstringParameter) {
-        // Don't report extraneous parameters if the signature defines *args or **kwargs
-        if function_def.parameters.vararg().is_none() && function_def.parameters.kwarg().is_none() {
-            if let Some(docstring_params) = docstring_sections.parameters {
+        if let Some(docstring_params) = docstring_sections.parameters
+            && !docstring_params.parameters.is_empty()
+        {
+            // Don't report extraneous parameters if the signature defines *args or **kwargs
+            if function_def.parameters.kwarg().is_none()
+                && function_def.parameters.vararg().is_none()
+            {
                 for docstring_param in &docstring_params.parameters {
                     if function_def.parameters.find(docstring_param.name).is_none() {
                         checker.report_diagnostic(

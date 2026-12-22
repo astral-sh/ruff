@@ -480,33 +480,16 @@ impl Hash for ComparableParameters<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct ComparableParametersFields<'a> {
-    posonlyargs: ComparableSlice<'a, ast::Parameter, ComparableParameter<'a>>,
-    args: ComparableSlice<'a, ast::Parameter, ComparableParameter<'a>>,
-    vararg: Option<ComparableParameter<'a>>,
-    kwonlyargs: ComparableSlice<'a, ast::Parameter, ComparableParameter<'a>>,
-    kwarg: Option<ComparableParameter<'a>>,
-}
+type ComparableParametersFields<'a> = ComparableSlice<'a, ast::Parameter, ComparableParameter<'a>>;
 
 impl<'a> From<&'a ast::Parameters> for ComparableParametersFields<'a> {
     fn from(parameters: &'a ast::Parameters) -> Self {
         let ast::Parameters {
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
+            items,
             range: _,
             node_index: _,
         } = parameters;
-        Self {
-            posonlyargs: ComparableSlice::new(posonlyargs),
-            args: ComparableSlice::new(args),
-            vararg: vararg.as_deref().map(Into::into),
-            kwonlyargs: ComparableSlice::new(kwonlyargs),
-            kwarg: kwarg.as_deref().map(Into::into),
-        }
+        ComparableSlice::new(items)
     }
 }
 

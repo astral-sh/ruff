@@ -25,8 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..28,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
+                        items: [
                             Parameter {
                                 range: 8..12,
                                 node_index: NodeIndex(None),
@@ -49,9 +48,6 @@ Module(
                                     ),
                                 ),
                             },
-                        ],
-                        vararg: None,
-                        kwonlyargs: [
                             Parameter {
                                 range: 17..18,
                                 node_index: NodeIndex(None),
@@ -99,7 +95,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -133,8 +128,7 @@ Module(
                     parameters: Parameters {
                         range: 41..66,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
+                        items: [
                             Parameter {
                                 range: 42..46,
                                 node_index: NodeIndex(None),
@@ -157,8 +151,6 @@ Module(
                                     ),
                                 ),
                             },
-                        ],
-                        vararg: Some(
                             Parameter {
                                 range: 48..53,
                                 node_index: NodeIndex(None),
@@ -171,8 +163,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ),
-                        kwonlyargs: [
                             Parameter {
                                 range: 55..56,
                                 node_index: NodeIndex(None),
@@ -220,7 +210,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [

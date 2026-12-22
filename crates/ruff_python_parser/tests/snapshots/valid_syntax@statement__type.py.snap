@@ -2739,8 +2739,7 @@ Module(
                                 Parameters {
                                     range: 1676..1681,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
+                                    items: [
                                         Parameter {
                                             range: 1676..1681,
                                             node_index: NodeIndex(None),
@@ -2754,9 +2753,6 @@ Module(
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Compare(
@@ -3119,8 +3115,7 @@ Module(
                                 Parameters {
                                     range: 1821..1822,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
+                                    items: [
                                         Parameter {
                                             range: 1821..1822,
                                             node_index: NodeIndex(None),
@@ -3134,9 +3129,6 @@ Module(
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Name(

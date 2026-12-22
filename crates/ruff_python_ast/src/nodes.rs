@@ -3131,6 +3131,16 @@ impl Parameter {
         self.kind.is_variadic()
     }
 
+    /// Returns whether the parameter accepts a positional argument, excluding `*args`.
+    pub const fn is_positional(&self) -> bool {
+        self.is_positional_only() || self.is_positional_or_keyword()
+    }
+
+    /// Returns whether the parameter accepts a keyword argument, excluding `**kwargs`.
+    pub const fn is_keyword(&self) -> bool {
+        self.is_positional_or_keyword() || self.is_keyword_only()
+    }
+
     /// Returns the range through the name or annotation, excluding the default value and its `=`.
     pub fn range_without_default(&self, tokens: &Tokens) -> TextRange {
         let mut end = self
@@ -3458,9 +3468,8 @@ pub struct Decorator {
     pub expression: Expr,
 }
 
-/// The parameters of a function or lambda, grouped by kind.
-///
-/// Each parameter's [`ParameterKind`] must match the field in which it is stored.
+/// Parameters of a function or lambda in source order. Each parameter's kind
+/// records which side of a `/` or `*` separator it belongs to.
 ///
 /// See also [`Parameter`] and [`ast.arguments`](https://docs.python.org/3/library/ast.html#ast.arguments).
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -3468,85 +3477,103 @@ pub struct Decorator {
 pub struct Parameters {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub posonlyargs: ThinVec<Parameter>,
-    pub args: ThinVec<Parameter>,
-    pub vararg: Option<Box<Parameter>>,
-    pub kwonlyargs: ThinVec<Parameter>,
-    pub kwarg: Option<Box<Parameter>>,
+    pub items: Vec<Parameter>,
 }
 
 impl Parameters {
-    /// Iterates all parameters in source order.
+    /// Iterates all parameters in source order, including repeated `*args` and `**kwargs`.
     ///
     /// For valid signatures, source order matches binding order.
     ///
     /// In `def f(**kwargs, x): ...`, the parser reports that `x` cannot follow
     /// `**kwargs` but keeps both parameters. This iterator yields `kwargs` then `x`,
     /// while [`Self::iter_in_binding_order`] yields `x` then `kwargs`.
-    pub fn iter(&self) -> ParametersSourceOrderIterator<'_> {
-        let mut variadics = [self.vararg.as_deref(), self.kwarg.as_deref()];
-        variadics.sort_by_key(|param| param.map_or(TextSize::new(u32::MAX), Ranged::start));
-
-        ParametersSourceOrderIterator {
-            next_non_variadic_peeked: None,
-            posonlyargs: self.posonlyargs.iter(),
-            args: self.args.iter(),
-            kwonlyargs: self.kwonlyargs.iter(),
-            variadics,
-            next_variadic: 0,
-        }
+    pub fn iter(&self) -> Iter<'_, Parameter> {
+        self.items.iter()
     }
 
     /// Iterates all default expressions in source order, including invalid defaults on variadics.
-    pub fn iter_defaults(&self) -> impl Iterator<Item = &Expr> + Clone {
+    pub fn iter_defaults(&self) -> impl DoubleEndedIterator<Item = &Expr> + Clone {
         self.iter().filter_map(Parameter::default)
     }
 
     /// Iterates all parameter annotations in source order.
-    pub fn iter_annotations(&self) -> impl Iterator<Item = &Expr> + Clone {
+    pub fn iter_annotations(&self) -> impl DoubleEndedIterator<Item = &Expr> + Clone {
         self.iter().filter_map(Parameter::annotation)
     }
 
     /// Returns whether any written parameter has a default expression.
     pub fn any_defaults(&self) -> bool {
-        self.iter_in_binding_order().any(Parameter::has_default)
+        self.iter().any(Parameter::has_default)
     }
 
     /// Returns whether any parameters are positional-only because they precede a `/`.
+    ///
+    /// For valid signatures, this checks only the first parameter. In the invalid
+    /// signature `def f(**kwargs, x, /): ...`, the parser still marks `x` as
+    /// positional-only. This method skips leading `**kwargs` parameters, so it can
+    /// scan the whole list if every parameter starts with `**`.
     pub fn any_positional_only(&self) -> bool {
-        !self.posonlyargs.is_empty()
+        // The parser marks all positional parameters before the first `/` as positional-only.
+        self.first_positional()
+            .is_some_and(Parameter::is_positional_only)
     }
 
     /// Iterates parameters that accept either positional or keyword arguments.
     pub fn iter_positional_or_keyword(
         &self,
     ) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
-        self.args.iter()
+        self.iter().filter(|p| p.is_positional_or_keyword())
     }
 
-    /// Returns the `*args` parameter, if present.
+    /// Iterates parameters that accept only keyword arguments.
+    pub fn iter_keyword_only(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.is_keyword_only())
+    }
+
+    /// Returns the first `*args` parameter.
+    ///
+    /// In `def f(*a, *b): ...`, the parser reports an error and keeps both
+    /// parameters. This method returns `*a`.
     pub fn vararg(&self) -> Option<&Parameter> {
-        self.vararg.as_deref()
+        self.iter().find(|p| p.is_vararg())
     }
 
-    /// Returns the `**kwargs` parameter, if present.
+    /// Returns the last `**kwargs` parameter, even if the signature contains more than one.
     pub fn kwarg(&self) -> Option<&Parameter> {
-        self.kwarg.as_deref()
+        self.iter().rfind(|p| p.is_kwarg())
     }
 
     /// Returns the first positional-only or positional-or-keyword parameter, excluding `*args`.
     pub fn first_positional(&self) -> Option<&Parameter> {
-        self.iter_positionals().next()
+        // Skip misplaced `**kwargs` parameters, as in `def f(**kwargs, x): ...`.
+        // After a bare `*` or `*args`, all remaining non-variadic parameters are keyword-only.
+        self.iter()
+            .find(|p| !p.is_kwarg())
+            .filter(|p| p.is_positional())
     }
 
-    /// Iterates parameters that accept positional arguments, excluding `*args`.
+    /// Iterates parameters that can receive positional arguments, excluding `*args`.
     pub fn iter_positionals(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
-        self.posonlyargs.iter().chain(&self.args)
+        self.iter().filter(|p| p.is_positional())
+    }
+
+    /// Splits off up to `limit` leading positional parameters.
+    ///
+    /// Stops at the first variadic or keyword-only parameter. For example, splitting
+    /// `def f(a, /, b, *args, c): ...` with a limit of three returns `a, b` and `*args, c`.
+    pub fn split_first_positionals(&self, limit: usize) -> (&[Parameter], &[Parameter]) {
+        let count = self
+            .iter()
+            .take(limit)
+            .take_while(|p| p.is_positional())
+            .count();
+        self.items.split_at(count)
     }
 
     /// Iterates parameters that can receive keyword arguments, excluding `**kwargs`.
     pub fn iter_keywords(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
-        self.args.iter().chain(&self.kwonlyargs)
+        self.iter().filter(|p| p.is_keyword())
     }
 
     /// Iterates all parameters except `*args` and `**kwargs`.
@@ -3557,7 +3584,7 @@ impl Parameters {
     /// def bar(a, /, b=2, *args, c, **kwargs): pass
     /// ```
     pub fn iter_non_variadic(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
-        self.iter_positionals().chain(&self.kwonlyargs)
+        self.iter().filter(|p| !p.is_variadic())
     }
 
     /// Returns the first non-variadic parameter, which may be keyword-only.
@@ -3571,17 +3598,23 @@ impl Parameters {
     /// Call [`SplitVariadic::into_variadics`] to retrieve `args` and `kwargs`.
     pub fn split_variadic(&self) -> SplitVariadic<'_> {
         SplitVariadic {
-            posonlyargs: self.posonlyargs.iter(),
-            args: self.args.iter(),
-            kwonlyargs: self.kwonlyargs.iter(),
-            vararg: self.vararg(),
-            kwarg: self.kwarg(),
+            remaining: self.iter(),
+            vararg: None,
+            kwarg: None,
         }
     }
 
     /// Returns the parameter that contains the given source range, if any.
     pub fn parameter_containing(&self, range: TextRange) -> Option<&Parameter> {
-        self.iter().find(|p| p.range().contains_range(range))
+        // Parameters are in source order and never overlap. A range between
+        // parameters can still end before the next parameter, so check its start too.
+        let (first, rest) = self.items.split_first()?;
+        let item = if first.end() >= range.end() {
+            first
+        } else {
+            rest.get(rest.partition_point(|item| item.end() < range.end()))?
+        };
+        item.range().contains_range(range).then_some(item)
     }
 
     /// Returns the first parameter with this name in source order, including `*args` and `**kwargs`.
@@ -3605,62 +3638,42 @@ impl Parameters {
     /// This yields positional-only parameters, regular parameters, `*args`,
     /// keyword-only parameters, and `**kwargs`, in that order.
     ///
-    /// Use [`Self::iter`] to visit parameters in the order they appear in the source.
+    /// If the signature repeats variadic parameters, this iterator yields only
+    /// the first `*args` and the last `**kwargs`. For `def f(*a, *b, **c, **d): ...`,
+    /// it yields `a` and `d`. Use [`Self::iter`] to visit all four parameters.
     pub fn iter_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
-        self.iter_positionals()
-            .chain(self.vararg())
-            .chain(&self.kwonlyargs)
-            .chain(self.kwarg())
+        // Only malformed signatures need regrouping. Repeated variadic parameters
+        // also need the fallback even when they're already in order.
+        if self.iter().is_sorted_by(|left, right| {
+            left.kind < right.kind || (left.kind == right.kind && !left.is_variadic())
+        }) {
+            return itertools::Either::Left(self.iter());
+        }
+
+        itertools::Either::Right(
+            self.iter()
+                .filter(|p| p.is_positional_only())
+                .chain(self.iter_positional_or_keyword())
+                .chain(self.vararg())
+                .chain(self.iter_keyword_only())
+                .chain(self.kwarg()),
+        )
     }
 
-    pub(crate) fn iter_in_binding_order_mut(&mut self) -> impl Iterator<Item = &mut Parameter> {
-        self.posonlyargs
-            .iter_mut()
-            .chain(&mut self.args)
-            .chain(self.vararg.as_deref_mut())
-            .chain(&mut self.kwonlyargs)
-            .chain(self.kwarg.as_deref_mut())
-    }
-
-    /// Returns the number of parameters, including `*args` and `**kwargs`.
+    /// Returns the number of written parameters, including repeated variadic parameters.
     pub fn len(&self) -> usize {
-        let Parameters {
-            range: _,
-            node_index: _,
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = self;
-        // Safety: a Python function can have an arbitrary number of parameters,
-        // so theoretically this could be a number that wouldn't fit into a usize,
-        // which would lead to a panic. A Python function with that many parameters
-        // is extremely unlikely outside of generated code, however, and it's even
-        // more unlikely that we'd find a function with that many parameters in a
-        // source-code file <=4GB large (Ruff's maximum).
-        posonlyargs
-            .len()
-            .checked_add(args.len())
-            .and_then(|length| length.checked_add(usize::from(vararg.is_some())))
-            .and_then(|length| length.checked_add(kwonlyargs.len()))
-            .and_then(|length| length.checked_add(usize::from(kwarg.is_some())))
-            .expect("Failed to fit the number of parameters into a usize")
+        self.items.len()
     }
 
     /// Returns whether the function or lambda has no parameters.
     pub fn is_empty(&self) -> bool {
-        self.posonlyargs.is_empty()
-            && self.args.is_empty()
-            && self.kwonlyargs.is_empty()
-            && self.vararg.is_none()
-            && self.kwarg.is_none()
+        self.items.is_empty()
     }
 }
 
 impl<'a> IntoIterator for &'a Parameters {
     type Item = &'a Parameter;
-    type IntoIter = ParametersSourceOrderIterator<'a>;
+    type IntoIter = Iter<'a, Parameter>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
@@ -3670,16 +3683,16 @@ impl<'a> IntoIterator for &'a Parameters {
 /// The iterator returned by [`Parameters::split_variadic`].
 #[derive(Clone)]
 pub struct SplitVariadic<'a> {
-    posonlyargs: Iter<'a, Parameter>,
-    args: Iter<'a, Parameter>,
-    kwonlyargs: Iter<'a, Parameter>,
+    remaining: Iter<'a, Parameter>,
     vararg: Option<&'a Parameter>,
     kwarg: Option<&'a Parameter>,
 }
 
 impl<'a> SplitVariadic<'a> {
     /// Returns the first `*args` and last `**kwargs`, even if iteration stopped early.
-    pub fn into_variadics(self) -> (Option<&'a Parameter>, Option<&'a Parameter>) {
+    pub fn into_variadics(mut self) -> (Option<&'a Parameter>, Option<&'a Parameter>) {
+        // Finish scanning for variadic parameters if iteration stopped early.
+        self.by_ref().for_each(drop);
         (self.vararg, self.kwarg)
     }
 }
@@ -3688,77 +3701,22 @@ impl<'a> Iterator for SplitVariadic<'a> {
     type Item = &'a Parameter;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.posonlyargs
-            .next()
-            .or_else(|| self.args.next())
-            .or_else(|| self.kwonlyargs.next())
+        for parameter in self.remaining.by_ref() {
+            match parameter.kind {
+                ParameterKind::Vararg => {
+                    self.vararg.get_or_insert(parameter);
+                }
+                ParameterKind::Kwarg => self.kwarg = Some(parameter),
+                ParameterKind::PositionalOnly
+                | ParameterKind::PositionalOrKeyword
+                | ParameterKind::KeywordOnly => return Some(parameter),
+            }
+        }
+        None
     }
 }
 
 impl FusedIterator for SplitVariadic<'_> {}
-
-/// The iterator returned by [`Parameters::iter`].
-#[derive(Clone)]
-pub struct ParametersSourceOrderIterator<'a> {
-    next_non_variadic_peeked: Option<&'a Parameter>,
-    posonlyargs: Iter<'a, Parameter>,
-    args: Iter<'a, Parameter>,
-    kwonlyargs: Iter<'a, Parameter>,
-    variadics: [Option<&'a Parameter>; 2],
-    next_variadic: usize,
-}
-
-impl<'a> ParametersSourceOrderIterator<'a> {
-    /// Returns the next variadic parameter that appears before `before`, if any.
-    fn next_variadic_before(&mut self, before: TextSize) -> Option<&'a Parameter> {
-        let param = self.variadics.get(self.next_variadic).copied().flatten()?;
-        if param.start() < before {
-            self.next_variadic += 1;
-            Some(param)
-        } else {
-            None
-        }
-    }
-
-    fn next_non_variadic(&mut self) -> Option<&'a Parameter> {
-        self.next_non_variadic_peeked
-            .take()
-            .or_else(|| self.posonlyargs.next())
-            .or_else(|| self.args.next())
-            .or_else(|| self.kwonlyargs.next())
-    }
-
-    fn peek_next_non_variadic(&mut self) -> Option<&'a Parameter> {
-        let next = self.next_non_variadic()?;
-        self.next_non_variadic_peeked = Some(next);
-        Some(next)
-    }
-}
-
-impl<'a> Iterator for ParametersSourceOrderIterator<'a> {
-    type Item = &'a Parameter;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        // If there's a variadic parameter that comes before the next
-        // non-variadic parameter, emit it first.
-        let next_non_variadic_start = self
-            .peek_next_non_variadic()
-            .map_or(TextSize::new(u32::MAX), Ranged::start);
-
-        if let Some(variadic) = self.next_variadic_before(next_non_variadic_start) {
-            return Some(variadic);
-        }
-
-        if let Some(non_variadic) = self.next_non_variadic() {
-            return Some(non_variadic);
-        }
-
-        // Drain remaining variadics.
-        self.next_variadic_before(TextSize::new(u32::MAX))
-    }
-}
-
-impl FusedIterator for ParametersSourceOrderIterator<'_> {}
 
 /// An AST node used to represent the arguments passed to a function call or class definition.
 ///
@@ -4289,7 +4247,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<StmtTry>(), 64);
         assert_eq!(std::mem::size_of::<Mod>(), 32);
         assert_eq!(std::mem::size_of::<Pattern>(), 64);
-        assert_eq!(std::mem::size_of::<Parameters>(), 56);
+        assert_eq!(std::mem::size_of::<Parameters>(), 40);
         assert_eq!(std::mem::size_of::<Arguments>(), 32);
         assert_eq!(std::mem::size_of::<Expr>(), 56);
         assert_eq!(std::mem::size_of::<ExprAttribute>(), 56);

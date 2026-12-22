@@ -64,7 +64,7 @@ fn range_excludes_equal_when_default_is_missing() {
     let source = "def f(x: (int) =): ...";
     let parsed = parse_unchecked_source(source, PySourceType::Python);
     let function = parsed.syntax().body[0].as_function_def_stmt().unwrap();
-    let parameter = &function.parameters.args[0];
+    let parameter = &function.parameters.items[0];
     assert_eq!(
         &source[parameter.range_without_default(parsed.tokens())],
         "x: (int)"
@@ -102,4 +102,26 @@ fn recovered_defaults_and_annotations_in_source_order() {
         .map(|expr| &source[expr.range()]);
     assert_eq!(defaults.collect::<Vec<_>>(), ["a", "b", "c"]);
     assert_eq!(annotations.collect::<Vec<_>>(), ["A", "B", "C"]);
+}
+
+#[test]
+fn repeated_variadic_parameters() {
+    let parameters = function_parameters("def f(*first, *second, **old, **last): ...");
+    let written = parameters.iter().map(|p| p.name().as_str());
+    let bound = parameters
+        .iter_in_binding_order()
+        .map(|p| p.name().as_str());
+    assert_eq!(
+        written.collect::<Vec<_>>(),
+        ["first", "second", "old", "last"]
+    );
+    assert_eq!(bound.collect::<Vec<_>>(), ["first", "last"]);
+    assert!(parameters.find("second").is_some());
+    assert!(parameters.find("old").is_some());
+
+    let mut params = parameters.split_variadic();
+    assert!(params.next().is_none());
+    let (vararg, kwarg) = params.into_variadics();
+    assert_eq!(vararg.unwrap().name(), "first");
+    assert_eq!(kwarg.unwrap().name(), "last");
 }
