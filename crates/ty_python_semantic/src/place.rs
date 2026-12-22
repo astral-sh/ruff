@@ -1901,8 +1901,8 @@ fn place_from_bindings_impl<'db>(
     };
     let mut deleted_reachability = Truthiness::AlwaysFalse;
 
-    // Evaluate this lazily because we don't always need it (for example, if there are no visible
-    // bindings at all, we don't need it), and it can cause us to evaluate reachability constraint
+    // Evaluate this lazily because we don't always need it (for example, if there are only
+    // deletions, we don't need it), and it can cause us to evaluate reachability constraint
     // expressions, which is extra work and can lead to cycles.
     let unbound_visibility = || {
         unbound_reachability_constraint.map(|reachability_constraint| {
@@ -1916,6 +1916,7 @@ fn place_from_bindings_impl<'db>(
         })
     };
 
+    let mut saw_unreachable_binding = false;
     let mut first_definition = None;
     let mut provenance = Provenance::Unknown;
     // special handling for synthetic loop header definitions and nested bindings definitions
@@ -1978,7 +1979,7 @@ fn place_from_bindings_impl<'db>(
                 //
                 // ```py
                 // def f1():
-                //     if False:
+                //     if 1 == 2:
                 //         x = 1
                 //     use(x)
                 //
@@ -1992,35 +1993,37 @@ fn place_from_bindings_impl<'db>(
                 //         z = 1
                 //     else:
                 //         z = 2
-                //         return
+                //         if z == 2:
+                //             return
                 //     use(z)
                 // ```
                 //
-                // In the first case, there is a single binding for `x`, but it is not reachable from
-                // the start of the scope. However, the use of `x` is reachable (`unbound_reachability`
-                // is not always-false). This means that `x` is unbound and we should return `None`.
+                // In the first case, there is a single explicit binding for `x`, but it is not
+                // reachable from the start of the scope. However, the use of `x` is reachable
+                // (`unbound_visibility()` returns `Some(Truthiness::AlwaysTrue)`). This means that
+                // `x` is unbound and we should return `Place::Undefined`.
                 //
                 // In the second case, the binding of `y` is reachable, but there is no control flow
                 // path from the beginning of the scope, through that binding, to the use of `y` that
                 // we are investigating. There is also no control flow path from the start of the
-                // scope, through the implicit `y = <unbound>` binding, to the use of `y`. This means
-                // that `unbound_reachability` is always false. Since there are no other bindings, no
-                // control flow path can reach this use of `y`, implying that we are in unreachable
-                // section of code. We return `Never` in order to silence the `unresolve-reference`
-                // diagnostic that would otherwise be emitted at the use of `y`.
+                // scope, through the implicit `y = <unbound>` binding, to the use of `y`. The
+                // assignment to `y` shadows that binding, so `unbound_visibility()` returns `None`.
+                // Since there are no other bindings, no control flow path can reach this use of
+                // `y`, implying that we are in unreachable section of code. We infer `Never` for
+                // `y`. Returning `Place::Undefined` would cause us to infer `Unknown` even though
+                // the `unresolved-reference` diagnostic is suppressed here.
                 //
                 // In the third case, we have two bindings for `z`. The first one is visible (there
                 // is a path of control flow from the start of the scope, through that binding, to
                 // the use of `z`). So we consider the case that we now encounter the second binding
                 // `z = 2`, which is not visible due to the early return. The `z = <unbound>` binding
-                // is not live (shadowed by the other bindings), so `unbound_reachability` is `None`.
-                // Here, we are *not* in an unreachable section of code. However, it is still okay to
-                // return `Never` in this case, because we will union the types of all bindings, and
-                // `Never` will be eliminated automatically.
-
-                if unbound_visibility().is_none_or(Truthiness::is_always_false) {
-                    return Some((Type::Never, static_reachability));
-                }
+                // is not live (shadowed by the other bindings), so `unbound_visibility()` returns
+                // `None`. Here, we are *not* in an unreachable section of code. We ignore `z = 2`
+                // and infer the type of `z` from `z = 1`.
+                //
+                // We defer the `Never` fallback until we've checked all the bindings. If only a
+                // deletion can reach the use, the place is undefined.
+                saw_unreachable_binding = true;
                 return None;
             }
 
@@ -2121,6 +2124,11 @@ fn place_from_bindings_impl<'db>(
                     .with_provenance(provenance),
             ),
         }
+    } else if saw_unreachable_binding
+        && !deleted_reachability.may_be_true()
+        && unbound_visibility().is_none_or(Truthiness::is_always_false)
+    {
+        Place::bound(Type::Never)
     } else {
         Place::Undefined
     };
