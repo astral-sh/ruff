@@ -72,6 +72,14 @@ pub enum FormatElement {
 }
 
 impl FormatElement {
+    /// Interns multiple elements, returns a single element directly, or returns `None` for empty content.
+    pub(crate) fn intern(mut elements: Vec<Self>) -> Option<Self> {
+        match elements.len() {
+            0 | 1 => elements.pop(),
+            _ => Some(Self::Interned(Interned(elements.into()))),
+        }
+    }
+
     pub(crate) fn tag_kind(&self) -> Option<TagKind> {
         if let FormatElement::Tag(tag) = self {
             Some(tag.kind())
@@ -159,12 +167,6 @@ impl From<GroupMode> for PrintMode {
 
 #[derive(Clone)]
 pub struct Interned(Rc<[FormatElement]>);
-
-impl Interned {
-    pub(super) fn new(content: Vec<FormatElement>) -> Self {
-        Self(content.into())
-    }
-}
 
 impl PartialEq for Interned {
     fn eq(&self, other: &Interned) -> bool {
