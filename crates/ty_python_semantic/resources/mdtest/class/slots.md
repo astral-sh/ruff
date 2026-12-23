@@ -378,6 +378,23 @@ reveal_type(Slotted.__slots__)  # revealed: Literal["value"]
 reveal_type(Slotted.value)  # revealed: MemberDescriptorType
 ```
 
+## Inherited slot annotation
+
+The inherited annotation determines the descriptor name after a conflicting assignment.
+
+```py
+from typing import Literal
+
+class Parent:
+    __slots__: tuple[Literal["x"]]
+
+class Child(Parent):
+    __slots__ = ("y",)  # error: [invalid-assignment]
+
+reveal_type(Child.x)  # revealed: MemberDescriptorType
+Child.y  # error: [missing-attribute]
+```
+
 ## Mutated slot declarations
 
 Slot names are taken from the original literal. Later changes to that literal are not evaluated, so

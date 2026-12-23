@@ -634,7 +634,7 @@ fn visit_shared_inherited_names<'db>(
         return;
     };
     let listed = inherited_member_candidates(db, literal);
-    let code_generator = LazyCell::new(|| CodeGeneratorKind::from_class(db, literal.into()));
+    let namespace = LazyCell::new(|| literal.class_namespace(db));
     let table = place_table(db, literal.body_scope(db));
     let specialization = specialization.map(|s| s.tuple_runtime_element_specialization(db));
     candidates
@@ -644,10 +644,13 @@ fn visit_shared_inherited_names<'db>(
             if listed.contains_key(*name) {
                 return true;
             }
+            if !namespace.may_contain_non_slot(name) {
+                return false;
+            }
             // Checking for a shared name doesn't require building a constructor signature.
             if *name == "__init__"
                 && table.symbol_id(name).is_none()
-                && code_generator.is_some_and(|kind| {
+                && namespace.generator.is_some_and(|kind| {
                     kind.synthesizes_constructor_signature_from_fields(db, literal)
                 })
             {
@@ -657,7 +660,9 @@ fn visit_shared_inherited_names<'db>(
             // has no symbol either, a non-dunder can only come from member synthesis.
             if !is_dunder(name) && table.symbol_id(name).is_none() {
                 return literal
-                    .own_generated_member(db, env, specialization, None, name, || *code_generator)
+                    .own_generated_member(db, env, specialization, None, name, || {
+                        namespace.generator
+                    })
                     .is_some();
             }
             !other.own_class_member(db, env, None, name).is_undefined()
@@ -799,7 +804,7 @@ struct OverrideSources<'db> {
     scope: ScopeId<'db>,
     table: &'db PlaceTable,
     receiver_names: OnceCell<&'db [Name]>,
-    generator: OnceCell<Option<CodeGeneratorKind<'db>>>,
+    namespace: OnceCell<&'db super::class::ClassNamespace<'db>>,
 }
 
 /// A member defined on the base itself. Synthesized members and receiver
@@ -826,6 +831,11 @@ fn find_override_target<'db>(
     sources: &OnceCell<OverrideSources<'db>>,
     name: &Name,
 ) -> Option<OverrideTarget<'db>> {
+    if let Some(namespace) = sources.get().and_then(|sources| sources.namespace.get())
+        && !namespace.may_contain_non_slot(name)
+    {
+        return None;
+    }
     let (literal, specialization) = superclass.class_literal_and_specialization(db);
     let literal = match literal {
         ClassLiteral::Static(literal) => literal,
@@ -855,7 +865,7 @@ fn find_override_target<'db>(
             scope,
             table: place_table(db, scope),
             receiver_names: OnceCell::new(),
-            generator: OnceCell::new(),
+            namespace: OnceCell::new(),
         }
     });
 
@@ -871,9 +881,10 @@ fn find_override_target<'db>(
     }
 
     let generator = || {
-        *sources
+        sources
+            .namespace
+            .get_or_init(|| literal.class_namespace(db))
             .generator
-            .get_or_init(|| CodeGeneratorKind::from_class(db, literal.into()))
     };
     if literal
         .own_synthesized_member_with_generator(db, env, specialization, None, name, generator)
