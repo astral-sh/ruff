@@ -455,7 +455,7 @@ An unreachable `yield` expression does not contribute to the inferred yield type
 def unreachable_yield():
     yield 1
     return "done"
-    yield 2
+    yield 2  # error: [unreachable-after-terminal-statement]
 
 reveal_type(unreachable_yield())  # revealed: GeneratorType[Literal[1], Any, Literal["done"]]
 ```

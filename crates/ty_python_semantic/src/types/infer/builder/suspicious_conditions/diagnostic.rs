@@ -47,9 +47,7 @@ use crate::{
         function::KnownFunction,
         infer::{
             TypeInferenceBuilder,
-            builder::suspicious_conditions::{
-                SuiteExitKind, is_trivial_statement, suite_ends_with_exit,
-            },
+            builder::suite_exit::{SuiteExitKind, is_trivial_statement, suite_ends_with_exit},
         },
         inferred_declaration,
         narrow::{NarrowingConstraint, infer_narrowing_constraints},

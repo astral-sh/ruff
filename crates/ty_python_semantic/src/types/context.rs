@@ -13,7 +13,7 @@ use ruff_db::{
     diagnostic::{Annotation, Diagnostic, DiagnosticId, IntoDiagnosticMessage, Severity, Span},
     files::File,
 };
-use ruff_python_ast::PythonVersion;
+use ruff_python_ast::{PythonVersion, Stmt};
 use ruff_text_size::{Ranged, TextRange};
 use salsa::plumbing::{AsId, FromId, Id};
 
@@ -23,7 +23,7 @@ use crate::diagnostic::DiagnosticGuard;
 use crate::importer::Importer;
 use crate::lint::LintSource;
 use crate::reachability::is_range_reachable;
-use crate::types::diagnostic::INVALID_TYPE_FORM;
+use crate::types::diagnostic::{INVALID_TYPE_FORM, UNREACHABLE_AFTER_TERMINAL_STATEMENT};
 use crate::types::function::FunctionDecorators;
 use crate::types::infer::InferenceFlags;
 use crate::{
@@ -379,7 +379,24 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         if lint == LintId::of(&INVALID_TYPE_FORM) {
             self.mark_invalid_type_form();
         }
-        LintDiagnosticGuardBuilder::new(self, lint, ranged.range())
+        let range = ranged.range();
+        LintDiagnosticGuardBuilder::new(self, lint, range, range)
+    }
+
+    /// Build an `unreachable-after-terminal-statement` diagnostic for the first unreachable
+    /// statement at `range`. Check reachability at the preceding exit instead, since checking
+    /// `range` would always suppress the warning. Ignore comments still apply at `range`.
+    pub(super) fn report_unreachable_after_terminal_statement(
+        &self,
+        exit: &Stmt,
+        range: TextRange,
+    ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
+        LintDiagnosticGuardBuilder::new(
+            self,
+            LintId::of(&UNREACHABLE_AFTER_TERMINAL_STATEMENT),
+            range,
+            exit.range(),
+        )
     }
 
     /// Optionally return a builder for a diagnostic guard.
@@ -750,6 +767,7 @@ impl<'db, 'ctx> LintDiagnosticGuardBuilder<'db, 'ctx> {
         ctx: &'ctx InferContext<'db, 'ctx>,
         lint_id: LintId,
         range: TextRange,
+        reachability_range: TextRange,
     ) -> Option<LintDiagnosticGuardBuilder<'db, 'ctx>> {
         let (severity, source) = Self::severity_and_source(ctx, lint_id)?;
 
@@ -761,9 +779,9 @@ impl<'db, 'ctx> LintDiagnosticGuardBuilder<'db, 'ctx> {
             }
 
             // Suppress diagnostics in unreachable code. This checks both whether
-            // the scope itself is unreachable and whether the specific statement or
-            // expression containing this diagnostic is unreachable.
-            if !ctx.is_range_reachable(range) {
+            // the scope itself is unreachable and whether the statement or expression
+            // that triggered the diagnostic is unreachable.
+            if !ctx.is_range_reachable(reachability_range) {
                 return None;
             }
         }

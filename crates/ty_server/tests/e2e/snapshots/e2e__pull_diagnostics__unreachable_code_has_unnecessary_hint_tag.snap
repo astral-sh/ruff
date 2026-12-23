@@ -12,6 +12,25 @@ expression: diagnostics
           "character": 4
         },
         "end": {
+          "line": 2,
+          "character": 17
+        }
+      },
+      "severity": 2,
+      "code": "unreachable-after-terminal-statement",
+      "codeDescription": {
+        "href": "https://ty.dev/rules#unreachable-after-terminal-statement"
+      },
+      "source": "ty",
+      "message": "This statement is unreachable"
+    },
+    {
+      "range": {
+        "start": {
+          "line": 2,
+          "character": 4
+        },
+        "end": {
           "line": 3,
           "character": 23
         }

@@ -194,6 +194,7 @@ mod non_exhaustive_match;
 mod paramspec_validation;
 mod post_inference;
 mod subscript;
+mod suite_exit;
 mod suspicious_conditions;
 mod type_call;
 mod type_expression;
@@ -201,6 +202,7 @@ mod type_form;
 mod typed_dict;
 mod typeguard;
 mod typevar;
+mod unreachable_after_terminal_statement;
 
 use super::comparisons;
 
@@ -2405,6 +2407,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         self.check_suite_for_redundant_conditions(suite);
+        self.check_unreachable_after_terminal_statement(suite);
     }
 
     fn infer_statement(&mut self, statement: &ast::Stmt) {

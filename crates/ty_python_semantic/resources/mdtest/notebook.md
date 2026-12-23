@@ -42,6 +42,64 @@ error[invalid-syntax]: Expected class, function definition or async function def
   |              ^
 ```
 
+## Unreachable code across cells
+
+An uncaught exception ends execution of the current cell. A user can still run the next cell, so we
+don't report `unreachable-after-terminal-statement` on its first statement.
+
+```ipynb
+{
+  "cells": [
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": ["raise ValueError"]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": ["print('next cell')  # ok"]
+    }
+  ],
+  "metadata": {},
+  "nbformat": 4,
+  "nbformat_minor": 4
+}
+```
+
+## Defensive exits in a later cell
+
+The `raise` in the second cell doesn't make the unreachable `print` in the first cell part of a
+defensive check.
+
+```ipynb
+{
+  "cells": [
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": ["raise ValueError\n", "print('unreachable')  # error: [unreachable-after-terminal-statement]"]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": ["raise RuntimeError"]
+    }
+  ],
+  "metadata": {},
+  "nbformat": 4,
+  "nbformat_minor": 4
+}
+```
+
 ## IPython escape commands in type alias definitions
 
 In a notebook, the right-hand side of an assignment can be an IPython escape command such as `!pwd`

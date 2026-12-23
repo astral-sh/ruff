@@ -41,7 +41,7 @@ use crate::{
         diagnostic::REDUNDANT_CONDITION_STRICT,
         infer::{
             InferExpression, TypeInferenceBuilder,
-            builder::suspicious_conditions::{SuiteExitKind, suite_ends_with_exit},
+            builder::suite_exit::{SuiteExitKind, suite_ends_with_exit},
             infer_expression_types_for_key,
         },
         infer_definition_types, infer_expression_types,

@@ -266,6 +266,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&TRUTHINESS_TEST_OF_NONE_UNION);
     registry.register_lint(&REDUNDANT_CONDITION);
     registry.register_lint(&REDUNDANT_CONDITION_STRICT);
+    registry.register_lint(&UNREACHABLE_AFTER_TERMINAL_STATEMENT);
     registry.register_lint(&TRUTHINESS_TEST_OF_CALLABLE);
     registry.register_lint(&TRUTHINESS_TEST_OF_ITERABLE);
 
@@ -1654,6 +1655,15 @@ declare_lint! {
     pub(crate) static REDUNDANT_CONDITION = {
         summary: "detects conditions that are always truthy or always falsey",
         status: LintStatus::stable("0.0.79"),
+        default_level: Level::Warn,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/unreachable-after-terminal-statement.md")]
+    pub(crate) static UNREACHABLE_AFTER_TERMINAL_STATEMENT = {
+        summary: "detects accidentally unreachable code",
+        status: LintStatus::stable("1.6.0"),
         default_level: Level::Warn,
     }
 }
