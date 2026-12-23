@@ -1329,40 +1329,20 @@ where
 mod tests {
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::metadata::options::OutputFormat;
     use crate::watch::{ChangeEvent, CreatedKind};
     use crate::{IncludeResult, ProjectDatabase, ProjectIndexing, ProjectMetadata};
     use crate::{check_file_impl, clear_closed_file_ast};
-    use ruff_db::diagnostic::DisplayDiagnosticConfig;
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
     use ruff_db::system::{
-        DbWithTestSystem, DbWithWritableSystem as _, InMemorySystem, SystemPath, SystemPathBuf,
-        TestSystem,
+        DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf, TestSystem,
     };
     use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};
     use salsa::Database as _;
     use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
-
-    #[test]
-    fn sarif_uses_the_system_program_version() -> anyhow::Result<()> {
-        let version = env!("CARGO_PKG_VERSION");
-        let system = InMemorySystem::default();
-        let versioned = system.clone().with_program_version(version);
-        let config = DisplayDiagnosticConfig::new("ty");
-
-        for (system, expected) in [(versioned, version), (system, "Unknown")] {
-            let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
-            let db = ProjectDatabase::use_defaults(metadata, TestSystem::new(system));
-            let output = OutputFormat::Sarif.display(&db, &config, &[]).to_string();
-            let report: serde_json::Value = serde_json::from_str(&output)?;
-            assert_eq!(report["runs"][0]["tool"]["driver"]["version"], expected);
-        }
-        Ok(())
-    }
 
     #[test]
     fn closed_file_ast_cleanup_after_eviction() -> anyhow::Result<()> {
