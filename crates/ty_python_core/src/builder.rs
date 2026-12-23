@@ -3495,6 +3495,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
+        // FIXME: Create definitions for repeated variadic parameters. Currently
+        // only the first `*args` and the last `**kwargs` bind names in the body.
         let nodes = parameters.iter_in_binding_order();
         if parameter_only {
             let mut stubs = Vec::with_capacity(parameters.len());
@@ -5815,8 +5817,6 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
         // Intentionally avoid walking default expressions, as we handle them in the enclosing
         // scope. Index every annotation, even on repeated variadic parameters that don't
         // introduce a binding.
-        // FIXME: Create definitions for repeated variadic parameters. Currently
-        // only the first `*args` and the last `**kwargs` bind names in the body.
         for parameter in parameters {
             self.visit_parameter(parameter);
         }
