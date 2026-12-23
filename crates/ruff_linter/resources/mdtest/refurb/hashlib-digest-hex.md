@@ -323,3 +323,100 @@ help: Replace with `.hexdigest()`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+A line continuation between `.hex` and `()` is removed together with the call, so it doesn't
+leave a dangling backslash.
+
+```py
+# snapshot: hashlib-digest-hex
+sha256().digest().hex \
+()
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+  --> src/mdtest_snippet.py:96:1
+   |
+96 | / sha256().digest().hex \
+97 | | ()
+   | |__^
+help: Replace with `.hexdigest()`
+   |
+95 | # snapshot: hashlib-digest-hex
+   - sha256().digest().hex \
+   - ()
+96 + sha256().hexdigest()
+97 | from typing import Annotated
+   |
+```
+
+The fix also applies inside a string annotation.
+
+```py
+from typing import Annotated
+
+# snapshot: hashlib-digest-hex
+annotated: "Annotated[str, hashlib.sha256().digest().hex()]"
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+   --> src/mdtest_snippet.py:101:28
+    |
+101 | annotated: "Annotated[str, hashlib.sha256().digest().hex()]"
+    |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `.hexdigest()`
+    |
+100 | # snapshot: hashlib-digest-hex
+    - annotated: "Annotated[str, hashlib.sha256().digest().hex()]"
+101 + annotated: "Annotated[str, hashlib.sha256().hexdigest()]"
+102 | # snapshot: hashlib-digest-hex
+    |
+```
+
+A comment inside a string annotation would be removed as well, so that fix is unsafe.
+
+```py
+# snapshot: hashlib-digest-hex
+commented: """Annotated[str, hashlib.sha256().digest().hex(
+    # Keep me
+)]"""
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+   --> src/mdtest_snippet.py:103:30
+    |
+103 |   commented: """Annotated[str, hashlib.sha256().digest().hex(
+    |  ______________________________^
+104 | |     # Keep me
+105 | | )]"""
+    | |_^
+help: Replace with `.hexdigest()`
+    |
+102 | # snapshot: hashlib-digest-hex
+    - commented: """Annotated[str, hashlib.sha256().digest().hex(
+    -     # Keep me
+    - )]"""
+103 + commented: """Annotated[str, hashlib.sha256().hexdigest()]"""
+104 | # snapshot: hashlib-digest-hex
+    |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+A string annotation with escape sequences is reported without a fix, because its source positions
+can't be recovered.
+
+```py
+# snapshot: hashlib-digest-hex
+escaped: "Annotated[str, hashlib.sha256(b\"hello\").digest().hex()]"
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+   --> src/mdtest_snippet.py:107:10
+    |
+107 | escaped: "Annotated[str, hashlib.sha256(b\"hello\").digest().hex()]"
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `.hexdigest()`
+```
