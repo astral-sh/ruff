@@ -97,6 +97,26 @@ from typing import Any, Literal
 ```pyi
 ```
 
+## Importing a submodule after re-exporting its parent
+
+`import xml.etree` binds `xml` to the same package as `import xml as xml`, so the stub still
+re-exports `xml`. On its own, `import http.client` leaves `http` private.
+
+`api.pyi`:
+
+```pyi
+import xml as xml
+import xml.etree
+import http.client
+```
+
+```py
+from api import xml
+from api import http  # error: [missing-module-member]
+
+reveal_type(xml)  # revealed: <module 'xml'>
+```
+
 ## Nested non-exports
 
 Here, a chain of modules all don't re-export an import.
