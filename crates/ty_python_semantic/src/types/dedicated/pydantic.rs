@@ -1559,9 +1559,9 @@ pub(in crate::types) fn report_discarded_extra_arguments<'db>(
     arguments: &Arguments,
     bindings: &Bindings<'db>,
 ) {
-    if !context.is_lint_enabled(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT) {
+    let Some(lint) = context.enabled_lint(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT) else {
         return;
-    }
+    };
 
     let db = context.db();
     let Some(class) = class.static_class_literal(db) else {
@@ -1594,7 +1594,7 @@ pub(in crate::types) fn report_discarded_extra_arguments<'db>(
         return;
     }
 
-    let Some(builder) = context.report_lint(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT, arguments) else {
+    let Some(builder) = context.report_enabled_lint(lint, arguments) else {
         return;
     };
 

@@ -11,7 +11,7 @@ use super::{
     ModuleLiteralType, StaticClassLiteral, add_inferred_python_version_hint_to_diagnostic,
 };
 use crate::dependency::is_direct_dependency;
-use crate::diagnostic::{did_you_mean, format_enumeration};
+use crate::diagnostic::{LintEnabled, did_you_mean, format_enumeration};
 use crate::importer::{ImportAction, ImportRequest, MembersInScope};
 use crate::lint::{Level, LintMetadata, LintRegistryBuilder, LintStatus};
 use crate::place::{DefinedPlace, Place, imported_symbol, place_from_bindings};
@@ -2529,9 +2529,9 @@ pub(super) fn report_invalid_assignment<'db>(
     value_ty: Type<'db>,
 ) {
     // Computing the diagnostic range can require loading an imported module's tokens.
-    if !context.is_lint_enabled(&INVALID_ASSIGNMENT) {
+    let Some(lint) = context.enabled_lint(&INVALID_ASSIGNMENT) else {
         return;
-    }
+    };
 
     let db = context.db();
     let definition_kind = definition.kind(context.db());
@@ -2559,7 +2559,7 @@ pub(super) fn report_invalid_assignment<'db>(
     );
     let diagnostic_range =
         assignment_diagnostic_range(context, target_node, value_node, invalid_element.as_ref());
-    let Some(builder) = context.report_lint(&INVALID_ASSIGNMENT, diagnostic_range) else {
+    let Some(builder) = context.report_enabled_lint(lint, diagnostic_range) else {
         return;
     };
     let settings =
@@ -2642,8 +2642,10 @@ pub(super) fn report_invalid_assignment<'db>(
 }
 
 /// Report an assignment whose value is not a subtype of its declared type.
+#[expect(clippy::too_many_arguments)]
 pub(super) fn report_unsound_assignment<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     target_node: AnyNodeRef,
     definition: Definition<'db>,
     declaration: AssignmentDeclaration<'db>,
@@ -2677,7 +2679,7 @@ pub(super) fn report_unsound_assignment<'db>(
     let diagnostic_range =
         assignment_diagnostic_range(context, target_node, value_node, unsound_element.as_ref());
 
-    let Some(builder) = context.report_lint(&UNSOUND_ASSIGNMENT, diagnostic_range) else {
+    let Some(builder) = context.report_enabled_lint(lint, diagnostic_range) else {
         return;
     };
 
@@ -3023,13 +3025,14 @@ pub(super) fn report_bad_dunder_delattr_call(
 
 pub(super) fn report_dynamic_function_decorator_return<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     decorator: &ast::Decorator,
     decorated_ty: Type<'db>,
     decorator_bindings: &Bindings<'db>,
     decorated_function: &ast::StmtFunctionDef,
     return_ty: Type<'db>,
 ) {
-    let Some(builder) = context.report_lint(&DYNAMIC_FUNCTION_DECORATOR_RETURN, decorator) else {
+    let Some(builder) = context.report_enabled_lint(lint, decorator) else {
         return;
     };
 
@@ -3211,13 +3214,14 @@ pub(super) fn report_invalid_explicit_return(
 
 pub(super) fn report_unsound_return(
     context: &InferContext,
+    lint: LintEnabled,
     object_range: impl Ranged,
     return_type_range: impl Ranged,
     expected_ty: Type,
     actual_ty: Type,
 ) {
     let db = context.db();
-    let Some(builder) = context.report_lint(&UNSOUND_RETURN, object_range) else {
+    let Some(builder) = context.report_enabled_lint(lint, object_range) else {
         return;
     };
 
@@ -3362,6 +3366,7 @@ pub(super) fn report_invalid_generator_yield_type(
 
 pub(super) fn report_unsound_yield(
     context: &InferContext,
+    lint: LintEnabled,
     yield_value: impl Ranged,
     kind: YieldKind,
     return_type_span: Option<Span>,
@@ -3369,7 +3374,7 @@ pub(super) fn report_unsound_yield(
     actual_ty: Type,
 ) {
     let db = context.db();
-    let Some(builder) = context.report_lint(&UNSOUND_YIELD, yield_value) else {
+    let Some(builder) = context.report_enabled_lint(lint, yield_value) else {
         return;
     };
 
@@ -4361,10 +4366,11 @@ fn add_non_runtime_checkable_protocol_context<'db>(
 
 pub(crate) fn report_attempted_protocol_instantiation(
     context: &InferContext,
+    lint: LintEnabled,
     call: &ast::ExprCall,
     protocol: ProtocolClass,
 ) {
-    let Some(builder) = context.report_lint(&ABSTRACT_CLASS_INSTANTIATION, call) else {
+    let Some(builder) = context.report_enabled_lint(lint, call) else {
         return;
     };
     let db = context.db();
@@ -4411,6 +4417,7 @@ pub(crate) fn report_call_to_abstract_method(
 
 pub(crate) fn report_attempted_instantiation_of_abstract_class<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     call: &ast::ExprCall,
     class: ClassType<'db>,
     abstract_methods: &AbstractMethods<'db>,
@@ -4419,7 +4426,7 @@ pub(crate) fn report_attempted_instantiation_of_abstract_class<'db>(
     let Some(first_name) = abstract_methods.first_name() else {
         return;
     };
-    let Some(builder) = context.report_lint(&ABSTRACT_CLASS_INSTANTIATION, call) else {
+    let Some(builder) = context.report_enabled_lint(lint, call) else {
         return;
     };
     let class_name = class.name(db);
@@ -5197,6 +5204,7 @@ pub(crate) fn report_cannot_delete_typed_dict_key<'db>(
 
 pub(crate) fn report_invalid_type_param_order<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     bases: &[ExpandedClassBaseEntry<'_, 'db>],
     typevar_with_default: TypeVarInstance<'db>,
     invalid_later_typevars: &[TypeVarInstance<'db>],
@@ -5227,8 +5235,7 @@ pub(crate) fn report_invalid_type_param_order<'db>(
         .unwrap_or(base_node)
         .range();
 
-    let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, primary_diagnostic_range)
-    else {
+    let Some(builder) = context.report_enabled_lint(lint, primary_diagnostic_range) else {
         return;
     };
 
@@ -5278,6 +5285,7 @@ pub(crate) fn report_invalid_type_param_order<'db>(
 
 pub(crate) fn report_invalid_typevar_default_reference<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     class: StaticClassLiteral<'db>,
     typevar_with_bad_default: TypeVarInstance<'db>,
     referenced_typevar: TypeVarInstance<'db>,
@@ -5285,7 +5293,7 @@ pub(crate) fn report_invalid_typevar_default_reference<'db>(
 ) {
     let db = context.db();
 
-    let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, class.header_range(db)) else {
+    let Some(builder) = context.report_enabled_lint(lint, class.header_range(db)) else {
         return;
     };
 
@@ -5469,8 +5477,10 @@ pub(crate) fn report_inconsistent_generic_bases<'db>(
     false
 }
 
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn report_shadowed_type_variable<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     typevar_name: &ast::name::Name,
     kind: &str,
     name: &ast::name::Name,
@@ -5479,7 +5489,7 @@ pub(crate) fn report_shadowed_type_variable<'db>(
     other_typevar: BoundTypeVarInstance<'db>,
 ) {
     let db = context.db();
-    let Some(builder) = context.report_lint(&SHADOWED_TYPE_VARIABLE, range) else {
+    let Some(builder) = context.report_enabled_lint(lint, range) else {
         return;
     };
     let typevar_kind = match type_var_kind {

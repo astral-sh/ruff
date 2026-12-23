@@ -16,8 +16,8 @@ use crate::{
         diagnostic::{
             ABSTRACT_AND_FINAL_METHOD, ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST,
             FINAL_ON_NON_METHOD, INVALID_ARGUMENT_TYPE, INVALID_PARAMETER_DEFAULT,
-            INVALID_PARAMSPEC, INVALID_TYPE_FORM, REDUNDANT_CAST, STATIC_ASSERT_ERROR,
-            TYPE_ASSERTION_FAILURE, UNSOUND_RETURN, USELESS_OVERLOAD_BODY,
+            INVALID_PARAMSPEC, INVALID_TYPE_FORM, REDUNDANT_CAST, SHADOWED_TYPE_VARIABLE,
+            STATIC_ASSERT_ERROR, TYPE_ASSERTION_FAILURE, UNSOUND_RETURN, USELESS_OVERLOAD_BODY,
             add_type_expression_reference_link, is_invalid_typed_dict_literal,
             report_bad_argument_to_get_protocol_members, report_bad_argument_to_protocol_interface,
             report_implicit_return_type, report_invalid_explicit_return,
@@ -308,7 +308,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 expected_return_ty,
                                 return_statement.ty,
                             );
-                        } else if self.context.is_lint_enabled(&UNSOUND_RETURN)
+                        } else if let Some(lint) = self.context.enabled_lint(&UNSOUND_RETURN)
                             && expected_return_ty.is_fully_static(db, env)
                             && !return_statement.ty.is_pure_redundant_with(
                                 db,
@@ -320,6 +320,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             // update those too if updating this!
                             report_unsound_return(
                                 &self.context,
+                                lint,
                                 return_statement.range,
                                 returns.range(),
                                 expected_return_ty,
@@ -371,7 +372,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         *declared_ty,
                         return_statement.ty,
                     );
-                } else if self.context.is_lint_enabled(&UNSOUND_RETURN)
+                } else if let Some(lint) = self.context.enabled_lint(&UNSOUND_RETURN)
                     && public.is_fully_static(db, env)
                     && !accepts(return_statement.ty, TypeRelation::Redundancy { pure: true })
                 {
@@ -379,6 +380,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     // update those too if updating this!
                     report_unsound_return(
                         &self.context,
+                        lint,
                         return_statement.range,
                         returns.range(),
                         *declared_ty,
@@ -603,9 +605,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             for type_param in type_params.iter() {
                 let param_name = type_param.name();
                 for enclosing in enclosing_generic_contexts(self.db(), self.index, current_scope) {
-                    if let Some(other_typevar) = enclosing.binds_named_typevar(db, &param_name.id) {
+                    if let Some(other_typevar) = enclosing.binds_named_typevar(db, &param_name.id)
+                        && let Some(lint) = self.context.enabled_lint(&SHADOWED_TYPE_VARIABLE)
+                    {
                         report_shadowed_type_variable(
                             &self.context,
+                            lint,
                             &param_name.id,
                             "function",
                             &function.name.id,
@@ -1829,7 +1834,7 @@ impl KnownFunction {
                             )));
                         }
                     }
-                } else if builder.context.is_lint_enabled(&DISJOINT_CAST)
+                } else if let Some(lint) = builder.context.enabled_lint(&DISJOINT_CAST)
                     && !builder.file().is_stub(db)
                     && !builder.index.is_in_type_checking_block(
                         builder.scope().file_scope_id(db),
@@ -1851,7 +1856,7 @@ impl KnownFunction {
                                 .is_disjoint_from(db, env, casted_type)
                         })
                     && let Some(diagnostic) =
-                        builder.context.report_lint(&DISJOINT_CAST, call_expression)
+                        builder.context.report_enabled_lint(lint, call_expression)
                 {
                     let types = [*source_type, casted_type];
                     let settings = DisplaySettings::from_possibly_ambiguous_types(db, env, types);

@@ -13,6 +13,7 @@ use ty_python_core::{
 
 use crate::{
     Db, Program, ProgramEnvironment,
+    diagnostic::LintEnabled,
     lint::LintMetadata,
     place::{DefinedPlace, Place, PlaceAndQualifiers, TypeOrigin},
     types::{
@@ -614,6 +615,7 @@ impl<'db> AttributeOverrideViolation<'db> {
     pub(super) fn report(
         &self,
         context: &InferContext<'db, '_>,
+        lint: LintEnabled,
         superclass: ClassType<'db>,
         name: &Name,
         definition: Definition<'db>,
@@ -621,8 +623,8 @@ impl<'db> AttributeOverrideViolation<'db> {
     ) {
         let db = context.db();
         let env = &context.program_environment();
-        let rule = self.rule();
-        let Some(builder) = context.report_lint(rule, definition.focus_range(db, context.module()))
+        let Some(builder) =
+            context.report_enabled_lint(lint, definition.focus_range(db, context.module()))
         else {
             return;
         };
@@ -925,11 +927,10 @@ pub(super) fn check_instance_overrides<'db>(
                 Some(inherited_owner),
                 name,
                 definition,
-            ) {
-                violation.report(context, base, name, definition, base_definition);
-                if context.is_lint_enabled(violation.rule()) {
-                    break;
-                }
+            ) && let Some(lint) = context.enabled_lint(violation.rule())
+            {
+                violation.report(context, lint, base, name, definition, base_definition);
+                break;
             }
         }
     }

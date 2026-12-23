@@ -2174,7 +2174,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // N.B. the implementation here is the ~same as for `UNSOUND_YIELD` and `UNSOUND_RETURN`;
         // update those too if updating this!
-        if self.context.is_lint_enabled(&UNSOUND_ASSIGNMENT)
+        if let Some(lint) = self.context.enabled_lint(&UNSOUND_ASSIGNMENT)
             && !self.file().is_stub(db)
             && target_ty.is_fully_static(db, env)
             && !self.is_in_dataclass_like_class_body()
@@ -2182,6 +2182,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         {
             report_unsound_assignment(
                 &self.context,
+                lint,
                 target_node,
                 definition,
                 declaration,
@@ -2967,7 +2968,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // As a micro-optimization, skip the narrowing query when an unguarded
         // irrefutable pattern already guarantees that the match is exhaustive.
-        if self.context.is_lint_enabled(&NON_EXHAUSTIVE_MATCH)
+        if let Some(lint) = self.context.enabled_lint(&NON_EXHAUSTIVE_MATCH)
             && let Some(last_case) = cases.last()
             && (last_case.guard.is_some() || !last_case.pattern.is_irrefutable())
             && let Some(last_pattern) = self.index.last_match_pattern(subject)
@@ -2976,6 +2977,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 type_narrowed_after_pattern(db, last_pattern, PatternSubjectExpansion::Expanded);
             if !remaining.is_equivalent_to(db, self.program_environment(), Type::Never) {
                 self.report_non_exhaustive_match(
+                    lint,
                     match_statement,
                     subject_ty,
                     last_pattern,
@@ -4054,17 +4056,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             target_name,
             definition,
         )));
-        if !self.context.is_lint_enabled(&MISMATCHED_SENTINEL_NAME) {
+        let Some(lint) = self.context.enabled_lint(&MISMATCHED_SENTINEL_NAME) else {
             return Some(sentinel);
-        }
+        };
 
         let name = name_literal.value.to_str();
         let expected_name = self.expected_sentinel_name(name, target_name);
 
         if name != expected_name
-            && let Some(builder) = self
-                .context
-                .report_lint(&MISMATCHED_SENTINEL_NAME, name_arg)
+            && let Some(builder) = self.context.report_enabled_lint(lint, name_arg)
         {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "The name passed to `{}` does not match the variable it is assigned to",
@@ -5963,14 +5963,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         if let Some(decorated_function) = decorated_function
             && let Some(decorator_bindings) = decorator_bindings.as_ref()
-            && self
+            && let Some(lint) = self
                 .context
-                .is_lint_enabled(&DYNAMIC_FUNCTION_DECORATOR_RETURN)
+                .enabled_lint(&DYNAMIC_FUNCTION_DECORATOR_RETURN)
             && inferred_ty.is_equivalent_to(db, env, Type::any())
             && !decorated_ty.is_equivalent_to(db, env, Type::any())
         {
             report_dynamic_function_decorator_return(
                 &self.context,
+                lint,
                 decorator_node,
                 decorated_ty,
                 decorator_bindings,
@@ -9834,11 +9835,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // subclasses of the protocol to be passed to parameters that accept `type[SomeProtocol]`.
             // <https://typing.python.org/en/latest/spec/protocol.html#type-and-class-objects-vs-protocols>.
             if !callable_type.is_subclass_of()
-                && self.context.is_lint_enabled(&ABSTRACT_CLASS_INSTANTIATION)
+                && let Some(lint) = self.context.enabled_lint(&ABSTRACT_CLASS_INSTANTIATION)
             {
                 if let Some(protocol) = class.into_protocol_class(db) {
                     report_attempted_protocol_instantiation(
                         &self.context,
+                        lint,
                         call_expression,
                         protocol,
                     );
@@ -9847,6 +9849,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     if !abstract_methods.is_empty() {
                         report_attempted_instantiation_of_abstract_class(
                             &self.context,
+                            lint,
                             call_expression,
                             class,
                             &abstract_methods,
@@ -10351,7 +10354,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 yielded_ty,
                 GeneratorMismatchKind::YieldType,
             );
-        } else if self.context.is_lint_enabled(&UNSOUND_YIELD)
+        } else if let Some(lint) = self.context.enabled_lint(&UNSOUND_YIELD)
             && expected_yield_ty.is_fully_static(db, env)
             && !yielded_ty.is_pure_redundant_with(db, env, expected_yield_ty)
         {
@@ -10359,6 +10362,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // update those too if updating this!
             report_unsound_yield(
                 &self.context,
+                lint,
                 yielded_value,
                 yield_kind,
                 return_type_span,

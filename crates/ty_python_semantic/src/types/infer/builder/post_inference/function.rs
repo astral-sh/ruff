@@ -1,13 +1,13 @@
 use crate::{
     Db,
-    diagnostic::format_enumeration,
+    diagnostic::{LintEnabled, format_enumeration},
     types::{
         BoundTypeVarIdentity, KnownInstanceType, Signature, StaticClassLiteral, Type, TypeVarKind,
         TypeVarVariance,
         context::InferContext,
         diagnostic::{
-            INVALID_GENERIC_CLASS, INVALID_LEGACY_POSITIONAL_PARAMETER,
-            INVALID_TYPE_VARIABLE_DEFAULT, UNBOUND_TYPE_VARIABLE,
+            INVALID_LEGACY_POSITIONAL_PARAMETER, INVALID_TYPE_VARIABLE_DEFAULT,
+            UNBOUND_TYPE_VARIABLE,
         },
         function::{FunctionDecorators, FunctionType, OverloadLiteral},
         generics::GenericContext,
@@ -81,12 +81,10 @@ pub(crate) fn check_function_definition<'db>(
 /// Recursively checks type variables nested in containers, unions, and callables as well as bare uses.
 pub(super) fn check_class_method_typevar_variance<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     class: StaticClassLiteral<'db>,
 ) {
     let db = context.db();
-    if !context.is_lint_enabled(&INVALID_GENERIC_CLASS) {
-        return;
-    }
 
     // Protocols require declared variance to match the inferred variance, including for explicitly
     // invariant type variables. Nominal classes can be more conservative, so they only reject uses
@@ -132,6 +130,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
                 {
                     check_method_typevar_variance(
                         context,
+                        lint,
                         generic_context,
                         function,
                         MemberVariance::accessor(db, env, accessor, instance),
@@ -147,6 +146,7 @@ pub(super) fn check_class_method_typevar_variance<'db>(
         {
             check_method_typevar_variance(
                 context,
+                lint,
                 generic_context,
                 function,
                 MemberVariance::of(db, env, ty, instance),
@@ -195,6 +195,7 @@ fn incompatible_method_variance<'db>(
 
 fn check_method_typevar_variance<'db>(
     context: &InferContext<'db, '_>,
+    lint: LintEnabled,
     generic_context: GenericContext<'db>,
     function: FunctionType<'db>,
     member: MemberVariance<'db>,
@@ -268,7 +269,7 @@ fn check_method_typevar_variance<'db>(
                 })
             })
             .unwrap_or_else(|| node.name.range());
-        if let Some(builder) = context.report_lint(&INVALID_GENERIC_CLASS, range) {
+        if let Some(builder) = context.report_enabled_lint(lint, range) {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Variance of type variable `{}` is incompatible with method `{}`",
                 typevar.name(db),

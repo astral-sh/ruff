@@ -351,9 +351,9 @@ impl<'db> ProtocolClass<'db> {
 
     /// Validate explicitly declared type-variable variance against this protocol's interface.
     pub(super) fn validate_type_parameter_variance(self, context: &InferContext) {
-        if !context.is_lint_enabled(&INVALID_PROTOCOL) {
+        let Some(lint) = context.enabled_lint(&INVALID_PROTOCOL) else {
             return;
-        }
+        };
 
         let db = context.db();
         let Some(class) = self.static_class_literal(db) else {
@@ -402,7 +402,7 @@ impl<'db> ProtocolClass<'db> {
                 continue;
             }
 
-            if let Some(builder) = context.report_lint(&INVALID_PROTOCOL, class.header_range(db)) {
+            if let Some(builder) = context.report_enabled_lint(lint, class.header_range(db)) {
                 builder.into_diagnostic(format_args!(
                     "Type variable `{}` in protocol `{}` should be {}, but is {}",
                     typevar.typevar(db).name(db),
