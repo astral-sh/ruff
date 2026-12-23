@@ -1,6 +1,6 @@
 use crate::metadata::options::{Options, RequiredVersionOnly};
 use crate::metadata::python_version::SupportedPythonVersion;
-use crate::metadata::required_version::{RequiredVersionError, running_version};
+use crate::metadata::required_version::RequiredVersionError;
 use pep440_rs::{Version, VersionSpecifiers, release_specifiers_to_ranges};
 use ruff_python_ast::PythonVersion;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
@@ -53,38 +53,28 @@ struct ToolRequiredVersionOnly {
     ty: Option<RequiredVersionOnly>,
 }
 
-/// Checks `running_version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
+/// Checks `version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
 /// inline metadata that doesn't parse as a whole.
 ///
 /// Returns `None` if the version matches or if `required-version` is missing or can't be read.
 pub(crate) fn required_version_mismatch(
     content: &str,
-    running_version: Option<&Version>,
+    version: Option<&str>,
 ) -> Option<RequiredVersionError> {
     let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
     let required_version = pyproject.tool?.ty?.required_version?;
-    required_version.check(running_version).err()
+    required_version.check(version).err()
 }
 
 impl PyProject {
     pub(crate) fn from_toml_str(
         content: &str,
         source: ValueSource,
+        version: Option<&str>,
     ) -> Result<Self, PyProjectError> {
         let _guard = ValueSourceGuard::new(source, true);
-        Self::deserialize_toml(content, running_version().as_ref())
-    }
-
-    /// Parses `content`.
-    ///
-    /// If it doesn't parse, a mismatch with `tool.ty.required-version` is reported alongside
-    /// the parse error. See [`Options::parse_toml`] for why.
-    fn deserialize_toml(
-        content: &str,
-        running_version: Option<&Version>,
-    ) -> Result<Self, PyProjectError> {
         let mut pyproject: Self = toml::from_str(content).map_err(|source| {
-            if let Some(mismatch) = required_version_mismatch(content, running_version) {
+            if let Some(mismatch) = required_version_mismatch(content, version) {
                 PyProjectError::RequiredVersion { mismatch, source }
             } else {
                 PyProjectError::TomlSyntax(source)
@@ -352,23 +342,15 @@ pub(crate) enum InvalidPackageNameError {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
-
-    use pep440_rs::Version;
-    use ruff_ranged_value::{ValueSource, ValueSourceGuard};
+    use ruff_ranged_value::ValueSource;
 
     use super::{PackageName, PyProject, PyProjectError};
-
-    fn parse(content: &str, running: &str) -> Result<PyProject, PyProjectError> {
-        let _guard = ValueSourceGuard::new(ValueSource::Cli, true);
-        PyProject::deserialize_toml(content, Some(&Version::from_str(running).unwrap()))
-    }
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
         assert!(matches!(
-            parse(content, "0.0.4"),
+            PyProject::from_toml_str(content, ValueSource::Cli, Some("0.0.4")),
             Err(PyProjectError::RequiredVersion { .. })
         ));
     }
@@ -377,7 +359,7 @@ mod tests {
     fn parse_error_without_required_version_mismatch() {
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
         assert!(matches!(
-            parse(content, "0.0.5"),
+            PyProject::from_toml_str(content, ValueSource::Cli, Some("0.0.5")),
             Err(PyProjectError::TomlSyntax(_))
         ));
     }

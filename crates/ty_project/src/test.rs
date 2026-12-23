@@ -2,13 +2,11 @@
 
 use std::fmt::Write;
 
-use pep440_rs::Version;
 use ruff_db::diagnostic::DisplayDiagnosticConfig;
 use ruff_db::system::{InMemorySystem, MemoryFileSystem, System, SystemPathBuf};
 use ruff_python_trivia::textwrap::dedent;
 use ruff_ranged_value::ValueSource;
 use ty_combine::Combine;
-use ty_python_core::program::FallibleStrategy;
 
 use crate::metadata::Options;
 use crate::{ProjectDatabase, ProjectMetadata};
@@ -44,7 +42,7 @@ pub(crate) struct ProjectTestBuilder {
     configs: Vec<String>,
 
     /// The running version of ty, if known.
-    ty_version: Option<Version>,
+    ty_version: Option<String>,
 }
 
 impl ProjectTestBuilder {
@@ -69,9 +67,8 @@ impl ProjectTestBuilder {
     }
 
     /// Sets the running version of ty. It's unknown by default.
-    #[track_caller]
     pub(crate) fn ty_version(&mut self, version: &str) -> &mut ProjectTestBuilder {
-        self.ty_version = Some(version.parse().expect("valid ty version"));
+        self.ty_version = Some(version.to_owned());
         self
     }
 
@@ -86,7 +83,10 @@ impl ProjectTestBuilder {
             fs.write_file_all(path, contents)?;
         }
 
-        let system = InMemorySystem::from_memory_fs(fs);
+        let mut system = InMemorySystem::from_memory_fs(fs);
+        if let Some(version) = &self.ty_version {
+            system = system.with_program_version(version.as_str());
+        }
         system.set_user_configuration_directory(Some("/config".into()));
 
         let mut metadata = ProjectMetadata::discover(system.current_directory(), &system)?;
@@ -94,13 +94,12 @@ impl ProjectTestBuilder {
 
         let mut overrides = Options::default();
         for config in &self.configs {
-            let options = Options::from_toml_str(config, ValueSource::Cli)?;
+            let options = Options::from_toml_str(config, ValueSource::Cli, system.version())?;
             overrides = options.combine(overrides);
         }
         metadata.set_override_options(overrides);
 
-        let db =
-            ProjectDatabase::new(metadata, system, &FallibleStrategy, self.ty_version.clone())?;
+        let db = ProjectDatabase::fallible(metadata, system)?;
 
         Ok(ProjectTest { db })
     }

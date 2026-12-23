@@ -573,6 +573,10 @@ impl System for MdtestSystem {
         self.as_system().which(name)
     }
 
+    fn version(&self) -> Option<&str> {
+        self.as_system().version()
+    }
+
     fn program_version(&self) -> Option<&str> {
         self.as_system().program_version()
     }

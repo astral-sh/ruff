@@ -1,14 +1,14 @@
 use crate::glob::{ExcludeFilter, IncludeExcludeFilter, IncludeFilter, PortableGlobKind};
 use crate::metadata::pyproject::{ResolveRequiresPythonError, resolve_requires_python_lower_bound};
 use crate::metadata::python_version::SupportedPythonVersion;
-use crate::metadata::required_version::{RequiredVersion, RequiredVersionError, running_version};
+use crate::metadata::required_version::{RequiredVersion, RequiredVersionError};
 use crate::metadata::settings::{OverrideSettings, SrcSettings};
 use crate::{Db, UseUv};
 
 use super::settings::{Override, Settings, TerminalSettings};
 use crate::metadata::value::{RelativeGlobPattern, RelativePathBuf};
 use ordermap::OrderMap;
-use pep440_rs::{Version, VersionSpecifiers};
+use pep440_rs::VersionSpecifiers;
 use ruff_db::RustDoc;
 #[cfg(feature = "junit")]
 use ruff_db::diagnostic::render::JunitRenderer;
@@ -197,35 +197,28 @@ impl Options {
             .map(|manager| **manager == ScriptProjectManager::Uv)
     }
 
-    pub fn from_toml_str(content: &str, source: ValueSource) -> Result<Self, TyTomlError> {
+    pub fn from_toml_str(
+        content: &str,
+        source: ValueSource,
+        version: Option<&str>,
+    ) -> Result<Self, TyTomlError> {
         let _guard = ValueSourceGuard::new(source, true);
-        let mut options = Self::parse_toml(content, running_version().as_ref())?;
-        options.order_rule_selectors(ty_python_semantic::default_lint_registry());
-        Ok(options)
-    }
-
-    /// Parses `content`.
-    ///
-    /// A configuration that parses reports a `required-version` mismatch later, as a diagnostic
-    /// (see [`Self::lint_required_version`]). A configuration that doesn't parse can't produce
-    /// diagnostics, so a mismatch is reported alongside the parse error instead: a configuration
-    /// written for a newer ty often fails because of options this version doesn't know about.
-    // Reading `required-version` on its own only after the full parse fails follows uv
-    // (`check_uv_toml_required_version` in `crates/uv-settings/src/lib.rs` of astral-sh/uv).
-    // Ruff checks `required-version` on an untyped table before deserializing, but deserializing
-    // from that table reports unknown fields at line 1, column 1 instead of at the field.
-    fn parse_toml(content: &str, running_version: Option<&Version>) -> Result<Self, TyTomlError> {
-        toml::from_str::<Self>(content).map_err(|source| {
+        let mut options: Self = toml::from_str(content).map_err(|source| {
+            // A newer ty may support options we don't recognize. If deserialization fails,
+            // we never reach the check on the merged settings. Read just the requirement
+            // so we can explain the mismatch alongside the original error.
             if let Ok(RequiredVersionOnly {
                 required_version: Some(required_version),
             }) = toml::from_str(content)
-                && let Err(mismatch) = required_version.check(running_version)
+                && let Err(mismatch) = required_version.check(version)
             {
                 TyTomlError::RequiredVersion { mismatch, source }
             } else {
                 TyTomlError::TomlSyntax(source)
             }
-        })
+        })?;
+        options.order_rule_selectors(ty_python_semantic::default_lint_registry());
+        Ok(options)
     }
 
     /// Infers the Python version from `requires-python` unless it was configured explicitly.
@@ -721,7 +714,7 @@ impl Options {
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) {
         if let Some(required_version) = &self.required_version
-            && let Err(mismatch) = required_version.check(db.ty_version())
+            && let Err(mismatch) = required_version.check(db.system().version())
         {
             diagnostics.push(
                 OptionDiagnostic::new(
@@ -2893,23 +2886,15 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
-
-    use pep440_rs::Version;
-    use ruff_ranged_value::{ValueSource, ValueSourceGuard};
+    use ruff_ranged_value::ValueSource;
 
     use super::{Options, TyTomlError};
-
-    fn parse(content: &str, running: &str) -> Result<Options, TyTomlError> {
-        let _guard = ValueSourceGuard::new(ValueSource::Cli, true);
-        Options::parse_toml(content, Some(&Version::from_str(running).unwrap()))
-    }
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
-            parse(content, "0.0.4"),
+            Options::from_toml_str(content, ValueSource::Cli, Some("0.0.4")),
             Err(TyTomlError::RequiredVersion { .. })
         ));
     }
@@ -2918,7 +2903,7 @@ mod tests {
     fn parse_error_without_required_version_mismatch() {
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
-            parse(content, "0.0.5"),
+            Options::from_toml_str(content, ValueSource::Cli, Some("0.0.5")),
             Err(TyTomlError::TomlSyntax(_))
         ));
     }
@@ -2926,7 +2911,11 @@ mod tests {
     #[test]
     fn invalid_required_version() {
         assert!(matches!(
-            parse("required-version = \"not a version\"", "0.0.5"),
+            Options::from_toml_str(
+                "required-version = \"not a version\"",
+                ValueSource::Cli,
+                Some("0.0.5")
+            ),
             Err(TyTomlError::TomlSyntax(_))
         ));
     }

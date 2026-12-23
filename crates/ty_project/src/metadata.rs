@@ -269,6 +269,7 @@ impl ProjectMetadata {
             match PyProject::from_toml_str(
                 &pyproject_str,
                 ValueSource::File(Arc::new(pyproject_path.clone())),
+                system.version(),
             ) {
                 Ok(pyproject) => Some(pyproject),
                 Err(error) => {
@@ -288,6 +289,7 @@ impl ProjectMetadata {
             let options = match Options::from_toml_str(
                 &ty_str,
                 ValueSource::File(Arc::new(ty_toml_path.clone())),
+                system.version(),
             ) {
                 Ok(options) => options,
                 Err(error) => {
@@ -1216,6 +1218,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_environment}'"),
             ValueSource::Cli,
+            system.version(),
         )?);
         let mut db = ProjectDatabase::use_defaults(metadata, system.clone());
         let project = db.project();
@@ -1371,6 +1374,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_link}'"),
             ValueSource::Cli,
+            system.version(),
         )?);
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         let project = db.project();
@@ -1475,6 +1479,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_environment}'"),
             ValueSource::Cli,
+            system.version(),
         )?);
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         let project = db.project();
@@ -1511,6 +1516,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             "[rules]\nmissing-direct-dependency = 'warn'",
             ValueSource::Cli,
+            system.version(),
         )?);
         let mut db = TestDb::new(metadata);
         let project = db.project();
@@ -1594,6 +1600,7 @@ unclosed table, expected `]`
             python = "/editor-venv"
             "#,
             ValueSource::Editor,
+            system.version(),
         )?);
         project.apply_uv_workspace(&system, workspace)?;
 
@@ -1617,6 +1624,7 @@ unclosed table, expected `]`
             python = "/override-venv"
             "#,
             ValueSource::Cli,
+            system.version(),
         )?);
 
         assert_eq!(

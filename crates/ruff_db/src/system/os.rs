@@ -18,6 +18,15 @@ use std::process::Output;
 use std::sync::Arc;
 use std::{any::Any, path::PathBuf};
 
+/// The release and display versions of the running program.
+#[derive(Debug)]
+pub struct ProgramVersion {
+    /// The release to compare against version requirements.
+    pub release: String,
+    /// The full version including any build information.
+    pub display: String,
+}
+
 /// A system implementation that uses the OS file system.
 #[derive(Debug, Clone)]
 pub struct OsSystem {
@@ -27,7 +36,7 @@ pub struct OsSystem {
 #[derive(Default, Debug)]
 struct OsSystemInner {
     cwd: SystemPathBuf,
-    program_version: Option<String>,
+    program_version: Option<ProgramVersion>,
 
     /// Overrides the user's configuration directory for testing.
     /// This is an `Option<Option<..>>` to allow setting an override of `None`.
@@ -41,11 +50,11 @@ impl OsSystem {
     }
 
     /// Creates a system with the given working directory and program version.
-    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: String) -> Self {
+    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: ProgramVersion) -> Self {
         Self::new_impl(cwd.as_ref(), Some(version))
     }
 
-    fn new_impl(cwd: &SystemPath, program_version: Option<String>) -> Self {
+    fn new_impl(cwd: &SystemPath, program_version: Option<ProgramVersion>) -> Self {
         assert!(cwd.as_utf8_path().is_absolute());
 
         tracing::debug!(
@@ -142,8 +151,12 @@ impl System for OsSystem {
         Some(self)
     }
 
+    fn version(&self) -> Option<&str> {
+        Some(&self.inner.program_version.as_ref()?.release)
+    }
+
     fn program_version(&self) -> Option<&str> {
-        self.inner.program_version.as_deref()
+        Some(&self.inner.program_version.as_ref()?.display)
     }
 
     fn current_directory(&self) -> &SystemPath {

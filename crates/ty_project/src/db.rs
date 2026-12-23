@@ -6,13 +6,11 @@ use std::{cmp, fmt};
 
 pub use self::changes::ChangeResult;
 use crate::CollectReporter;
-use crate::metadata::required_version::running_version;
 use crate::metadata::settings::file_settings;
 use crate::script::Script;
 use crate::uv::UvEnvironments;
 use crate::{ProgressReporter, Project, ProjectMetadata};
 use get_size2::StandardTracker;
-use pep440_rs::Version;
 use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::{File, Files};
@@ -35,12 +33,6 @@ pub trait Db: SemanticDb {
     fn project(&self) -> Project;
 
     fn uv_environments(&self) -> &UvEnvironments;
-
-    /// The running version of ty, or `None` if it's unknown.
-    ///
-    /// The version must not change during the lifetime of the database because Salsa doesn't
-    /// track it.
-    fn ty_version(&self) -> Option<&Version>;
 
     fn dyn_clone(&self) -> Box<dyn Db>;
 }
@@ -121,9 +113,6 @@ pub struct ProjectDatabase {
     files: Arc<Files>,
     uv_environments: UvEnvironments,
 
-    /// The running version of ty, if known.
-    ty_version: Option<Version>,
-
     // IMPORTANT: Never return clones of `system` outside `ProjectDatabase` (only return references)
     // or the "trick" to get a mutable `Arc` in `Self::system_mut` is no longer guaranteed to work.
     system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
@@ -141,12 +130,7 @@ impl ProjectDatabase {
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
-        Self::new(
-            project_metadata,
-            system,
-            &FallibleStrategy,
-            running_version(),
-        )
+        Self::new(project_metadata, system, &FallibleStrategy)
     }
 
     /// Creates a new database, substituting default values for any misconfigured settings.
@@ -154,12 +138,7 @@ impl ProjectDatabase {
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
-        let Ok(db) = Self::new(
-            project_metadata,
-            system,
-            &UseDefaultStrategy,
-            running_version(),
-        );
+        let Ok(db) = Self::new(project_metadata, system, &UseDefaultStrategy);
         db
     }
 
@@ -188,11 +167,10 @@ impl ProjectDatabase {
         std::mem::forget(self.storage);
     }
 
-    pub(crate) fn new<S, Strategy: MisconfigurationStrategy>(
+    fn new<S, Strategy: MisconfigurationStrategy>(
         project_metadata: ProjectMetadata,
         system: S,
         strategy: &Strategy,
-        ty_version: Option<Version>,
     ) -> Result<Self, Strategy::Error<anyhow::Error>>
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
@@ -215,7 +193,6 @@ impl ProjectDatabase {
             }),
             files: Arc::default(),
             uv_environments: UvEnvironments::default(),
-            ty_version,
             system: Arc::new(system),
         };
 
@@ -751,10 +728,6 @@ impl Db for ProjectDatabase {
         &self.uv_environments
     }
 
-    fn ty_version(&self) -> Option<&Version> {
-        self.ty_version.as_ref()
-    }
-
     fn dyn_clone(&self) -> Box<dyn Db> {
         Box::new(self.clone())
     }
@@ -782,7 +755,6 @@ mod format {
 pub(crate) mod testing {
     use std::sync::{Arc, Mutex};
 
-    use pep440_rs::Version;
     use ruff_db::Db as SourceDb;
     use ruff_db::diagnostic::Diagnostic;
     use ruff_db::files::{File, FileRootKind, Files};
@@ -994,10 +966,6 @@ pub(crate) mod testing {
 
         fn uv_environments(&self) -> &UvEnvironments {
             &self.uv_environments
-        }
-
-        fn ty_version(&self) -> Option<&Version> {
-            None
         }
 
         fn dyn_clone(&self) -> Box<dyn Db> {

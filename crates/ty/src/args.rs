@@ -497,12 +497,13 @@ pub(crate) struct ConfigsArg(Option<Options>);
 
 impl clap::FromArgMatches for ConfigsArg {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, Error> {
-        let combined = matches
-            .get_many::<String>("config")
-            .into_iter()
-            .flatten()
+        let Some(configs) = matches.get_many::<String>("config") else {
+            return Ok(Self(None));
+        };
+        let version = crate::version::version().version;
+        let combined = configs
             .map(|s| {
-                Options::from_toml_str(s, ValueSource::Cli)
+                Options::from_toml_str(s, ValueSource::Cli, Some(&version))
                     .map_err(|err| Error::raw(ErrorKind::InvalidValue, err.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?

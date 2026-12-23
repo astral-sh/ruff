@@ -1646,6 +1646,7 @@ mod tests {
                     metadata.set_override_options(Options::from_toml_str(
                         "project-manager.project = 'uv'",
                         ValueSource::Cli,
+                        None,
                     )?);
                 }
                 let mut db = TestDb::new(metadata);

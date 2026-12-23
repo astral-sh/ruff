@@ -140,6 +140,10 @@ impl System for TestSystem {
         self.system().read_virtual_path_to_notebook(path)
     }
 
+    fn version(&self) -> Option<&str> {
+        self.system().version()
+    }
+
     fn program_version(&self) -> Option<&str> {
         self.system().program_version()
     }
@@ -441,8 +445,12 @@ impl System for InMemorySystem {
         Notebook::from_source_code(&content)
     }
 
-    fn program_version(&self) -> Option<&str> {
+    fn version(&self) -> Option<&str> {
         self.program_version.as_deref()
+    }
+
+    fn program_version(&self) -> Option<&str> {
+        self.version()
     }
 
     fn current_directory(&self) -> &SystemPath {

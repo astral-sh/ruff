@@ -18,17 +18,18 @@ pub struct RequiredVersion(VersionSpecifiers);
 impl RequiredVersion {
     /// Returns an error if `running` doesn't satisfy this requirement.
     ///
-    /// Does nothing if the running version is unknown: in the playground, in unit tests, and in
-    /// builds that report their version as `unknown`, such as builds from a Ruff checkout outside
-    /// the ty repository.
-    pub(crate) fn check(&self, running: Option<&Version>) -> Result<(), RequiredVersionError> {
-        match running {
-            Some(running) if !self.0.contains(running) => Err(RequiredVersionError {
+    /// Skip the check when the release is unknown, for example in the playground
+    /// or in a development build from a standalone Ruff checkout.
+    pub(crate) fn check(&self, running: Option<&str>) -> Result<(), RequiredVersionError> {
+        if let Some(running) = running.and_then(|version| version.parse::<Version>().ok())
+            && !self.0.contains(&running)
+        {
+            return Err(RequiredVersionError {
                 required: self.clone(),
-                running: running.clone(),
-            }),
-            _ => Ok(()),
+                running,
+            });
         }
+        Ok(())
     }
 }
 
@@ -93,17 +94,6 @@ pub struct RequiredVersionError {
     running: Version,
 }
 
-/// The version of the running ty binary, if known.
-///
-/// Development builds append the number of commits since the release and the commit, e.g.
-/// `0.0.1+3 (abc1234 2026-01-01)`. Only the release part, `0.0.1`, is compared, so that a
-/// development build satisfies the same requirements as the release it's based on.
-pub(crate) fn running_version() -> Option<Version> {
-    let version = ruff_db::program_version()?;
-    let release = version.split([' ', '+']).next()?;
-    Version::from_str(release).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
@@ -111,29 +101,26 @@ mod tests {
     use super::*;
     use crate::test::ProjectTest;
 
-    fn version(value: &str) -> Version {
-        Version::from_str(value).unwrap()
-    }
-
     #[test]
     fn bare_version_means_equals() {
         let required = RequiredVersion::from_str("0.0.5").unwrap();
-        assert!(required.check(Some(&version("0.0.5"))).is_ok());
-        assert!(required.check(Some(&version("0.0.6"))).is_err());
+        assert!(required.check(Some("0.0.5")).is_ok());
+        assert!(required.check(Some("0.0.6")).is_err());
     }
 
     #[test]
     fn specifiers() {
         let required = RequiredVersion::from_str(">=0.0.5,<0.1").unwrap();
-        assert!(required.check(Some(&version("0.0.5"))).is_ok());
-        assert!(required.check(Some(&version("0.0.4"))).is_err());
-        assert!(required.check(Some(&version("0.1.0"))).is_err());
+        assert!(required.check(Some("0.0.5")).is_ok());
+        assert!(required.check(Some("0.0.4")).is_err());
+        assert!(required.check(Some("0.1.0")).is_err());
     }
 
     #[test]
     fn unknown_running_version_passes() {
         let required = RequiredVersion::from_str("==0.0.5").unwrap();
         assert!(required.check(None).is_ok());
+        assert!(required.check(Some("unknown")).is_ok());
     }
 
     #[test]

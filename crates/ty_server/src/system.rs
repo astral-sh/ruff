@@ -254,6 +254,10 @@ impl System for LSPSystem {
         self.native_system.which(name)
     }
 
+    fn version(&self) -> Option<&str> {
+        self.native_system.version()
+    }
+
     fn program_version(&self) -> Option<&str> {
         self.native_system.program_version()
     }

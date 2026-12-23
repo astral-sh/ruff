@@ -16,7 +16,7 @@ pub(crate) struct CommitInfo {
 #[derive(Serialize)]
 pub(crate) struct VersionInfo {
     /// ty's version, such as "0.5.1"
-    version: String,
+    pub(crate) version: String,
     /// Information about the git commit we may have been built from.
     ///
     /// `None` if not built from a git repo or if retrieval failed.

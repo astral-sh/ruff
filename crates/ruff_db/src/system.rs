@@ -5,7 +5,7 @@ pub use memory_fs::MemoryFileSystem;
 pub use os::testing::UserConfigDirectoryOverrideGuard;
 
 #[cfg(feature = "os")]
-pub use os::OsSystem;
+pub use os::{OsSystem, ProgramVersion};
 
 use ruff_notebook::{Notebook, NotebookError};
 use ruff_python_ast::PySourceType;
@@ -159,6 +159,13 @@ pub trait System: Debug + Sync + Send {
     fn is_file(&self, path: &SystemPath) -> bool {
         self.path_metadata(path)
             .is_ok_and(|metadata| metadata.file_type.is_file())
+    }
+
+    /// Returns the release version used for version checks, without build information.
+    ///
+    /// The version must remain stable for the lifetime of the database.
+    fn version(&self) -> Option<&str> {
+        None
     }
 
     /// Returns the version of the running program, including build information if available.

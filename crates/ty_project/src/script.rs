@@ -275,7 +275,8 @@ fn script_metadata(db: &dyn Db, file: File) -> Option<Box<Result<ScriptMetadata,
             let mut diagnostic = invalid_script_metadata_diagnostic(file, error.message(), range);
             // Metadata written for a newer ty often fails to parse because of options this version
             // doesn't know about.
-            if let Some(mismatch) = required_version_mismatch(tag.metadata(), db.ty_version()) {
+            if let Some(mismatch) = required_version_mismatch(tag.metadata(), db.system().version())
+            {
                 diagnostic.sub(SubDiagnostic::new(
                     SubDiagnosticSeverity::Info,
                     mismatch.to_string(),
