@@ -836,13 +836,14 @@ impl<'src> Parser<'src> {
         if self.eat(TokenKind::Rpar) {
             return build::Arguments {
                 range: self.node_range(start),
-
-                items: ListId::default(),
+                args: ListId::default(),
+                keywords: ListId::default(),
             }
             .emit(&mut self.storage);
         }
 
-        let items_snapshot = self.argument_scratch.snapshot();
+        let args_snapshot = self.expr_scratch.snapshot();
+        let keywords_snapshot = self.keyword_scratch.snapshot();
         let mut bare_generators = SmallVec::<[TextRange; 1]>::new();
         let mut seen_keyword_argument = false; // foo = 1
         let mut seen_keyword_unpacking = false; // **foo
@@ -947,23 +948,24 @@ impl<'src> Parser<'src> {
                                 );
                             }
                         }
-                        parser
-                            .argument_scratch
-                            .push(ast::ArgumentId::Positional(parsed_expr.expr));
+                        parser.expr_scratch.push(parsed_expr.expr);
                     }
                 }
             });
 
         self.expect(TokenKind::Rpar);
 
-        let items = self
-            .argument_scratch
-            .take_range(items_snapshot, &mut self.storage);
+        let args = self
+            .expr_scratch
+            .take_range(args_snapshot, &mut self.storage);
+        let keywords = self
+            .keyword_scratch
+            .take_range(keywords_snapshot, &mut self.storage);
         // A call may omit parentheses around its sole generator. Class bases always require them.
         if !bare_generators.is_empty()
             && (matches!(context, ArgumentsContext::ClassDefinition)
                 || has_trailing_comma
-                || items.len() > 1)
+                || args.len() + keywords.len() > 1)
         {
             for range in bare_generators {
                 // test_ok args_unparenthesized_generator
@@ -980,7 +982,8 @@ impl<'src> Parser<'src> {
         }
         build::Arguments {
             range: self.node_range(start),
-            items,
+            args,
+            keywords,
         }
         .emit(&mut self.storage)
     }
@@ -991,14 +994,14 @@ impl<'src> Parser<'src> {
         name: Option<ast::BuildId<ast::kind::Identifier>>,
     ) {
         let value = self.parse_conditional_expression_or_higher();
-        self.argument_scratch.push(ast::ArgumentId::Keyword(
+        self.keyword_scratch.push(
             build::Keyword {
                 arg: name,
                 value: value.expr,
                 range: self.node_range(start),
             }
             .emit(&mut self.storage),
-        ));
+        );
     }
 
     /// Parses a subscript expression.

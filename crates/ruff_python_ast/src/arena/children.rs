@@ -21,6 +21,7 @@ pub struct Children<'a> {
 }
 
 enum ChildSource<'a> {
+    Arguments(super::ArgumentsSourceOrder<'a>),
     Empty,
     Rows(slice::Iter<'a, u32>),
     #[cfg(target_endian = "big")]
@@ -72,6 +73,13 @@ impl<'a> Children<'a> {
             }
         }
         None
+    }
+
+    pub(super) fn arguments(arguments: crate::Arguments<'a>) -> Self {
+        Self {
+            ast: arguments.syntax_node().ast,
+            source: ChildSource::Arguments(arguments.iter_source_order()),
+        }
     }
 
     pub(super) fn empty(ast: &'a Ast) -> Self {
@@ -134,6 +142,9 @@ impl<'a> Iterator for Children<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let handle = match &mut self.source {
             ChildSource::Empty => return None,
+            ChildSource::Arguments(items) => {
+                return items.next().map(super::ArgOrKeyword::syntax_node);
+            }
             ChildSource::Rows(words) => AstNodeId::from_word(next_child(words)?),
             #[cfg(target_endian = "big")]
             ChildSource::InlineWords(words) => {
@@ -230,6 +241,22 @@ impl<'a> Pending<'a> {
                 .push((self.depth, mem::take(&mut self.rows).as_slice()));
         }
         self.depth = self.nodes.len();
+    }
+
+    pub(super) fn descend_arguments(&mut self, arguments: crate::Arguments<'a>) -> u32 {
+        // Usually both lists form one source-ordered slice. Only interleaved
+        // arguments like `f(key=value, *args)` need a merge.
+        if let Some(last) = arguments.args().last()
+            && let Some(first) = arguments.keywords().first()
+            && last.start() > first.start()
+        {
+            for argument in arguments.iter_source_order().rev() {
+                self.push_node(argument.syntax_node().slot());
+            }
+            return self.resume();
+        }
+        let node = arguments.syntax_node();
+        self.descend_list(node.ast.list_words(node.row.arguments_items()))
     }
 
     #[inline]

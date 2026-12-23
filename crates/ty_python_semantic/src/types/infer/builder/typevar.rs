@@ -152,7 +152,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 {
                     let bound_node = bound_node.map(|n| match n.classify() {
                         ExprKind::Tuple(tuple) => {
-                            BoundOrConstraintsNodes::Constraints(tuple.elts().into())
+                            BoundOrConstraintsNodes::Constraints(tuple.elts())
                         }
                         _ => BoundOrConstraintsNodes::Bound(n),
                     });
@@ -672,5 +672,5 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 #[derive(Copy, Clone, Debug)]
 pub(super) enum BoundOrConstraintsNodes<'ast> {
     Bound(ast::Expr<'ast>),
-    Constraints(ruff_python_ast::FilteredNodes<'ast, ast::kind::Expr>),
+    Constraints(ruff_python_ast::NodeList<'ast, ast::kind::Expr>),
 }

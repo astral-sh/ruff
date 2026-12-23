@@ -107,7 +107,7 @@ fn match_encoding_arg(arguments: Arguments<'_>) -> Option<EncodingArg<'_>> {
     if arguments.is_empty() {
         return Some(EncodingArg::Empty);
     }
-    match arguments.items().as_array()? {
+    match arguments.as_array()? {
         [ruff_python_ast::ArgOrKeyword::Arg(arg)] if is_utf8_encoding_arg(arg) => {
             Some(EncodingArg::Positional(arg))
         }

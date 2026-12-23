@@ -437,7 +437,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             return None;
                         }
                         Some(BoundOrConstraintsNodes::Constraints(
-                            arguments.args().skip_front(1),
+                            arguments.args().slice(1..),
                         ))
                     });
                 self.validate_typevar_default(

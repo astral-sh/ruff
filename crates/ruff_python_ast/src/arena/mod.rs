@@ -45,9 +45,9 @@ pub mod visitor;
 pub use children::{Children, Descendants};
 pub use generated::*;
 pub use list::{
-    ArgumentId, DictItem, DictItems, DictItemsId, FStringPartId, FStringPartView, FilteredNodes,
-    Iter as ListIter, List, ListId, ListItem, MappingPatternItemId, MappingPatternItems,
-    MappingPatternItemsId, PatternArgumentId,
+    DictItem, DictItems, DictItemsId, FStringPartId, FStringPartView, Iter as ListIter, List,
+    ListId, ListItem, MappingPatternItemId, MappingPatternItems, MappingPatternItemsId,
+    PatternArgumentId,
 };
 pub use nodes::{
     ArgOrKeyword, ArgumentsSourceOrder, BytesValue, DebugText, FStringValue, LiteralExpression,
@@ -1120,6 +1120,27 @@ impl Builder {
         nodes: impl IntoIterator<Item = N>,
     ) -> ListId<AstNodeId<N::Kind>> {
         self.map_list(nodes, Self::copy_node)
+    }
+
+    /// Store two validated lists in one interval, with positional arguments first.
+    fn store_arguments(&mut self, row: &mut Row, args: u64, keywords: u64) {
+        let args = Interval::decode(args).indices();
+        let keywords = Interval::decode(keywords).indices();
+        let start = if args.is_empty() {
+            keywords.start
+        } else if keywords.is_empty() || args.end == keywords.start {
+            // The parser writes both scratch buffers back to back.
+            args.start
+        } else {
+            // Copying a keyword can append its own children between the two lists.
+            let start = self.ast.extra.len();
+            self.ast.extra.extend_from_within(args.clone());
+            self.ast.extra.extend_from_within(keywords.clone());
+            start
+        };
+        let items = Interval::new(start, args.len() + keywords.len());
+        row.set_arguments_items(items.encode());
+        row.set_arguments_positional_len(offset(args.len()));
     }
 
     /// Builds each element in this arena, then stores the resulting elements as a single list.

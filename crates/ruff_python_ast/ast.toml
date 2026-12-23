@@ -585,7 +585,10 @@ fields = [
 ]
 
 [ungrouped.nodes.Arguments]
-fields = [{ name = "items", type = "ArgumentId*" }]
+fields = [
+  { name = "args", type = "Expr*" },
+  { name = "keywords", type = "Keyword*" },
+]
 
 [ungrouped.nodes.Parameters]
 doc = """Parameters of a function or lambda in source order. Each parameter's kind

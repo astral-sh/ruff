@@ -304,7 +304,7 @@ fn find_path_open<'a>(
 }
 
 /// Match positional arguments. Return expression for the file name and open mode.
-fn match_open_args(args: ast::FilteredNodes<'_, ast::kind::Expr>) -> Option<(Expr<'_>, OpenMode)> {
+fn match_open_args(args: ast::NodeList<'_, ast::kind::Expr>) -> Option<(Expr<'_>, OpenMode)> {
     let mut args = args.iter();
     let filename = args.next()?;
     if filename.is_starred_expr() {
@@ -320,7 +320,7 @@ fn match_open_args(args: ast::FilteredNodes<'_, ast::kind::Expr>) -> Option<(Exp
 
 /// Match keyword arguments. Return keyword arguments to forward and mode.
 fn match_open_keywords(
-    keywords: ast::FilteredNodes<'_, ast::kind::Keyword>,
+    keywords: ast::NodeList<'_, ast::kind::Keyword>,
     read_mode: bool,
     target_version: PythonVersion,
 ) -> Option<(Vec<ast::Keyword<'_>>, Option<OpenMode>)> {

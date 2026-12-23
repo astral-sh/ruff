@@ -74,7 +74,7 @@ pub(crate) fn int_on_sliced_str(checker: &Checker, call: &ast::ExprCallFields<'_
     }
 
     // There must be exactly two arguments (e.g., `int(num[2:], 16)`).
-    let Some(pair) = call.arguments.items().as_array() else {
+    let Some(pair) = call.arguments.as_array() else {
         return;
     };
     let (expression, base) = match pair {

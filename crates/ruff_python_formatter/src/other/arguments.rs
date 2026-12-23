@@ -166,7 +166,7 @@ fn is_single_argument_parenthesized(argument: Expr<'_>, call_end: TextSize, sour
 /// of those collections.
 fn is_arguments_huggable(arguments: Arguments<'_>, context: &PyFormatContext) -> bool {
     // Find the lone argument or `**kwargs` keyword.
-    let arg = match arguments.items().as_array() {
+    let arg = match arguments.as_array() {
         Some([ArgOrKeyword::Arg(arg)]) => arg,
         Some([ArgOrKeyword::Keyword(keyword)])
             if keyword.is_variadic() && !context.comments().has(keyword) =>

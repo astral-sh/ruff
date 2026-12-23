@@ -196,7 +196,7 @@ pub(crate) fn unnecessary_literal_constructor(
     let call_arg = if arguments.is_empty() {
         None
     } else {
-        match arguments.items().as_array() {
+        match arguments.as_array() {
             Some([ast::ArgOrKeyword::Arg(arg)]) => Some(arg),
             Some([ast::ArgOrKeyword::Keyword(keyword)])
                 if is_redundant_keyword(builtin, keyword) =>

@@ -102,7 +102,7 @@ pub(crate) fn no_slots_in_namedtuple_subclass(
 /// If the class's bases consist solely of named tuples, return the kind of named tuple
 /// (either `collections.namedtuple()`, or `typing.NamedTuple()`). Otherwise, return `None`.
 fn namedtuple_base(
-    bases: ast::FilteredNodes<'_, ruff_python_ast::kind::Expr>,
+    bases: ast::NodeList<'_, ruff_python_ast::kind::Expr>,
     semantic: &SemanticModel,
 ) -> Option<NamedTupleKind> {
     let mut kind = None;

@@ -3,11 +3,11 @@
 pub mod source_order;
 
 use crate::{
-    Alias, ArgOrKeyword, Arguments, AstNode, AstNodeId, BoolOp, BytesLiteral, CmpOp, Comprehension,
-    Decorator, ElifElseClause, ExceptHandler, Expr, ExprContext, ExprKind, FString,
-    FStringPartView, InterpolatedStringElement, Keyword, List, MatchCase, Operator, Parameter,
-    Parameters, Pattern, PatternArguments, PatternKeyword, PatternKind, Stmt, StmtKind,
-    StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
+    Alias, Arguments, AstNode, AstNodeId, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
+    ElifElseClause, ExceptHandler, Expr, ExprContext, ExprKind, FString, FStringPartView,
+    InterpolatedStringElement, Keyword, List, MatchCase, Operator, Parameter, Parameters, Pattern,
+    PatternArguments, PatternKeyword, PatternKind, Stmt, StmtKind, StringLiteral, TString,
+    TypeParam, TypeParams, UnaryOp, WithItem,
 };
 
 /// A trait for AST visitors. Visits all nodes in the AST recursively in evaluation-order.
@@ -530,10 +530,12 @@ pub fn walk_except_handler<'a, V: Visitor<'a> + ?Sized>(
 }
 
 pub fn walk_arguments<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, arguments: Arguments<'a>) {
-    arguments.for_each_in_evaluation_order(|argument| match argument {
-        ArgOrKeyword::Arg(expr) => visitor.visit_expr(expr),
-        ArgOrKeyword::Keyword(keyword) => visitor.visit_keyword(keyword),
-    });
+    for arg in arguments.args() {
+        visitor.visit_expr(arg);
+    }
+    for keyword in arguments.keywords() {
+        visitor.visit_keyword(keyword);
+    }
 }
 
 pub fn walk_parameters<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, parameters: Parameters<'a>) {

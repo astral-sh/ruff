@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::comparable::ComparableKeyword;
-use ruff_python_ast::{Arguments, FilteredNodes};
+use ruff_python_ast::{Arguments, NodeList};
 use ruff_python_ast::{Expr, ExprKind};
 use ruff_text_size::Ranged;
 
@@ -76,7 +76,7 @@ pub(crate) fn unnecessary_double_cast_or_process(
     &expr: &Expr<'_>,
     outer_func: Expr<'_>,
     arguments: Arguments<'_>,
-    outer_kw: FilteredNodes<'_, ruff_python_ast::kind::Keyword>,
+    outer_kw: NodeList<'_, ruff_python_ast::kind::Keyword>,
 ) {
     let args = arguments.args();
     let Some(arg) = args.first() else {

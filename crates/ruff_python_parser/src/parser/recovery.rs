@@ -97,11 +97,13 @@ impl Parser<'_> {
                 let arguments_range = arguments.range();
                 debug_assert_eq!(range.end(), arguments_range.end());
                 let items = arguments.items().id();
-                let converted = self.argument_scratch.snapshot();
+                let args_snapshot = self.expr_scratch.snapshot();
+                let keywords_snapshot = self.keyword_scratch.snapshot();
                 for index in 0..items.len() {
-                    let argument = match self.storage.list_item(items, index) {
+                    match self.storage.list_item(items, index) {
                         ast::PatternOrKeyword::Pattern(pattern) => {
-                            ast::ArgumentId::Positional(self.pattern_to_expr(pattern.build_id()))
+                            let expr = self.pattern_to_expr(pattern.build_id());
+                            self.expr_scratch.push(expr);
                         }
                         ast::PatternOrKeyword::Keyword(keyword) => {
                             let range = keyword.range();
@@ -113,16 +115,18 @@ impl Parser<'_> {
                                 value,
                             }
                             .emit(&mut self.storage);
-                            ast::ArgumentId::Keyword(keyword)
+                            self.keyword_scratch.push(keyword);
                         }
-                    };
-                    self.argument_scratch.push(argument);
+                    }
                 }
                 let arguments = build::Arguments {
                     range: arguments_range,
-                    items: self
-                        .argument_scratch
-                        .take_range(converted, &mut self.storage),
+                    args: self
+                        .expr_scratch
+                        .take_range(args_snapshot, &mut self.storage),
+                    keywords: self
+                        .keyword_scratch
+                        .take_range(keywords_snapshot, &mut self.storage),
                 }
                 .emit(&mut self.storage);
                 build::ExprCall {

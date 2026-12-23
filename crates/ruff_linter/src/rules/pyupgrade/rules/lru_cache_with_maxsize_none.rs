@@ -73,8 +73,7 @@ pub(crate) fn lru_cache_with_maxsize_none(
         let arguments = call.arguments();
 
         // Look for, e.g., `import functools; @functools.lru_cache(maxsize=None)`.
-        if let Some([ruff_python_ast::ArgOrKeyword::Keyword(keyword)]) =
-            arguments.items().as_array()
+        if let Some([ruff_python_ast::ArgOrKeyword::Keyword(keyword)]) = arguments.as_array()
             && checker
                 .semantic()
                 .matches_qualified_name(func, &["functools", "lru_cache"])

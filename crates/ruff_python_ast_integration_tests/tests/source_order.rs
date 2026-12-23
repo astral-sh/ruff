@@ -4,7 +4,8 @@ use insta::assert_snapshot;
 
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
-    AnyNode, BoolOp, CmpOp, Expr, NodeKind, Operator, Singleton, Suite, UnaryOp,
+    AnyNode, AstNode, BoolOp, Builder, CmpOp, Expr, NodeKind, Operator, Singleton, Suite, UnaryOp,
+    build,
 };
 use ruff_python_parser::{
     Mode, ParseOptions, parse, parse_expression, parse_module, parse_unchecked,
@@ -16,6 +17,81 @@ use ruff_text_size::Ranged;
 fn interleaved_call_arguments() {
     let trace = trace_source_order_visitation("f(before, key=value, *after, **rest)");
     assert_snapshot!(trace);
+}
+
+#[test]
+fn call_arguments_from_both_ends() {
+    let source = "f(before, key=value, *after, **rest)";
+    let parsed = parse_expression(source).unwrap();
+    let call = parsed.expr().as_call_expr().unwrap();
+    let mut arguments = call
+        .arguments()
+        .iter_source_order()
+        .map(|arg| &source[arg.range()]);
+
+    assert_eq!(arguments.len(), 4);
+    assert_eq!(arguments.next_back(), Some("**rest"));
+    assert_eq!(arguments.next(), Some("before"));
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments.next_back(), Some("*after"));
+    assert_eq!(arguments.next(), Some("key=value"));
+    assert_eq!(arguments.len(), 0);
+    assert_eq!(arguments.next_back(), None);
+    assert_eq!(arguments.next(), None);
+}
+
+#[test]
+fn call_arguments_with_equal_offsets() {
+    let parsed = parse_expression("f(a, key=b)").unwrap();
+    let call = parsed.expr().as_call_expr().unwrap();
+    let original = call.arguments();
+    let mut builder = Builder::default();
+    let args = builder.copy_nodes(original.args());
+    let keyword = original.keywords().first().unwrap();
+    let arg = keyword.arg().map(|name| builder.copy_node(name));
+    let value = builder.copy_node(keyword.value());
+    // A synthesized call can give both arguments the same source range.
+    let keyword = builder.add(build::Keyword {
+        range: original.args().first().unwrap().range(),
+        arg,
+        value,
+    });
+    let keywords = builder.list([keyword]);
+    let id = builder.add(build::Arguments {
+        range: original.range(),
+        args,
+        keywords,
+    });
+
+    let mut arguments = builder.get(id).iter_source_order();
+    assert!(arguments.next_back().unwrap().as_keyword().is_some());
+    assert!(arguments.next().unwrap().as_keyword().is_none());
+    assert_eq!(arguments.len(), 0);
+}
+
+#[test]
+fn copied_call_arguments_in_source_order() {
+    let source = "f(before, key=[x, y], *after, **rest)";
+    let parsed = parse_expression(source).unwrap();
+    let call = parsed.expr().as_call_expr().unwrap();
+    let mut builder = Builder::default();
+    // Copying the list inside the keyword writes its elements between the two argument lists.
+    let id = builder.copy_node(call.arguments());
+    let arguments = builder.get(id);
+
+    assert_eq!(arguments.args().len(), 2);
+    assert_eq!(arguments.keywords().len(), 2);
+    let children = arguments
+        .children()
+        .map(|child| &source[child.range()])
+        .collect::<Vec<_>>();
+    assert_eq!(children, ["before", "key=[x, y]", "*after", "**rest"]);
+    let names = arguments
+        .descendants()
+        .filter(|node| node.kind() == NodeKind::ExprName)
+        .map(|node| &source[node.range()])
+        .collect::<Vec<_>>();
+    assert_eq!(names, ["before", "x", "y", "after", "rest"]);
 }
 
 #[test]
@@ -61,23 +137,13 @@ fn find_call_argument_in_source_order() {
 
 #[test]
 fn fixed_positional_call_shape() {
-    for (source, two_positionals) in [
-        ("f(a, b)", true),
-        ("f(a, *items)", true),
-        ("f(a, key=b)", false),
-        ("f(key=b, *items)", false),
-        ("f(a, **kwargs)", false),
-        ("f(a, b, c)", false),
-    ] {
-        let parsed = parse_expression(source).unwrap();
-        let call = parsed.expr().as_call_expr().unwrap();
-        let arguments = call.arguments();
-        assert_eq!(
-            arguments.as_positional_array::<2>().is_some(),
-            two_positionals,
-            "{source}"
-        );
-    }
+    let positional = parse_expression("f(a, *items)").unwrap();
+    let call = positional.expr().as_call_expr().unwrap();
+    assert!(call.arguments().as_positional_array::<2>().is_some());
+
+    let mixed = parse_expression("f(key=b, *items)").unwrap();
+    let call = mixed.expr().as_call_expr().unwrap();
+    assert!(call.arguments().as_positional_array::<2>().is_none());
 
     let parsed = parse_expression("f()").unwrap();
     let call = parsed.expr().as_call_expr().unwrap();

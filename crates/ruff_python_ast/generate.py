@@ -376,8 +376,9 @@ class InlineField:
     width: int
 
 
-# Extra inline storage used by the literal field codecs.
+# Inline storage shared by multiple fields or used by a literal codec.
 ADDITIONAL_INLINE_FIELDS = {
+    "Arguments": [InlineField("items", 0, 8), InlineField("positional_len", 8, 4)],
     "ExprNumberLiteral": [InlineField("number_kind", 8, 1)],
     "ExprStringLiteral": [
         InlineField("text_offset", 8, 4),
@@ -457,7 +458,6 @@ def child_fields(node: Node, nodes: set[str]) -> list[Field]:
             or field.ty in PARTS
             or field.ty
             in {
-                "ArgumentId",
                 "DictItems",
                 "MappingPatternItems",
                 "PatternArgumentId",
@@ -488,7 +488,6 @@ def child_sources(
             or field.ty in PARTS
             or field.ty
             in {
-                "ArgumentId",
                 "DictItems",
                 "MappingPatternItems",
                 "PatternArgumentId",
@@ -529,6 +528,8 @@ def simple_children(
 ) -> str | None:
     """Most nodes can borrow one slice from the row or the extra buffer."""
     kinds = tuple("node" if kind == "optional" else kind for kind, _ in sources)
+    if node.name == "Arguments":
+        return "Children::arguments(node.retype::<crate::Arguments>())"
     if not sources:
         return "Children::empty(self)"
     if (
@@ -589,6 +590,8 @@ def next_descendant(
     sources = child_sources(
         node, child_fields(node, nodes), words, f"node.retype::<crate::{node.name}>()"
     )
+    if node.name == "Arguments":
+        return "stack.descend_arguments(node.retype::<crate::Arguments>())"
     resume = "stack.resume()"
     steps = []
     for i in reversed(range(len(sources))):
@@ -618,7 +621,7 @@ def walk_fields(node: Node, nodes: set[str]) -> str:
     """Visit the fields of a projected node in Python source order."""
     if node.name == "Arguments":
         return """
-        for argument in node.items() {
+        for argument in node.iter_source_order() {
             match argument {
                 super::ArgOrKeyword::Arg(expr) => visitor.visit_expr(expr),
                 super::ArgOrKeyword::Keyword(keyword) => visitor.visit_keyword(keyword),
@@ -707,11 +710,6 @@ def copy_field(field: Field, nodes: set[str]) -> str:
         item = PARTS.get(inner, inner)
         if item in nodes:
             return f"self.map_list({value}, |b, child| b.copy_with(child, rewriter))"
-        if item == "ArgumentId":
-            return f"""self.map_list({value}, |b, item| match item {{
-                super::ArgOrKeyword::Arg(v) => super::ArgumentId::Positional(b.copy_with(v, rewriter)),
-                super::ArgOrKeyword::Keyword(v) => super::ArgumentId::Keyword(b.copy_with(v, rewriter)),
-            }})"""
         if item == "PatternArgumentId":
             return f"""self.map_list({value}, |b, item| match item {{
                 crate::PatternOrKeyword::Pattern(v) => crate::PatternOrKeyword::Pattern(b.copy_with(v, rewriter)),
@@ -1041,7 +1039,9 @@ def generate_arena(ast: Ast) -> tuple[str, str]:
         out.append(f"_ => {fallback}, }} }} }}")
     for n in ast.all_nodes:
         fields = [field_codec(f, nodes) for f in n.fields]
-        storage_fields = fields
+        # Both argument lists share one interval in extra. The split point fits
+        # beside it in the row, avoiding a spill for the second list descriptor.
+        storage_fields = [] if n.name == "Arguments" else fields
         if n.source_order is not None:
             by_name = {field.name: field for field in fields}
             storage_fields = [by_name[field.name] for field in source_order_fields(n)]
@@ -1133,6 +1133,8 @@ def generate_arena(ast: Ast) -> tuple[str, str]:
                     8: f.name,
                 }[f.width]
                 out.append(f"row.set_{arm}_{f.name}({value});")
+        if n.name == "Arguments":
+            out.append("self.store_arguments(&mut row, args, keywords);")
         if n.name == "ExprStringLiteral":
             out.append(
                 "row.set_expr_string_literal_text_offset(start); row.set_expr_string_literal_text_len(len);"
@@ -1185,7 +1187,10 @@ def generate_arena(ast: Ast) -> tuple[str, str]:
                     """
                 )
             for f, field in zip(fields, n.fields, strict=True):
-                if f.name in offsets:
+                if n.name == "Arguments":
+                    raw = f"self.syntax_node().row.arguments_{f.name}()"
+                    shared = f"record.arguments_{f.name}()"
+                elif f.name in offsets:
                     raw = f"self.syntax_node().row.{arm}_{f.name}()"
                     if f.width < 8:
                         raw = f"u64::from({raw})"

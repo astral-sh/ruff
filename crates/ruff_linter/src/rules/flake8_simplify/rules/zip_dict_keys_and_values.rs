@@ -76,7 +76,7 @@ pub(crate) fn zip_dict_keys_and_values(checker: &Checker, expr: &ast::ExprCallFi
             [Positional(a), Positional(b), Keyword(keyword)]
             | [Positional(a), Keyword(keyword), Positional(b)]
             | [Keyword(keyword), Positional(a), Positional(b)],
-        ) = arguments.items().as_array()
+        ) = arguments.as_array()
         else {
             return;
         };

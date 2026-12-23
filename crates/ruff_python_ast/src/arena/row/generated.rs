@@ -278,6 +278,7 @@ node_payloads! {
     }
     Arguments(arguments) {
         items: u64 at 0 => arguments_items, set_arguments_items;
+        positional_len: u32 at 8 => arguments_positional_len, set_arguments_positional_len;
     }
     Parameters(parameters) {
         items: u64 at 0 => parameters_items, set_parameters_items;
@@ -376,7 +377,6 @@ impl super::Ast {
             | NodeKind::PatternMatchOr
             | NodeKind::InterpolatedStringFormatSpec
             | NodeKind::PatternArguments
-            | NodeKind::Arguments
             | NodeKind::Parameters
             | NodeKind::TypeParams
             | NodeKind::FString
@@ -498,6 +498,7 @@ impl super::Ast {
                     .map_or(&[][..], |spec| spec.elements().words()),
                 None,
             ),
+            NodeKind::Arguments => Children::arguments(node.retype::<crate::Arguments>()),
             NodeKind::ElifElseClause => Children::sequence(
                 self,
                 {
@@ -751,7 +752,6 @@ impl super::Ast {
             | NodeKind::PatternMatchOr
             | NodeKind::InterpolatedStringFormatSpec
             | NodeKind::PatternArguments
-            | NodeKind::Arguments
             | NodeKind::Parameters
             | NodeKind::TypeParams
             | NodeKind::FString
@@ -992,6 +992,7 @@ impl super::Ast {
                 stack.push_node(split_words(record.inline_word::<8, 4>())[0]);
                 split_words(record.inline_word::<4, 4>())[0]
             }
+            NodeKind::Arguments => stack.descend_arguments(node.retype::<crate::Arguments>()),
             NodeKind::Parameter | NodeKind::TypeParam => {
                 let word = split_words(record.inline_word::<8, 4>())[0];
                 if word != 0 {

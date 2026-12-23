@@ -1,5 +1,4 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::FilteredNodes;
 use ruff_python_ast::{Arguments, Expr, ExprKind, NodeList, Stmt};
 use ruff_python_semantic::SemanticModel;
 use ruff_python_stdlib::identifiers::is_identifier;
@@ -134,7 +133,7 @@ fn match_fields_and_keywords(
     arguments: Arguments<'_>,
 ) -> Option<(
     Vec<ClassField<'_>>,
-    FilteredNodes<'_, ruff_python_ast::kind::Keyword>,
+    NodeList<'_, ruff_python_ast::kind::Keyword>,
 )> {
     let mut args = arguments.args().iter();
     let _typename = args.next()?;
@@ -172,7 +171,7 @@ fn match_fields_and_keywords(
         // The keyword form was deprecated in Python 3.11 and removed in Python 3.13.
         Some((
             ClassField::from_keywords(keywords)?,
-            ruff_python_ast::FilteredNodes::default(),
+            ruff_python_ast::NodeList::default(),
         ))
     }
 }

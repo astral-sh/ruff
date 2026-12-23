@@ -4835,7 +4835,8 @@ impl std::fmt::Debug for crate::Arguments<'_> {
         f.debug_struct("Arguments")
             .field("range", &v.range())
             .field("node_index", &v.node_index())
-            .field("items", &v.items())
+            .field("args", &v.args())
+            .field("keywords", &v.keywords())
             .finish()
     }
 }
@@ -4844,11 +4845,12 @@ impl Builder {
     fn push_arguments(
         &mut self,
         range: ruff_text_size::TextRange,
-        [items]: [u64; 1],
+        [args, keywords]: [u64; 2],
     ) -> BuildId<crate::kind::Arguments> {
         let mut row = Row::new(NodeKind::Arguments);
-        self.ast.validate_list(items);
-        row.set_arguments_items(items);
+        self.ast.validate_list(args);
+        self.ast.validate_list(keywords);
+        self.store_arguments(&mut row, args, keywords);
         // SAFETY: The row uses the Arguments layout.
         // The checks above validate its references in this arena.
         #[expect(unsafe_code)]
@@ -4860,9 +4862,16 @@ impl Builder {
 impl<'a> crate::Arguments<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn items(self) -> List<'a, crate::ArgumentId> {
-        let word = self.syntax_node().row.arguments_items();
-        // SAFETY: `push_arguments` validates `items` before storing it.
+    pub fn args(self) -> NodeList<'a, crate::kind::Expr> {
+        let word = self.syntax_node().row.arguments_args();
+        // SAFETY: `push_arguments` validates `args` before storing it.
+        unsafe { List::from_validated(self.syntax_node().ast, word) }
+    }
+    #[expect(unsafe_code)]
+    #[inline]
+    pub fn keywords(self) -> NodeList<'a, crate::kind::Keyword> {
+        let word = self.syntax_node().row.arguments_keywords();
+        // SAFETY: `push_arguments` validates `keywords` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
     }
 }
@@ -6430,14 +6439,8 @@ impl Builder {
             .cast(),
             AnyNode::Arguments(node) => build::Arguments {
                 range: node.range(),
-                items: self.map_list(node.items(), |b, item| match item {
-                    super::ArgOrKeyword::Arg(v) => {
-                        super::ArgumentId::Positional(b.copy_with(v, rewriter))
-                    }
-                    super::ArgOrKeyword::Keyword(v) => {
-                        super::ArgumentId::Keyword(b.copy_with(v, rewriter))
-                    }
-                }),
+                args: self.map_list(node.args(), |b, child| b.copy_with(child, rewriter)),
+                keywords: self.map_list(node.keywords(), |b, child| b.copy_with(child, rewriter)),
             }
             .emit(self)
             .cast(),
@@ -7392,7 +7395,7 @@ impl<'a> crate::Arguments<'a> {
         visitor: &mut (impl super::visitor::source_order::SourceOrderVisitor<'a> + ?Sized),
     ) {
         let node = self;
-        for argument in node.items() {
+        for argument in node.iter_source_order() {
             match argument {
                 super::ArgOrKeyword::Arg(expr) => visitor.visit_expr(expr),
                 super::ArgOrKeyword::Keyword(keyword) => visitor.visit_keyword(keyword),
@@ -9633,14 +9636,16 @@ pub mod build {
     #[derive(Debug)]
     pub struct Arguments {
         pub range: ruff_text_size::TextRange,
-        pub items: super::super::ListId<crate::ArgumentId>,
+        pub args: super::super::ListId<AstNodeId<crate::kind::Expr>>,
+        pub keywords: super::super::ListId<AstNodeId<crate::kind::Keyword>>,
     }
     impl Emit for Arguments {
         type Output = crate::kind::Arguments;
         #[inline]
         fn emit(self, builder: &mut Builder) -> BuildId<Self::Output> {
-            let items = self.items.word();
-            builder.push_arguments(self.range, [items])
+            let args = self.args.word();
+            let keywords = self.keywords.word();
+            builder.push_arguments(self.range, [args, keywords])
         }
     }
     #[derive(Debug, Default)]
@@ -11584,7 +11589,8 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ArgumentsFields<'a> {
         pub node: crate::Arguments<'a>,
-        pub items: List<'a, crate::ArgumentId>,
+        pub args: NodeList<'a, crate::kind::Expr>,
+        pub keywords: NodeList<'a, crate::kind::Keyword>,
     }
     impl Ranged for ArgumentsFields<'_> {
         #[inline]
@@ -11598,7 +11604,8 @@ pub(crate) mod fields {
         pub fn fields(self) -> ArgumentsFields<'a> {
             ArgumentsFields {
                 node: self,
-                items: self.items(),
+                args: self.args(),
+                keywords: self.keywords(),
             }
         }
     }
@@ -14985,7 +14992,7 @@ pub(super) fn same_fields(left: SyntaxNode<'_>, right: SyntaxNode<'_>) -> bool {
         }
         AnyNode::Arguments(left) => {
             let right = right.retype::<crate::Arguments>();
-            left.items() == right.items()
+            left.args() == right.args() && left.keywords() == right.keywords()
         }
         AnyNode::Parameters(left) => {
             let right = right.retype::<crate::Parameters>();

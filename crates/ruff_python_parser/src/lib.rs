@@ -742,20 +742,20 @@ mod tests {
     use super::{ParseError, parse_expression, parse_module, parse_unchecked_source};
 
     #[test]
-    fn copying_relocated_call_arguments_preserves_source_order() -> Result<(), ParseError> {
+    fn copying_relocated_call_arguments() -> Result<(), ParseError> {
         let mut parsed = parse_expression("f(key=1, *xs)")?;
         parsed.relocate_expression(ruff_text_size::TextRange::default());
         let mut builder = Builder::default();
         let copy = builder.copy_node(parsed.expr());
-        for expr in [parsed.expr(), builder.get(copy)] {
-            let call = expr.as_call_expr().expect("fixture is a call");
-            assert!(
-                call.arguments()
-                    .children()
-                    .map(AstNode::node_kind)
-                    .eq([NodeKind::Keyword, NodeKind::ExprStarred])
-            );
-        }
+        let call = builder.get(copy).as_call_expr().unwrap();
+        // Relocation gives both arguments the same offset. As in a synthesized call,
+        // the positional argument wins the tie.
+        assert!(
+            call.arguments()
+                .children()
+                .map(AstNode::node_kind)
+                .eq([NodeKind::ExprStarred, NodeKind::Keyword])
+        );
         Ok(())
     }
 

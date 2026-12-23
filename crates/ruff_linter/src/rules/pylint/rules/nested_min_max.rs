@@ -1,4 +1,4 @@
-use ruff_python_ast::{Arguments, BuildId, Builder, Expr};
+use ruff_python_ast::{Arguments, BuildId, Builder, Expr, ListId};
 use ruff_text_size::Ranged;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
@@ -186,9 +186,9 @@ pub(crate) fn nested_min_max(
             checker.semantic(),
             &mut flattened,
         );
-        let items = builder.list(flattened).into();
+        let args = builder.list(flattened);
         let func = builder.copy_node(func);
-        let replacement = syntax::call(&mut builder, func, items);
+        let replacement = syntax::call(&mut builder, func, args, ListId::default());
         diagnostic.set_fix(Fix::unsafe_edit(Edit::range_replacement(
             checker.generator().expr(builder.get(replacement)),
             expr.range(),

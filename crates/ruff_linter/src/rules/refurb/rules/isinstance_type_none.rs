@@ -60,7 +60,7 @@ pub(crate) fn isinstance_type_none(checker: &Checker, call: &ast::ExprCallFields
             ruff_python_ast::ArgOrKeyword::Arg(expr),
             ruff_python_ast::ArgOrKeyword::Arg(types),
         ],
-    ) = arguments.items().as_array()
+    ) = arguments.as_array()
     else {
         return;
     };

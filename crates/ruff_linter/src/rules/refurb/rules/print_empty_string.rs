@@ -190,30 +190,25 @@ impl EmptyStringFix {
         }
 
         let mut builder = Builder::default();
-        let kept = call
-            .arguments()
-            .items()
-            .iter()
-            .filter(|argument| match argument {
-                ast::ArgOrKeyword::Arg(arg) => !is_empty_string(*arg),
-                ast::ArgOrKeyword::Keyword(keyword)
-                    if separator == Separator::Remove
-                        && keyword.arg().is_some_and(|name| name == "sep") =>
-                {
-                    if !is_known_valid_separator(keyword.value()) {
-                        applicability = Applicability::Unsafe;
-                    }
-                    false
+        let args = builder.copy_nodes(
+            call.arguments()
+                .args()
+                .iter()
+                .filter(|arg| !is_empty_string(*arg)),
+        );
+        let keywords = builder.copy_nodes(call.arguments().keywords().iter().filter(|keyword| {
+            if separator == Separator::Remove && keyword.arg().is_some_and(|name| name == "sep") {
+                if !is_known_valid_separator(keyword.value()) {
+                    applicability = Applicability::Unsafe;
                 }
-                ast::ArgOrKeyword::Keyword(_) => true,
-            });
-        let items = builder.map_list(kept, |b, argument| match argument {
-            ast::ArgOrKeyword::Arg(arg) => ast::ArgumentId::Positional(b.copy_node(arg)),
-            ast::ArgOrKeyword::Keyword(kw) => ast::ArgumentId::Keyword(b.copy_node(kw)),
-        });
+                return false;
+            }
+            true
+        }));
         let arguments = builder.add(build::Arguments {
             range: call.arguments().range(),
-            items,
+            args,
+            keywords,
         });
         let func = builder.copy_node(call.func());
         let replacement = builder.add(build::ExprCall {

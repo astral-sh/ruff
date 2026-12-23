@@ -1,9 +1,7 @@
 use ruff_diagnostics::{Edit, Fix};
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::QualifiedName;
-use ruff_python_ast::{
-    self as ast, ArgOrKeyword, BuildId, Builder, Expr, NodeList, Stmt, StmtKind, build,
-};
+use ruff_python_ast::{self as ast, BuildId, Builder, Expr, NodeList, Stmt, StmtKind, build};
 use ruff_python_semantic::SemanticModel;
 use ruff_python_trivia::{has_leading_content, has_trailing_content, leading_indentation};
 use ruff_source_file::UniversalNewlines;
@@ -283,32 +281,32 @@ fn generate_with_statement(
         .arguments()
         .find_argument_value(func_arg_name, func_arg_position)?;
 
-    let func_items = builder.map_list(
-        legacy_call
-            .arguments()
-            .iter_source_order()
-            .skip(if expected.is_some() { 2 } else { 1 }),
-        |builder, item| match item {
-            ArgOrKeyword::Arg(expr) => ast::ArgumentId::Positional(builder.copy_node(expr)),
-            ArgOrKeyword::Keyword(keyword) => ast::ArgumentId::Keyword(builder.copy_node(keyword)),
-        },
-    );
+    // Skip the exception and callable in source order. Either can be a keyword.
+    let arguments = legacy_call.arguments();
+    let skip = if expected.is_some() { 2 } else { 1 };
+    let skip_keywords = arguments
+        .iter_source_order()
+        .take(skip)
+        .filter(|arg| arg.as_keyword().is_some())
+        .count();
+    let func_args = builder.copy_nodes(arguments.args().iter().skip(skip - skip_keywords));
+    let func_keywords = builder.copy_nodes(arguments.keywords().iter().skip(skip_keywords));
 
     let context_func = builder.copy_node(legacy_call.func());
-    let exception = expected.map(|expr| ast::ArgumentId::Positional(builder.copy_node(expr)));
+    let args = builder.copy_nodes(expected);
     let pattern = match_arg.map(|expr| {
         let arg = syntax::identifier(builder, "match");
         let value = builder.copy_node(expr);
-        ast::ArgumentId::Keyword(builder.add(build::Keyword {
+        builder.add(build::Keyword {
             range: expr.range(),
             arg: Some(arg),
             value,
-        }))
+        })
     });
-    let items = builder.list(exception.into_iter().chain(pattern));
-    let context_expr = syntax::call(builder, context_func, items);
+    let keywords = builder.list(pattern);
+    let context_expr = syntax::call(builder, context_func, args, keywords);
     let func = builder.copy_node(func);
-    let call = syntax::call(builder, func, func_items);
+    let call = syntax::call(builder, func, func_args, func_keywords);
     let statement = if let Some(targets) = assign_targets {
         let targets = builder.copy_nodes(targets);
         builder

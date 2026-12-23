@@ -93,9 +93,20 @@ before the kind. [Row implementation](src/arena/row.rs)
 Lists store a starting slot and an element count. A `NodeList<T>` reads a row ID from one
 four-byte word for each element and returns a `T::Borrowed` with the same tree borrow. A `Suite` is
 a `NodeList<kind::Stmt>`. An empty list consumes no element slots in the extra-data column.
-Call arguments and class pattern arguments store child IDs in source order. The child’s
-kind distinguishes a positional argument from a keyword. The full list has a stored length.
-Counting a filtered subset, such as the keyword arguments, visits the slots.
+An `Arguments` row stores the start of a list in `extra`, its total length and the number
+of positional arguments. The positional IDs come first, followed by the keyword IDs.
+Both `args()` and `keywords()` return a `NodeList` without scanning the children.
+
+```text
+f(before, key=value, *after, **rest)
+
+Arguments     start = i     len = 4     positional_len = 2
+extra[i..]    [ before | *after | key=value | **rest ]
+               <--- args() --->   <--- keywords() -->
+```
+
+Class pattern arguments store child IDs in source order. The child’s kind distinguishes a
+positional pattern from a keyword pattern.
 
 A `Parameters` row refers to a source-ordered list of parameter IDs. Each `Parameter` row
 stores its kind alongside the IDs of its name, annotation and default. For `def f(x=1, /)`, the
@@ -184,8 +195,8 @@ the rows and side tables without recursively dropping statements or expressions.
 
 Source order and evaluation order differ in Python. In `f(k=x, *ys)`, the keyword precedes the
 starred argument in the source, but the positional arguments are evaluated before the keywords.
-The source-order visitor walks the stored list directly. The evaluation-order visitor visits
-the positional arguments before the keywords in that list.
+The evaluation-order visitor walks the positional IDs followed by the keyword IDs.
+The source-order visitor merges the two lists by source offset, visiting `k=x` before `*ys`.
 
 `node.children()` yields the immediate children in forward source order. For a binary expression
 it borrows the two adjacent operand IDs from the row. For a module it borrows the statement IDs

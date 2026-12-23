@@ -7,7 +7,7 @@ use std::mem::offset_of;
 use crate::NodeKind;
 
 use super::children::{Children, Field, Pending};
-use super::{AstNodeId, List, NodeList, SyntaxNode, split_words};
+use super::{AstNodeId, Interval, List, NodeList, SyntaxNode, split_words};
 
 #[derive(Copy, Clone)]
 #[repr(C)]
@@ -26,6 +26,19 @@ pub(super) struct Row {
 }
 
 impl Row {
+    #[inline]
+    pub(super) fn arguments_args(&self) -> u64 {
+        let [start, _] = split_words(self.arguments_items());
+        Interval::new(start as usize, self.arguments_positional_len() as usize).encode()
+    }
+
+    #[inline]
+    pub(super) fn arguments_keywords(&self) -> u64 {
+        let [start, len] = split_words(self.arguments_items());
+        let split = self.arguments_positional_len();
+        Interval::new(start as usize + split as usize, (len - split) as usize).encode()
+    }
+
     pub(super) const fn new(kind: NodeKind) -> Self {
         // The repr(C) union starts every member at offset zero. The layout
         // assertions below show that the 15 bytes and the repr(u8) kind fill

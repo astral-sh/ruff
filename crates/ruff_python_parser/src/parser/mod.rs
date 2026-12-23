@@ -83,8 +83,8 @@ pub(crate) struct Parser<'src> {
     /// Dictionary entries awaiting a contiguous list in the arena.
     dict_item_scratch: ScratchBuffer<build::DictItem>,
 
-    /// Reusable, nesting-safe scratch storage for call arguments in source order.
-    argument_scratch: ScratchBuffer<ast::ArgumentId>,
+    /// Reusable, nesting-safe scratch storage for keyword arguments.
+    keyword_scratch: ScratchBuffer<BuildId<ast::kind::Keyword>>,
 
     /// Reusable, nesting-safe scratch storage for function and lambda parameters.
     parameter_scratch: ScratchBuffer<id::Parameter>,
@@ -160,7 +160,7 @@ impl<'src> Parser<'src> {
             current_token_id: TokenId::default(),
             expr_scratch: ScratchBuffer::with_capacity(expr_capacity),
             dict_item_scratch: ScratchBuffer::new(),
-            argument_scratch: ScratchBuffer::new(),
+            keyword_scratch: ScratchBuffer::new(),
             parameter_scratch: ScratchBuffer::new(),
             stmt_scratch: ScratchBuffer::with_capacity(stmt_capacity),
             alias_scratch: ScratchBuffer::new(),

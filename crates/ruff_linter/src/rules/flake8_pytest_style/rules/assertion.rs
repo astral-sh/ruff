@@ -536,7 +536,7 @@ fn to_pytest_raises_args<'a>(
 ) -> Option<Cow<'a, str>> {
     let args = match attr {
         "assertRaises" | "failUnlessRaises" => {
-            match arguments.items().as_array()? {
+            match arguments.as_array()? {
                 // Ex) `assertRaises(Exception)`
                 [ast::ArgOrKeyword::Arg(arg)] => Cow::Borrowed(checker.locator().slice(arg)),
                 // Ex) `assertRaises(expected_exception=Exception)`
@@ -551,7 +551,7 @@ fn to_pytest_raises_args<'a>(
             }
         }
         "assertRaisesRegex" | "assertRaisesRegexp" => {
-            match arguments.items().as_array()? {
+            match arguments.as_array()? {
                 // Ex) `assertRaisesRegex(Exception, regex)`
                 [ast::ArgOrKeyword::Arg(arg1), ast::ArgOrKeyword::Arg(arg2)] => {
                     Cow::Owned(format!(

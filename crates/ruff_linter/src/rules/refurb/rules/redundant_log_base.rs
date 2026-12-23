@@ -87,7 +87,7 @@ pub(crate) fn redundant_log_base(
             ruff_python_ast::ArgOrKeyword::Arg(arg),
             ruff_python_ast::ArgOrKeyword::Arg(base),
         ],
-    ) = call.arguments().items().as_array()
+    ) = call.arguments().as_array()
     else {
         return;
     };

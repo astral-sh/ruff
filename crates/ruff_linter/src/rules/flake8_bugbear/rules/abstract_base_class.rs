@@ -117,7 +117,7 @@ impl Violation for EmptyMethodWithoutAbstractDecorator {
 }
 
 fn is_abc_class(arguments: Arguments<'_>, semantic: &SemanticModel) -> bool {
-    match arguments.items().as_array() {
+    match arguments.as_array() {
         Some([ast::ArgOrKeyword::Arg(base)]) => {
             semantic.matches_qualified_name(base, &["abc", "ABC"])
         }

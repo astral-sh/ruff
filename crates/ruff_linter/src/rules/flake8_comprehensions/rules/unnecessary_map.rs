@@ -200,7 +200,7 @@ fn is_list_set_or_dict(func: Expr<'_>, semantic: &SemanticModel) -> bool {
 fn map_lambda_and_iterables<'a>(
     call: ExprCall<'a>,
     semantic: &'a SemanticModel,
-) -> Option<(ExprLambda<'a>, ast::FilteredNodes<'a, ast::kind::Expr>)> {
+) -> Option<(ExprLambda<'a>, ast::NodeList<'a, ast::kind::Expr>)> {
     if !semantic.match_builtin_expr(call.func(), "map") {
         return None;
     }

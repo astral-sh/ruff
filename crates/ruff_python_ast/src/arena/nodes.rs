@@ -329,14 +329,18 @@ impl<'a> IntoIterator for StringValue<'a> {
 impl<'a> crate::Arguments<'a> {
     /// Returns the index of this keyword in the written argument list.
     pub fn keyword_position(self, keyword: crate::Keyword<'a>) -> Option<usize> {
-        self.items().position_of_node(keyword.syntax_node())
+        self.iter_source_order().position(|argument| {
+            argument
+                .as_keyword()
+                .is_some_and(|candidate| candidate.is_same_node(keyword))
+        })
     }
 
     pub fn len(self) -> usize {
-        self.items().len()
+        super::split_words(self.syntax_node().row.arguments_items())[1] as usize
     }
     pub fn is_empty(self) -> bool {
-        self.items().is_empty()
+        self.len() == 0
     }
 }
 
@@ -818,7 +822,10 @@ impl<'a> crate::PatternOrKeyword<Pattern<'a>, crate::PatternKeyword<'a>> {
 impl<'a> crate::PatternArguments<'a> {
     /// Iterates over positional patterns, including any that follow a keyword during error recovery.
     pub fn iter_positionals(self) -> impl DoubleEndedIterator<Item = Pattern<'a>> {
-        super::FilteredNodes::<crate::kind::Pattern>::new(self.items()).iter()
+        self.items().iter().filter_map(|item| match item {
+            crate::PatternOrKeyword::Pattern(pattern) => Some(pattern),
+            crate::PatternOrKeyword::Keyword(_) => None,
+        })
     }
 }
 
@@ -1000,11 +1007,11 @@ impl crate::StmtImportFrom<'_> {
 }
 
 impl<'a> crate::StmtClassDef<'a> {
-    pub fn bases(self) -> super::FilteredNodes<'a, crate::kind::Expr> {
+    pub fn bases(self) -> super::NodeList<'a, crate::kind::Expr> {
         self.arguments()
             .map_or_else(Default::default, crate::Arguments::args)
     }
-    pub fn keywords(self) -> super::FilteredNodes<'a, crate::kind::Keyword> {
+    pub fn keywords(self) -> super::NodeList<'a, crate::kind::Keyword> {
         self.arguments()
             .map_or_else(Default::default, crate::Arguments::keywords)
     }
@@ -1062,6 +1069,12 @@ impl std::fmt::Debug for ArgOrKeyword<'_> {
 }
 
 impl<'a> ArgOrKeyword<'a> {
+    pub(super) fn syntax_node(self) -> super::SyntaxNode<'a> {
+        match self {
+            Self::Arg(expr) => expr.syntax_node(),
+            Self::Keyword(keyword) => keyword.syntax_node(),
+        }
+    }
     pub fn value(self) -> Expr<'a> {
         match self {
             Self::Arg(expr) => expr,
@@ -1094,117 +1107,70 @@ impl Ranged for ArgOrKeyword<'_> {
 }
 impl<'a> crate::Arguments<'a> {
     /// Visits positional arguments (including starred arguments) before keywords.
+    #[inline]
     pub fn for_each_in_evaluation_order(self, mut visit: impl FnMut(ArgOrKeyword<'a>)) {
-        let mut items = self.iter_source_order();
-        // In f(a, key=b, *c), only the suffix after key=b can contain positional
-        // arguments that must move ahead of it.
-        let first_keyword = loop {
-            match items.next() {
-                Some(arg @ ArgOrKeyword::Arg(_)) => visit(arg),
-                Some(keyword @ ArgOrKeyword::Keyword(_)) => break keyword,
-                None => return,
-            }
-        };
-        for arg in items
-            .clone()
-            .filter(|item| matches!(item, ArgOrKeyword::Arg(_)))
-        {
-            visit(arg);
+        for expr in self.args() {
+            visit(ArgOrKeyword::Arg(expr));
         }
-        visit(first_keyword);
-        for keyword in items.filter(|item| matches!(item, ArgOrKeyword::Keyword(_))) {
-            visit(keyword);
+        for keyword in self.keywords() {
+            visit(ArgOrKeyword::Keyword(keyword));
         }
     }
 
+    /// Merges the two argument lists by source offset. For example, `f(x=1, *args)`
+    /// yields `x=1` before `*args` even though Python evaluates `*args` first.
     #[inline]
     pub fn iter_source_order(self) -> ArgumentsSourceOrder<'a> {
-        self.items().iter()
+        ArgumentsSourceOrder {
+            args: self.args(),
+            keywords: self.keywords(),
+        }
+    }
+
+    /// Returns the arguments in source order if the call has exactly `N` arguments.
+    pub fn as_array<const N: usize>(self) -> Option<[ArgOrKeyword<'a>; N]> {
+        if self.len() != N {
+            return None;
+        }
+        itertools::Itertools::collect_array(self.iter_source_order())
     }
 
     /// Return the `N` positional arguments if the call has exactly that shape.
     /// A starred argument counts as positional.
     pub fn as_positional_array<const N: usize>(self) -> Option<[Expr<'a>; N]> {
-        let items = self.items();
-        if items.len() != N {
+        if !self.keywords().is_empty() {
             return None;
         }
-        itertools::Itertools::collect_array(items.iter().map_while(|item| match item {
-            ArgOrKeyword::Arg(arg) => Some(arg),
-            ArgOrKeyword::Keyword(_) => None,
-        }))
+        self.args().as_array()
     }
 
     /// Return the argument if the call contains exactly one positional argument and no keywords.
     pub fn as_single_positional(self) -> Option<Expr<'a>> {
-        let [ArgOrKeyword::Arg(arg)] = self.items().as_array()? else {
-            return None;
-        };
+        let [arg] = self.as_positional_array()?;
         Some(arg)
-    }
-
-    pub fn args(self) -> super::FilteredNodes<'a, crate::kind::Expr> {
-        super::FilteredNodes::new(self.items())
-    }
-
-    pub fn keywords(self) -> super::FilteredNodes<'a, crate::kind::Keyword> {
-        super::FilteredNodes::new(self.items())
     }
     /// Look up the first `N` parameters by position or keyword. An explicit
     /// keyword takes precedence over a positional value, just like `find_argument`.
     pub fn find_argument_values<const N: usize>(self, names: [&str; N]) -> [Option<Expr<'a>>; N] {
         let mut values = [None; N];
-        let mut from_keyword = [false; N];
-        let mut position = 0;
-        for item in self.iter_source_order() {
-            match item {
-                ArgOrKeyword::Arg(arg) if position < N => {
-                    if arg.is_starred_expr() {
-                        position = N;
-                    } else {
-                        if !from_keyword[position] {
-                            values[position] = Some(arg);
-                        }
-                        position += 1;
-                    }
-                }
-                ArgOrKeyword::Keyword(keyword) if let Some(name) = keyword.arg() => {
-                    for (index, &requested) in names.iter().enumerate() {
-                        if !from_keyword[index] && name.as_str() == requested {
-                            values[index] = Some(keyword.value());
-                            from_keyword[index] = true;
-                        }
-                    }
-                }
-                _ => {}
+        for (slot, arg) in values.iter_mut().zip(self.args()) {
+            if arg.is_starred_expr() {
+                break;
+            }
+            *slot = Some(arg);
+        }
+        for (slot, keyword) in values.iter_mut().zip(self.find_keywords(names)) {
+            if let Some(keyword) = keyword {
+                *slot = Some(keyword.value());
             }
         }
         values
     }
 
     pub fn find_argument(self, name: &str, position: usize) -> Option<ArgOrKeyword<'a>> {
-        let mut position = Some(position);
-        let mut positional = None;
-        for item in self.iter_source_order() {
-            match item {
-                ArgOrKeyword::Keyword(keyword) if keyword.arg().is_some_and(|arg| arg == name) => {
-                    // An explicit keyword takes precedence over a positional argument.
-                    return Some(ArgOrKeyword::Keyword(keyword));
-                }
-                ArgOrKeyword::Arg(arg) if let Some(index) = position => {
-                    if arg.is_starred_expr() {
-                        position = None;
-                    } else if index == 0 {
-                        positional = Some(arg);
-                        position = None;
-                    } else {
-                        position = Some(index - 1);
-                    }
-                }
-                _ => {}
-            }
-        }
-        positional.map(ArgOrKeyword::Arg)
+        self.find_keyword(name)
+            .map(ArgOrKeyword::Keyword)
+            .or_else(|| self.find_positional(position).map(ArgOrKeyword::Arg))
     }
 }
 
@@ -1292,7 +1258,53 @@ impl fmt::Debug for BytesValue<'_> {
 }
 
 /// Call arguments in their order in the source.
-pub type ArgumentsSourceOrder<'a> = super::ListIter<'a, super::ArgumentId>;
+#[derive(Clone, Debug)]
+pub struct ArgumentsSourceOrder<'a> {
+    args: super::NodeList<'a, crate::kind::Expr>,
+    keywords: super::NodeList<'a, crate::kind::Keyword>,
+}
+impl<'a> Iterator for ArgumentsSourceOrder<'a> {
+    type Item = ArgOrKeyword<'a>;
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let arg = self.args.first();
+        let keyword = self.keywords.first();
+        if let Some(arg) = arg
+            && keyword.is_none_or(|keyword| arg.start() <= keyword.start())
+        {
+            self.args = self.args.slice(1..);
+            Some(ArgOrKeyword::Arg(arg))
+        } else {
+            let keyword = keyword?;
+            self.keywords = self.keywords.slice(1..);
+            Some(ArgOrKeyword::Keyword(keyword))
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.args.len() + self.keywords.len();
+        (len, Some(len))
+    }
+}
+impl DoubleEndedIterator for ArgumentsSourceOrder<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        // Reverse the tie break in next() for synthesized nodes with identical offsets.
+        let arg = self.args.last();
+        let keyword = self.keywords.last();
+        if let Some(arg) = arg
+            && keyword.is_none_or(|keyword| arg.start() > keyword.start())
+        {
+            self.args = self.args.slice(..self.args.len() - 1);
+            Some(ArgOrKeyword::Arg(arg))
+        } else {
+            let keyword = keyword?;
+            self.keywords = self.keywords.slice(..self.keywords.len() - 1);
+            Some(ArgOrKeyword::Keyword(keyword))
+        }
+    }
+}
+impl ExactSizeIterator for ArgumentsSourceOrder<'_> {}
+impl FusedIterator for ArgumentsSourceOrder<'_> {}
 
 impl crate::ExprName<'_> {
     pub fn is_invalid(self) -> bool {

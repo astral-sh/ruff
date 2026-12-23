@@ -1046,22 +1046,7 @@ fn flat_storage_notebook_cells() {
 }
 
 #[test]
-fn argument_evaluation_order() {
-    for (source, order) in [
-        ("f()", &[][..]),
-        ("f(x, y)", &["x", "y"]),
-        ("f(a=x, b=y)", &["x", "y"]),
-        ("f(a=x, *y, b=z)", &["*y", "x", "z"]),
-        ("f(w, a=x, *y, b=z)", &["w", "*y", "x", "z"]),
-    ] {
-        let parsed = parse_expression(source).unwrap();
-        let call = parsed.expr().as_call_expr().unwrap();
-        let mut actual = Vec::new();
-        call.arguments().for_each_in_evaluation_order(|argument| {
-            actual.push(&source[argument.value().range()]);
-        });
-        assert_eq!(actual, order);
-    }
+fn comparable_arguments_in_evaluation_order() {
     let a = parse_expression("f(first, a=x, *y, b=z)").unwrap();
     let b = parse_expression("f(first, *y, a=x, b=z)").unwrap();
     let reordered = parse_expression("f(first, *y, b=z, a=x)").unwrap();

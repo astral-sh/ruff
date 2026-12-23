@@ -167,10 +167,8 @@ fn match_read_call(expr: Expr<'_>) -> Option<Expr<'_>> {
 fn make_suggestion(open: &FileOpen<'_>, generator: Generator) -> String {
     let mut builder = Builder::default();
     let method = syntax::name(&mut builder, open.mode.pathlib_method());
-    let items = builder.map_list(open.keywords.iter().copied(), |builder, kw| {
-        ast::ArgumentId::Keyword(builder.copy_node(kw))
-    });
-    let call = syntax::call(&mut builder, method, items);
+    let keywords = builder.copy_nodes(open.keywords.iter().copied());
+    let call = syntax::call(&mut builder, method, ast::ListId::default(), keywords);
     generator.expr(builder.get(call))
 }
 fn generate_fix(

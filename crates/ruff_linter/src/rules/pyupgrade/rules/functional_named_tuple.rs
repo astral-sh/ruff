@@ -126,7 +126,7 @@ pub(crate) fn functional_named_tuple(
             typename,
             call.func(),
             fields,
-            ruff_python_ast::FilteredNodes::default(),
+            ruff_python_ast::NodeList::default(),
         ));
     }
 }

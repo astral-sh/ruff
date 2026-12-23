@@ -85,7 +85,7 @@ pub(crate) fn no_slots_in_str_subclass(
 
 /// Return `true` if the class is a subclass of `str`.
 fn is_str_subclass(
-    bases: ast::FilteredNodes<'_, ruff_python_ast::kind::Expr>,
+    bases: ast::NodeList<'_, ruff_python_ast::kind::Expr>,
     semantic: &SemanticModel,
 ) -> bool {
     bases

@@ -96,7 +96,7 @@ pub(crate) fn call_name(
     args: ListId<AstNodeId<kind::Expr>>,
 ) -> BuildId<kind::Expr> {
     let func = name(builder, spelling);
-    call(builder, func, args.into())
+    call(builder, func, args, ListId::default())
 }
 
 pub(crate) fn attribute(
@@ -124,16 +124,21 @@ pub(crate) fn call_method(
     args: ListId<AstNodeId<kind::Expr>>,
 ) -> BuildId<kind::Expr> {
     let func = attribute(builder, object, method, ExprContext::Load);
-    call(builder, func, args.into())
+    call(builder, func, args, ListId::default())
 }
 
 pub(crate) fn call(
     builder: &mut Builder,
     func: BuildId<kind::Expr>,
-    items: ListId<ruff_python_ast::ArgumentId>,
+    args: ListId<AstNodeId<kind::Expr>>,
+    keywords: ListId<AstNodeId<kind::Keyword>>,
 ) -> BuildId<kind::Expr> {
     let range = TextRange::default();
-    let arguments = builder.add(build::Arguments { range, items });
+    let arguments = builder.add(build::Arguments {
+        range,
+        args,
+        keywords,
+    });
     builder
         .add(build::ExprCall {
             range,
