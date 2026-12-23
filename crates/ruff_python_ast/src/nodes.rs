@@ -3643,6 +3643,18 @@ impl Parameters {
             .find(|parameter| parameter.name() == name)
     }
 
+    /// Returns the first parameter in [binding order](Self::iter_in_binding_order).
+    ///
+    /// In `def f(**kwargs, x): ...`, this returns `x` even though `**kwargs` appears first.
+    pub fn first_in_binding_order(&self) -> Option<&Parameter> {
+        let first = self.items.first()?;
+        if first.is_positional() || first.is_vararg() {
+            Some(first)
+        } else {
+            self.iter_in_binding_order().next()
+        }
+    }
+
     /// Iterates parameters in argument-binding order.
     ///
     /// This yields positional-only parameters, regular parameters, `*args`,

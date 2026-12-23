@@ -1767,9 +1767,9 @@ impl KnownClass {
                             NodeWithScopeKind::Lambda(l) => l.node(module).parameters.as_deref(),
                             _ => None,
                         };
-                        let first_param = parameters
-                            .and_then(|parameters| parameters.iter_in_binding_order().next());
-                        let Some(first_param) = first_param else {
+                        let Some(first_param) =
+                            parameters.and_then(ast::Parameters::first_in_binding_order)
+                        else {
                             BoundSuperError::UnavailableImplicitArguments
                                 .report_diagnostic(context, call_expression.into());
                             overload.set_return_type(Type::unknown());

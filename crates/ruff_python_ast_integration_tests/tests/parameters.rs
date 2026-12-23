@@ -77,6 +77,7 @@ fn positional_parameters_after_kwargs() {
     let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
     assert_eq!(parameters.first_vararg().unwrap().name(), "args");
     assert_eq!(parameters.last_kwarg().unwrap().name(), "kw");
+    assert_eq!(parameters.first_in_binding_order().unwrap().name(), "p");
     assert!(parameters.any_positional_only());
     let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
     assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
@@ -94,6 +95,7 @@ fn positional_parameters_after_kwargs() {
 #[test]
 fn first_non_variadic_can_be_keyword_only() {
     let parameters = function_parameters("def f(*args, x, **kwargs): ...");
+    assert_eq!(parameters.first_in_binding_order().unwrap().name(), "args");
     assert!(parameters.first_positional().is_none());
     assert_eq!(parameters.first_non_variadic().unwrap().name(), "x");
 }
