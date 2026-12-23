@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use pep440_rs::{Version, VersionSpecifier, VersionSpecifiers, VersionSpecifiersParseError};
+use ruff_db::system::ProgramVersion;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ty_combine::Combine;
@@ -16,24 +17,17 @@ use ty_combine::Combine;
 pub struct RequiredVersion(VersionSpecifiers);
 
 impl RequiredVersion {
-    /// Returns an error if `running` doesn't satisfy this requirement.
-    ///
-    /// Skip the check when the release is unknown, for example in the playground
-    /// or in a development build from a standalone Ruff checkout.
-    pub(crate) fn check(&self, running: Option<&str>) -> Result<(), RequiredVersionError> {
-        // See `System::program_version` for the format of development builds.
-        let Some(release) = running.and_then(|version| version.split([' ', '+']).next()) else {
-            return Ok(());
-        };
-
-        // A commit hash can consist entirely of digits.
-        if release.contains('.')
-            && let Ok(running) = Version::from_str(release)
-            && !self.0.contains(&running)
+    /// Checks the release version, ignoring build metadata and display-only identifiers.
+    pub(crate) fn check(
+        &self,
+        running: Option<&ProgramVersion>,
+    ) -> Result<(), RequiredVersionError> {
+        if let Some(version) = running.and_then(ProgramVersion::version)
+            && !self.0.contains(version)
         {
             return Err(RequiredVersionError {
                 required: self.clone(),
-                running,
+                running: version.clone(),
             });
         }
         Ok(())
@@ -111,40 +105,41 @@ mod tests {
     #[test]
     fn bare_version_means_equals() {
         let required = RequiredVersion::from_str("0.0.5").unwrap();
-        assert!(required.check(Some("0.0.5")).is_ok());
-        assert!(required.check(Some("0.0.6")).is_err());
+        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
+        let newer = ProgramVersion::new(Version::new([0, 0, 6]));
+        assert!(required.check(Some(&matching)).is_ok());
+        assert!(required.check(Some(&newer)).is_err());
     }
 
     #[test]
     fn specifiers() {
         let required = RequiredVersion::from_str(">=0.0.5,<0.1").unwrap();
-        assert!(required.check(Some("0.0.5")).is_ok());
-        assert!(required.check(Some("0.0.4")).is_err());
-        assert!(required.check(Some("0.1.0")).is_err());
+        let first = ProgramVersion::new(Version::new([0, 0, 5]));
+        let older = ProgramVersion::new(Version::new([0, 0, 4]));
+        let excluded = ProgramVersion::new(Version::new([0, 1, 0]));
+        assert!(required.check(Some(&first)).is_ok());
+        assert!(required.check(Some(&older)).is_err());
+        assert!(required.check(Some(&excluded)).is_err());
     }
 
     #[test]
     fn development_build_uses_release_version() {
         let required = RequiredVersion::from_str("0.0.5").unwrap();
-        assert!(required.check(Some("0.0.5+3 (abc1234 2026-01-01)")).is_ok());
-        let mismatch = required
-            .check(Some("0.0.4+3 (abc1234 2026-01-01)"))
-            .unwrap_err();
-        assert_eq!(mismatch.running.to_string(), "0.0.4");
-        assert!(required.check(Some("0.0.4 (abc1234 2026-01-01)")).is_err());
+        let build = ProgramVersion::with_display(
+            Version::new([0, 0, 4]),
+            "0.0.4+3 (abc1234 2026-01-01)".to_owned(),
+        );
+        let mismatch = required.check(Some(&build)).unwrap_err();
+        assert_eq!(mismatch.running, Version::new([0, 0, 4]));
     }
 
     #[test]
     fn unknown_running_version_passes() {
         let required = RequiredVersion::from_str("==0.0.5").unwrap();
+        // A numeric commit hash must never be treated as a release.
+        let build = ProgramVersion::DisplayOnly("123456789".to_owned());
         assert!(required.check(None).is_ok());
-        assert!(required.check(Some("unknown")).is_ok());
-        assert!(required.check(Some("123456789")).is_ok());
-        assert!(
-            required
-                .check(Some("ruff/0.0.4 (abc1234 2026-01-01)"))
-                .is_ok()
-        );
+        assert!(required.check(Some(&build)).is_ok());
     }
 
     #[test]

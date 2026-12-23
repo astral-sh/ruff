@@ -2,6 +2,7 @@ use crate::metadata::options::{Options, RequiredVersionOnly};
 use crate::metadata::python_version::SupportedPythonVersion;
 use crate::metadata::required_version::RequiredVersionError;
 use pep440_rs::{Version, VersionSpecifiers, release_specifiers_to_ranges};
+use ruff_db::system::ProgramVersion;
 use ruff_python_ast::PythonVersion;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -59,7 +60,7 @@ struct ToolRequiredVersionOnly {
 /// Returns `None` if the version matches or if `required-version` is missing or can't be read.
 pub(crate) fn required_version_mismatch(
     content: &str,
-    version: Option<&str>,
+    version: Option<&ProgramVersion>,
 ) -> Option<RequiredVersionError> {
     let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
     let required_version = pyproject.tool?.ty?.required_version?;
@@ -70,7 +71,7 @@ impl PyProject {
     pub(crate) fn from_toml_str(
         content: &str,
         source: ValueSource,
-        version: Option<&str>,
+        version: Option<&ProgramVersion>,
     ) -> Result<Self, PyProjectError> {
         let _guard = ValueSourceGuard::new(source, true);
         let mut pyproject: Self = toml::from_str(content).map_err(|source| {
@@ -342,24 +343,27 @@ pub(crate) enum InvalidPackageNameError {
 
 #[cfg(test)]
 mod tests {
+    use ruff_db::system::ProgramVersion;
     use ruff_ranged_value::ValueSource;
 
     use super::{PackageName, PyProject, PyProjectError};
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
+        let version = ProgramVersion::new("0.0.4".parse().unwrap());
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
         assert!(matches!(
-            PyProject::from_toml_str(content, ValueSource::Cli, Some("0.0.4")),
+            PyProject::from_toml_str(content, ValueSource::Cli, Some(&version)),
             Err(PyProjectError::RequiredVersion { .. })
         ));
     }
 
     #[test]
     fn parse_error_without_required_version_mismatch() {
+        let version = ProgramVersion::new("0.0.5".parse().unwrap());
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
         assert!(matches!(
-            PyProject::from_toml_str(content, ValueSource::Cli, Some("0.0.5")),
+            PyProject::from_toml_str(content, ValueSource::Cli, Some(&version)),
             Err(PyProjectError::TomlSyntax(_))
         ));
     }

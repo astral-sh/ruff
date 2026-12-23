@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use ruff_db::diagnostic::DisplayDiagnosticConfig;
-use ruff_db::system::{InMemorySystem, MemoryFileSystem, System, SystemPathBuf};
+use ruff_db::system::{InMemorySystem, MemoryFileSystem, ProgramVersion, System, SystemPathBuf};
 use ruff_python_trivia::textwrap::dedent;
 use ruff_ranged_value::ValueSource;
 use ty_combine::Combine;
@@ -42,7 +42,7 @@ pub(crate) struct ProjectTestBuilder {
     configs: Vec<String>,
 
     /// The running version of ty, if known.
-    ty_version: Option<String>,
+    ty_version: Option<ProgramVersion>,
 }
 
 impl ProjectTestBuilder {
@@ -68,7 +68,9 @@ impl ProjectTestBuilder {
 
     /// Sets the running version of ty. It's unknown by default.
     pub(crate) fn ty_version(&mut self, version: &str) -> &mut ProjectTestBuilder {
-        self.ty_version = Some(version.to_owned());
+        self.ty_version = Some(ProgramVersion::new(
+            version.parse().expect("valid ty version"),
+        ));
         self
     }
 
@@ -85,7 +87,7 @@ impl ProjectTestBuilder {
 
         let mut system = InMemorySystem::from_memory_fs(fs);
         if let Some(version) = &self.ty_version {
-            system = system.with_program_version(version.as_str());
+            system = system.with_program_version(version.clone());
         }
         system.set_user_configuration_directory(Some("/config".into()));
 

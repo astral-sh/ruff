@@ -14,6 +14,7 @@ use self::render::{FullRenderer, Renderer};
 pub use self::stylesheet::{DiagnosticStylesheet, fmt_with_hyperlink};
 use crate::cancellation::CancellationToken;
 use crate::files::File;
+use crate::system::ProgramVersion;
 
 pub mod render;
 mod stylesheet;
@@ -101,7 +102,11 @@ impl Diagnostic {
 
     /// Adds sub diagnostics that tell the user that this is a bug in ty
     /// and asks them to open an issue on GitHub.
-    pub fn add_bug_sub_diagnostics(&mut self, url_encoded_title: &str, version: Option<&str>) {
+    pub fn add_bug_sub_diagnostics(
+        &mut self,
+        url_encoded_title: &str,
+        version: Option<&ProgramVersion>,
+    ) {
         self.sub(SubDiagnostic::new(
             SubDiagnosticSeverity::Info,
             "This indicates a bug in ty.",

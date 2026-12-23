@@ -1,4 +1,5 @@
 //! Code for representing Ruff's release version number.
+use ruff_db::system::ProgramVersion;
 use serde::Serialize;
 use std::fmt;
 
@@ -36,6 +37,16 @@ impl fmt::Display for VersionInfo {
         }
 
         Ok(())
+    }
+}
+
+impl From<VersionInfo> for ProgramVersion {
+    fn from(info: VersionInfo) -> Self {
+        let version = info
+            .version
+            .parse()
+            .expect("Ruff's package version must be a valid PEP 440 version");
+        Self::with_display(version, info.to_string())
     }
 }
 

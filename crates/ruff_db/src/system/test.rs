@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use crate::Db;
 use crate::files::File;
 use crate::system::{
-    Command, CommandExecutor, DirectoryEntry, MemoryFileSystem, Metadata, Result, System,
-    SystemPath, SystemPathBuf, SystemVirtualPath, WhichError, WhichResult,
+    Command, CommandExecutor, DirectoryEntry, MemoryFileSystem, Metadata, ProgramVersion, Result,
+    System, SystemPath, SystemPathBuf, SystemVirtualPath, WhichError, WhichResult,
 };
 
 use super::WritableSystem;
@@ -140,7 +140,7 @@ impl System for TestSystem {
         self.system().read_virtual_path_to_notebook(path)
     }
 
-    fn program_version(&self) -> Option<&str> {
+    fn program_version(&self) -> Option<&ProgramVersion> {
         self.system().program_version()
     }
 
@@ -374,7 +374,7 @@ where
 
 #[derive(Clone, Default, Debug)]
 pub struct InMemorySystem {
-    program_version: Option<Arc<str>>,
+    program_version: Option<ProgramVersion>,
     user_config_directory: Arc<Mutex<Option<SystemPathBuf>>>,
     memory_fs: MemoryFileSystem,
 }
@@ -390,8 +390,8 @@ impl InMemorySystem {
 
     /// Sets the version reported by [`System::program_version`].
     #[must_use]
-    pub fn with_program_version(mut self, version: impl Into<Arc<str>>) -> Self {
-        self.program_version = Some(version.into());
+    pub fn with_program_version(mut self, version: ProgramVersion) -> Self {
+        self.program_version = Some(version);
         self
     }
 
@@ -441,8 +441,8 @@ impl System for InMemorySystem {
         Notebook::from_source_code(&content)
     }
 
-    fn program_version(&self) -> Option<&str> {
-        self.program_version.as_deref()
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        self.program_version.as_ref()
     }
 
     fn current_directory(&self) -> &SystemPath {

@@ -35,6 +35,7 @@ matchit = { workspace = true }
 memchr = { workspace = true }
 path-slash = { workspace = true }
 pathdiff = { workspace = true, optional = true }
+pep440_rs = { workspace = true }
 quick-xml = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
 salsa = { workspace = true }

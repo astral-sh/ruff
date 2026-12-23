@@ -19,7 +19,7 @@ use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, Span, SubDiagnostic,
     SubDiagnosticSeverity,
 };
-use ruff_db::system::{System, SystemPath, SystemPathBuf};
+use ruff_db::system::{ProgramVersion, System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_macros::{Combine, OptionsMetadata, RustDoc};
 use ruff_options_metadata::{OptionSet, OptionSetKind, OptionsMetadata, Visit};
@@ -197,12 +197,12 @@ impl Options {
             .map(|manager| **manager == ScriptProjectManager::Uv)
     }
 
-    /// Parses ty options and, on failure, checks whether the file requires a different
-    /// version of ty. Pass the version in the format of [`ruff_db::system::System::program_version`].
+    /// Parses ty options. If deserialization fails, use [`System::program_version`]
+    /// to check whether the file requires a different release of ty.
     pub fn from_toml_str(
         content: &str,
         source: ValueSource,
-        version: Option<&str>,
+        version: Option<&ProgramVersion>,
     ) -> Result<Self, TyTomlError> {
         let _guard = ValueSourceGuard::new(source, true);
         let mut options: Self = toml::from_str(content).map_err(|source| {
@@ -1780,7 +1780,9 @@ impl OutputFormat {
                 &resolver,
                 config,
                 db.lint_registry().rule_metadata(),
-                db.system().program_version().unwrap_or("Unknown"),
+                &db.system()
+                    .program_version()
+                    .map_or_else(|| "Unknown".to_owned(), ToString::to_string),
             )
             .render(f, diagnostics),
         })
@@ -2888,35 +2890,39 @@ where
 
 #[cfg(test)]
 mod tests {
+    use ruff_db::system::ProgramVersion;
     use ruff_ranged_value::ValueSource;
 
     use super::{Options, TyTomlError};
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
+        let version = ProgramVersion::new("0.0.4".parse().unwrap());
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
-            Options::from_toml_str(content, ValueSource::Cli, Some("0.0.4")),
+            Options::from_toml_str(content, ValueSource::Cli, Some(&version)),
             Err(TyTomlError::RequiredVersion { .. })
         ));
     }
 
     #[test]
     fn parse_error_without_required_version_mismatch() {
+        let version = ProgramVersion::new("0.0.5".parse().unwrap());
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
-            Options::from_toml_str(content, ValueSource::Cli, Some("0.0.5")),
+            Options::from_toml_str(content, ValueSource::Cli, Some(&version)),
             Err(TyTomlError::TomlSyntax(_))
         ));
     }
 
     #[test]
     fn invalid_required_version() {
+        let version = ProgramVersion::new("0.0.5".parse().unwrap());
         assert!(matches!(
             Options::from_toml_str(
                 "required-version = \"not a version\"",
                 ValueSource::Cli,
-                Some("0.0.5")
+                Some(&version)
             ),
             Err(TyTomlError::TomlSyntax(_))
         ));

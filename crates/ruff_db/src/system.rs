@@ -7,6 +7,7 @@ pub use os::testing::UserConfigDirectoryOverrideGuard;
 #[cfg(feature = "os")]
 pub use os::OsSystem;
 
+use pep440_rs::Version;
 use ruff_notebook::{Notebook, NotebookError};
 use ruff_python_ast::PySourceType;
 use std::error::Error;
@@ -33,6 +34,68 @@ pub mod walk_directory;
 
 pub type Result<T> = std::io::Result<T>;
 pub type WhichResult = std::result::Result<SystemPathBuf, WhichError>;
+
+/// The version of the running program, as reported by [`System::program_version`].
+///
+/// Version requirements use the PEP 440 version of the release the build is based on.
+/// Diagnostics and tools that identify a particular build use [`fmt::Display`].
+#[derive(Clone, Debug)]
+pub enum ProgramVersion {
+    /// A known release, optionally with a more specific build identifier.
+    Release {
+        /// The release version without any additional build metadata.
+        version: Version,
+        /// The full text to display instead of the release number, if available.
+        display: Option<String>,
+    },
+    /// A build identifier with no known release, such as a playground commit hash.
+    DisplayOnly(String),
+}
+
+impl ProgramVersion {
+    /// Uses the release version for both comparisons and display.
+    pub fn new(version: Version) -> Self {
+        Self::Release {
+            version,
+            display: None,
+        }
+    }
+
+    /// Compares `version` and displays `display` verbatim.
+    ///
+    /// For example, a build that displays `1.5.0+3 (abc1234 2026-01-01)`
+    /// should pass `1.5.0` as its version. The display text is never parsed.
+    pub fn with_display(version: Version, display: String) -> Self {
+        Self::Release {
+            version,
+            display: Some(display),
+        }
+    }
+
+    /// Returns the release to compare against version requirements, if known.
+    pub fn version(&self) -> Option<&Version> {
+        match self {
+            Self::Release { version, .. } => Some(version),
+            Self::DisplayOnly(_) => None,
+        }
+    }
+}
+
+impl fmt::Display for ProgramVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Release {
+                version,
+                display: None,
+            } => fmt::Display::fmt(version, f),
+            Self::Release {
+                display: Some(display),
+                ..
+            }
+            | Self::DisplayOnly(display) => f.write_str(display),
+        }
+    }
+}
 
 /// The system on which Ruff runs.
 ///
@@ -161,17 +224,11 @@ pub trait System: Debug + Sync + Send {
             .is_ok_and(|metadata| metadata.file_type.is_file())
     }
 
-    /// Returns the version of the running program for diagnostics and version checks.
+    /// Returns the running program's version, or `None` if no version information is available.
     ///
-    /// For a known release, use `<release>[+<commits>][ (<hash> <date>)]` where
-    /// `<release>` is a PEP 440 version with a dotted release segment. For example,
-    /// ty displays `1.5.0+3 (abc1234 2026-01-01)` but compares only `1.5.0`
-    /// against `required-version`.
-    ///
-    /// Systems without a known release may return `None` or a display-only identifier
-    /// such as `unknown` or a commit hash. The value must remain stable for the
-    /// lifetime of the database.
-    fn program_version(&self) -> Option<&str>;
+    /// Use [`ProgramVersion::DisplayOnly`] when only a build identifier is known.
+    /// The version must remain stable for the lifetime of the database.
+    fn program_version(&self) -> Option<&ProgramVersion>;
 
     /// Returns the current working directory
     fn current_directory(&self) -> &SystemPath;
