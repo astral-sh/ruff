@@ -41,14 +41,18 @@ impl Violation for RepeatedKeywordArgument {
 pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ExprCall) {
     let ExprCall { arguments, .. } = call;
 
-    // Avoid allocating if there's only one non-unpacked keyword argument, or the unpacked value is
-    // not a dict literal.
-    if let [keyword] = &*arguments.keywords {
-        if keyword.arg.is_some() || !keyword.value.is_dict_expr() {
-            return;
-        }
+    // Only keys in unpacked dictionary literals can trigger this rule.
+    let mut unpacked_dicts = arguments
+        .keywords
+        .iter()
+        .filter(|keyword| keyword.arg.is_none())
+        .filter_map(|keyword| keyword.value.as_dict_expr())
+        .peekable();
+    if unpacked_dicts.peek().is_none() {
+        return;
     }
 
+    // In `f(**{"x": 1}, x=2)`, the explicit keyword follows the conflicting key.
     let mut seen = FxHashSet::with_capacity_and_hasher(arguments.keywords.len(), FxBuildHasher);
 
     for keyword in &*arguments.keywords {
@@ -57,21 +61,17 @@ pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ExprCall) {
         }
     }
 
-    for keyword in &*arguments.keywords {
-        if keyword.arg.is_none()
-            && let Expr::Dict(dict) = &keyword.value
-        {
-            for key in dict.iter_keys().flatten() {
-                if let Expr::StringLiteral(ExprStringLiteral { value, .. }) = key {
-                    if !seen.insert(value.to_str()) {
-                        checker.report_diagnostic(
-                            RepeatedKeywordArgument {
-                                duplicate_keyword: value.to_string(),
-                            },
-                            key.range(),
-                        );
-                    }
-                }
+    for dict in unpacked_dicts {
+        for key in dict.iter_keys().flatten() {
+            if let Expr::StringLiteral(ExprStringLiteral { value, .. }) = key
+                && !seen.insert(value.to_str())
+            {
+                checker.report_diagnostic(
+                    RepeatedKeywordArgument {
+                        duplicate_keyword: value.to_string(),
+                    },
+                    key.range(),
+                );
             }
         }
     }
