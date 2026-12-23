@@ -5,14 +5,14 @@ use std::os::unix::fs::PermissionsExt;
 
 use anyhow::Result;
 use ruff_command_line::TerminalColor;
-use ruff_db::system::OsSystem;
+use ruff_db::system::System;
 use ty_project::ProjectMetadata;
 use ty_site_packages::PythonEnvironment;
 
 use crate::args::ServerCommand;
 use crate::logging::{VerbosityLevel, setup_tracing};
 use crate::printer::Printer;
-use crate::{ExitStatus, current_directory};
+use crate::{ExitStatus, os_system};
 
 /// Unix execute-permission bits for the file owner, group, and others.
 #[cfg(unix)]
@@ -22,7 +22,7 @@ pub(crate) fn run(args: &ServerCommand) -> Result<ExitStatus> {
     if args.find_executable {
         return find_executable();
     }
-    ty_server::run_server()?;
+    ty_server::run_server(os_system()?)?;
     Ok(ExitStatus::Success)
 }
 
@@ -30,10 +30,10 @@ fn find_executable() -> Result<ExitStatus> {
     let verbosity = VerbosityLevel::Quiet;
     let printer = Printer::new(verbosity, true);
     let _guard = setup_tracing(verbosity, TerminalColor::default(), std::io::stderr)?;
-    let cwd = current_directory()?;
-    let system = OsSystem::new(&cwd);
+    let system = os_system()?;
+    let cwd = system.current_directory();
 
-    let environment = match ProjectMetadata::discover(&cwd, &system) {
+    let environment = match ProjectMetadata::discover(cwd, &system) {
         Ok(project) => match project.to_merged_options().python_environment(&system) {
             Ok(None) => PythonEnvironment::discover(Some(project.root()), &system)
                 .map_err(anyhow::Error::from),
@@ -41,7 +41,7 @@ fn find_executable() -> Result<ExitStatus> {
         },
         Err(error) => {
             tracing::debug!("Failed to discover a project, falling back to `{cwd}`: {error}");
-            PythonEnvironment::discover(Some(&cwd), &system).map_err(anyhow::Error::from)
+            PythonEnvironment::discover(Some(cwd), &system).map_err(anyhow::Error::from)
         }
     };
 

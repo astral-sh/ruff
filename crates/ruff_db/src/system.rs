@@ -161,6 +161,9 @@ pub trait System: Debug + Sync + Send {
             .is_ok_and(|metadata| metadata.file_type.is_file())
     }
 
+    /// Returns the version of the running program, including build information if available.
+    fn program_version(&self) -> Option<&str>;
+
     /// Returns the current working directory
     fn current_directory(&self) -> &SystemPath;
 

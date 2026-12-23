@@ -102,7 +102,7 @@ impl Server {
         let server_capabilities =
             server_capabilities(position_encoding, resolved_client_capabilities);
 
-        let version = ruff_db::program_version().unwrap_or("Unknown");
+        let version = native_system.program_version().unwrap_or("Unknown");
         tracing::info!("Version: {version}");
 
         connection.initialize_finish(

@@ -22,6 +22,7 @@ use std::{any::Any, path::PathBuf};
 #[derive(Debug, Clone)]
 pub struct OsSystem {
     inner: Arc<OsSystemInner>,
+    program_version: Option<Arc<str>>,
 }
 
 #[derive(Default, Debug)]
@@ -51,7 +52,15 @@ impl OsSystem {
                 cwd: cwd.to_path_buf(),
                 ..Default::default()
             }),
+            program_version: None,
         }
+    }
+
+    /// Sets the version reported by [`System::program_version`].
+    #[must_use]
+    pub fn with_program_version(mut self, version: impl Into<Arc<str>>) -> Self {
+        self.program_version = Some(version.into());
+        self
     }
 
     #[cfg(unix)]
@@ -130,6 +139,10 @@ impl System for OsSystem {
 
     fn command_executor(&self) -> Option<&dyn CommandExecutor> {
         Some(self)
+    }
+
+    fn program_version(&self) -> Option<&str> {
+        self.program_version.as_deref()
     }
 
     fn current_directory(&self) -> &SystemPath {

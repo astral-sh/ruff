@@ -81,7 +81,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 
 use anyhow::Context;
 use lsp_server::Connection;
-use ruff_db::system::{OsSystem, SystemPathBuf};
+use ruff_db::system::OsSystem;
 
 use crate::db::Db;
 pub use crate::logging::{LogLevel, init_logging};
@@ -105,7 +105,7 @@ pub(crate) const DIAGNOSTIC_NAME: &str = "ty";
 /// result type is needed.
 pub(crate) type Result<T> = anyhow::Result<T>;
 
-pub fn run_server() -> anyhow::Result<()> {
+pub fn run_server(system: OsSystem) -> anyhow::Result<()> {
     let _ = print_interactive_warning();
     let four = NonZeroUsize::new(4).unwrap();
 
@@ -116,21 +116,7 @@ pub fn run_server() -> anyhow::Result<()> {
 
     let (connection, io_threads) = Connection::stdio();
 
-    let cwd = {
-        let cwd = std::env::current_dir().context("Failed to get the current working directory")?;
-        SystemPathBuf::from_path_buf(cwd).map_err(|path| {
-            anyhow::anyhow!(
-                "The current working directory `{}` contains non-Unicode characters. \
-                    ty only supports Unicode paths.",
-                path.display()
-            )
-        })?
-    };
-
-    // This is to complement the `LSPSystem` if the document is not available in the index.
-    let fallback_system = Arc::new(OsSystem::new(cwd));
-
-    let server_result = Server::new(worker_threads, connection, fallback_system, false)
+    let server_result = Server::new(worker_threads, connection, Arc::new(system), false)
         .context("Failed to start server")?
         .run();
 

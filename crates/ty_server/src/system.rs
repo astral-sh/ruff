@@ -254,6 +254,10 @@ impl System for LSPSystem {
         self.native_system.which(name)
     }
 
+    fn program_version(&self) -> Option<&str> {
+        self.native_system.program_version()
+    }
+
     fn current_directory(&self) -> &SystemPath {
         self.native_system.current_directory()
     }

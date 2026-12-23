@@ -1704,7 +1704,7 @@ impl OutputFormat {
                 &resolver,
                 config,
                 db.lint_registry().rule_metadata(),
-                ruff_db::program_version().unwrap_or("Unknown"),
+                db.system().program_version().unwrap_or("Unknown"),
             )
             .render(f, diagnostics),
         })
