@@ -104,11 +104,9 @@ pub struct Project {
     #[returns(ref)]
     indexing_mode: ProjectIndexing,
 
-    /// Diagnostics that were generated when resolving the project settings.
-    /// `None` while a configuration reload is pending or has failed. In that case the
-    /// retained metadata can still resolve the environment, but its ranges are stale.
+    /// Diagnostics for the current configuration file contents.
     #[returns(ref)]
-    settings_diagnostics: Option<Vec<OptionDiagnostic>>,
+    settings_diagnostics: SettingsDiagnostics,
 
     /// The check mode requested by the caller.
     ///
@@ -140,6 +138,17 @@ pub enum ProjectIndexing {
     Paths(ExplicitCheckPaths),
     /// Keep indexed membership empty, including when files are opened or created.
     Disabled,
+}
+
+/// Diagnostics for the current configuration, even when ty still uses older settings.
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize)]
+pub enum SettingsDiagnostics {
+    /// The project metadata and its source ranges are up to date.
+    Resolved(Vec<OptionDiagnostic>),
+    /// The configuration changed and uv is still refreshing the project.
+    Pending,
+    /// Project discovery failed. Only this error refers to the current file contents.
+    Failed(Diagnostic),
 }
 
 /// A progress reporter.
@@ -225,7 +234,7 @@ impl Project {
             Box::new(metadata),
             Box::new(settings),
             program_settings,
-            Some(settings_diagnostics),
+            SettingsDiagnostics::Resolved(settings_diagnostics),
         )
         .durability(Durability::MEDIUM)
         .open_fileset_durability(Durability::LOW)
@@ -399,7 +408,7 @@ impl Project {
     }
 
     /// Rediscovers this project from `path` and applies its metadata and settings.
-    /// If discovery fails, keep the last usable settings but discard stale diagnostics.
+    /// If discovery fails, keep the last usable settings and report the error.
     fn rediscover(
         self,
         db: &mut dyn Db,
@@ -409,7 +418,7 @@ impl Project {
         match self.metadata(db).rediscover(db.system(), path, workspace) {
             Ok(metadata) => Ok(self.apply_rediscovered_metadata(db, metadata)),
             Err(error) => {
-                self.clear_settings_diagnostics(db);
+                self.report_reload_error(db, &error);
                 Err(error)
             }
         }
@@ -429,6 +438,9 @@ impl Project {
                 Ok((program_settings, diagnostics)) => {
                     self.update_program(db, program_settings);
                     diagnostics
+                        .into_iter()
+                        .map(|diagnostic| diagnostic.into_diagnostic(db))
+                        .collect::<Vec<_>>()
                 }
                 Err(error) => {
                     tracing::error!(
@@ -436,7 +448,7 @@ impl Project {
                          continuing without applying them: {error}"
                     );
                     self.update_environment_error(db, &error);
-                    Vec::new()
+                    vec![error.reload_diagnostic(db, &merged_options)]
                 }
             };
 
@@ -451,11 +463,7 @@ impl Project {
                     (None, vec![error.into_diagnostic()])
                 }
             };
-        settings_diagnostics.extend(
-            program_settings_diagnostics
-                .into_iter()
-                .map(|diagnostic| diagnostic.into_diagnostic(db)),
-        );
+        settings_diagnostics.extend(program_settings_diagnostics);
 
         tracing::debug!("Reloading project after structural change");
         self.reload(db, metadata, settings, settings_diagnostics)
@@ -482,7 +490,7 @@ impl Project {
             (false, root_changed)
         };
 
-        self.update_settings_diagnostics(db, settings_diagnostics);
+        self.update_settings_diagnostics(db, SettingsDiagnostics::Resolved(settings_diagnostics));
 
         if files_changed {
             // The project file set only depends on the project root, explicit check paths,
@@ -506,25 +514,20 @@ impl Project {
 
     /// Whether diagnostics can be reported against the project's configuration.
     fn has_current_configuration(self, db: &dyn Db) -> bool {
-        self.settings_diagnostics(db).is_some()
+        matches!(
+            self.settings_diagnostics(db),
+            SettingsDiagnostics::Resolved(_)
+        )
     }
 
-    /// Discard diagnostics that refer to the previous configuration file contents.
-    fn clear_settings_diagnostics(self, db: &mut dyn Db) {
-        if self.has_current_configuration(db) {
-            self.set_settings_diagnostics(db).to(None);
-        }
+    fn report_reload_error(self, db: &mut dyn Db, error: &ProjectMetadataError) {
+        let diagnostic = error.reload_diagnostic(db);
+        self.update_settings_diagnostics(db, SettingsDiagnostics::Failed(diagnostic));
     }
 
-    /// Replace stored settings diagnostics after recomputing program settings.
-    fn update_settings_diagnostics(
-        self,
-        db: &mut dyn Db,
-        settings_diagnostics: Vec<OptionDiagnostic>,
-    ) {
-        if self.settings_diagnostics(db).as_ref() != Some(&settings_diagnostics) {
-            self.set_settings_diagnostics(db)
-                .to(Some(settings_diagnostics));
+    fn update_settings_diagnostics(self, db: &mut dyn Db, diagnostics: SettingsDiagnostics) {
+        if self.settings_diagnostics(db) != &diagnostics {
+            self.set_settings_diagnostics(db).to(diagnostics);
         }
     }
 
@@ -905,14 +908,17 @@ impl Project {
             Some(diagnostic)
         });
 
-        self.settings_diagnostics(db)
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .map(OptionDiagnostic::to_diagnostic)
-            .chain(uv_diagnostic)
-            .chain(baseline::settings_diagnostic(db))
-            .collect()
+        let mut diagnostics: Vec<_> = match self.settings_diagnostics(db) {
+            SettingsDiagnostics::Resolved(settings) => settings
+                .iter()
+                .map(OptionDiagnostic::to_diagnostic)
+                .collect(),
+            SettingsDiagnostics::Pending => Vec::new(),
+            SettingsDiagnostics::Failed(error) => vec![error.clone()],
+        };
+        diagnostics.extend(uv_diagnostic);
+        diagnostics.extend(baseline::settings_diagnostic(db));
+        diagnostics
     }
 }
 

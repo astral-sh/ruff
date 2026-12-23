@@ -90,3 +90,11 @@ pub enum ConfigurationFileError {
         path: SystemPathBuf,
     },
 }
+
+impl ConfigurationFileError {
+    pub(super) fn path(&self) -> &SystemPath {
+        match self {
+            Self::InvalidTyToml { path, .. } | Self::FileReadError { path, .. } => path,
+        }
+    }
+}
