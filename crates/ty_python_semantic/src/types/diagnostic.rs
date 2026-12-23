@@ -218,7 +218,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&IMPORT_NOT_FOUND);
     registry.register_alias(LintName::of("unresolved-import"), &IMPORT_NOT_FOUND);
     registry.register_lint(&MISSING_MODULE_MEMBER);
-    registry.register_lint(&USE_OF_IMPLICIT_REEXPORT);
+    registry.register_lint(&IMPLICIT_REEXPORT_USAGE);
     registry.register_lint(&UNRESOLVED_REFERENCE);
     registry.register_lint(&UNSUPPORTED_BASE);
     registry.register_lint(&UNSUPPORTED_DYNAMIC_BASE);
@@ -1166,8 +1166,8 @@ declare_lint! {
 }
 
 declare_lint! {
-    #[doc = include_str!("../../resources/lint_docs/use-of-implicit-reexport.md")]
-    pub(crate) static USE_OF_IMPLICIT_REEXPORT = {
+    #[doc = include_str!("../../resources/lint_docs/implicit-reexport-usage.md")]
+    pub(crate) static IMPLICIT_REEXPORT_USAGE = {
         summary: "detects uses of names implicitly re-exported by first-party modules",
         status: LintStatus::stable("1.6.0"),
         default_level: Level::Ignore,

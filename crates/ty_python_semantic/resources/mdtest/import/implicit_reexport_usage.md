@@ -19,18 +19,17 @@ reveal_type(Path)  # revealed: <class 'Path'>
 reveal_type(api.Path)  # revealed: <class 'Path'>
 ```
 
-## With `use-of-implicit-reexport` enabled
+## With `implicit-reexport-usage` enabled
 
 ```toml
 [rules]
-use-of-implicit-reexport = "error"
+implicit-reexport-usage = "error"
 ```
 
 ### Named imports and attribute access
 
-If `api` stops using `Path` and removes the import, `main.py` breaks. With
-`use-of-implicit-reexport` enabled, we flag the import in `main.py` but still infer the type of
-`FilePath`.
+If `api` stops using `Path` and removes the import, `main.py` breaks. With `implicit-reexport-usage`
+enabled, we flag the import in `main.py` but still infer the type of `FilePath`.
 
 `api.py`:
 
@@ -41,16 +40,16 @@ from pathlib import Path
 `main.py`:
 
 ```py
-from api import Path as FilePath  # snapshot: use-of-implicit-reexport
+from api import Path as FilePath  # snapshot: implicit-reexport-usage
 
 reveal_type(FilePath)  # revealed: <class 'Path'>
 ```
 
 ```snapshot
-error[use-of-implicit-reexport]: Module `api` does not explicitly export `Path`
+error[implicit-reexport-usage]: Module `api` does not explicitly export `Path`
  --> src/main.py:1:17
   |
-1 | from api import Path as FilePath  # snapshot: use-of-implicit-reexport
+1 | from api import Path as FilePath  # snapshot: implicit-reexport-usage
   |                 ^^^^
   |
  ::: src/api.py:1:21
@@ -73,14 +72,14 @@ from pathlib import Path
 import api
 import cli
 
-# error: [use-of-implicit-reexport]
+# error: [implicit-reexport-usage]
 reveal_type(api.Path)  # revealed: <class 'Path'>
 
-def read(path: api.Path) -> str:  # error: [use-of-implicit-reexport]
+def read(path: api.Path) -> str:  # error: [implicit-reexport-usage]
     return path.read_text()
 
 module = api if input() else cli
-module.Path(".")  # error: [use-of-implicit-reexport]
+module.Path(".")  # error: [implicit-reexport-usage]
 ```
 
 ### Explicit re-exports
@@ -100,7 +99,7 @@ __all__ = ["cwd"]
 
 ```py
 from api import os, Path, cwd  # ok
-from api import ls  # error: [use-of-implicit-reexport]
+from api import ls  # error: [implicit-reexport-usage]
 ```
 
 ### Importing a submodule after re-exporting its parent
@@ -118,7 +117,7 @@ import http.client
 
 ```py
 from api import xml  # ok
-from api import http  # error: [use-of-implicit-reexport]
+from api import http  # error: [implicit-reexport-usage]
 ```
 
 ### Dynamically computed `__all__`
@@ -152,7 +151,7 @@ uses of its implicit re-export.
 python = "/.venv"
 
 [rules]
-use-of-implicit-reexport = "error"
+implicit-reexport-usage = "error"
 ```
 
 `/.venv/<path-to-site-packages>/http_client/_client.py`:
@@ -175,7 +174,7 @@ from http_client import Client  # ok
 
 ```py
 import http_client
-from api import Client  # error: [use-of-implicit-reexport]
+from api import Client  # error: [implicit-reexport-usage]
 
 reveal_type(http_client.Client)  # revealed: <class 'Client'>
 reveal_type(Client)  # revealed: <class 'Client'>
@@ -201,7 +200,7 @@ reveal_type(Path)  # revealed: <class 'Path'>
 ### Stub files
 
 Imports in a stub are private unless the stub explicitly re-exports them. We still report a missing
-member and infer `Unknown` when `use-of-implicit-reexport` is enabled.
+member and infer `Unknown` when `implicit-reexport-usage` is enabled.
 
 `api.pyi`:
 
@@ -244,7 +243,7 @@ from settings import retries  # ok
 
 reveal_type(retries)  # revealed: Literal[0]
 
-# error: [use-of-implicit-reexport]
+# error: [implicit-reexport-usage]
 reveal_type(settings.timeout)  # revealed: int
 
 settings.timeout = 5
@@ -298,7 +297,7 @@ else:
 ```
 
 ```py
-from settings import retries  # error: [use-of-implicit-reexport]
+from settings import retries  # error: [implicit-reexport-usage]
 from settings import timeout  # ok
 
 reveal_type(retries)  # revealed: Literal[0, 3]
@@ -321,7 +320,7 @@ def __getattr__(name: str) -> str:
 ```py
 import settings
 from settings import HOME
-from settings import os  # error: [use-of-implicit-reexport]
+from settings import os  # error: [implicit-reexport-usage]
 
 reveal_type(HOME)  # revealed: str
 reveal_type(settings.HOME)  # revealed: str
@@ -334,7 +333,7 @@ reveal_type(settings.HOME)  # revealed: str
 
 ```toml
 [rules]
-use-of-implicit-reexport = "error"
+implicit-reexport-usage = "error"
 
 [analysis]
 replace-imports-with-any = ["pkg.generated"]
@@ -374,7 +373,7 @@ still recognize `pkg.client` as the package's own submodule.
 extra-paths = ["/"]
 
 [rules]
-use-of-implicit-reexport = "error"
+implicit-reexport-usage = "error"
 ```
 
 `pkg/__init__.py`:
@@ -393,7 +392,7 @@ import json
 import pkg
 
 reveal_type(pkg.client)  # revealed: <module 'pkg.client'>
-print(pkg.json)  # error: [use-of-implicit-reexport]
+print(pkg.json)  # error: [implicit-reexport-usage]
 ```
 
 ### A submodule shadows an import

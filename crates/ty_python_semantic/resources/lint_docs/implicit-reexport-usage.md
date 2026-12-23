@@ -25,7 +25,7 @@ from pathlib import Path
 `main.py`:
 
 ```python
-from api import Path  # error: [use-of-implicit-reexport]
+from api import Path  # error: [implicit-reexport-usage]
 ```
 
 Import `Path` directly from `pathlib`. If `Path` is part of the public API of `api`, make the

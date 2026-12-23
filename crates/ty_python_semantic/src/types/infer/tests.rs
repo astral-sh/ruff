@@ -1653,7 +1653,7 @@ fn implicit_reexport_tracks_changes_to_conditional_imports() -> anyhow::Result<(
     let registry = crate::default_lint_registry();
     let mut rules = RuleSelection::from_registry(registry);
     rules.enable(
-        registry.get("use-of-implicit-reexport")?,
+        registry.get("implicit-reexport-usage")?,
         Severity::Warning,
         LintSource::File,
     );
