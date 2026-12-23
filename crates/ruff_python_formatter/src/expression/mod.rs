@@ -708,7 +708,7 @@ impl<'input> CanOmitOptionalParenthesesVisitor<'input> {
                 );
             }
             Expr::Call(ast::ExprCall {
-                range_start: _,
+                range: _,
                 node_index: _,
                 func,
                 arguments: _,

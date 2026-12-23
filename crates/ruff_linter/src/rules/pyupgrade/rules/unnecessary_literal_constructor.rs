@@ -191,7 +191,7 @@ pub(crate) fn unnecessary_literal_constructor(
     let ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     } = call;
 

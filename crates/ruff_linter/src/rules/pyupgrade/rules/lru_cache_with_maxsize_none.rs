@@ -66,7 +66,7 @@ pub(crate) fn lru_cache_with_maxsize_none(checker: &Checker, decorator_list: &[D
         let Expr::Call(ast::ExprCall {
             func,
             arguments,
-            range_start: _,
+            range: _,
             node_index: _,
         }) = &decorator.expression
         else {

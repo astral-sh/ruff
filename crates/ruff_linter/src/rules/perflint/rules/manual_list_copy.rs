@@ -69,7 +69,7 @@ pub(crate) fn manual_list_copy(checker: &Checker, for_stmt: &ast::StmtFor) {
     let Expr::Call(ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     }) = value.as_ref()
     else {

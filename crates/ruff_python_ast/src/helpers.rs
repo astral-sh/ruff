@@ -394,7 +394,7 @@ where
             Expr::Call(ast::ExprCall {
                 func: call_func,
                 arguments,
-                range_start: _,
+                range: _,
                 node_index: _,
             }) => {
                 // In `f(*args, a=2, *args2, **kwargs)`, Python evaluates `*args2` before `a=2`.

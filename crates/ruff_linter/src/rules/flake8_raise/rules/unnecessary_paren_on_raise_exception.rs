@@ -63,7 +63,7 @@ pub(crate) fn unnecessary_paren_on_raise_exception(checker: &Checker, expr: &Exp
     let Expr::Call(ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     }) = expr
     else {

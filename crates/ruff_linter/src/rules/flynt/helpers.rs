@@ -29,7 +29,7 @@ fn is_simple_call(expr: &Expr) -> bool {
         Expr::Call(ast::ExprCall {
             func,
             arguments,
-            range_start: _,
+            range: _,
             node_index: _,
         }) => arguments.is_empty() && is_simple_callee(func),
         _ => false,

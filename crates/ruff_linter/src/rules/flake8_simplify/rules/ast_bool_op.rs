@@ -318,7 +318,7 @@ fn isinstance_target<'a>(call: &'a Expr, semantic: &'a SemanticModel) -> Option<
     let ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     } = call.as_call_expr()?;
     let [target, _] = arguments.as_positional_array()?;

@@ -1185,7 +1185,7 @@ impl<'a> Generator<'a> {
             Expr::Call(ast::ExprCall {
                 func,
                 arguments,
-                range_start: _,
+                range: _,
                 node_index: _,
             }) => {
                 self.unparse_expr(func, precedence::MAX);

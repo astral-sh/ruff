@@ -72,7 +72,7 @@ pub(crate) fn unnecessary_list_cast(checker: &Checker, iter: &Expr, body: &[Stmt
     let Expr::Call(ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     }) = iter
     else {

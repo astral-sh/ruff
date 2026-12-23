@@ -9415,7 +9415,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let env = self.program_environment();
         let ast::ExprCall {
-            range_start: _,
+            range: _,
             node_index: _,
             func,
             arguments,

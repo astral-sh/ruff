@@ -66,7 +66,7 @@ fn map_call_with_two_arguments<'a>(
     let ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     } = call;
 

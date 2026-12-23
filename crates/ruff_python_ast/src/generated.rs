@@ -3596,6 +3596,12 @@ impl ruff_text_size::Ranged for crate::ExprCompare {
     }
 }
 
+impl ruff_text_size::Ranged for crate::ExprCall {
+    fn range(&self) -> ruff_text_size::TextRange {
+        self.range
+    }
+}
+
 impl ruff_text_size::Ranged for crate::ExprFString {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
@@ -9223,17 +9229,14 @@ pub struct ExprCompare {
     pub operands: Box<[Expr]>,
 }
 
-/// A call expression whose end offset is derived from its arguments.
-///
-/// The parser and error-recovery code must ensure that the call and its arguments
-/// end at the same offset.
+/// A call expression.
 ///
 /// See also [Call](https://docs.python.org/3/library/ast.html#ast.Call)
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct ExprCall {
     pub node_index: crate::AtomicNodeIndex,
-    pub range_start: ruff_text_size::TextSize,
+    pub range: ruff_text_size::TextRange,
     pub func: Box<Expr>,
     pub arguments: crate::Arguments,
 }
@@ -10241,9 +10244,9 @@ impl ExprCall {
         V: SourceOrderVisitor<'a> + ?Sized,
     {
         let ExprCall {
-            range_start: _,
             func,
             arguments,
+            range: _,
             node_index: _,
         } = self;
         visitor.visit_expr(func);

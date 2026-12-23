@@ -1317,7 +1317,7 @@ fn call_fields(node: &ast::ExprCall) -> CallFields<'_> {
     let ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     } = node;
     CallFields {

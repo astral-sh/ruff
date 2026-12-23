@@ -60,7 +60,7 @@ pub(crate) fn lru_cache_call_without_arguments(checker: &Checker, decorator_list
         let Expr::Call(ast::ExprCall {
             func,
             arguments,
-            range_start: _,
+            range: _,
             node_index: _,
         }) = &decorator.expression
         else {

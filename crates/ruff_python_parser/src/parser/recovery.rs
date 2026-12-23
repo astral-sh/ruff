@@ -95,8 +95,6 @@ pub(super) fn pattern_to_expr(pattern: Pattern) -> Expr {
             cls,
             arguments,
         }) => {
-            debug_assert_eq!(range.end(), arguments.end());
-
             let items = arguments
                 .items
                 .into_iter()
@@ -115,7 +113,7 @@ pub(super) fn pattern_to_expr(pattern: Pattern) -> Expr {
                 })
                 .collect();
             Expr::Call(ast::ExprCall {
-                range_start: range.start(),
+                range,
                 node_index: node_index.clone(),
                 func: cls,
                 arguments: ast::Arguments {

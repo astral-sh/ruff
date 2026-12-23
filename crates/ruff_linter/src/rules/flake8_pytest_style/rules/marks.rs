@@ -159,7 +159,7 @@ fn check_mark_parentheses(checker: &Checker, decorator: &Decorator, marker: &str
         Expr::Call(ast::ExprCall {
             func: _,
             arguments,
-            range_start: _,
+            range: _,
             node_index: _,
         }) => {
             if !checker.settings().flake8_pytest_style.mark_parentheses && arguments.is_empty() {

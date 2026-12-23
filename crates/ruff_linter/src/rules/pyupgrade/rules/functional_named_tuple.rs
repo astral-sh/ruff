@@ -150,7 +150,7 @@ fn match_named_tuple_assign<'a>(
     let Expr::Call(ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     }) = value
     else {

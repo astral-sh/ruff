@@ -529,7 +529,7 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
             call @ ast::ExprCall {
                 func,
                 arguments,
-                range_start: _,
+                range: _,
                 node_index: _,
             },
         ) => {

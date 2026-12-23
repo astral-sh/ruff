@@ -67,11 +67,9 @@ impl Transformer for Relocator {
                 *range = self.range;
             }
             Expr::Call(ast::ExprCall {
-                range_start,
-                arguments,
-                ..
+                range, arguments, ..
             }) => {
-                *range_start = self.range.start();
+                *range = self.range;
                 arguments.range = self.range;
             }
             Expr::FString(ast::ExprFString { range, .. }) => {

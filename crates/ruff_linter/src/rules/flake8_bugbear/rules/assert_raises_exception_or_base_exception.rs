@@ -109,7 +109,7 @@ pub(crate) fn assert_raises_exception_or_base_exception(checker: &Checker, items
         let Expr::Call(ast::ExprCall {
             func,
             arguments,
-            range_start: _,
+            range: _,
             node_index: _,
         }) = &item.context_expr
         else {
@@ -139,7 +139,7 @@ pub(crate) fn assert_raises_exception_or_base_exception_call(
     let ast::ExprCall {
         func,
         arguments,
-        range_start: _,
+        range: _,
         node_index: _,
     } = call;
     let semantic = checker.semantic();

@@ -2,7 +2,7 @@
 
 use crate::AtomicNodeIndex;
 use crate::generated::{
-    ExprBytesLiteral, ExprCall, ExprCompare, ExprDict, ExprFString, ExprList, ExprName, ExprSet,
+    ExprBytesLiteral, ExprCompare, ExprDict, ExprFString, ExprList, ExprName, ExprSet,
     ExprStringLiteral, ExprTString, ExprTuple, PatternMatchAs, PatternMatchOr, StmtClassDef,
     StmtImportFrom,
 };
@@ -1511,28 +1511,6 @@ impl ExprStringLiteral {
             StringLiteralValueInner::Single(value) => Some(value),
             StringLiteralValueInner::Concatenated(_) => None,
         }
-    }
-}
-
-impl Ranged for ExprCall {
-    fn range(&self) -> TextRange {
-        TextRange::new(self.range_start, self.arguments.end())
-    }
-}
-
-#[expect(
-    clippy::missing_fields_in_debug,
-    reason = "`range_start` is represented by the reconstructed `range` field"
-)]
-impl fmt::Debug for ExprCall {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ExprCall")
-            .field("node_index", &self.node_index)
-            .field("range", &self.range())
-            .field("func", &self.func)
-            .field("arguments", &self.arguments)
-            .finish()
     }
 }
 
@@ -4511,7 +4489,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<ExprBoolOp>(), 40);
         assert_eq!(std::mem::size_of::<ExprBooleanLiteral>(), 16);
         assert_eq!(std::mem::size_of::<ExprBytesLiteral>(), 48);
-        assert_eq!(std::mem::size_of::<ExprCall>(), 40);
+        assert_eq!(std::mem::size_of::<ExprCall>(), 48);
         assert_eq!(std::mem::size_of::<ExprCompare>(), 48);
         assert_eq!(std::mem::size_of::<ExprDict>(), 40);
         assert_eq!(std::mem::size_of::<ExprDictComp>(), 48);
