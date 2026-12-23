@@ -9,7 +9,8 @@ use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 
 use ruff_db::Db;
-use ruff_db::files::{File, system_path_to_file};
+use ruff_db::diagnostic::Span;
+use ruff_db::files::{File, FileSource};
 use ruff_db::system::SystemPathBuf;
 use ruff_python_ast::script::ScriptSourceMap;
 use ruff_text_size::{TextRange, TextSize};
@@ -21,7 +22,7 @@ pub enum ValueSource {
     ///
     /// Ideally, we'd use [`ruff_db::files::File`] but we can't because the database hasn't been
     /// created when loading the configuration.
-    File(Arc<SystemPathBuf>),
+    File(Arc<FileSource>),
 
     /// Value loaded from inline metadata in a standalone script.
     ///
@@ -44,15 +45,9 @@ pub enum ValueSource {
 }
 
 impl ValueSource {
-    /// Resolves the file containing this setting, if its source is file-backed.
-    pub fn file(&self, db: &dyn Db) -> Option<File> {
-        match self {
-            ValueSource::File(path) => system_path_to_file(db, &**path).ok(),
-            ValueSource::ScriptMetadata(file) => Some(*file),
-            ValueSource::Cli => None,
-            ValueSource::Editor => None,
-            ValueSource::UvMetadata => None,
-        }
+    /// Identifies a configuration file loaded without a system file revision.
+    pub fn from_path(path: SystemPathBuf) -> Self {
+        Self::File(Arc::new(FileSource::unversioned(path)))
     }
 }
 
@@ -197,7 +192,20 @@ impl<T> RangedValue<T> {
         }
     }
 
-    pub fn range(&self) -> Option<TextRange> {
+    /// Returns the setting's location, omitting the range if its file has changed.
+    pub fn span(&self, db: &dyn Db) -> Option<Span> {
+        match &self.source {
+            ValueSource::File(source) => Some(source.span(db, self.range)),
+            ValueSource::ScriptMetadata(file) => {
+                Some(Span::from(*file).with_optional_range(self.range))
+            }
+            ValueSource::Cli | ValueSource::Editor | ValueSource::UvMetadata => None,
+        }
+    }
+
+    /// Returns the original range without checking if the file has changed.
+    /// Prefer [`Self::span`] when a database is available.
+    pub fn unverified_range(&self) -> Option<TextRange> {
         self.range
     }
 

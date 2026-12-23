@@ -1,6 +1,6 @@
 //! Runs uv commands and coordinates project and script environments.
 
-use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
+use ruff_db::diagnostic::{Annotation, Diagnostic};
 use ruff_db::system::System;
 use ruff_ranged_value::{RangedValue, ValueSource};
 use ty_combine::Combine;
@@ -88,11 +88,8 @@ pub(crate) fn add_uv_setting_info<T>(
     };
 
     let info = diagnostic.prepend_info(format_args!("ty uses uv to {purpose} because {reason}"));
-    if let Some(file) = source.file(db) {
-        info.annotate(
-            Annotation::primary(Span::from(file).with_optional_range(setting.range()))
-                .message("uv specified here"),
-        );
+    if let Some(span) = setting.span(db) {
+        info.annotate(Annotation::primary(span).message("uv specified here"));
     }
 }
 

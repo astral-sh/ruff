@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use ruff_db::files::FileSource;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use thiserror::Error;
 
@@ -18,14 +19,14 @@ impl ConfigurationFile {
         path: SystemPathBuf,
         system: &dyn System,
     ) -> Result<Self, ConfigurationFileError> {
-        let ty_toml_str = system.read_to_string(&path).map_err(|source| {
+        let (source, ty_toml_str) = FileSource::read(system, &path).map_err(|source| {
             ConfigurationFileError::FileReadError {
                 source,
                 path: path.clone(),
             }
         })?;
 
-        match Options::from_toml_str(&ty_toml_str, ValueSource::File(Arc::new(path.clone()))) {
+        match Options::from_toml_str(&ty_toml_str, ValueSource::File(Arc::new(source))) {
             Ok(options) => Ok(Self { path, options }),
             Err(error) => Err(ConfigurationFileError::InvalidTyToml {
                 source: Box::new(error),
@@ -49,14 +50,11 @@ impl ConfigurationFile {
             path = &ty_toml_path
         );
 
-        let Ok(ty_toml_str) = system.read_to_string(&ty_toml_path) else {
+        let Ok((source, ty_toml_str)) = FileSource::read(system, &ty_toml_path) else {
             return Ok(None);
         };
 
-        match Options::from_toml_str(
-            &ty_toml_str,
-            ValueSource::File(Arc::new(ty_toml_path.clone())),
-        ) {
+        match Options::from_toml_str(&ty_toml_str, ValueSource::File(Arc::new(source))) {
             Ok(options) => Ok(Some(Self {
                 path: ty_toml_path,
                 options,

@@ -246,6 +246,161 @@ fn workspace_pulls_settings_diagnostics_without_a_startup_push() -> Result<()> {
 }
 
 #[test]
+fn configuration_diagnostic_ranges_after_reload() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let pyproject = dedent(
+        r#"
+        [project]
+        requires-python = ">=3.11"
+
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
+    let source = dedent(
+        "
+        import sys
+        print(sys.last_exc)
+        ",
+    );
+    // The script inherits the same requirement but caches its own copy of the range.
+    let script = dedent(
+        "
+        # /// script
+        # dependencies = []
+        # ///
+        import sys
+        print(sys.last_exc)
+        ",
+    );
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace)),
+        )?
+        .with_file(manifest, &pyproject)?
+        .with_file("src/main.py", source)?
+        .with_file("src/script.py", script)?
+        .enable_diagnostic_related_information(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.workspace_diagnostic_request(None, None);
+    insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(initial), @"
+    file://<temp_dir>/src/main.py
+    	2:6..2:18[ERROR]: Module `sys` has no member `last_exc`
+
+    info: The member may be available on other Python versions or platforms
+    file://<temp_dir>/src/pyproject.toml
+    	5:0..5:12[WARNING]: Unknown rule `unknown-rule`. Did you mean `unknown-argument`?
+    file://<temp_dir>/src/script.py
+    	5:6..5:18[ERROR]: Module `sys` has no member `last_exc`
+
+    info: The member may be available on other Python versions or platforms
+    ");
+
+    // Move the rule without changing its value.
+    server.write_file(
+        manifest,
+        pyproject.replace("unknown-rule", "# Check this\nunknown-rule"),
+    )?;
+    server.did_change_watched_file(manifest, FileChangeType::Changed);
+    let moved =
+        condensed_workspace_diagnostic_snapshot(server.workspace_diagnostic_request(None, None));
+    insta::assert_snapshot!(moved, @"
+    file://<temp_dir>/src/main.py
+    	2:6..2:18[ERROR]: Module `sys` has no member `last_exc`
+
+    info: The member may be available on other Python versions or platforms
+    file://<temp_dir>/src/pyproject.toml
+    	6:0..6:12[WARNING]: Unknown rule `unknown-rule`. Did you mean `unknown-argument`?
+    file://<temp_dir>/src/script.py
+    	5:6..5:18[ERROR]: Module `sys` has no member `last_exc`
+
+    info: The member may be available on other Python versions or platforms
+    ");
+
+    // An environment refresh rebuilds the warning from the stored metadata.
+    let site_packages = SystemPath::new("src/site-packages");
+    std::fs::create_dir(server.file_path(site_packages))?;
+    server.did_change_watched_file(site_packages, FileChangeType::Created);
+    let refreshed = server.workspace_diagnostic_request(None, None);
+    assert_eq!(condensed_workspace_diagnostic_snapshot(refreshed), moved);
+
+    // Rediscovery fails. Keep checking against Python 3.11, but clear the warning
+    // and the link to the old requirement, whose range now starts inside `é`.
+    server.write_file(
+        manifest,
+        dedent(
+            r#"
+            [project]
+            description = "thé"
+            requires-python = ">=4"
+            "#,
+        ),
+    )?;
+    server.did_change_watched_file(manifest, FileChangeType::Changed);
+    let failed =
+        condensed_workspace_diagnostic_snapshot(server.workspace_diagnostic_request(None, None));
+    // FIXME: Report an error explaining why ty failed to reload the settings from `pyproject.toml`.
+    // See https://github.com/astral-sh/ty/issues/1805
+    insta::assert_snapshot!(failed, @"
+    file://<temp_dir>/src/main.py
+    	2:6..2:18[ERROR]: Module `sys` has no member `last_exc`
+
+    info: The member may be available on other Python versions or platforms
+    file://<temp_dir>/src/script.py
+    	5:6..5:18[ERROR]: Module `sys` has no member `last_exc`
+
+    info: The member may be available on other Python versions or platforms
+    ");
+
+    std::fs::remove_dir(server.file_path(site_packages))?;
+    server.did_change_watched_file(site_packages, FileChangeType::Deleted);
+    let refreshed = server.workspace_diagnostic_request(None, None);
+    assert_eq!(condensed_workspace_diagnostic_snapshot(refreshed), failed);
+
+    Ok(())
+}
+
+#[test]
+fn script_inherits_invalid_environment_after_failed_reload() -> Result<()> {
+    let config = SystemPath::new("ty.toml");
+    let script = dedent(
+        "
+        # /// script
+        # dependencies = []
+        # ///
+        print(missing)
+        ",
+    );
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("."),
+            Some(ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace)),
+        )?
+        .with_file(config, r#"environment.python = ".venv""#)?
+        .with_file("script.py", script)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let message = server.await_notification::<lsp_types::ShowMessageNotification>();
+    assert_eq!(message.kind, lsp_types::MessageType::Error);
+
+    let initial = server.workspace_diagnostic_request(None, None);
+    let previous_result_ids = extract_result_ids_from_response(&initial);
+
+    // The missing environment still prevents checking the script, but we can't
+    // diagnose a setting that may no longer exist in the edited configuration.
+    server.write_file(config, r#"environment.python = ""#)?;
+    server.did_change_watched_file(config, FileChangeType::Changed);
+    let cleared = server.workspace_diagnostic_request(None, Some(previous_result_ids));
+    insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(cleared), @"file://<temp_dir>/script.py");
+
+    Ok(())
+}
+
+#[test]
 fn workspace_reports_unused_binding_hint_tag() -> Result<()> {
     let _filter = filter_result_id();
 

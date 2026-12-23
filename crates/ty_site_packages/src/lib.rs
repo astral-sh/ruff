@@ -21,6 +21,7 @@ use std::{fmt, sync::Arc};
 use annotate_snippets::{AnnotationKind, Level, Renderer, Snippet};
 use camino::Utf8Component;
 use indexmap::IndexSet;
+use ruff_db::files::FileSource;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_python_ast::PythonVersion;
 use ruff_python_trivia::Cursor;
@@ -164,7 +165,9 @@ impl SitePackagesPaths {
             source: primary_site_packages
                 .settings_diagnostic_path
                 .clone()
-                .map(|path| PythonVersionFileSource::new(Arc::new(path), None)),
+                .map(|path| {
+                    PythonVersionFileSource::new(Arc::new(FileSource::unversioned(path)), None)
+                }),
         };
 
         Some(PythonVersionWithSource { version, source })
@@ -758,7 +761,7 @@ impl VirtualEnvironment {
         let pyvenv_cfg_path = path.join("pyvenv.cfg");
         tracing::debug!("Attempting to parse virtual environment metadata at '{pyvenv_cfg_path}'");
 
-        let pyvenv_cfg = match system.read_to_string(&pyvenv_cfg_path) {
+        let (pyvenv_source, pyvenv_cfg) = match FileSource::read(system, &pyvenv_cfg_path) {
             Ok(pyvenv_cfg) => pyvenv_cfg,
             Err(err) => {
                 return Err(SitePackagesDiscoveryError::NoPyvenvCfgFile(
@@ -856,7 +859,7 @@ impl VirtualEnvironment {
             let (major, minor) = (version_info_parts.next()?, version_info_parts.next()?);
             let version = PythonVersion::try_from((major, minor)).ok()?;
             let source = PythonVersionSource::PyvenvCfgFile(PythonVersionFileSource::new(
-                Arc::new(pyvenv_cfg_path),
+                Arc::new(pyvenv_source),
                 Some(range),
             ));
             Some(PythonVersionWithSource { version, source })
@@ -1442,16 +1445,19 @@ fn display_error(
         Ok(())
     };
 
-    let SysPrefixPathOrigin::ConfigFileSetting(config_file_path, Some(setting_range)) =
+    let SysPrefixPathOrigin::ConfigFileSetting(config_file, Some(setting_range)) =
         sys_prefix_origin
     else {
         return fallback();
     };
 
-    let Ok(config_file_source) = system.read_to_string(config_file_path) else {
+    // The CLI can format this error before a database exists. On a later environment
+    // refresh, the setting may come from an older revision of the configuration file.
+    let Some(config_file_source) = config_file.read_if_current(system, *setting_range) else {
         return fallback();
     };
 
+    let config_file_path = config_file.as_path();
     let index = LineIndex::from_source_text(&config_file_source);
     let source = SourceCode::new(&config_file_source, &index);
 
@@ -2175,7 +2181,7 @@ impl Deref for SysPrefixPath {
 #[derive(Debug, PartialEq, Eq, Clone, get_size2::GetSize)]
 pub enum SysPrefixPathOrigin {
     /// The `sys.prefix` path came from a configuration file setting: `pyproject.toml` or `ty.toml`
-    ConfigFileSetting(Arc<SystemPathBuf>, Option<TextRange>),
+    ConfigFileSetting(Arc<FileSource>, Option<TextRange>),
     /// The `sys.prefix` path came from a standalone script's inline metadata.
     ScriptMetadataSetting,
     /// The `sys.prefix` path came from a `--python` CLI flag
@@ -3268,7 +3274,7 @@ mod tests {
             PythonVersionSource::InstallationDirectoryLayout {
                 site_packages_parent_dir: Box::from("python3.16"),
                 source: Some(PythonVersionFileSource::new(
-                    Arc::new(self_pyvenv_cfg),
+                    Arc::new(FileSource::unversioned(self_pyvenv_cfg)),
                     None
                 )),
             }

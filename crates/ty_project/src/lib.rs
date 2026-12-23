@@ -105,8 +105,10 @@ pub struct Project {
     indexing_mode: ProjectIndexing,
 
     /// Diagnostics that were generated when resolving the project settings.
-    #[returns(deref)]
-    settings_diagnostics: Vec<OptionDiagnostic>,
+    /// `None` while a configuration reload is pending or has failed. In that case the
+    /// retained metadata can still resolve the environment, but its ranges are stale.
+    #[returns(ref)]
+    settings_diagnostics: Option<Vec<OptionDiagnostic>>,
 
     /// The check mode requested by the caller.
     ///
@@ -223,7 +225,7 @@ impl Project {
             Box::new(metadata),
             Box::new(settings),
             program_settings,
-            settings_diagnostics,
+            Some(settings_diagnostics),
         )
         .durability(Durability::MEDIUM)
         .open_fileset_durability(Durability::LOW)
@@ -397,15 +399,20 @@ impl Project {
     }
 
     /// Rediscovers this project from `path` and applies its metadata and settings.
-    /// If discovery fails, the project is left unchanged.
+    /// If discovery fails, keep the last usable settings but discard stale diagnostics.
     fn rediscover(
         self,
         db: &mut dyn Db,
         path: &SystemPath,
         workspace: uv::UvWorkspace,
     ) -> Result<ProjectReloadResult, ProjectMetadataError> {
-        let metadata = self.metadata(db).rediscover(db.system(), path, workspace)?;
-        Ok(self.apply_rediscovered_metadata(db, metadata))
+        match self.metadata(db).rediscover(db.system(), path, workspace) {
+            Ok(metadata) => Ok(self.apply_rediscovered_metadata(db, metadata)),
+            Err(error) => {
+                self.clear_settings_diagnostics(db);
+                Err(error)
+            }
+        }
     }
 
     fn apply_rediscovered_metadata(
@@ -475,9 +482,7 @@ impl Project {
             (false, root_changed)
         };
 
-        if self.settings_diagnostics(db) != settings_diagnostics {
-            self.set_settings_diagnostics(db).to(settings_diagnostics);
-        }
+        self.update_settings_diagnostics(db, settings_diagnostics);
 
         if files_changed {
             // The project file set only depends on the project root, explicit check paths,
@@ -487,9 +492,10 @@ impl Project {
             self.reload_files(db);
         }
 
-        if metadata_changed {
-            self.set_metadata(db).to(Box::new(metadata));
-        }
+        // Always store the new metadata because `RangedValue` equality ignores source ranges.
+        // An environment refresh rebuilds diagnostics from these options and needs the latest
+        // ranges even when the option values haven't changed.
+        self.set_metadata(db).to(Box::new(metadata));
 
         if metadata_changed || settings_changed {
             ProjectReloadResult::Changed { files_changed }
@@ -498,17 +504,27 @@ impl Project {
         }
     }
 
+    /// Whether diagnostics can be reported against the project's configuration.
+    fn has_current_configuration(self, db: &dyn Db) -> bool {
+        self.settings_diagnostics(db).is_some()
+    }
+
+    /// Discard diagnostics that refer to the previous configuration file contents.
+    fn clear_settings_diagnostics(self, db: &mut dyn Db) {
+        if self.has_current_configuration(db) {
+            self.set_settings_diagnostics(db).to(None);
+        }
+    }
+
     /// Replace stored settings diagnostics after recomputing program settings.
-    ///
-    /// This is used when a change affects [`ty_python_core::program::ProgramSettings`] without
-    /// reloading the full project.
     fn update_settings_diagnostics(
         self,
         db: &mut dyn Db,
         settings_diagnostics: Vec<OptionDiagnostic>,
     ) {
-        if self.settings_diagnostics(db) != settings_diagnostics {
-            self.set_settings_diagnostics(db).to(settings_diagnostics);
+        if self.settings_diagnostics(db).as_ref() != Some(&settings_diagnostics) {
+            self.set_settings_diagnostics(db)
+                .to(Some(settings_diagnostics));
         }
     }
 
@@ -890,6 +906,8 @@ impl Project {
         });
 
         self.settings_diagnostics(db)
+            .as_deref()
+            .unwrap_or_default()
             .iter()
             .map(OptionDiagnostic::to_diagnostic)
             .chain(uv_diagnostic)

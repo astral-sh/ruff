@@ -1,5 +1,4 @@
 use std::assert_matches;
-use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use camino::Utf8Path;
@@ -217,7 +216,7 @@ fn parse<'s>(
     source: &'s str,
 ) -> anyhow::Result<parser::MarkdownTestSuite<'s, Options>> {
     let _guard = ValueSourceGuard::new(
-        ValueSource::File(Arc::new(SystemPathBuf::from(short_title))),
+        ValueSource::from_path(SystemPathBuf::from(short_title)),
         false,
     );
     parser::parse::<Options>(short_title, source, |_| Ok(()))
