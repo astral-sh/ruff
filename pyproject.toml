@@ -364,16 +364,8 @@ select = [
 ]
 
 ignore = [
-    # only relevant if you run a script with `python -0`,
-    # which seems unlikely for any of the scripts in this repo
-    "assert-false",
-    # Leave it to the formatter to split long lines and
-    # the judgement of all of us.
-    "line-too-long",
     # This is often more readable in our scripts.
     "repeated-append",
-    # Less explicit and less clear.
-    "path-constructor-current-directory"
 ]
 
 [tool.ruff.lint.per-file-ignores]

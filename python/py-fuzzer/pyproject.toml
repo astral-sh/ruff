@@ -85,10 +85,7 @@ select = [
     "RUF",
 ]
 ignore = [
-    # only relevant if you run a script with `python -0`,
-    "assert-false",
-    # These are enforced by, or incompatible with, the ruff formatter:
-    "whitespace-before-punctuation",
+    # Leave line wrapping to the formatter.
     "line-too-long",
 ]
 unfixable = [
