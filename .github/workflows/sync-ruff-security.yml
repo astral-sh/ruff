@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Get ruff-security token
         id: token
-        uses: astral-sh/github-actions/simple-token-service@1f38da9f7d2104435e18d27ab58c8f32450168cb # 2026.12.18
+        uses: astral-sh/github-actions/simple-token-service@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21
         with:
           exchange-url: ${{ secrets.STS_API_URL }}/exchange
           audience: ${{ secrets.STS_API_URL }}
@@ -35,7 +35,7 @@ jobs:
             workflows: write
 
       - name: Sync main
-        uses: astral-sh/github-actions/fast-forward-main@1f38da9f7d2104435e18d27ab58c8f32450168cb # 2026.12.18
+        uses: astral-sh/github-actions/fast-forward-main@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21
         with:
           destination-repository: ${{ steps.token.outputs.repository }}
           token: ${{ steps.token.outputs.token }}

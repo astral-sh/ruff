@@ -186,7 +186,7 @@ def check_ty(code: str, *, ty_executable: Path, timeout_seconds: float) -> Check
     """
     with tempfile.TemporaryDirectory() as tempdir:
         input_file = Path(tempdir, "input.py")
-        input_file.write_text(code)
+        input_file.write_text(code, encoding="utf-8")
         command: list[str | Path] = [
             ty_executable,
             "check",

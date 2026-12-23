@@ -101,7 +101,7 @@ def main() -> None:
         version_parts = [int(part) for part in version.split(".")]
         new_version = f"{version_parts[0]}.{version_parts[1]}.{version_parts[2] + 1}"
 
-        contents = manifest.read_text()
+        contents = manifest.read_text(encoding="utf-8")
         contents = contents.replace(
             'version = "' + version + '"',
             'version = "' + new_version + '"',
@@ -109,7 +109,7 @@ def main() -> None:
         )
 
         version_changes[name] = (version, new_version)
-        manifest.write_text(contents)
+        manifest.write_text(contents, encoding="utf-8")
 
     # Update all the pins in the workspace root.
     for name, (old_version, new_version) in version_changes.items():

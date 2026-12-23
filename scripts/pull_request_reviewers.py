@@ -106,7 +106,7 @@ def parse_state(contents: str) -> State:
 
 def load_state(path: Path) -> State:
     if path.exists():
-        return parse_state(path.read_text())
+        return parse_state(path.read_text(encoding="utf-8"))
     return {}
 
 
@@ -195,7 +195,9 @@ def main() -> None:
         parser.error("The pull request number must be positive.")
     if not args.dry_run and args.output is None:
         parser.error("--output is required when requesting a review.")
-    pools = parse_pools(Path(".github/pr-reviewer-pools.toml").read_text())
+    pools = parse_pools(
+        Path(".github/pr-reviewer-pools.toml").read_text(encoding="utf-8")
+    )
     state = load_state(args.state)
     assign_reviewer(
         args.pull_request, args.head_sha, pools, state, dry_run=args.dry_run

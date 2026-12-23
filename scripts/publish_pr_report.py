@@ -438,7 +438,7 @@ def main() -> None:
         dry_run=args.dry_run,
     )
     if comment_id is not None and (output := os.environ.get("GITHUB_OUTPUT", "")):
-        with Path(output).open("a") as file:
+        with Path(output).open("a", encoding="utf-8") as file:
             file.write(f"comment-id={comment_id:d}\n")
 
 
