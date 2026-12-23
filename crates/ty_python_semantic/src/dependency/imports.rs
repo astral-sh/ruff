@@ -1,13 +1,13 @@
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
-use ruff_python_ast::statement_visitor::{StatementVisitor, walk_stmt};
+use ruff_python_ast::visitor::{self, Visitor};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
     ImportingFile, Module, ModuleName, SearchPath, resolve_module, resolve_real_shadowable_module,
 };
 use ty_python_core::ProgramFile;
 
-use crate::types::Type;
+use crate::types::{KnownFunction, Type};
 use crate::{Db, HasType, SemanticModel};
 
 use super::imported_submodule;
@@ -40,21 +40,18 @@ pub(super) fn collect_imports<'db>(
 struct ImportCollector<'db, 'ast> {
     model: SemanticModel<'db>,
     importing_file: ImportingFile<'db>,
-    /// Plain imports resolve identically across scopes. Each `from` import has its own bindings.
+    /// Plain and dynamic imports resolve identically across scopes. Each `from` import
+    /// has its own bindings.
     seen_plain_imports: FxHashSet<&'ast str>,
     imports: ImportedModules<'db>,
 }
 
-impl<'ast> StatementVisitor<'ast> for ImportCollector<'_, 'ast> {
+impl<'ast> Visitor<'ast> for ImportCollector<'_, 'ast> {
     fn visit_stmt(&mut self, stmt: &'ast ast::Stmt) {
         match stmt {
             ast::Stmt::Import(import) => {
                 for alias in &import.names {
-                    if self.seen_plain_imports.insert(alias.name.as_str())
-                        && let Some(name) = ModuleName::new(&alias.name)
-                    {
-                        self.record(name, &[]);
-                    }
+                    self.record_plain_import(alias.name.as_str());
                 }
             }
             ast::Stmt::ImportFrom(import) => {
@@ -64,12 +61,60 @@ impl<'ast> StatementVisitor<'ast> for ImportCollector<'_, 'ast> {
                     self.record(name, &import.names);
                 }
             }
-            _ => walk_stmt(self, stmt),
+            _ => visitor::walk_stmt(self, stmt),
         }
+    }
+
+    fn visit_expr(&mut self, expr: &'ast ast::Expr) {
+        if let ast::Expr::Call(call) = expr
+            && let Some(ast::Expr::StringLiteral(name)) =
+                call.arguments.find_argument_value("name", 0)
+            && self.is_supported_import_call(call)
+        {
+            self.record_plain_import(name.value.to_str());
+        }
+
+        visitor::walk_expr(self, expr);
     }
 }
 
-impl<'db> ImportCollector<'db, '_> {
+impl<'db, 'ast> ImportCollector<'db, 'ast> {
+    fn record_plain_import(&mut self, name: &'ast str) {
+        if self.seen_plain_imports.insert(name)
+            && let Some(name) = ModuleName::new(name)
+        {
+            self.record(name, &[]);
+        }
+    }
+
+    fn is_supported_import_call(&self, call: &ast::ExprCall) -> bool {
+        // An alias can hide an import function, and a local function can share its name.
+        let Some(Type::FunctionLiteral(function)) = call.func.inferred_type(&self.model) else {
+            return false;
+        };
+
+        match function.known(self.model.db()) {
+            Some(KnownFunction::ImportModule) => true,
+            Some(KnownFunction::DunderImport) => {
+                // Only an absolute import uses the literal name as written. We can assume the
+                // default level of zero only if neither `*args` nor `**kwargs` can supply it.
+                match call.arguments.find_argument_value("level", 4) {
+                    None => !call
+                        .arguments
+                        .iter_source_order()
+                        .any(ast::ArgOrKeyword::is_variadic),
+                    Some(ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
+                        value: ast::Number::Int(level),
+                        ..
+                    })) => *level == 0,
+                    Some(ast::Expr::BooleanLiteral(level)) => !level.value,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn record_parents(&mut self, name: &ModuleName) -> Option<&'db SearchPath> {
         let db = self.model.db();
         let mut nearest_parent = None;
@@ -225,6 +270,56 @@ mod tests {
     use crate::dependency::DependencyMetadata;
 
     use super::collect_imports;
+
+    #[test]
+    fn dynamic_imports_distinguish_literal_and_unknown_names() -> anyhow::Result<()> {
+        let db = TestDbBuilder::new()
+            .with_file("/src/helper.py", "")
+            .with_file("/src/other.py", "")
+            .with_file(
+                "/src/loader.py",
+                "from importlib import import_module as load\n",
+            )
+            .with_file(
+                "/src/main.py",
+                concat!(
+                    "from loader import load\n",
+                    "def f(name, children, args):\n",
+                    "    __import__(name)\n",
+                    "    load(name='helper', package=__package__)\n",
+                    "    __import__('other', globals(), locals(), [], 0)\n",
+                    "    __import__('native', fromlist=children)\n",
+                    "    __import__('relative', level=1)\n",
+                    "    __import__('unpacked', *args)\n",
+                    "def import_module(name): pass\n",
+                    "import_module('shadowed')\n",
+                ),
+            )
+            .build()?;
+
+        let file = system_path_to_file(&db, "/src/main.py")?;
+        let imports = collect_imports(&db, db.program_file(file));
+
+        assert_eq!(
+            imports
+                .modules
+                .iter()
+                .map(|module| module.name(&db).as_str())
+                .sorted_unstable()
+                .collect::<Vec<_>>(),
+            ["helper", "loader", "other"]
+        );
+        assert_eq!(
+            imports
+                .unresolved
+                .iter()
+                .map(ModuleName::as_str)
+                .collect::<Vec<_>>(),
+            ["native"]
+        );
+
+        Ok(())
+    }
 
     #[test]
     fn import_targets_follow_bindings_across_scopes() -> anyhow::Result<()> {
