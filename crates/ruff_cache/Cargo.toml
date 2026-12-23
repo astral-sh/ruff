@@ -12,7 +12,6 @@ license = { workspace = true }
 
 [dependencies]
 char_str = { workspace = true }
-filetime = { workspace = true }
 glob = { workspace = true }
 globset = { workspace = true }
 itertools = { workspace = true }

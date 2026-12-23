@@ -4,12 +4,12 @@ use std::iter::FusedIterator;
 use std::sync::{Arc, RwLock, RwLockWriteGuard};
 
 use camino::{Utf8Path, Utf8PathBuf};
-use filetime::FileTime;
 use rustc_hash::FxHashMap;
 
+use crate::SystemTime;
 use crate::system::{
     DirectoryEntry, FileType, Metadata, Result, SystemPath, SystemPathBuf, SystemVirtualPath,
-    SystemVirtualPathBuf, file_time_now, walk_directory,
+    SystemVirtualPathBuf, walk_directory,
 };
 
 use super::walk_directory::{
@@ -171,7 +171,7 @@ impl MemoryFileSystem {
                 let parent = entry.key().parent().map(Utf8Path::to_path_buf);
                 entry.insert(Entry::File(File {
                     content: Box::default(),
-                    last_modified: file_time_now(),
+                    last_modified: SystemTime::now(),
                 }));
                 if let Some(parent) = parent {
                     touch_directory(&mut by_path, &parent);
@@ -199,7 +199,7 @@ impl MemoryFileSystem {
         let normalized = self.normalize_path(path.as_ref());
         let file = get_or_create_file(&mut by_path, &normalized)?;
         file.content = content.as_ref().to_vec().into_boxed_slice();
-        file.last_modified = file_time_now();
+        file.last_modified = SystemTime::now();
 
         Ok(())
     }
@@ -256,7 +256,7 @@ impl MemoryFileSystem {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(File {
                     content,
-                    last_modified: file_time_now(),
+                    last_modified: SystemTime::now(),
                 });
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
@@ -315,7 +315,7 @@ impl MemoryFileSystem {
         let mut by_path = self.inner.by_path.write().unwrap();
         let normalized = self.normalize_path(path.as_ref());
 
-        get_or_create_file(&mut by_path, &normalized)?.last_modified = file_time_now();
+        get_or_create_file(&mut by_path, &normalized)?.last_modified = SystemTime::now();
 
         Ok(())
     }
@@ -457,12 +457,12 @@ impl Entry {
 #[derive(Debug)]
 struct File {
     content: Box<[u8]>,
-    last_modified: FileTime,
+    last_modified: SystemTime,
 }
 
 #[derive(Debug)]
 struct Directory {
-    last_modified: FileTime,
+    last_modified: SystemTime,
 }
 
 fn not_found() -> std::io::Error {
@@ -488,7 +488,7 @@ fn create_dir_all(
         let entry = paths.entry(path.clone()).or_insert_with(|| {
             inserted = true;
             Entry::Directory(Directory {
-                last_modified: file_time_now(),
+                last_modified: SystemTime::now(),
             })
         });
 
@@ -506,7 +506,7 @@ fn create_dir_all(
 
 fn touch_directory(paths: &mut RwLockWriteGuard<BTreeMap<Utf8PathBuf, Entry>>, path: &Utf8Path) {
     if let Some(Entry::Directory(directory)) = paths.get_mut(path) {
-        directory.last_modified = file_time_now();
+        directory.last_modified = SystemTime::now();
     }
 }
 
@@ -531,7 +531,7 @@ fn get_or_create_file<'a>(
     let entry = paths.entry(normalized.to_path_buf()).or_insert_with(|| {
         Entry::File(File {
             content: Box::default(),
-            last_modified: file_time_now(),
+            last_modified: SystemTime::now(),
         })
     });
 

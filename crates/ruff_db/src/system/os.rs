@@ -12,7 +12,6 @@ use crate::system::{
     Command, CommandExecutor, DirectoryEntry, FileType, Metadata, Result, System, SystemPath,
     SystemPathBuf, SystemVirtualPath, WhichError, WhichResult, WritableSystem,
 };
-use filetime::FileTime;
 use ruff_notebook::{Notebook, NotebookError};
 use std::num::NonZeroUsize;
 use std::process::Output;
@@ -71,10 +70,9 @@ impl OsSystem {
 impl System for OsSystem {
     fn path_metadata(&self, path: &SystemPath) -> Result<Metadata> {
         let metadata = path.as_std_path().metadata()?;
-        let last_modified = FileTime::from_last_modification_time(&metadata);
 
         Ok(Metadata {
-            revision: last_modified.into(),
+            revision: metadata.modified()?.into(),
             permissions: Self::permissions(&metadata),
             file_type: metadata.file_type().into(),
         })

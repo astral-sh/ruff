@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, anyhow};
 use insta::assert_snapshot;
@@ -12,7 +12,6 @@ use ruff_db::files::{File, FileError, system_path_to_file};
 use ruff_db::source::source_text;
 use ruff_db::system::{
     OsSystem, System, SystemPath, SystemPathBuf, TestSystem, UserConfigDirectoryOverrideGuard,
-    file_time_now,
 };
 use ruff_python_ast::PythonVersion;
 use ruff_python_trivia::textwrap::dedent;
@@ -671,8 +670,7 @@ fn write_file(path: impl AsRef<SystemPath>, content: &str) -> anyhow::Result<()>
 fn update_file(path: impl AsRef<SystemPath>, content: &str) -> anyhow::Result<()> {
     let path = path.as_ref().as_std_path();
 
-    let metadata = path.metadata()?;
-    let last_modified_time = filetime::FileTime::from_last_modification_time(&metadata);
+    let last_modified_time = path.metadata()?.modified()?;
 
     let mut file = std::fs::OpenOptions::new()
         .create(false)
@@ -684,15 +682,13 @@ fn update_file(path: impl AsRef<SystemPath>, content: &str) -> anyhow::Result<()
     loop {
         file.sync_all()?;
 
-        let modified_time = filetime::FileTime::from_last_modification_time(&path.metadata()?);
-
-        if modified_time != last_modified_time {
+        if path.metadata()?.modified()? != last_modified_time {
             break Ok(());
         }
 
         std::thread::sleep(Duration::from_nanos(10));
 
-        filetime::set_file_handle_times(&file, None, Some(file_time_now()))?;
+        file.set_modified(SystemTime::now())?;
     }
 }
 
