@@ -210,31 +210,18 @@ Module(
   |
 1 | def __debug__(): ...  # function name
   |     ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-2 | def f[__debug__](): ...  # type parameter name
-3 | def f(__debug__): ...  # parameter name
-  |
 
 
   |
-1 | def __debug__(): ...  # function name
 2 | def f[__debug__](): ...  # type parameter name
   |       ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-3 | def f(__debug__): ...  # parameter name
-4 | lambda __debug__: 0  # lambda parameter name
-  |
 
 
   |
-1 | def __debug__(): ...  # function name
-2 | def f[__debug__](): ...  # type parameter name
 3 | def f(__debug__): ...  # parameter name
   |       ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-4 | lambda __debug__: 0  # lambda parameter name
-  |
 
 
   |
-2 | def f[__debug__](): ...  # type parameter name
-3 | def f(__debug__): ...  # parameter name
 4 | lambda __debug__: 0  # lambda parameter name
   |        ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`

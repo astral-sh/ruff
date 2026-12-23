@@ -77,6 +77,5 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | try: ...
 2 | except Exception as __debug__: ...
   |                     ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`

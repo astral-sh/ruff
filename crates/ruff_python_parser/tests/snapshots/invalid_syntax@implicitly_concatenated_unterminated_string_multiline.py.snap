@@ -213,41 +213,20 @@ Module(
 ## Errors
 
   |
-1 | (
-2 |     'hello'
 3 |     f'world {x}
   |                ^ Syntax Error: f-string: missing closing quote
-4 | )
-5 | 1 + 1
-  |
 
 
   |
-2 |     'hello'
-3 |     f'world {x}
 4 | )
   | ^ Syntax Error: Expected an element of or the end of the f-string
-5 | 1 + 1
-6 | (
-  |
 
 
   |
-2 |     'hello'
-3 |     f'world {x}
 4 | )
   |  ^ Syntax Error: Expected `)`, found newline
-5 | 1 + 1
-6 | (
-7 |     'first'
+
+
   |
-
-
-   |
- 6 | (
- 7 |     'first'
- 8 |     'second
-   |     ^^^^^^^ Syntax Error: missing closing quote in string literal
- 9 |     f'third'
-10 | )
-   |
+8 |     'second
+  |     ^^^^^^^ Syntax Error: missing closing quote in string literal

@@ -198,26 +198,15 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.14"}
-2 | # Starred expression inside t-string has a minimum precedence of bitwise or.
 3 | t"{*}"
   |     ^ Syntax Error: Expected an expression
-4 | t"{*x and y}"
-5 | t"{*yield x}"
-  |
 
 
   |
-2 | # Starred expression inside t-string has a minimum precedence of bitwise or.
-3 | t"{*}"
 4 | t"{*x and y}"
   |     ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-5 | t"{*yield x}"
-  |
 
 
   |
-3 | t"{*}"
-4 | t"{*x and y}"
 5 | t"{*yield x}"
   |     ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

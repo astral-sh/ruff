@@ -147,32 +147,19 @@ Module(
   |
 1 | type x = *y
   |          ^^ Syntax Error: Starred expression cannot be used here
-2 | type x = yield y
-3 | type x = yield from y
-  |
 
 
   |
-1 | type x = *y
 2 | type x = yield y
   |          ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-3 | type x = yield from y
-4 | type x = x := 1
-  |
 
 
   |
-1 | type x = *y
-2 | type x = yield y
 3 | type x = yield from y
   |          ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-4 | type x = x := 1
-  |
 
 
   |
-2 | type x = yield y
-3 | type x = yield from y
 4 | type x = x := 1
   |            ^^ Syntax Error: Expected a statement
 
@@ -180,18 +167,10 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | type x = *y
 2 | type x = yield y
   |          ^^^^^^^ Syntax Error: yield expression cannot be used within a type alias
-3 | type x = yield from y
-4 | type x = x := 1
-  |
 
 
   |
-1 | type x = *y
-2 | type x = yield y
 3 | type x = yield from y
   |          ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a type alias
-4 | type x = x := 1
-  |

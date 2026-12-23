@@ -154,28 +154,18 @@ Module(
   |
 1 | f"{x! s}"
   |      ^ Syntax Error: f-string: conversion type must come right after the exclamation mark
-2 | t"{x! s}"
-3 | f"{x! z}"
-  |
 
 
   |
-1 | f"{x! s}"
 2 | t"{x! s}"
   |      ^ Syntax Error: t-string: conversion type must come right after the exclamation mark
-3 | f"{x! z}"
-  |
 
 
   |
-1 | f"{x! s}"
-2 | t"{x! s}"
 3 | f"{x! z}"
   |      ^ Syntax Error: f-string: conversion type must come right after the exclamation mark
 
 
   |
-1 | f"{x! s}"
-2 | t"{x! s}"
 3 | f"{x! z}"
   |       ^ Syntax Error: f-string: invalid conversion character

@@ -213,26 +213,15 @@ Module(
 ## Errors
 
   |
-1 | match x:
 2 |     case y if *a: ...
   |               ^^ Syntax Error: Starred expression cannot be used here
-3 | match x:
-4 |     case y if (*a): ...
-  |
 
 
   |
-2 |     case y if *a: ...
-3 | match x:
 4 |     case y if (*a): ...
   |                ^^ Syntax Error: Starred expression cannot be used here
-5 | match x:
-6 |     case y if yield x: ...
-  |
 
 
   |
-4 |     case y if (*a): ...
-5 | match x:
 6 |     case y if yield x: ...
   |               ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

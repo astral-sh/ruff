@@ -107,15 +107,10 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.14"}
 2 | t"{x!123}"
   |      ^^^ Syntax Error: t-string: invalid conversion character
-3 | t"{x!'a'}"
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.14"}
-2 | t"{x!123}"
 3 | t"{x!'a'}"
   |      ^^^ Syntax Error: t-string: invalid conversion character

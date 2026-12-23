@@ -86,27 +86,15 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"mode": "ipython"}
 2 | with a, ?b
   |         ^ Syntax Error: Expected `,`, found `?`
-3 | ?
-4 | x = 1
-  |
 
 
   |
-1 | # parse_options: {"mode": "ipython"}
 2 | with a, ?b
   |           ^ Syntax Error: Expected `:`, found newline
-3 | ?
-4 | x = 1
-  |
 
 
   |
-1 | # parse_options: {"mode": "ipython"}
-2 | with a, ?b
 3 | ?
   | ^ Syntax Error: Expected an indented block after `with` statement
-4 | x = 1
-  |

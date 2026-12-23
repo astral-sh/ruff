@@ -73,11 +73,8 @@ Module(
   |
 1 | 'hello \N{INVALID} world'
   |           ^^^^^^^ Syntax Error: Got unexpected unicode
-2 | """hello \N{INVALID} world"""
-  |
 
 
   |
-1 | 'hello \N{INVALID} world'
 2 | """hello \N{INVALID} world"""
   |             ^^^^^^^ Syntax Error: Got unexpected unicode

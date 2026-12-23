@@ -106,16 +106,10 @@ Module(
 ## Errors
 
   |
-5 | if call(f'''{x:.3f
 6 | '''
   | ^^^ Syntax Error: f-string: expecting `}`
-7 |     pass
-  |
 
 
   |
-5 | if call(f'''{x:.3f
 6 | '''
   |    ^ Syntax Error: Expected `)`, found newline
-7 |     pass
-  |

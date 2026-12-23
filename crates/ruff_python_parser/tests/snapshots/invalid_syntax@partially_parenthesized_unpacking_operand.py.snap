@@ -153,21 +153,13 @@ Module(
   |
 1 | {**(x) or {}}
   |    ^^^^^^^^^ Syntax Error: Boolean expression cannot be used here
-2 | {**(x) < y}
-3 | (*(x) or (),)
-  |
 
 
   |
-1 | {**(x) or {}}
 2 | {**(x) < y}
   |    ^^^^^^^ Syntax Error: Comparison expression cannot be used here
-3 | (*(x) or (),)
-  |
 
 
   |
-1 | {**(x) or {}}
-2 | {**(x) < y}
 3 | (*(x) or (),)
   |   ^^^^^^^^^ Syntax Error: Boolean expression cannot be used here

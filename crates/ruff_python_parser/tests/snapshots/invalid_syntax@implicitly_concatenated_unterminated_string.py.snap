@@ -193,15 +193,8 @@ Module(
   |
 1 | 'hello' 'world
   |         ^^^^^^ Syntax Error: missing closing quote in string literal
-2 | 1 + 1
-3 | 'hello' f'world {x}
-  |
 
 
   |
-1 | 'hello' 'world
-2 | 1 + 1
 3 | 'hello' f'world {x}
   |                    ^ Syntax Error: f-string: missing closing quote
-4 | 2 + 2
-  |

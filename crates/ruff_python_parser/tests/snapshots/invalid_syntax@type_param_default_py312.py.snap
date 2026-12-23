@@ -426,65 +426,35 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.12"}
 2 | type X[T = int] = int
   |          ^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)
-3 | def f[T = int](): ...
-4 | class C[T = int](): ...
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.12"}
-2 | type X[T = int] = int
 3 | def f[T = int](): ...
   |         ^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)
-4 | class C[T = int](): ...
-5 | class D[S, T = int, U = uint](): ...
-  |
 
 
   |
-2 | type X[T = int] = int
-3 | def f[T = int](): ...
 4 | class C[T = int](): ...
   |           ^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)
-5 | class D[S, T = int, U = uint](): ...
-6 | type X[*Ts = *tuple[int]] = int
-  |
 
 
   |
-3 | def f[T = int](): ...
-4 | class C[T = int](): ...
 5 | class D[S, T = int, U = uint](): ...
   |              ^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)
-6 | type X[*Ts = *tuple[int]] = int
-7 | type Y[**P = [int]] = int
-  |
 
 
   |
-3 | def f[T = int](): ...
-4 | class C[T = int](): ...
 5 | class D[S, T = int, U = uint](): ...
   |                       ^^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)
-6 | type X[*Ts = *tuple[int]] = int
-7 | type Y[**P = [int]] = int
-  |
 
 
   |
-4 | class C[T = int](): ...
-5 | class D[S, T = int, U = uint](): ...
 6 | type X[*Ts = *tuple[int]] = int
   |            ^^^^^^^^^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)
-7 | type Y[**P = [int]] = int
-  |
 
 
   |
-5 | class D[S, T = int, U = uint](): ...
-6 | type X[*Ts = *tuple[int]] = int
 7 | type Y[**P = [int]] = int
   |            ^^^^^^^ Syntax Error: Cannot set default type for a type parameter on Python 3.12 (syntax was added in Python 3.13)

@@ -205,25 +205,13 @@ Module(
   |
 1 | match (*x):
   |        ^^ Syntax Error: Starred expression cannot be used here
-2 |     case _: ...
-3 | # Starred expression precedence test
-  |
 
 
   |
-2 |     case _: ...
-3 | # Starred expression precedence test
 4 | match *x and y, z:
   |        ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-5 |     case _: ...
-6 | match yield x:
-  |
 
 
   |
-4 | match *x and y, z:
-5 |     case _: ...
 6 | match yield x:
   |       ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-7 |     case _: ...
-  |

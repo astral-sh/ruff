@@ -211,38 +211,23 @@ Module(
   |
 1 | call(**yield x)
   |        ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-2 | call(** *x)
-3 | call(***x)
-  |
 
 
   |
-1 | call(**yield x)
 2 | call(** *x)
   |         ^^ Syntax Error: Starred expression cannot be used here
-3 | call(***x)
-  |
 
 
   |
-1 | call(**yield x)
-2 | call(** *x)
 3 | call(***x)
   |        ^^ Syntax Error: Starred expression cannot be used here
-4 |
-5 | call(**x := 1)
-  |
 
 
   |
-3 | call(***x)
-4 |
 5 | call(**x := 1)
   |          ^^ Syntax Error: Expected `,`, found `:=`
 
 
   |
-3 | call(***x)
-4 |
 5 | call(**x := 1)
   |             ^ Syntax Error: Positional argument cannot follow keyword argument unpacking

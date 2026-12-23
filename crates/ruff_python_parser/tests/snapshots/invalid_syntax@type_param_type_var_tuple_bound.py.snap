@@ -179,11 +179,8 @@ Module(
   |
 1 | type X[*T: int] = int
   |          ^ Syntax Error: A variadic type parameter cannot have a bound
-2 | def f[*Ts: int, T](x: T) -> T: ...
-  |
 
 
   |
-1 | type X[*T: int] = int
 2 | def f[*Ts: int, T](x: T) -> T: ...
   |          ^ Syntax Error: A variadic type parameter cannot have a bound

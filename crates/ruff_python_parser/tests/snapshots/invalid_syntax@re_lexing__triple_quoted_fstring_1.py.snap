@@ -69,8 +69,6 @@ Module(
 ## Errors
 
   |
-3 |   # https://github.com/astral-sh/ruff/issues/11929
-4 |
 5 |   f"""hello {x # comment    
   |  ___________________________^
 6 | | y = 1
@@ -78,12 +76,10 @@ Module(
 
 
   |
-5 | f"""hello {x # comment    
 6 | y = 1
   | ^ Syntax Error: f-string: expecting `}`
 
 
   |
-5 | f"""hello {x # comment    
 6 | y = 1
   |      ^ Syntax Error: Expected a statement

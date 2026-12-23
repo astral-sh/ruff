@@ -573,150 +573,77 @@ Module(
 ## Errors
 
   |
-1 | # Star pattern is only allowed inside a sequence pattern
-2 | match subject:
 3 |     case *_:
   |          ^^ Syntax Error: Star pattern cannot be used here
-4 |         pass
-5 |     case *_ as x:
-  |
 
 
   |
-3 |     case *_:
-4 |         pass
 5 |     case *_ as x:
   |          ^^ Syntax Error: Star pattern cannot be used here
-6 |         pass
-7 |     case *foo:
-  |
 
 
   |
-5 |     case *_ as x:
-6 |         pass
 7 |     case *foo:
   |          ^^^^ Syntax Error: Star pattern cannot be used here
-8 |         pass
-9 |     case *foo | 1:
+
+
   |
+9 |     case *foo | 1:
+  |          ^^^^ Syntax Error: Star pattern cannot be used here
 
 
    |
- 7 |     case *foo:
- 8 |         pass
- 9 |     case *foo | 1:
-   |          ^^^^ Syntax Error: Star pattern cannot be used here
-10 |         pass
-11 |     case 1 | *foo:
-   |
-
-
-   |
- 9 |     case *foo | 1:
-10 |         pass
 11 |     case 1 | *foo:
    |              ^^^^ Syntax Error: Star pattern cannot be used here
-12 |         pass
-13 |     case Foo(*_):
-   |
 
 
    |
-11 |     case 1 | *foo:
-12 |         pass
 13 |     case Foo(*_):
    |              ^^ Syntax Error: Star pattern cannot be used here
-14 |         pass
-15 |     case Foo(x=*_):
-   |
 
 
    |
-13 |     case Foo(*_):
-14 |         pass
 15 |     case Foo(x=*_):
    |                ^^ Syntax Error: Star pattern cannot be used here
-16 |         pass
-17 |     case {*_}:
-   |
 
 
    |
-15 |     case Foo(x=*_):
-16 |         pass
 17 |     case {*_}:
    |           ^^ Syntax Error: Star pattern cannot be used here
-18 |         pass
-19 |     case {*_: 1}:
-   |
 
 
    |
-15 |     case Foo(x=*_):
-16 |         pass
 17 |     case {*_}:
    |             ^ Syntax Error: Expected `:`, found `}`
-18 |         pass
-19 |     case {*_: 1}:
-   |
 
 
    |
-17 |     case {*_}:
-18 |         pass
 19 |     case {*_: 1}:
    |           ^^ Syntax Error: Star pattern cannot be used here
-20 |         pass
-21 |     case {None: *_}:
-   |
 
 
    |
-19 |     case {*_: 1}:
-20 |         pass
 21 |     case {None: *_}:
    |                 ^^ Syntax Error: Star pattern cannot be used here
-22 |         pass
-23 |     case 1 + *_:
-   |
 
 
    |
-21 |     case {None: *_}:
-22 |         pass
 23 |     case 1 + *_:
    |              ^^ Syntax Error: Star pattern cannot be used here
-24 |         pass
-   |
 
 
 ## Semantic Syntax Errors
 
-   |
- 7 |     case *foo:
- 8 |         pass
- 9 |     case *foo | 1:
-   |          ^^^^^^^^ Syntax Error: alternative patterns bind different names
-10 |         pass
-11 |     case 1 | *foo:
-   |
+  |
+9 |     case *foo | 1:
+  |          ^^^^^^^^ Syntax Error: alternative patterns bind different names
 
 
    |
- 9 |     case *foo | 1:
-10 |         pass
 11 |     case 1 | *foo:
    |          ^^^^^^^^ Syntax Error: alternative patterns bind different names
-12 |         pass
-13 |     case Foo(*_):
-   |
 
 
    |
-26 | # Sequence pattern can contain at most one star pattern
-27 | match subject:
 28 |     case [*head, middle, *tail]:
    |                          ^^^^^ Syntax Error: multiple starred names in sequence pattern
-29 |         pass
-   |

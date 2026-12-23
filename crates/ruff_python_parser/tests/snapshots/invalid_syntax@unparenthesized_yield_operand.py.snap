@@ -168,25 +168,15 @@ Module(
 ## Errors
 
   |
-1 | def generate(flag):
 2 |     yield if flag else None
   |     ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-3 |     (yield, 1)
-4 |     with (yield or 1): pass
-  |
 
 
   |
-1 | def generate(flag):
-2 |     yield if flag else None
 3 |     (yield, 1)
   |      ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-4 |     with (yield or 1): pass
-  |
 
 
   |
-2 |     yield if flag else None
-3 |     (yield, 1)
 4 |     with (yield or 1): pass
   |           ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

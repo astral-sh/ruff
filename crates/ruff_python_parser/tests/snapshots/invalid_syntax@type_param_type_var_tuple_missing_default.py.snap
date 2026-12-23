@@ -115,11 +115,8 @@ Module(
   |
 1 | type X[*Ts =] = int
   |             ^ Syntax Error: Expected an expression
-2 | type X[*Ts =, T2] = int
-  |
 
 
   |
-1 | type X[*Ts =] = int
 2 | type X[*Ts =, T2] = int
   |             ^ Syntax Error: Expected an expression

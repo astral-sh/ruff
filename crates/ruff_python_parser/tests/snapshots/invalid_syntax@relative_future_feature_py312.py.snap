@@ -44,6 +44,5 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.12"}
 2 | from .__future__ import invalid_feature
   |                         ^^^^^^^^^^^^^^^ Syntax Error: Future feature `invalid_feature` is not defined

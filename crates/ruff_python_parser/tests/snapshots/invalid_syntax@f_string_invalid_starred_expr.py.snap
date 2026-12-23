@@ -198,25 +198,15 @@ Module(
 ## Errors
 
   |
-1 | # Starred expression inside f-string has a minimum precedence of bitwise or.
 2 | f"{*}"
   |     ^ Syntax Error: Expected an expression
-3 | f"{*x and y}"
-4 | f"{*yield x}"
-  |
 
 
   |
-1 | # Starred expression inside f-string has a minimum precedence of bitwise or.
-2 | f"{*}"
 3 | f"{*x and y}"
   |     ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-4 | f"{*yield x}"
-  |
 
 
   |
-2 | f"{*}"
-3 | f"{*x and y}"
 4 | f"{*yield x}"
   |     ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

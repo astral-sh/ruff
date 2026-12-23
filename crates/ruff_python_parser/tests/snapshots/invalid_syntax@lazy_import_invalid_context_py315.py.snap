@@ -320,54 +320,30 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.15"}
-2 | try:
 3 |     lazy import os
   |     ^^^^^^^^^^^^^^ Syntax Error: lazy import not allowed inside try/except blocks
-4 | except:
-5 |     pass
-  |
 
 
    |
- 8 |     x
- 9 | except* Exception:
 10 |     lazy import sys
    |     ^^^^^^^^^^^^^^^ Syntax Error: lazy import not allowed inside try/except blocks
-11 |
-12 | def func():
-   |
 
 
    |
-12 | def func():
 13 |     lazy import math
    |     ^^^^^^^^^^^^^^^^ Syntax Error: lazy import not allowed inside functions
-14 |
-15 | async def async_func():
-   |
 
 
    |
-15 | async def async_func():
 16 |     lazy from json import loads
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: lazy from ... import not allowed inside functions
-17 |
-18 | class MyClass:
-   |
 
 
    |
-18 | class MyClass:
 19 |     lazy import typing
    |     ^^^^^^^^^^^^^^^^^^ Syntax Error: lazy import not allowed inside classes
-20 |
-21 | def outer():
-   |
 
 
    |
-21 | def outer():
-22 |     class Inner:
 23 |         lazy import json
    |         ^^^^^^^^^^^^^^^^ Syntax Error: lazy import not allowed inside classes

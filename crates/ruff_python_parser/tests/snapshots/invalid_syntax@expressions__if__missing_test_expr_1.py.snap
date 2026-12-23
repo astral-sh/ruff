@@ -84,9 +84,5 @@ Module(
 ## Errors
 
   |
-1 | # Missing test expression, followed by an expression
 2 | x if
   |     ^ Syntax Error: Expected an expression
-3 |
-4 | 1 + 1
-  |

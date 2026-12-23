@@ -350,51 +350,28 @@ Module(
   |
 1 | [item. for item in xs]
   |        ^^^ Syntax Error: Expected an identifier
-2 | [item. async for item in xs]
-3 | {item. for item in xs}
-  |
 
 
   |
-1 | [item. for item in xs]
 2 | [item. async for item in xs]
   |        ^^^^^ Syntax Error: Expected an identifier
-3 | {item. for item in xs}
-4 | (item. for item in xs)
-  |
 
 
   |
-1 | [item. for item in xs]
-2 | [item. async for item in xs]
 3 | {item. for item in xs}
   |        ^^^ Syntax Error: Expected an identifier
-4 | (item. for item in xs)
-5 | [item for item. in xs]
-  |
 
 
   |
-2 | [item. async for item in xs]
-3 | {item. for item in xs}
 4 | (item. for item in xs)
   |        ^^^ Syntax Error: Expected an identifier
-5 | [item for item. in xs]
-6 | for item. in xs: ...
-  |
 
 
   |
-3 | {item. for item in xs}
-4 | (item. for item in xs)
 5 | [item for item. in xs]
   |                 ^^ Syntax Error: Expected an identifier
-6 | for item. in xs: ...
-  |
 
 
   |
-4 | (item. for item in xs)
-5 | [item for item. in xs]
 6 | for item. in xs: ...
   |           ^^ Syntax Error: Expected an identifier

@@ -123,40 +123,23 @@ Module(
   |
 1 | assert *x
   |        ^^ Syntax Error: Starred expression cannot be used here
-2 | assert assert x
-3 | assert yield x
-  |
 
 
   |
-1 | assert *x
 2 | assert assert x
   |        ^^^^^^ Syntax Error: Expected an identifier, but found a keyword `assert` that cannot be used here
-3 | assert yield x
-4 | assert x := 1
-  |
 
 
   |
-1 | assert *x
 2 | assert assert x
   |               ^ Syntax Error: Simple statements must be separated by newlines or semicolons
-3 | assert yield x
-4 | assert x := 1
-  |
 
 
   |
-1 | assert *x
-2 | assert assert x
 3 | assert yield x
   |        ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-4 | assert x := 1
-  |
 
 
   |
-2 | assert assert x
-3 | assert yield x
 4 | assert x := 1
   |          ^^ Syntax Error: Expected a statement

@@ -86,7 +86,3 @@ Module(
   |
 1 | {x: 1,
   |       ^ Syntax Error: Expected `}`, found newline
-2 |
-3 | def foo():
-4 |     pass
-  |

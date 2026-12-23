@@ -141,15 +141,10 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.14"}
 2 | t"hello {x:"
   |            ^ Syntax Error: t-string: expecting `}`
-3 | t"hello {x:.3f"
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.14"}
-2 | t"hello {x:"
 3 | t"hello {x:.3f"
   |               ^ Syntax Error: t-string: expecting `}`

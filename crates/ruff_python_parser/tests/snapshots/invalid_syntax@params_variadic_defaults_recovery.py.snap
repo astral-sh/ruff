@@ -312,59 +312,38 @@ Module(
   |
 1 | lambda *args=1, x=2, **kwargs=3: x
   |             ^^ Syntax Error: Parameter with `*` or `**` cannot have a default value
-2 | def f(*args=**kwargs: int): ...
-3 | def f(**kwargs=): ...
-  |
 
 
   |
 1 | lambda *args=1, x=2, **kwargs=3: x
   |                              ^^ Syntax Error: Parameter with `*` or `**` cannot have a default value
-2 | def f(*args=**kwargs: int): ...
-3 | def f(**kwargs=): ...
-  |
 
 
   |
-1 | lambda *args=1, x=2, **kwargs=3: x
 2 | def f(*args=**kwargs: int): ...
   |            ^ Syntax Error: Parameter with `*` or `**` cannot have a default value
-3 | def f(**kwargs=): ...
-4 | lambda *a=1 +
-  |
 
 
   |
-1 | lambda *args=1, x=2, **kwargs=3: x
-2 | def f(*args=**kwargs: int): ...
 3 | def f(**kwargs=): ...
   |               ^ Syntax Error: Parameter with `*` or `**` cannot have a default value
-4 | lambda *a=1 +
-  |
 
 
   |
-2 | def f(*args=**kwargs: int): ...
-3 | def f(**kwargs=): ...
 4 | lambda *a=1 +
   |          ^^^^ Syntax Error: Parameter with `*` or `**` cannot have a default value
 
 
   |
-2 | def f(*args=**kwargs: int): ...
-3 | def f(**kwargs=): ...
 4 | lambda *a=1 +
   |              ^ Syntax Error: Expected an expression
 
 
   |
-2 | def f(*args=**kwargs: int): ...
-3 | def f(**kwargs=): ...
 4 | lambda *a=1 +
   |              ^ Syntax Error: Expected `,`, found newline
 
 
   |
-3 | def f(**kwargs=): ...
 4 | lambda *a=1 +
   |              ^ Syntax Error: Expected `:`, found end of file

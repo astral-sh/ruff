@@ -75,55 +75,30 @@ Module(
 ## Errors
 
   |
-1 | if True:
-2 |     pass
 3 | elf:
   |     ^ Syntax Error: Expected an expression
-4 |     pass
-5 | else:
-6 |     pass
-  |
 
 
   |
-2 |     pass
-3 | elf:
 4 |     pass
   | ^^^^ Syntax Error: Unexpected indentation
-5 | else:
-6 |     pass
-  |
 
 
   |
-3 | elf:
-4 |     pass
 5 | else:
   | ^^^^ Syntax Error: Expected a statement
-6 |     pass
-  |
 
 
   |
-3 | elf:
-4 |     pass
 5 | else:
   |     ^ Syntax Error: Expected a statement
-6 |     pass
-  |
 
 
   |
-3 | elf:
-4 |     pass
 5 | else:
   |      ^ Syntax Error: Expected a statement
-6 |     pass
-  |
 
 
   |
-4 |     pass
-5 | else:
 6 |     pass
   | ^^^^ Syntax Error: Unexpected indentation
