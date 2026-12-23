@@ -1,7 +1,7 @@
 ## What it does
 
-Checks for named imports and attribute accesses that rely on a module in your project implicitly
-re-exporting a name it imports from another module.
+Checks for named imports and attribute accesses that use a name implicitly re-exported by a module
+in your project.
 
 The rule skips re-exports from third-party packages. A package may document a name as part of its
 public API without explicitly re-exporting it.
@@ -25,7 +25,7 @@ from pathlib import Path
 `main.py`:
 
 ```python
-from api import Path  # error: [implicit-reexport]
+from api import Path  # error: [use-of-implicit-reexport]
 ```
 
 Import `Path` directly from `pathlib`. If `Path` is part of the public API of `api`, make the
