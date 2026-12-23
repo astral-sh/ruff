@@ -2489,8 +2489,7 @@ bitflags::bitflags! {
         /// specialization) where unbound type variables are expected.
         const CHECK_UNBOUND_TYPEVARS = 1 << 1;
 
-        /// Whether the visitor is currently visiting a vararg annotation
-        /// (e.g., `*args: int` or `**kwargs: int` in a function definition).
+        /// Whether the visitor is currently visiting a `*args` annotation.
         const IN_VARARG_ANNOTATION = 1 << 2;
 
         /// Whether the visitor is currently visiting a return-type annotation

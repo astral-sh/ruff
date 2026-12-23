@@ -990,7 +990,7 @@ y: Callable[Concatenate[int, P.kwargs], None]  # error: [invalid-type-arguments]
 ```
 
 A component can annotate a variadic parameter through a string or `Annotated`. It cannot be the
-return type.
+return type or a tuple element type, even when the tuple annotates `*args`.
 
 ```py
 from typing import Annotated
@@ -1006,6 +1006,45 @@ def return_args(
 def single(i: int) -> None: ...
 
 reveal_type(return_args(single, 1))  # revealed: Unknown
+
+# error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+def nested(f: Callable[P, None], *args: tuple[P.args]) -> None: ...
+```
+
+A `cast` in `Annotated` metadata has its own target type. In `Callable[Annotated[P.args, 1], None]`,
+the `Annotated` expression appears where `Callable` expects its parameter list. Neither use of
+`P.args` directly annotates a variadic parameter.
+
+```py
+from typing import cast
+
+def metadata(
+    *args: Annotated[int, cast(P.args, ())],  # error: [invalid-paramspec]
+    **kwargs: Annotated[int, cast(P.args, ())],  # error: [invalid-paramspec]
+) -> None: ...
+
+# error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+def nested_callable(*args: Callable[Annotated[P.args, 1], None]) -> None: ...
+```
+
+`Wrapper` can be `Annotated` or a value of type `Any`. When it's `Annotated`, `P.args` and
+`P.kwargs` directly annotate the variadic parameters. In the signature of `forward`, ty displays
+`*args: P.args | Any` and `**kwargs: P.kwargs | Any`.
+
+```py
+from typing import Any
+
+def choose_wrapper(use_builtin: bool, custom: Any) -> None:
+    if use_builtin:
+        Wrapper = Annotated
+    else:
+        Wrapper = custom
+
+    def forward(f: Callable[P, None], *args: Wrapper[P.args, 1], **kwargs: Wrapper[P.kwargs, 2]) -> None:
+        f(*args, **kwargs)
+
+    # revealed: def forward[**P](f: (**P) -> None, *args: P.args | Any, **kwargs: P.kwargs | Any) -> None
+    reveal_type(forward)
 ```
 
 The name of these parameters does not need to be `args` or `kwargs`, it's the annotated type to the

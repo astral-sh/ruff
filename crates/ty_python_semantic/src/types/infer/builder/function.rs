@@ -5,9 +5,9 @@ use crate::{
     reachability::is_end_of_scope_reachable,
     types::{
         Binding, Bindings, CallableBinding, CallableType, ClassBase, ClassLiteral, ClassType,
-        DynamicType, IntersectionBuilder, KnownClass, KnownInstanceType, ParamSpecAttrKind,
-        SpecialFormType, SubclassOfInner, SubclassOfType, Type, TypeContext,
-        TypeVarBoundOrConstraints, UnionBuilder, UnionType, UnionTypeInstance,
+        DynamicType, IntersectionBuilder, KnownClass, KnownInstanceType, SpecialFormType,
+        SubclassOfInner, SubclassOfType, Type, TypeContext, TypeVarBoundOrConstraints,
+        UnionBuilder, UnionType, UnionTypeInstance,
         callable::CallableTypeKind,
         constraints::ConstraintSetBuilder,
         context::InferContext,
@@ -16,13 +16,12 @@ use crate::{
         diagnostic::{
             ABSTRACT_AND_FINAL_METHOD, ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST,
             FINAL_ON_NON_METHOD, INVALID_ARGUMENT_TYPE, INVALID_PARAMETER_DEFAULT,
-            INVALID_PARAMSPEC, INVALID_TYPE_FORM, REDUNDANT_CAST, STATIC_ASSERT_ERROR,
-            TYPE_ASSERTION_FAILURE, UNSOUND_RETURN, USELESS_OVERLOAD_BODY,
-            add_type_expression_reference_link, is_invalid_typed_dict_literal,
-            report_bad_argument_to_get_protocol_members, report_bad_argument_to_protocol_interface,
-            report_implicit_return_type, report_invalid_explicit_return,
-            report_invalid_generator_function_return_type, report_invalid_runtime_checkable,
-            report_invalid_total_ordering_call,
+            INVALID_TYPE_FORM, REDUNDANT_CAST, STATIC_ASSERT_ERROR, TYPE_ASSERTION_FAILURE,
+            UNSOUND_RETURN, USELESS_OVERLOAD_BODY, add_type_expression_reference_link,
+            is_invalid_typed_dict_literal, report_bad_argument_to_get_protocol_members,
+            report_bad_argument_to_protocol_interface, report_implicit_return_type,
+            report_invalid_explicit_return, report_invalid_generator_function_return_type,
+            report_invalid_runtime_checkable, report_invalid_total_ordering_call,
             report_issubclass_check_against_protocol_with_non_method_members,
             report_runtime_check_against_non_runtime_checkable_protocol,
             report_runtime_check_against_typed_dict, report_shadowed_type_variable,
@@ -175,14 +174,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         {
             for parameter in parameters.iter_non_variadic_params() {
                 self.infer_parameter_definition(parameter, None);
-            }
-            for (parameter, component) in [
-                (parameters.vararg.as_deref(), ParamSpecAttrKind::Args),
-                (parameters.kwarg.as_deref(), ParamSpecAttrKind::Kwargs),
-            ] {
-                if let Some(annotation) = parameter.and_then(ast::Parameter::annotation) {
-                    self.variadic_parameter_annotation(annotation, component);
-                }
             }
         } else {
             // Parameters have definitions in the body scope, but their annotations and defaults
@@ -984,21 +975,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .iter_non_variadic_params()
             .skip(usize::from(first_annotation_already_inferred))
         {
-            self.infer_parameter_with_default(param_with_default);
+            self.infer_parameter(
+                &param_with_default.parameter,
+                TypeExpressionPosition::Ordinary,
+            );
         }
         if let Some(vararg) = vararg {
-            self.context.inference_flags |= InferenceFlags::IN_VARARG_ANNOTATION;
-            self.infer_parameter(vararg);
-            self.context
-                .inference_flags
-                .remove(InferenceFlags::IN_VARARG_ANNOTATION);
+            self.infer_parameter(vararg, TypeExpressionPosition::VarargAnnotation);
         }
         if let Some(kwarg) = kwarg {
-            self.context.inference_flags |= InferenceFlags::IN_KWARG_ANNOTATION;
-            self.infer_parameter(kwarg);
-            self.context
-                .inference_flags
-                .remove(InferenceFlags::IN_KWARG_ANNOTATION);
+            self.infer_parameter(kwarg, TypeExpressionPosition::KwargAnnotation);
         }
         self.context
             .inference_flags
@@ -1086,24 +1072,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    fn infer_parameter_with_default(&mut self, parameter_with_default: &ast::ParameterWithDefault) {
-        let ast::ParameterWithDefault {
-            range: _,
-            node_index: _,
-            parameter,
-            default: _,
-        } = parameter_with_default;
-
-        if let Some(annotation) = parameter.annotation.as_deref() {
-            self.infer_type_expression_with_state(
-                annotation,
-                DeferredExpressionState::from(self.defer_annotations()),
-                TypeExpressionPosition::Ordinary,
-            );
-        }
-    }
-
-    fn infer_parameter(&mut self, parameter: &ast::Parameter) {
+    fn infer_parameter(&mut self, parameter: &ast::Parameter, position: TypeExpressionPosition) {
         let ast::Parameter {
             range: _,
             node_index: _,
@@ -1115,7 +1084,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.infer_type_expression_with_state(
                 annotation,
                 DeferredExpressionState::from(self.defer_annotations()),
-                TypeExpressionPosition::Ordinary,
+                position,
             );
         }
     }
@@ -1171,27 +1140,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             } else {
                 infer_deferred_types(db, *function_definition).expression_type(annotation)
             };
-
-            // P.args and P.kwargs are only valid as annotations on *args and **kwargs,
-            // not on regular parameters.
-            if let Type::TypeVar(typevar) = declared_ty
-                && typevar.is_paramspec(db)
-                && let Some(attr) = typevar.paramspec_attr(db)
-            {
-                let name = typevar.name(db);
-                let (attr_name, variadic) = match attr {
-                    ParamSpecAttrKind::Args => ("args", "*args"),
-                    ParamSpecAttrKind::Kwargs => ("kwargs", "**kwargs"),
-                };
-                if let Some(builder) = self
-                    .context
-                    .report_lint(&INVALID_PARAMSPEC, annotation.as_ref())
-                {
-                    builder.into_diagnostic(format_args!(
-                        "`{name}.{attr_name}` is only valid for annotating `{variadic}`",
-                    ));
-                }
-            }
 
             if let Some(default_expr) = default_expr {
                 let default_expr = default_expr.as_ref();
@@ -1249,46 +1197,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    /// Check that a `ParamSpec` component annotates the corresponding variadic parameter.
-    /// A misplaced component or a bare `ParamSpec` gives the parameter an unknown element type.
-    fn variadic_parameter_annotation(
-        &self,
-        annotation: &ast::Expr,
-        expected: ParamSpecAttrKind,
-    ) -> Type<'db> {
-        let db = self.db();
-        let ty = self.file_expression_type(annotation);
-        let Type::TypeVar(typevar) = ty else {
-            return ty;
-        };
-        if !typevar.is_paramspec(db)
-            || typevar.paramspec_attr(db) == Some(expected)
-            || (expected == ParamSpecAttrKind::Args
-                && self
-                    .file_type_expression_flags(annotation)
-                    .contains(TypeExpressionFlags::UNPACK))
-        {
-            return ty;
-        }
-
-        // A bare ParamSpec is diagnosed when inferring the annotation.
-        if let Some(component) = typevar.paramspec_attr(db)
-            && let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation)
-        {
-            let name = typevar.name(db);
-            let parameter = match component {
-                ParamSpecAttrKind::Args => "*args",
-                ParamSpecAttrKind::Kwargs => "**kwargs",
-            };
-            let mut diag = builder.into_diagnostic(format_args!(
-                "`{name}.{component}` is valid only in `{parameter}` annotation",
-            ));
-            diag.set_primary_annotation_message(format_args!("Did you mean `{name}.{expected}`?"));
-            add_type_expression_reference_link(diag);
-        }
-        Type::unknown()
-    }
-
     /// Set initial declared/inferred types for a `*args` variadic positional parameter.
     ///
     /// The annotated type is implicitly wrapped in a homogeneous tuple.
@@ -1305,8 +1213,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
 
         if let Some(annotation) = parameter.annotation() {
-            let annotated_type =
-                self.variadic_parameter_annotation(annotation, ParamSpecAttrKind::Args);
+            let annotated_type = self.file_expression_type(annotation);
             let has_unpacked_annotation = self
                 .file_type_expression_flags(annotation)
                 .contains(TypeExpressionFlags::UNPACK);
@@ -1393,8 +1300,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
 
         if let Some(annotation) = parameter.annotation() {
-            let annotated_type =
-                self.variadic_parameter_annotation(annotation, ParamSpecAttrKind::Kwargs);
+            let annotated_type = self.file_expression_type(annotation);
             let ty = if matches!(annotated_type, Type::TypeVar(typevar) if typevar.is_paramspec(db))
                 || unpacked_typed_dict_from_kwargs_annotation(
                     db,

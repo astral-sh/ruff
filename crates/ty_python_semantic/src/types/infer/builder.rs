@@ -74,14 +74,13 @@ use crate::types::diagnostic::{
     self, ABSTRACT_CLASS_INSTANTIATION, AssignmentDeclaration, CONFLICTING_DECLARATIONS,
     CYCLIC_TYPE_ALIAS_DEFINITION, DYNAMIC_FUNCTION_DECORATOR_RETURN, GeneratorMismatchKind,
     INEFFECTIVE_FINAL, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_ATTRIBUTE_ACCESS,
-    INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_NEWTYPE, INVALID_PARAMSPEC,
-    INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
-    MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
-    MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NON_EXHAUSTIVE_MATCH, NOT_CALLABLE,
-    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL,
-    UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind,
-    add_mismatched_name_fix, autofix_with_notimplementederror,
-    hint_if_stdlib_attribute_exists_on_other_versions,
+    INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_NEWTYPE, INVALID_TYPE_ALIAS_TYPE,
+    INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT, MISMATCHED_NEWTYPE_NAME,
+    MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME, MISSING_ATTRIBUTE,
+    MISSING_UNION_ATTRIBUTE, NON_EXHAUSTIVE_MATCH, NOT_CALLABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
+    POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
+    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, add_mismatched_name_fix,
+    autofix_with_notimplementederror, hint_if_stdlib_attribute_exists_on_other_versions,
     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
     report_cannot_pop_required_field_on_typed_dict, report_dynamic_function_decorator_return,
@@ -144,13 +143,13 @@ use crate::types::{
     CallableType, ClassType, DeclaredType, DynamicType, GeneratorTypeMode, InferenceFlags,
     InternedConstraintSet, InternedType, IntersectionBuilder, IntersectionType,
     KnownBoundMethodType, KnownClass, KnownInstanceType, KnownUnion, LiteralValueType,
-    LiteralValueTypeKind, MemberLookupPolicy, NominalInstanceType, ParamSpecAttrKind, Parameter,
-    Parameters, ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature,
-    SpecialFormType, SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext,
-    TypeExpressionPosition, TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind,
-    TypeVarVariance, TypingModule, UnionAccumulator, UnionBuilder, UnionType, any_over_type,
-    binding_type, extract_fixed_length_iterable_element_types, infer_complete_scope_types,
-    infer_scope_types, is_discarded_dict_key_assignment, todo_type,
+    LiteralValueTypeKind, MemberLookupPolicy, NominalInstanceType, Parameter, Parameters,
+    ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature, SpecialFormType,
+    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext, TypeExpressionPosition,
+    TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule,
+    UnionAccumulator, UnionBuilder, UnionType, any_over_type, binding_type,
+    extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
+    is_discarded_dict_key_assignment, todo_type,
 };
 use crate::{AnalysisSettings, Db, DisplaySettings, FxIndexSet, FxOrderSet, SemanticModel};
 use ty_python_core::ast_ids::PlaceUse;
@@ -4581,27 +4580,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
 
-            // P.args and P.kwargs are only valid as annotations on *args and **kwargs.
-            if let Some(Type::TypeVar(typevar)) = annotated.inner_type()
-                && typevar.is_paramspec(self.db())
-                && let Some(attr) = typevar.paramspec_attr(self.db())
-            {
-                let name = typevar.name(self.db());
-                let (attr_name, variadic) = match attr {
-                    ParamSpecAttrKind::Args => ("args", "*args"),
-                    ParamSpecAttrKind::Kwargs => ("kwargs", "**kwargs"),
-                };
-                if let Some(builder) = self
-                    .context
-                    .report_lint(&INVALID_PARAMSPEC, annotation.as_ref())
-                {
-                    builder.into_diagnostic(format_args!(
-                        "`{name}.{attr_name}` is only valid \
-                        for annotating `{variadic}` function parameters",
-                    ));
-                }
-            }
-
             // Disallow annotations on non-name targets unless they are valid receivers (e.g.
             // `self.x: int` or `cls.x: int`).
             if !is_valid_annotation_target(db, self.program_file(), target) {
@@ -4836,25 +4814,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let annotation = assignment.annotation(self.module());
         let mut declared = self.infer_annotated_assignment_annotation(assignment);
-
-        // P.args and P.kwargs are only valid as annotations on *args and **kwargs,
-        // not as variable annotations.
-        if let Some(Type::TypeVar(typevar)) = declared.inner_type()
-            && typevar.is_paramspec(self.db())
-            && let Some(attr) = typevar.paramspec_attr(self.db())
-        {
-            let name = typevar.name(self.db());
-            let (attr_name, variadic) = match attr {
-                ParamSpecAttrKind::Args => ("args", "*args"),
-                ParamSpecAttrKind::Kwargs => ("kwargs", "**kwargs"),
-            };
-            if let Some(builder) = self.context.report_lint(&INVALID_PARAMSPEC, annotation) {
-                builder.into_diagnostic(format_args!(
-                    "`{name}.{attr_name}` is only valid \
-                    for annotating `{variadic}` function parameters",
-                ));
-            }
-        }
 
         let is_pep_613_type_alias = declared
             .inner_type()
