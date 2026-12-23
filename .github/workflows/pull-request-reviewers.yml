@@ -61,7 +61,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Read reviewer credits
-        uses: astral-sh/github-actions/key-value-store/get@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
+        uses: astral-sh/github-actions/key-value-store/get@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
         with:
           service-url: ${{ secrets.KV_API_URL }}
           scope: workflow
@@ -69,7 +69,7 @@ jobs:
           path: ${{ runner.temp }}/reviewer-state-${{ github.run_id }}-${{ github.run_attempt }}.json
       - name: Get a reviewer token
         id: token
-        uses: astral-sh/github-actions/simple-token-service@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
+        uses: astral-sh/github-actions/simple-token-service@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
         with:
           exchange-url: ${{ secrets.STS_API_URL }}/exchange
           audience: ${{ secrets.STS_API_URL }}
@@ -88,7 +88,7 @@ jobs:
           --pull-request "$PULL_REQUEST" --head-sha "$HEAD_SHA" --state "$REVIEWER_STATE"
           --output "$NEXT_REVIEWER_STATE"
       - name: Store reviewer credits
-        uses: astral-sh/github-actions/key-value-store/put@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
+        uses: astral-sh/github-actions/key-value-store/put@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
         with:
           service-url: ${{ secrets.KV_API_URL }}
           scope: workflow
