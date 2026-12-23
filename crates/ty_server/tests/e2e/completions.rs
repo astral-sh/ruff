@@ -875,6 +875,124 @@ take({\"\"})
 }
 
 #[test]
+fn match_case_values() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = "\
+def handle_flag(flag: bool | None) -> None:
+    match flag:
+        case False:
+            pass
+        case :
+            pass
+";
+
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+
+    let completions = server.completion_request(&server.file_uri(foo), Position::new(4, 13));
+    let values: Vec<_> = completions.iter().take(3).collect();
+
+    insta::assert_json_snapshot!(values, @r#"
+    [
+      {
+        "label": "True",
+        "kind": 14,
+        "detail": "Literal[True]",
+        "sortText": "  0"
+      },
+      {
+        "label": "None",
+        "kind": 14,
+        "detail": "None",
+        "sortText": "  1"
+      },
+      {
+        "label": "False",
+        "kind": 14,
+        "detail": "Literal[False]",
+        "sortText": "  2"
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn match_case_string_values() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = r#"from typing import Literal
+
+type Status = Literal["ok", "warn", "error", 'say "hi"']
+
+def handle_status(status: Status) -> None:
+    match status:
+        case "ok":
+            pass
+        case "":
+            pass
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+
+    let completions = server.completion_request(&server.file_uri(foo), Position::new(8, 14));
+
+    let mut settings = insta::Settings::clone_current();
+    settings.set_filters(std::iter::empty::<(&str, &str)>());
+    let _guard = settings.bind_to_scope();
+
+    insta::assert_json_snapshot!(completions, @r#"
+    [
+      {
+        "label": "warn",
+        "kind": 12,
+        "detail": "Literal[\"warn\"]",
+        "sortText": "0",
+        "insertText": "warn"
+      },
+      {
+        "label": "error",
+        "kind": 12,
+        "detail": "Literal[\"error\"]",
+        "sortText": "1",
+        "insertText": "error"
+      },
+      {
+        "label": "say \\\"hi\\\"",
+        "kind": 12,
+        "detail": "Literal['say \"hi\"']",
+        "sortText": "2",
+        "insertText": "say \\\"hi\\\""
+      },
+      {
+        "label": "ok",
+        "kind": 12,
+        "detail": "Literal[\"ok\"]",
+        "sortText": "3",
+        "insertText": "ok"
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
+#[test]
 fn documentation_prefers_markdown_when_listed_first() -> Result<()> {
     assert_eq!(
         documentation_format(vec![MarkupKind::Markdown, MarkupKind::PlainText])?,

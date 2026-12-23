@@ -375,6 +375,12 @@ impl<'db> EnumClassLiteral<'db> {
         self.member_names(db).len()
     }
 
+    pub(super) fn member_literals(self, db: &'db dyn Db) -> impl Iterator<Item = Type<'db>> {
+        self.member_names(db)
+            .iter()
+            .map(move |name| Type::enum_literal(EnumLiteralType::new(db, self, name)))
+    }
+
     pub(crate) fn resolve_member(self, db: &'db dyn Db, name: &Name) -> Option<&'db Name> {
         if let Some(member) = self.member_names(db).get(name) {
             return Some(member);
@@ -2129,11 +2135,7 @@ pub(crate) fn enum_member_literals<'db>(
     if !enum_class_literal.members_are_exhaustive(db) {
         return None;
     }
-    Some(
-        enum_class_literal.member_names(db).iter().map(move |name| {
-            Type::enum_literal(EnumLiteralType::new(db, enum_class_literal, name))
-        }),
-    )
+    Some(enum_class_literal.member_literals(db))
 }
 
 /// Return whether the enum has exactly one possible runtime value.

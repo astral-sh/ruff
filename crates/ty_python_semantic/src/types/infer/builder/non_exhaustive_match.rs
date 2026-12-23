@@ -23,14 +23,12 @@ use crate::importer::ImportRequest;
 use crate::types::class::{ClassLiteral, DynamicEnumLiteral};
 use crate::types::diagnostic::branch_insertion::append_branches;
 use crate::types::display::DisplaySettings;
-use crate::types::enums::enum_member_literals;
 use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness, is_same_enum_domain};
-use crate::types::literal::LiteralValueTypeKind;
 use crate::types::match_pattern::value_pattern_fallthrough_type;
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
-    CycleDetector, IntersectionType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH,
-    infer_predicate_truthiness, pattern_binding_fallthrough_type,
+    IntersectionType, KnownClass, MatchValueMode, Type, diagnostic::NON_EXHAUSTIVE_MATCH,
+    infer_predicate_truthiness, match_subject_values, pattern_binding_fallthrough_type,
 };
 use crate::{Db, FxIndexMap, ProgramEnvironment, SemanticModel};
 
@@ -62,8 +60,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return;
         };
 
-        let missing = finite_values(db, env, remaining);
-        let missing = missing.as_deref().filter(|values| !values.is_empty());
+        let missing = match_subject_values(db, env, remaining, MatchValueMode::Exhaustive);
+        let missing = missing.as_deref();
 
         // A fully covered enum can share its name with one that still has missing members.
         // To qualify ambiguous names, include both the subject type as displayed and the
@@ -713,145 +711,4 @@ fn contains_flag_instance<'db>(
         Type::Union(union) => union.elements(db).iter().copied().any(is_flag_instance),
         ty => is_flag_instance(ty),
     }
-}
-
-/// Enumerate the possible literal values of `ty` when its type shape is supported.
-///
-/// This expands unions, `bool`, enum instances whose members cover all their possible values, enum
-/// complements, and intersections with a finite positive component as well as single literal
-/// values. Type aliases, type-variable bounds, constraints, and `NewType` bases are expanded.
-/// Values that cannot be proven disjoint from an intersection are retained, even if they might not
-/// satisfy all its constraints. A type-variable bound or its constraints can include values that
-/// are absent from a particular specialization. Returns `None` when enumeration cannot be
-/// completed.
-fn finite_values<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-) -> Option<Vec<Type<'db>>> {
-    // Three inline slots balance detector size against heap allocations for active visits.
-    // In 115 calls to `finite_values` in `non_exhaustive_match.md`, the third slot reduced
-    // the number of calls where the active visit stack spilled to the heap from 12 to 4.
-    // A fourth slot reduced it to 1. Each extra slot added 64 bytes per detector on aarch64
-    // Linux. Ecosystem profiling also led to a capacity of three for single `Type` keys in
-    // https://github.com/astral-sh/ruff/pull/26181.
-    type FiniteValuesVisitor<'db> = CycleDetector<'db, (), Type<'db>, Option<Vec<Type<'db>>>, 3>;
-
-    /// Enumerate the possible literal values of `ty`, returning `None` on cycles.
-    /// Reuse completed expansions because a type variable's bound can reach the same
-    /// alias along exponentially many paths.
-    fn visit<'db>(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        visitor: &FiniteValuesVisitor<'db>,
-    ) -> Option<Vec<Type<'db>>> {
-        match ty {
-            Type::Union(union) => visitor.visit(db, ty, || {
-                // Different union elements can yield the same value with different flags.
-                // For example, `True` is promotable when expanding `bool` and unpromotable
-                // in `Literal[True]`. Key by literal kind to ignore these flags and keep
-                // each value's first occurrence. Only Python's `None` has no literal kind here.
-                let mut values = FxIndexMap::default();
-                for element in union.elements(db) {
-                    for value in visit(db, env, *element, visitor)? {
-                        values.entry(value.as_literal_value_kind()).or_insert(value);
-                    }
-                }
-                Some(values.into_values().collect())
-            }),
-
-            Type::Intersection(intersection) => visitor.visit(db, ty, || {
-                let candidates = intersection
-                    .positive(db)
-                    .iter()
-                    .find_map(|element| visit(db, env, *element, visitor))?;
-                Some(
-                    candidates
-                        .into_iter()
-                        .filter(|candidate| !candidate.is_disjoint_from(db, env, ty))
-                        .collect(),
-                )
-            }),
-
-            Type::NominalInstance(_) if ty.is_none(db) => Some(vec![ty]),
-
-            Type::NominalInstance(_) if ty.is_bool(db) => {
-                Some(vec![Type::bool_literal(true), Type::bool_literal(false)])
-            }
-
-            Type::NominalInstance(instance) => {
-                enum_member_literals(db, instance.class_literal(db, env)).map(Iterator::collect)
-            }
-
-            Type::LiteralValue(literal) => match literal.kind() {
-                LiteralValueTypeKind::Int(_)
-                | LiteralValueTypeKind::Bool(_)
-                | LiteralValueTypeKind::String(_)
-                | LiteralValueTypeKind::Bytes(_)
-                | LiteralValueTypeKind::Enum(_) => Some(vec![ty]),
-                LiteralValueTypeKind::LiteralString => None,
-            },
-
-            Type::EnumComplement(complement) => visitor.visit(db, ty, || {
-                let mut values = Vec::new();
-                for value in complement.remaining_literal_types(db, env) {
-                    if !value.is_never() {
-                        values.extend(visit(db, env, value, visitor)?);
-                    }
-                }
-                Some(values)
-            }),
-
-            Type::TypeAlias(alias) => {
-                visitor.visit(db, ty, || visit(db, env, alias.value_type(db), visitor))
-            }
-
-            Type::Recursive(recursive) => visitor.visit(db, ty, || {
-                let unfolded = recursive
-                    .unfold(db, &recursive.environment(db))
-                    .into_unfolded()?;
-                visit(db, env, unfolded, visitor)
-            }),
-
-            Type::TypeVar(typevar) => visitor.visit(db, ty, || {
-                let bounds = typevar.typevar(db).bound_or_constraints(db, env)?;
-                visit(db, env, bounds.as_type(db, env), visitor)
-            }),
-
-            Type::NewTypeInstance(newtype) => visitor.visit(db, ty, || {
-                visit(db, env, newtype.concrete_base_type(db), visitor)
-            }),
-
-            Type::Dynamic(_)
-            | Type::Divergent(_)
-            | Type::RecursiveVar(_)
-            | Type::Never
-            | Type::FunctionLiteral(_)
-            | Type::BoundMethod(_)
-            | Type::KnownBoundMethod(_)
-            | Type::WrapperDescriptor(_)
-            | Type::DataclassDecorator(_)
-            | Type::DataclassTransformer(_)
-            | Type::Callable(_)
-            | Type::ModuleLiteral(_)
-            | Type::ClassLiteral(_)
-            | Type::GenericAlias(_)
-            | Type::SubclassOf(_)
-            | Type::ProtocolInstance(_)
-            | Type::SpecialForm(_)
-            | Type::KnownInstance(_)
-            | Type::PropertyInstance(_)
-            | Type::SlotDescriptor(_)
-            | Type::AlwaysTruthy
-            | Type::AlwaysFalsy
-            | Type::BoundSuper(_)
-            | Type::TypeIs(_)
-            | Type::TypeGuard(_)
-            | Type::TypeForm(_)
-            | Type::TypedDict(_) => None,
-        }
-    }
-
-    visit(db, env, ty, &FiniteValuesVisitor::new(None))
 }
