@@ -3651,7 +3651,9 @@ impl Parameters {
     /// If the signature repeats variadic parameters, this iterator yields only
     /// the first `*args` and the last `**kwargs`. For `def f(*a, *b, **c, **d): ...`,
     /// it yields `a` and `d`. Use [`Self::iter`] to visit all four parameters.
-    pub fn iter_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
+    pub fn iter_in_binding_order(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &Parameter> + ExactSizeIterator + FusedIterator {
         self.iter_in_binding_order_with_indices()
             .map(|(_, parameter)| parameter)
     }
@@ -3662,8 +3664,9 @@ impl Parameters {
     /// For `def f(**kwargs, x): ...`, this yields `(1, x)` and then `(0, kwargs)`.
     pub fn iter_in_binding_order_with_indices(
         &self,
-    ) -> impl DoubleEndedIterator<Item = (usize, &Parameter)> {
-        // Only malformed signatures need regrouping or have repeated variadic parameters.
+    ) -> impl DoubleEndedIterator<Item = (usize, &Parameter)> + ExactSizeIterator + FusedIterator
+    {
+        // Valid signatures are already in binding order and need no allocation.
         if self.iter().is_sorted_by(|left, right| match left.kind {
             ParameterKind::PositionalOnly => true,
             ParameterKind::PositionalOrKeyword => !right.is_positional_only(),
@@ -3675,19 +3678,23 @@ impl Parameters {
             return itertools::Either::Left(self.iter().enumerate());
         }
 
-        itertools::Either::Right(
+        // Returning a chain of all five groups would make `Either` carry space for
+        // the entire chain even when we only iterate the original slice.
+        let mut recovered = Vec::with_capacity(self.len());
+        recovered.extend(
             self.iter()
                 .enumerate()
-                .filter(|(_, p)| p.is_positional_only())
-                .chain(
-                    self.iter()
-                        .enumerate()
-                        .filter(|(_, p)| p.is_positional_or_keyword()),
-                )
-                .chain(self.iter().enumerate().find(|(_, p)| p.is_vararg()))
-                .chain(self.iter().enumerate().filter(|(_, p)| p.is_keyword_only()))
-                .chain(self.iter().enumerate().rfind(|(_, p)| p.is_kwarg())),
-        )
+                .filter(|(_, p)| p.is_positional_only()),
+        );
+        recovered.extend(
+            self.iter()
+                .enumerate()
+                .filter(|(_, p)| p.is_positional_or_keyword()),
+        );
+        recovered.extend(self.iter().enumerate().find(|(_, p)| p.is_vararg()));
+        recovered.extend(self.iter().enumerate().filter(|(_, p)| p.is_keyword_only()));
+        recovered.extend(self.iter().enumerate().rfind(|(_, p)| p.is_kwarg()));
+        itertools::Either::Right(recovered.into_iter())
     }
 
     /// Returns the number of written parameters, including repeated variadic parameters.
