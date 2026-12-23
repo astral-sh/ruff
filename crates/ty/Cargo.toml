@@ -15,12 +15,8 @@ license.workspace = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [package.metadata.cargo-shear]
-ignored = [
-    # Used only to enable parser stack growth.
-    "ruff_python_parser",
-    # Enable the Rust Zstd decoder for the ZIP reader in ruff_db.
-    "zip",
-]
+# Used only to enable parser stack growth.
+ignored = ["ruff_python_parser"]
 
 [lib]
 doctest = false
@@ -57,13 +53,6 @@ tracing = { workspace = true, features = ["release_max_level_debug"] }
 tracing-flame = { workspace = true }
 tracing-subscriber = { workspace = true }
 wild = { workspace = true }
-
-# Enable the Rust Zstd decoder for vendored stubs only in the CLI. The build
-# script still writes the archive with the C backend, and ty_wasm uses Deflate.
-# Keep C on Intel macOS because libzstd-rs-sys skips the required x86-64
-# assembly when cross-compiling from Apple Silicon. It also fails to build on BSD.
-[target.'cfg(any(target_os = "linux", target_os = "windows", all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
-zip = { workspace = true, features = ["zstd-rs"] }
 
 [target.'cfg(all(not(target_os = "macos"), not(target_os = "windows"), not(target_os = "openbsd"), not(target_os = "aix"), not(target_os = "android"), any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "powerpc64", target_arch = "riscv64")))'.dependencies]
 tikv-jemallocator = { workspace = true }

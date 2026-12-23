@@ -32,7 +32,6 @@ allow-build-scripts = [
     "libc",
     "libm",
     "libmimalloc-sys",
-    "libzstd-rs-sys",
     "memoffset",
     "minicov",
     "nix",
