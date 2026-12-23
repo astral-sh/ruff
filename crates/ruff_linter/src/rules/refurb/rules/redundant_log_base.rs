@@ -82,11 +82,7 @@ pub(crate) fn redundant_log_base(
     call: &ast::ExprCall,
     qualified_name: &QualifiedName,
 ) {
-    let [
-        ruff_python_ast::Argument::Positional(arg),
-        ruff_python_ast::Argument::Positional(base),
-    ] = call.arguments.items.as_slice()
-    else {
+    let Some([arg, base]) = call.arguments.as_positional_array() else {
         return;
     };
 

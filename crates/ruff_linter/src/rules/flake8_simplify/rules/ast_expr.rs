@@ -156,7 +156,7 @@ pub(crate) fn use_capital_environment_variables(checker: &Checker, expr: &Expr) 
     else {
         return;
     };
-    let Some(arg) = arguments.args().next() else {
+    let Some(arg) = arguments.first_positional() else {
         return;
     };
     let Expr::StringLiteral(ast::ExprStringLiteral { value: env_var, .. }) = arg else {

@@ -214,10 +214,7 @@ fn is_binary_mode(expr: &Expr) -> Option<bool> {
 /// Returns `true` if the given call lacks an explicit `encoding`.
 fn is_violation(arguments: &ast::Arguments, qualified_name: &Callee) -> bool {
     // An unpacked argument can supply the encoding.
-    if arguments
-        .iter_source_order()
-        .any(ast::ArgOrKeyword::is_variadic)
-    {
+    if arguments.any_unpacking() {
         return false;
     }
     match qualified_name {

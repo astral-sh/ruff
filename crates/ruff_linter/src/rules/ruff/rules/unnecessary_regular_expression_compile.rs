@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, Arguments, Expr, ExprAttribute, ExprCall};
+use ruff_python_ast::{Arguments, Expr, ExprAttribute, ExprCall};
 use ruff_python_semantic::{Modules, SemanticModel};
 use ruff_text_size::Ranged;
 
@@ -93,11 +93,7 @@ fn reducible_re_method(attr: &str, arguments: &Arguments) -> Option<&'static str
             .as_single_positional()
             .is_some_and(|expr| !expr.is_starred_expr())
     };
-    let only_explicit_arguments = || {
-        !arguments
-            .iter_source_order()
-            .any(ast::ArgOrKeyword::is_variadic)
-    };
+    let only_explicit_arguments = || !arguments.any_unpacking();
     Some(match attr {
         "search" if only_string_argument() => "search",
         "match" if only_string_argument() => "match",

@@ -154,10 +154,7 @@ pub(super) fn rounded_and_ndigits<'a>(
         return None;
     }
 
-    if arguments
-        .iter_source_order()
-        .any(ruff_python_ast::ArgOrKeyword::is_variadic)
-    {
+    if arguments.any_unpacking() {
         return None;
     }
 

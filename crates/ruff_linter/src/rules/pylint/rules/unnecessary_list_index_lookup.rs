@@ -148,7 +148,7 @@ fn enumerate_items<'a>(
     }
 
     // Get the first argument of the enumerate call.
-    let Some(Expr::Name(sequence)) = arguments.args().next() else {
+    let Some(Expr::Name(sequence)) = arguments.first_positional() else {
         return None;
     };
 

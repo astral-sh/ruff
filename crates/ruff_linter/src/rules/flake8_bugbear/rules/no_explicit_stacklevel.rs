@@ -84,10 +84,7 @@ pub(crate) fn no_explicit_stacklevel(
         .find_argument_value("stacklevel", 2)
         .is_some()
         || is_skip_file_prefixes_param_set(&call.arguments)
-        || call
-            .arguments
-            .iter_source_order()
-            .any(ast::ArgOrKeyword::is_variadic)
+        || call.arguments.any_unpacking()
     {
         return;
     }

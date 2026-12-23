@@ -1470,7 +1470,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let (left, _, right) = compare.as_single()?;
                 [Some(left), Some(right)]
             }
-            ast::Expr::Call(call) => [call.arguments.args().next(), None],
+            ast::Expr::Call(call) => [call.arguments.first_positional(), None],
             _ => return None,
         };
 

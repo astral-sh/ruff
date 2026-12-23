@@ -6,8 +6,8 @@ use std::fmt::Display;
 
 use itertools::Itertools;
 use ruff_python_ast::{
-    self as ast, Expr, ExprCall, ExprName, ExprSubscript, PythonVersion, Stmt, StmtAssign,
-    TypeParam, TypeParamKind,
+    Expr, ExprCall, ExprName, ExprSubscript, PythonVersion, Stmt, StmtAssign, TypeParam,
+    TypeParamKind,
     visitor::{self, Visitor},
 };
 use ruff_python_semantic::SemanticModel;
@@ -303,13 +303,12 @@ pub(crate) fn expr_name_to_type_var<'a>(
             // ```python
             // T = TypeVar(**{"name": "T", "default": int})
             // ```
-            if arguments.keywords().any(ast::Keyword::is_variadic) {
+            if arguments.any_keyword_unpacking() {
                 return TypeVarLookup::UnpackedKwargs;
             }
 
             if arguments
-                .args()
-                .next()
+                .first_positional()
                 .is_some_and(Expr::is_string_literal_expr)
             {
                 // `default` was added in PEP 696 and Python 3.13. We now support converting

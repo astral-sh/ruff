@@ -126,7 +126,7 @@ pub(crate) fn fastapi_unused_path_parameter(
         return;
     };
 
-    let Some(path_arg) = route_decorator.arguments.args().next() else {
+    let Some(path_arg) = route_decorator.arguments.first_positional() else {
         return;
     };
     let diagnostic_range = path_arg.range();

@@ -55,11 +55,7 @@ pub(crate) fn isinstance_type_none(checker: &Checker, call: &ast::ExprCall) {
     let semantic = checker.semantic();
     let (func, arguments) = (&call.func, &call.arguments);
 
-    let [
-        ruff_python_ast::Argument::Positional(expr),
-        ruff_python_ast::Argument::Positional(types),
-    ] = arguments.items.as_slice()
-    else {
+    let Some([expr, types]) = arguments.as_positional_array() else {
         return;
     };
 

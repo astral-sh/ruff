@@ -70,13 +70,7 @@ fn map_call_with_two_arguments<'a>(
         node_index: _,
     } = call;
 
-    let [
-        ast::Argument::Positional(first),
-        ast::Argument::Positional(second),
-    ] = arguments.items.as_slice()
-    else {
-        return None;
-    };
+    let [first, second] = arguments.as_positional_array()?;
 
     if !semantic.match_builtin_expr(func, "map") {
         return None;

@@ -321,13 +321,7 @@ fn isinstance_target<'a>(call: &'a Expr, semantic: &'a SemanticModel) -> Option<
         range_start: _,
         node_index: _,
     } = call.as_call_expr()?;
-    let [
-        ast::Argument::Positional(target),
-        ast::Argument::Positional(_),
-    ] = arguments.items.as_slice()
-    else {
-        return None;
-    };
+    let [target, _] = arguments.as_positional_array()?;
     if !semantic.match_builtin_expr(func, "isinstance") {
         return None;
     }
@@ -379,8 +373,7 @@ pub(crate) fn duplicate_isinstance_call(checker: &Checker, expr: &Expr) {
             // `isinstance(obj, int)`).
             let target = if let Expr::Call(ast::ExprCall { arguments, .. }) = &values[indices[0]] {
                 arguments
-                    .args()
-                    .next()
+                    .first_positional()
                     .expect("`isinstance` should have two arguments")
             } else {
                 unreachable!("Indices should only contain `isinstance` calls")

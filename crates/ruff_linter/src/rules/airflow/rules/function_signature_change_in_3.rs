@@ -151,7 +151,7 @@ fn check_method_arguments(
 ) {
     if let ["airflow", "lineage", "hook", "HookLineageCollector"] = qualified_name.segments()
         && attr.as_str() == "create_asset"
-        && arguments.args().next().is_some()
+        && arguments.first_positional().is_some()
     {
         checker.report_diagnostic(
                 Airflow3IncompatibleFunctionSignature {

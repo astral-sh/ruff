@@ -154,7 +154,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let has_explicit_bases = class_node
             .arguments
             .as_deref()
-            .is_some_and(|arguments| arguments.args().next().is_some());
+            .is_some_and(|arguments| arguments.first_positional().is_some());
         let has_explicit_metaclass = class_node
             .arguments
             .as_deref()

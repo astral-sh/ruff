@@ -148,7 +148,7 @@ pub(crate) fn unraw_re_pattern(checker: &Checker, call: &ExprCall) {
         return;
     };
 
-    match call.arguments.args().next() {
+    match call.arguments.first_positional() {
         Some(Expr::StringLiteral(ExprStringLiteral { value, .. })) => {
             value
                 .iter()

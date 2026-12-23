@@ -197,7 +197,7 @@ pub(crate) fn string_in_exception(checker: &Checker, stmt: &Stmt, exc: &Expr) {
         return;
     }
 
-    if let Some(first) = arguments.args().next() {
+    if let Some(first) = arguments.first_positional() {
         match first {
             // Check for string literals.
             Expr::StringLiteral(ast::ExprStringLiteral { value: string, .. })

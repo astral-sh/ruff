@@ -207,7 +207,7 @@ fn try_fix_legacy_call(
                         PytestContextType::from_expr_name(&inner_call.func, semantic)
                             == Some(PytestContextType::Raises)
                     })?;
-                let match_arg = call.arguments.args().next();
+                let match_arg = call.arguments.first_positional();
                 generate_with_statement(context_type, inner_raises_call, match_arg, None, None)
             } else {
                 None

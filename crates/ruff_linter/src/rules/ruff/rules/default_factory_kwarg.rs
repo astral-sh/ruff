@@ -92,7 +92,7 @@ pub(crate) fn default_factory_kwarg(
     }
 
     // If the user provided a positional argument for `default_factory`, return.
-    if call.arguments.args().next().is_some() {
+    if call.arguments.first_positional().is_some() {
         return;
     }
 

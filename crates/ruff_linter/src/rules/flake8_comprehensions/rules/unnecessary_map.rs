@@ -206,7 +206,7 @@ fn map_lambda_and_iterables<'a>(
 
     let arguments = &call.arguments;
 
-    if arguments.keywords().next().is_some() {
+    if arguments.any_keywords() {
         return None;
     }
 

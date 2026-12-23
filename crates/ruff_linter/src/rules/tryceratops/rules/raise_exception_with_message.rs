@@ -64,7 +64,7 @@ pub(crate) fn raise_exception_with_message(checker: &Checker, expr: &Expr) {
         return;
     };
 
-    let Some(arg) = arguments.args().next() else {
+    let Some(arg) = arguments.first_positional() else {
         return;
     };
 

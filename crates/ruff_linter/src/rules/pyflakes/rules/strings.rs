@@ -797,16 +797,20 @@ pub(crate) fn str_format_unused_keyword_arguments(
     call: &ast::ExprCall,
     summary: &FormatSummary,
 ) {
-    let mut missing = Vec::new();
-    for (index, keyword) in call.arguments.keywords().enumerate() {
-        let Some(name) = &keyword.arg else {
-            // An unpacking may supply any of the format fields.
-            return;
-        };
-        if !summary.keywords.contains(name.id()) {
-            missing.push((index, name.id(), keyword.value.as_ref()));
-        }
+    // If there are any **kwargs, abort before searching the format fields for each keyword.
+    if call.arguments.any_keyword_unpacking() {
+        return;
     }
+
+    let missing: Vec<_> = call
+        .arguments
+        .keywords()
+        .enumerate()
+        .filter_map(|(index, keyword)| {
+            let name = keyword.arg.as_ref()?.id();
+            (!summary.keywords.contains(name)).then_some((index, name, keyword.value.as_ref()))
+        })
+        .collect();
 
     if missing.is_empty() {
         return;

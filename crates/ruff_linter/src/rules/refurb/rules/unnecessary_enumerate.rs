@@ -105,7 +105,7 @@ pub(crate) fn unnecessary_enumerate(checker: &Checker, stmt_for: &ast::StmtFor) 
     };
 
     // Get the first argument, which is the sequence to iterate over.
-    let Some(Expr::Name(sequence)) = arguments.args().next() else {
+    let Some(Expr::Name(sequence)) = arguments.first_positional() else {
         return;
     };
 

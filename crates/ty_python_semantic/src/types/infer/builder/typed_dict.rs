@@ -497,7 +497,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             callable_type,
             Type::ClassLiteral(class_literal) if class_literal.generic_context(db).is_some()
         );
-        if is_generic && arguments.args().next().is_none() {
+        if is_generic && arguments.first_positional().is_none() {
             for keyword in arguments.keywords() {
                 if keyword.arg.is_none() && !keyword.value.is_dict_expr() {
                     self.get_or_infer_expression(keyword.value.as_ref(), TypeContext::default());
@@ -622,9 +622,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             });
         let typed_dict = TypedDictType::new(class_literal.identity_specialization(db));
 
-        arguments.args().next().is_none()
-            && !has_gradual_class_context
-            && arguments.keywords().all(|keyword| {
+        !has_gradual_class_context
+            && arguments.iter_source_order().all(|argument| {
+                let ast::ArgOrKeyword::Keyword(keyword) = argument else {
+                    return false;
+                };
                 let permits_field_inference = |name: &str| {
                     typed_dict.item(db, name).is_none_or(|field| {
                         !any_over_type_expanding_aliases(db, env, field.declared_ty, |nested| {

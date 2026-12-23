@@ -76,7 +76,7 @@ pub(crate) fn unnecessary_double_cast_or_process(
     outer_func: &Expr,
     outer_arguments: &ast::Arguments,
 ) {
-    let Some(arg) = outer_arguments.args().next() else {
+    let Some(arg) = outer_arguments.first_positional() else {
         return;
     };
     let Expr::Call(ast::ExprCall {

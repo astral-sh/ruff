@@ -64,11 +64,7 @@ pub(crate) fn starmap_zip(checker: &Checker, call: &ExprCall, qualified_name: &Q
     if !matches!(qualified_name.segments(), ["itertools", "starmap"]) {
         return;
     }
-    let [
-        ruff_python_ast::Argument::Positional(_),
-        ruff_python_ast::Argument::Positional(Expr::Call(iterable_call)),
-    ] = call.arguments.items.as_slice()
-    else {
+    let Some([_, Expr::Call(iterable_call)]) = call.arguments.as_positional_array() else {
         return;
     };
     if !checker
@@ -87,6 +83,7 @@ pub(crate) fn starmap_zip(checker: &Checker, call: &ExprCall, qualified_name: &Q
                 has_positional = true;
                 has_plain_positional = has_plain_positional || !arg.is_starred_expr();
             }
+            // `map` only accepts keyword arguments starting in Python 3.14, and only `strict`.
             ArgOrKeyword::Keyword(keyword)
                 if !has_strict
                     && checker.target_version() >= PythonVersion::PY314
@@ -97,7 +94,7 @@ pub(crate) fn starmap_zip(checker: &Checker, call: &ExprCall, qualified_name: &Q
             ArgOrKeyword::Keyword(_) => return,
         }
     }
-    // `zip(*a)` can be empty, whereas `map(func, *a)` requires an iterable.
+    // `zip(*a)` where `a` is empty is valid, but `map(_, *a)` isn't.
     if has_positional && !has_plain_positional {
         return;
     }

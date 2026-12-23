@@ -4134,7 +4134,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 InferenceRegion::Deferred(definition),
             ) => {
                 self.infer_typealiastype_assignment_deferred(definition, target, arguments);
-                if arguments.keywords().next().is_some() {
+                if arguments.any_keywords() {
                     let mut call_arguments = self.prepare_call_arguments(arguments);
                     // Leave the types of `name`, `value`, and `type_params` unset because
                     // these parameters have their own validation rules.
@@ -9352,11 +9352,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Check for unpacking before inferring any arguments. Even a trailing
         // `*args` or `**kwargs` sends the entire call through `prepare_call_arguments`.
-        if call
-            .arguments
-            .iter_source_order()
-            .any(ArgOrKeyword::is_variadic)
-        {
+        if call.arguments.any_unpacking() {
             return false;
         }
 
@@ -9562,7 +9558,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 && matches!(method_name, "get" | "pop" | "setdefault")
                 && let Some(first_arg) = (
                     // Validate the key argument for `TypedDict` methods
-                    arguments.args().next()
+                    arguments.first_positional()
                 )
                 && let Some(key) = (match first_arg {
                     ast::Expr::StringLiteral(ast::ExprStringLiteral {
@@ -9953,7 +9949,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             }
                             _ => false,
                         };
-                        if is_reveal_type && let Some(first_arg) = arguments.args().next() {
+                        if is_reveal_type && let Some(first_arg) = arguments.first_positional() {
                             let revealed_ty = self.expression_type(first_arg);
                             report_revealed_type(&self.context, revealed_ty, first_arg);
                         }

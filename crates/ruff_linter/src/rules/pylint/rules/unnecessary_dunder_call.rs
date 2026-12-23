@@ -133,10 +133,8 @@ pub(crate) fn unnecessary_dunder_call(checker: &Checker, call: &ast::ExprCall) {
     }
 
     let singleton = call.arguments.as_single_positional();
-    if singleton.is_none()
-        && !call.arguments.is_empty()
-        && call.arguments.keywords().next().is_some()
-    {
+    // If the call has keywords, abort.
+    if singleton.is_none() && !call.arguments.is_empty() && call.arguments.any_keywords() {
         return;
     }
 

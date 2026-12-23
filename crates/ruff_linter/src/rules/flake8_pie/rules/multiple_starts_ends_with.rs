@@ -146,8 +146,7 @@ pub(crate) fn multiple_starts_ends_with(checker: &Checker, expr: &Expr) {
                         )
                     };
                     arguments
-                        .args()
-                        .next()
+                        .first_positional()
                         .unwrap_or_else(|| panic!("`{attr_name}` should have one argument"))
                 })
                 .collect();

@@ -636,7 +636,7 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
             }
             Expr::Call(call) => {
                 let details = if self.settings.call_argument_names
-                    && call.arguments.args().next().is_some()
+                    && call.arguments.first_positional().is_some()
                 {
                     inlay_hint_call_argument_details(self.db, &self.model, call)
                 } else {

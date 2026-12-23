@@ -95,7 +95,7 @@ fn check_dict_items_usage(checker: &Checker, target: &Expr, iter: &Expr) {
     else {
         return;
     };
-    if arguments.args().next().is_some() {
+    if arguments.first_positional().is_some() {
         return;
     }
     let Expr::Attribute(ast::ExprAttribute { attr, .. }) = func.as_ref() else {

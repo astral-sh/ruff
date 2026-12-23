@@ -68,16 +68,19 @@ impl Violation for StrFormatInGettextCall {
 
 /// INT002
 pub(crate) fn str_format_in_gettext_call(checker: &Checker, func: &Expr, arguments: &Arguments) {
+    let mut args = arguments.args();
+
     // Check first argument (singular)
-    if let Some(first) = arguments.args().next() {
-        if is_format_call(first) {
-            checker.report_diagnostic(StrFormatInGettextCall { is_plural: false }, first.range());
-        }
+    let Some(first) = args.next() else {
+        return;
+    };
+    if is_format_call(first) {
+        checker.report_diagnostic(StrFormatInGettextCall { is_plural: false }, first.range());
     }
 
     // Check second argument (plural) for ngettext calls
     if is_ngettext_call(checker, func)
-        && let Some(second) = arguments.args().nth(1)
+        && let Some(second) = args.next()
         && is_format_call(second)
     {
         checker.report_diagnostic(StrFormatInGettextCall { is_plural: true }, second.range());

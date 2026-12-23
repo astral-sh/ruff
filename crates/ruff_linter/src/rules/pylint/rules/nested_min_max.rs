@@ -104,7 +104,7 @@ impl MinMax {
         arguments: &Arguments,
         semantic: &SemanticModel,
     ) -> Option<MinMax> {
-        if arguments.keywords().next().is_some() {
+        if arguments.any_keywords() {
             return None;
         }
         match semantic.resolve_builtin_symbol(func)? {
@@ -146,7 +146,7 @@ fn collect_nested_args(
             }) = arg
             {
                 if MinMax::try_from_call(func, arguments, semantic) == Some(min_max) {
-                    if let [ast::Argument::Positional(arg)] = arguments.items.as_slice() {
+                    if let Some(arg) = arguments.as_single_positional() {
                         if arg.as_starred_expr().is_none() {
                             let new_arg = Expr::Starred(ast::ExprStarred {
                                 value: Box::new(arg.clone()),

@@ -67,16 +67,19 @@ impl Violation for FStringInGettextCall {
 
 /// INT001
 pub(crate) fn f_string_in_gettext_call(checker: &Checker, func: &Expr, arguments: &Arguments) {
+    let mut args = arguments.args();
+
     // Check first argument (singular)
-    if let Some(first) = arguments.args().next() {
-        if first.is_f_string_expr() {
-            checker.report_diagnostic(FStringInGettextCall { is_plural: false }, first.range());
-        }
+    let Some(first) = args.next() else {
+        return;
+    };
+    if first.is_f_string_expr() {
+        checker.report_diagnostic(FStringInGettextCall { is_plural: false }, first.range());
     }
 
     // Check second argument (plural) for ngettext calls
     if is_ngettext_call(checker, func)
-        && let Some(second) = arguments.args().nth(1)
+        && let Some(second) = args.next()
         && second.is_f_string_expr()
     {
         checker.report_diagnostic(FStringInGettextCall { is_plural: true }, second.range());

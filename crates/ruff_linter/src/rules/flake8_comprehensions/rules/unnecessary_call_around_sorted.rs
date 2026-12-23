@@ -118,7 +118,7 @@ pub(crate) fn unnecessary_call_around_sorted(
 ) {
     let Some(Expr::Call(ast::ExprCall {
         func: inner_func, ..
-    })) = arguments.args().next()
+    })) = arguments.first_positional()
     else {
         return;
     };

@@ -770,7 +770,7 @@ fn check_fixture_decorator(checker: &Checker, func_name: &str, decorator: &Decor
             }
 
             if checker.is_rule_enabled(Rule::PytestFixturePositionalArguments) {
-                if arguments.args().next().is_some() {
+                if arguments.first_positional().is_some() {
                     checker.report_diagnostic(
                         PytestFixturePositionalArguments {
                             function: func_name.to_string(),
