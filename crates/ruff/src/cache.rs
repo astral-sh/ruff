@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
-use filetime::FileTime;
 use itertools::Itertools;
 use log::{debug, error};
 use rayon::iter::ParallelIterator;
@@ -72,7 +71,7 @@ impl ScriptCacheMode {
 #[derive(CacheKey)]
 pub(crate) struct FileCacheKey {
     /// Timestamp when the file was last modified before the (cached) check.
-    file_last_modified: FileTime,
+    file_last_modified: SystemTime,
     /// Permissions of the file before the (cached) check.
     file_permissions_mode: u32,
     /// Files with nested configurations can share a package cache with a different preview mode.
@@ -93,7 +92,7 @@ impl FileCacheKey {
         let permissions: u32 = metadata.permissions().readonly().into();
 
         Ok(FileCacheKey {
-            file_last_modified: FileTime::from_last_modification_time(&metadata),
+            file_last_modified: metadata.modified()?,
             file_permissions_mode: permissions,
             script_mode,
         })
@@ -548,10 +547,9 @@ mod tests {
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::AtomicU64;
-    use std::time::SystemTime;
+    use std::time::Duration;
 
     use anyhow::Result;
-    use filetime::{FileTime, set_file_mtime};
     use indoc::indoc;
     use itertools::Itertools;
     use ruff_python_ast::SourceType;
@@ -863,6 +861,11 @@ mod tests {
         cache.persist().unwrap();
     }
 
+    fn advance_mtime(path: &Path) -> io::Result<()> {
+        let file = fs::File::options().write(true).open(path)?;
+        file.set_modified(file.metadata()?.modified()? + Duration::from_secs(1))
+    }
+
     #[test]
     fn cache_invalidated_on_file_modified_time() {
         let source: &[u8] = b"a = 1\n\n__all__ = list([\"a\"])\n";
@@ -879,12 +882,7 @@ mod tests {
         cache.persist().unwrap();
         let cache = test_cache.open();
 
-        // Update the modified time of the file to a time in the future
-        set_file_mtime(
-            source_path,
-            FileTime::from_system_time(SystemTime::now() + std::time::Duration::from_secs(1)),
-        )
-        .unwrap();
+        advance_mtime(&source_path).unwrap();
 
         let got_diagnostics = test_cache
             .lint_file_with_cache("source.py", &cache)
@@ -1099,11 +1097,7 @@ mod tests {
         let mut cache = test_cache.open();
         assert_eq!(cache.package.files.len(), 1);
 
-        set_file_mtime(
-            &source_path,
-            FileTime::from_system_time(SystemTime::now() + std::time::Duration::from_secs(1)),
-        )
-        .unwrap();
+        advance_mtime(&source_path).unwrap();
 
         test_cache
             .format_file_with_cache("source.py", &cache)

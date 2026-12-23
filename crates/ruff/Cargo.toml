@@ -47,7 +47,6 @@ clap = { workspace = true, features = ["derive", "env", "wrap_help"] }
 clap_complete_command = { workspace = true }
 clearscreen = { workspace = true }
 colored = { workspace = true }
-filetime = { workspace = true }
 globwalk = { workspace = true }
 ignore = { workspace = true }
 indexmap = { workspace = true }

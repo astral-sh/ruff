@@ -1,5 +1,4 @@
-#[cfg(test)]
-use crate::system::file_time_now;
+use crate::SystemTime;
 
 /// A number representing the revision of a file.
 ///
@@ -40,32 +39,32 @@ impl From<u64> for FileRevision {
     }
 }
 
-impl From<filetime::FileTime> for FileRevision {
-    fn from(value: filetime::FileTime) -> Self {
-        let seconds = value.seconds() as u128;
-        let seconds = seconds << 64;
-        let nanos = u128::from(value.nanoseconds());
-
-        FileRevision(seconds | nanos)
+impl From<SystemTime> for FileRevision {
+    fn from(time: SystemTime) -> Self {
+        // Keep times on opposite sides of the Unix epoch distinct.
+        match time.duration_since(SystemTime::UNIX_EPOCH) {
+            Ok(elapsed) => Self(elapsed.as_nanos()),
+            Err(error) => Self(error.duration().as_nanos().wrapping_neg()),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
 
     use super::*;
 
     #[test]
     fn revision_from_file_time() {
-        let file_time = file_time_now();
-        let revision = FileRevision::from(file_time);
+        let epoch = SystemTime::UNIX_EPOCH;
+        let offset = Duration::from_micros(1);
+        let after = FileRevision::from(epoch + offset);
 
-        let revision = revision.as_u128();
-
-        let nano = revision & 0xFFFF_FFFF_FFFF_FFFF;
-        let seconds = revision >> 64;
-
-        assert_eq!(file_time.nanoseconds(), nano as u32);
-        assert_eq!(file_time.seconds(), seconds as i64);
+        assert_ne!(after, FileRevision::from(epoch));
+        if let Some(before) = epoch.checked_sub(offset) {
+            assert_ne!(FileRevision::from(before), after);
+            assert_ne!(FileRevision::from(before), FileRevision::from(epoch));
+        }
     }
 }

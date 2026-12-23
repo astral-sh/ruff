@@ -29,7 +29,6 @@ camino = { workspace = true }
 compact_str = { workspace = true }
 dashmap = { workspace = true }
 dunce = { workspace = true }
-filetime = { workspace = true }
 get-size2 = { workspace = true }
 ignore = { workspace = true, optional = true }
 matchit = { workspace = true }
