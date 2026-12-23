@@ -255,6 +255,7 @@ impl<'db> ClassBase<'db> {
                 KnownInstanceType::NewType(_) => None,
                 KnownInstanceType::TypeAliasType(_)
                 | KnownInstanceType::TypeVar(_)
+                | KnownInstanceType::ParamSpecComponent(..)
                 | KnownInstanceType::Deprecated(_)
                 | KnownInstanceType::Field(_)
                 | KnownInstanceType::ConstraintSet(_)

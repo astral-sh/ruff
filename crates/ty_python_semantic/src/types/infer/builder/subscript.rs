@@ -886,8 +886,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     && typevar.is_typevartuple(db)
                 {
                     tuple_builder = tuple_builder.concat_variadic_typevar(db, env, typevar);
-                } else if let Type::TypeVar(typevar) = provided_type
-                    && typevar.is_paramspec(db)
+                } else if self
+                    .paramspec_argument(type_argument.node, provided_type)
+                    .is_some()
                 {
                     if let Some(builder) = self
                         .context
@@ -1023,23 +1024,29 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         })
                     };
 
-                    // A ParamSpec cannot be used to specialize a regular TypeVar.
+                    // Neither a ParamSpec nor its components can specialize a regular TypeVar.
                     if !typevar.is_paramspec(db)
-                        && let Type::TypeVar(tv) = provided_type
-                        && tv.is_paramspec(db)
+                        && let Some((paramspec, component)) =
+                            self.paramspec_argument(type_argument.node, provided_type)
                     {
                         if let Some(builder) = self
                             .context
                             .report_lint(&INVALID_TYPE_ARGUMENTS, type_argument.node)
                         {
+                            let name = paramspec.name(db);
+                            let argument = std::fmt::from_fn(|f| match component {
+                                Some(attr) => write!(f, "ParamSpec component `{name}.{attr}`"),
+                                None => write!(f, "ParamSpec `{name}`"),
+                            });
                             let mut diagnostic = builder.into_diagnostic(format_args!(
-                                "ParamSpec `{}` cannot be used to specialize \
-                                    type variable `{}`",
-                                tv.typevar(db).name(db),
+                                "{argument} cannot be used to specialize type variable `{}`",
                                 typevar.name(db),
                             ));
-                            for (kind, var) in [("ParamSpec", tv), ("Type variable", typevar)] {
-                                let Some(definition) = var.typevar(db).definition(db) else {
+                            for (kind, var) in [
+                                ("ParamSpec", paramspec),
+                                ("Type variable", typevar.typevar(db)),
+                            ] {
+                                let Some(definition) = var.definition(db) else {
                                     continue;
                                 };
                                 let file = definition.file(db);
@@ -1287,15 +1294,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if expr.is_subscript_expr() {
             return ty == Type::SpecialForm(SpecialFormType::Concatenate);
         }
-        match ty {
-            Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) => {
-                typevar.is_paramspec(self.db())
-            }
-            Type::TypeVar(typevar) => {
-                typevar.is_paramspec(self.db()) && typevar.paramspec_attr(self.db()).is_none()
-            }
-            _ => false,
-        }
+        matches!(ty, Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) if typevar.is_paramspec(self.db()))
     }
 
     /// Infer the type of the expression that represents an explicit specialization of a
@@ -1383,16 +1382,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     previous_concatenate_context,
                 );
 
+                let paramspec = self.paramspec_argument(expr, param_type);
                 match param_type {
-                    Type::TypeVar(typevar) if typevar.is_paramspec(db) => {
-                        if typevar.paramspec_attr(db).is_none() {
+                    _ if matches!(paramspec, Some((_, Some(_)))) => {}
+                    _ if let Some((typevar, None)) = paramspec => {
+                        if param_type.is_type_var() {
                             return Ok(param_type);
                         }
-                    }
-
-                    Type::KnownInstance(KnownInstanceType::TypeVar(typevar))
-                        if typevar.is_paramspec(db) =>
-                    {
                         if let Some(diagnostic_builder) =
                             self.context.report_lint(&INVALID_TYPE_ARGUMENTS, expr)
                         {

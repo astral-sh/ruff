@@ -791,7 +791,9 @@ impl<'db> TypeVarInstance<'db> {
                     | DynamicType::Widened(_) => Parameters::unknown(),
                 },
                 Type::Divergent(_) => Parameters::unknown(),
-                Type::TypeVar(typevar) if typevar.is_paramspec(db) => {
+                Type::TypeVar(typevar)
+                    if typevar.domain(db) == TypeVarDomain::ParameterSignature =>
+                {
                     return ty;
                 }
                 Type::KnownInstance(KnownInstanceType::TypeVar(typevar))
@@ -1942,8 +1944,8 @@ impl<'db> BindingContext<'db> {
     }
 }
 
-#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, get_size2::GetSize)]
-pub(crate) enum ParamSpecAttrKind {
+#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub enum ParamSpecAttrKind {
     Args,
     Kwargs,
 }

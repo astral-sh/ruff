@@ -1,5 +1,5 @@
 use crate::types::{
-    BindingContext, KnownClass, KnownInstanceType, LintDiagnosticGuard, Type, TypeContext,
+    BindingContext, KnownInstanceType, LintDiagnosticGuard, Type, TypeContext,
     TypeVarBoundOrConstraints, TypeVarKind,
     diagnostic::{
         INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
@@ -580,14 +580,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 {
                     return;
                 }
-                let is_paramspec = match ty {
-                    Type::TypeVar(typevar) => typevar.is_paramspec(db),
-                    Type::KnownInstance(known_instance) => {
-                        known_instance.class(db) == KnownClass::ParamSpec
-                    }
-                    _ => false,
-                };
-                if is_paramspec {
+                if matches!(self.paramspec_argument(default_expr, ty), Some((_, None))) {
                     return;
                 }
             }

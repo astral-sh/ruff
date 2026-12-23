@@ -498,8 +498,8 @@ Using a `ParamSpec` in a `Callable` annotation:
 from typing_extensions import Callable
 
 def _[**P1](c: Callable[P1, int]):
-    reveal_type(P1.args)  # revealed: P1@_.args
-    reveal_type(P1.kwargs)  # revealed: P1@_.kwargs
+    reveal_type(P1.args)  # revealed: <ParamSpecArgs instance 'P1.args'>
+    reveal_type(P1.kwargs)  # revealed: <ParamSpecKwargs instance 'P1.kwargs'>
 
     reveal_type(c)  # revealed: (**P1@_) -> int
 ```

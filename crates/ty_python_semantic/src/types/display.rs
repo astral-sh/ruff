@@ -703,7 +703,10 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
             }
             Type::TypeAlias(type_alias) => self.record_type_alias(db, type_alias),
             Type::Recursive(recursive) => self.record(db, NamedItem::Recursive(recursive)),
-            Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) => {
+            Type::KnownInstance(
+                KnownInstanceType::TypeVar(typevar)
+                | KnownInstanceType::ParamSpecComponent(typevar, _),
+            ) => {
                 if let Some(definition) = typevar.definition(db) {
                     self.record(db, NamedItem::TypeVar(definition, typevar.name(db)));
                 }
@@ -3972,10 +3975,12 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstance<'_, 'db> {
                     f.with_type(ty).write_str("TypeAliasType")
                 }
             }
-            // In the body of `def f[T](x: T)`, evaluating `T` gives the runtime object.
-            // We display it as `<TypeVar instance 'T'>`. We display the bound type of `x` via
-            // `Type::TypeVar` as `T@f`.
-            KnownInstanceType::TypeVar(typevar) => {
+            // In the body of `def f[T, **P](x: T, *args: P.args, **kwargs: P.kwargs)`,
+            // evaluating `T` and `P.args` gives the runtime objects. We display them as
+            // `<TypeVar instance 'T'>` and `<ParamSpecArgs instance 'P.args'>`. We display the
+            // bound types of `x` and `args` via `Type::TypeVar` as `T@f` and `P@f.args`.
+            KnownInstanceType::TypeVar(typevar)
+            | KnownInstanceType::ParamSpecComponent(typevar, _) => {
                 let class = self.known_instance.class(db);
                 f.set_invalid_type_annotation();
                 f.write_char('<')?;
@@ -3993,6 +3998,9 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstance<'_, 'db> {
                     }
                 }
                 f.with_type(ty).write_str(name)?;
+                if let KnownInstanceType::ParamSpecComponent(_, attr) = self.known_instance {
+                    write!(f, ".{attr}")?;
+                }
                 f.write_str("'>")?;
                 if qualification == Some(&QualificationLevel::FileAndLineNumber)
                     && let Some(definition) = typevar.definition(db)

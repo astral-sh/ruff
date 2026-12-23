@@ -13,10 +13,10 @@ use super::{DeferredExpressionState, InferenceRegion, TypeInferenceBuilder};
 use crate::types::call::CallArguments;
 use crate::types::diagnostic::{
     self, CYCLIC_TYPE_ALIAS_DEFINITION, EXPERIMENTAL_SYNTAX, INVALID_INIT_TYPE_VARIABLE,
-    INVALID_TYPE_FORM, NOT_SUBSCRIPTABLE, UNBOUND_TYPE_VARIABLE, UNSUPPORTED_OPERATOR,
-    report_invalid_argument_number_to_special_form, report_invalid_arguments_to_callable,
-    report_invalid_concatenate_last_arg, report_missing_type_arguments,
-    report_unsupported_binary_operation,
+    INVALID_PARAMSPEC, INVALID_TYPE_FORM, NOT_SUBSCRIPTABLE, UNBOUND_TYPE_VARIABLE,
+    UNSUPPORTED_OPERATOR, report_invalid_argument_number_to_special_form,
+    report_invalid_arguments_to_callable, report_invalid_concatenate_last_arg,
+    report_missing_type_arguments, report_unsupported_binary_operation,
 };
 use crate::types::infer::legacy_type_alias::{
     TypeExpressionAssignment, non_alias_assignment, type_expression_assignment,
@@ -29,7 +29,7 @@ use crate::types::signatures::{ConcatenateTail, Signature};
 use crate::types::special_form::{AliasSpec, LegacyStdlibAlias};
 use crate::types::string_annotation::parse_string_annotation;
 use crate::types::tuple::{TupleSpec, TupleSpecBuilder, TupleType};
-use crate::types::typevar::TypeVarDomain;
+use crate::types::typevar::{ParamSpecAttrKind, TypeVarDomain, TypeVarInstance};
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::ScopeKind;
 
@@ -301,12 +301,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             LegacyTypeAliasReference::Invalid => return Type::unknown(),
             LegacyTypeAliasReference::ValueFallback => {}
         }
-        if annotation.is_attribute_expr()
-            && let Type::TypeVar(tvar) = ty
-            && tvar.paramspec_attr(self.db()).is_some()
-        {
-            return ty;
-        }
         let result = ty.default_specialize(db, env).in_type_expression(
             db,
             self.scope(),
@@ -331,7 +325,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         TypeExpressionFlags::INVALID_BARE_TYPE_VAR_TUPLE,
                     );
                 }
-                let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation) else {
+                let lint = match invalid {
+                    InvalidTypeExpression::InvalidParamSpecComponent { .. } => &INVALID_PARAMSPEC,
+                    _ => &INVALID_TYPE_FORM,
+                };
+                let Some(builder) = self.context.report_lint(lint, annotation) else {
                     continue;
                 };
                 let flags = self.inference_flags();
@@ -352,6 +350,18 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
             error.fallback_type
         });
+        if matches!(
+            ty,
+            Type::KnownInstance(
+                KnownInstanceType::TypeVar(_) | KnownInstanceType::ParamSpecComponent(..)
+            )
+        ) && result_ty == ty
+        {
+            self.store_type_expression_flags(
+                annotation,
+                TypeExpressionFlags::UNBOUND_TYPE_VARIABLE,
+            );
+        }
         self.check_type_variable_scope(annotation, result_ty)
     }
 
@@ -1574,7 +1584,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     }
 
     /// Infer a quoted type in a deferred context, preserving the position of the original
-    /// expression so that `Box["P"]` and `Box[P]` get the same diagnostic.
+    /// expression so that `Box["P.args"]` and `Box[P.args]` get the same diagnostic.
     pub(super) fn infer_string_type_expression(
         &mut self,
         string: &ast::ExprStringLiteral,
@@ -2222,25 +2232,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
                     Type::unknown()
                 }
-                KnownInstanceType::MethodWrapper(wrapper) => {
+                KnownInstanceType::MethodWrapper(_)
+                | KnownInstanceType::ParamSpecComponent(..)
+                | KnownInstanceType::Range { .. } => {
                     if !self.in_string_annotation() {
                         self.infer_expression(&subscript.slice, TypeContext::default());
                     }
                     if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
                         builder.into_diagnostic(format_args!(
                             "`{}` instances cannot be specialized",
-                            wrapper.class(db).name(env.python_version(db)),
-                        ));
-                    }
-                    Type::unknown()
-                }
-                KnownInstanceType::Range { .. } => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(&subscript.slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`range` instances cannot be specialized"
+                            known_instance.class(db).name(env.python_version(db)),
                         ));
                     }
                     Type::unknown()
@@ -3158,14 +3159,46 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         })
     }
 
-    /// Infer a type argument or default that can be a `ParamSpec`. The caller checks
-    /// whether the corresponding parameter accepts a parameter list.
+    /// Infer a type argument or default that can be a `ParamSpec`. Keep component objects
+    /// intact so the caller can report a single error specific to the argument position.
     pub(super) fn infer_type_argument(&mut self, expr: &ast::Expr) -> Type<'db> {
         self.infer_type_expression_with_state(
             expr,
             self.deferred_state,
             TypeExpressionPosition::TypeArgument,
         )
+    }
+
+    /// Identify a `ParamSpec` or component supplied as a type argument. For an object type,
+    /// use `UNBOUND_TYPE_VARIABLE` to distinguish a reference to the variable from the result
+    /// of substituting the object's type into a generic annotation.
+    pub(super) fn paramspec_argument(
+        &self,
+        expr: &ast::Expr,
+        ty: Type<'db>,
+    ) -> Option<(TypeVarInstance<'db>, Option<ParamSpecAttrKind>)> {
+        let db = self.db();
+        match ty {
+            Type::TypeVar(bound) if bound.is_paramspec(db) => {
+                Some((bound.typevar(db), bound.paramspec_attr(db)))
+            }
+            Type::KnownInstance(instance)
+                if self
+                    .type_expression_flags(expr)
+                    .contains(TypeExpressionFlags::UNBOUND_TYPE_VARIABLE) =>
+            {
+                match instance {
+                    KnownInstanceType::TypeVar(paramspec) if paramspec.is_paramspec(db) => {
+                        Some((paramspec, None))
+                    }
+                    KnownInstanceType::ParamSpecComponent(paramspec, attr) => {
+                        Some((paramspec, Some(attr)))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// Resolve a name or attribute to a whole, bound `ParamSpec` for `Callable` or `Concatenate`.
@@ -3517,6 +3550,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = ty else {
             return ty;
         };
+        if !self
+            .type_expression_flags(expression)
+            .contains(TypeExpressionFlags::UNBOUND_TYPE_VARIABLE)
+        {
+            return ty;
+        }
         // In a PEP 695 pack default, an earlier parameter of the same generic can still
         // appear as its declaration object. A parameter declared elsewhere is out of scope.
         let unbound_in_pack_default = match self.region {

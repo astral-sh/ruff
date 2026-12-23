@@ -200,6 +200,11 @@ bitflags::bitflags! {
 
         /// The expression refers to a `TypeVarTuple` without unpacking it.
         const INVALID_BARE_TYPE_VAR_TUPLE = 1 << 2;
+
+        /// The expression refers to a type variable or component that inference left
+        /// unbound. Its inferred type is still the type of the runtime object. Substitution
+        /// can produce the same type without a reference to the variable.
+        const UNBOUND_TYPE_VARIABLE = 1 << 3;
     }
 }
 
