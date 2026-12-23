@@ -3030,12 +3030,12 @@ pub struct ExceptHandler {
     pub body: Suite,
 }
 
-/// The kind of a function or lambda parameter. Variants are listed in argument binding order.
+/// The kind of a function or lambda parameter.
 ///
 /// In `def f(a, /, b, *args, c, **kwargs): ...`, `a` is positional-only, `b` can be
 /// passed by position or keyword, and `c` is keyword-only. The two variadic parameters
 /// collect any remaining positional arguments (`*args`) and keyword arguments (`**kwargs`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub enum ParameterKind {
     PositionalOnly,
@@ -3663,10 +3663,14 @@ impl Parameters {
     pub fn iter_in_binding_order_with_indices(
         &self,
     ) -> impl DoubleEndedIterator<Item = (usize, &Parameter)> {
-        // Only malformed signatures need regrouping. Repeated variadic parameters
-        // also need the fallback even when they're already in order.
-        if self.iter().is_sorted_by(|left, right| {
-            left.kind < right.kind || (left.kind == right.kind && !left.is_variadic())
+        // Only malformed signatures need regrouping or have repeated variadic parameters.
+        if self.iter().is_sorted_by(|left, right| match left.kind {
+            ParameterKind::PositionalOnly => true,
+            ParameterKind::PositionalOrKeyword => !right.is_positional_only(),
+            ParameterKind::Vararg | ParameterKind::KeywordOnly => {
+                right.is_keyword_only() || right.is_kwarg()
+            }
+            ParameterKind::Kwarg => false,
         }) {
             return itertools::Either::Left(self.iter().enumerate());
         }
