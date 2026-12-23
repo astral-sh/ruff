@@ -1056,14 +1056,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [{ name = "tomlkit", specifier = ">=0.13.2" }]
 
-[package.metadata.requires-dev]
-dev = [
-    { name = "black", specifier = ">=25.1" },
-    { name = "flake8", specifier = ">=7.1.2" },
-    { name = "isort", specifier = ">=6.0.1" },
-    { name = "mypy", specifier = ">=1.15" },
-]
-
 [[package]]
 name = "packaging"
 version = "26.2"

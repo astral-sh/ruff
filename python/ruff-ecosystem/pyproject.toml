@@ -17,6 +17,8 @@ ignore = [
     "blocking-path-call-in-async-function",
     "debugger",
     "repeated-append",
+    # Less explicit and less clear.
+    "path-constructor-current-directory",
 ]
 preview = true
 
