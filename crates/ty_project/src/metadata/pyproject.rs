@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
-        let version = ProgramVersion::new("0.0.4".parse().unwrap());
+        let version = ProgramVersion::new("0.0.4");
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
         assert!(matches!(
             PyProject::from_toml_str(content, ValueSource::Cli, Some(&version)),
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn parse_error_without_required_version_mismatch() {
-        let version = ProgramVersion::new("0.0.5".parse().unwrap());
+        let version = ProgramVersion::new("0.0.5");
         let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
         assert!(matches!(
             PyProject::from_toml_str(content, ValueSource::Cli, Some(&version)),

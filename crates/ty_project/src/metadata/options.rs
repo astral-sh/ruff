@@ -2897,7 +2897,7 @@ mod tests {
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
-        let version = ProgramVersion::new("0.0.4".parse().unwrap());
+        let version = ProgramVersion::new("0.0.4");
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
             Options::from_toml_str(content, ValueSource::Cli, Some(&version)),
@@ -2907,7 +2907,7 @@ mod tests {
 
     #[test]
     fn parse_error_without_required_version_mismatch() {
-        let version = ProgramVersion::new("0.0.5".parse().unwrap());
+        let version = ProgramVersion::new("0.0.5");
         let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
         assert!(matches!(
             Options::from_toml_str(content, ValueSource::Cli, Some(&version)),
@@ -2917,7 +2917,7 @@ mod tests {
 
     #[test]
     fn invalid_required_version() {
-        let version = ProgramVersion::new("0.0.5".parse().unwrap());
+        let version = ProgramVersion::new("0.0.5");
         assert!(matches!(
             Options::from_toml_str(
                 "required-version = \"not a version\"",

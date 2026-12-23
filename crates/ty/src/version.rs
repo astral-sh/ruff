@@ -42,11 +42,16 @@ impl fmt::Display for VersionInfo {
 
 impl From<VersionInfo> for ProgramVersion {
     fn from(info: VersionInfo) -> Self {
-        let display = info.to_string();
-        match info.version.parse() {
-            Ok(version) => Self::with_display(version, display),
-            // A standalone Ruff checkout can report `unknown` or a `ruff/<tag>` fallback.
-            Err(_) => Self::DisplayOnly(display),
+        // A standalone Ruff checkout has no ty release to compare against.
+        if info.version == "unknown" || info.version.starts_with("ruff/") {
+            return Self::DisplayOnly(info.to_string());
+        }
+
+        if info.commit_info.is_some() {
+            let display = info.to_string();
+            Self::with_display(info.version, display)
+        } else {
+            Self::new(info.version)
         }
     }
 }
@@ -143,7 +148,7 @@ mod tests {
             }),
         };
         let version = ProgramVersion::from(version);
-        assert_eq!(version.version().unwrap().to_string(), release);
+        assert_eq!(version.version(), Some(release));
         assert_snapshot!(version, @"0.0.0+24 (53b0f5d92 2023-10-19)");
     }
 

@@ -23,11 +23,12 @@ impl RequiredVersion {
         running: Option<&ProgramVersion>,
     ) -> Result<(), RequiredVersionError> {
         if let Some(version) = running.and_then(ProgramVersion::version)
-            && !self.0.contains(version)
+            && let Ok(running) = Version::from_str(version)
+            && !self.0.contains(&running)
         {
             return Err(RequiredVersionError {
                 required: self.clone(),
-                running: version.clone(),
+                running,
             });
         }
         Ok(())
@@ -105,8 +106,8 @@ mod tests {
     #[test]
     fn bare_version_means_equals() {
         let required = RequiredVersion::from_str("0.0.5").unwrap();
-        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
-        let newer = ProgramVersion::new(Version::new([0, 0, 6]));
+        let matching = ProgramVersion::new("0.0.5");
+        let newer = ProgramVersion::new("0.0.6");
         assert!(required.check(Some(&matching)).is_ok());
         assert!(required.check(Some(&newer)).is_err());
     }
@@ -114,9 +115,9 @@ mod tests {
     #[test]
     fn specifiers() {
         let required = RequiredVersion::from_str(">=0.0.5,<0.1").unwrap();
-        let first = ProgramVersion::new(Version::new([0, 0, 5]));
-        let older = ProgramVersion::new(Version::new([0, 0, 4]));
-        let excluded = ProgramVersion::new(Version::new([0, 1, 0]));
+        let first = ProgramVersion::new("0.0.5");
+        let older = ProgramVersion::new("0.0.4");
+        let excluded = ProgramVersion::new("0.1.0");
         assert!(required.check(Some(&first)).is_ok());
         assert!(required.check(Some(&older)).is_err());
         assert!(required.check(Some(&excluded)).is_err());
@@ -125,10 +126,8 @@ mod tests {
     #[test]
     fn development_build_uses_release_version() {
         let required = RequiredVersion::from_str("0.0.5").unwrap();
-        let build = ProgramVersion::with_display(
-            Version::new([0, 0, 4]),
-            "0.0.4+3 (abc1234 2026-01-01)".to_owned(),
-        );
+        let build =
+            ProgramVersion::with_display("0.0.4", "0.0.4+3 (abc1234 2026-01-01)".to_owned());
         let mismatch = required.check(Some(&build)).unwrap_err();
         assert_eq!(mismatch.running, Version::new([0, 0, 4]));
     }

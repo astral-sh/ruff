@@ -42,11 +42,12 @@ impl fmt::Display for VersionInfo {
 
 impl From<VersionInfo> for ProgramVersion {
     fn from(info: VersionInfo) -> Self {
-        let version = info
-            .version
-            .parse()
-            .expect("Ruff's package version must be a valid PEP 440 version");
-        Self::with_display(version, info.to_string())
+        if info.commit_info.is_some() {
+            let display = info.to_string();
+            Self::with_display(info.version, display)
+        } else {
+            Self::new(info.version)
+        }
     }
 }
 
