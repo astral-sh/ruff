@@ -20,7 +20,7 @@ fn positional_and_keyword_parameters() {
     let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
     assert_eq!(positionals.collect::<Vec<_>>(), ["p", "x"]);
     assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
-    assert_eq!(parameters.kwarg().unwrap().name(), "kw");
+    assert_eq!(parameters.last_kwarg().unwrap().name(), "kw");
 }
 
 #[test]
@@ -39,8 +39,8 @@ fn parameter_lookup_by_name() {
     let parameters = function_parameters("def f(x, /, *args, **kw): ...");
 
     assert_eq!(parameters.find("x"), parameters.first_positional());
-    assert_eq!(parameters.find("args"), parameters.vararg());
-    assert_eq!(parameters.find("kw"), parameters.kwarg());
+    assert_eq!(parameters.find("args"), parameters.first_vararg());
+    assert_eq!(parameters.find("kw"), parameters.last_kwarg());
 
     assert!(parameters.find_non_variadic("x").is_some());
     assert!(parameters.find_non_variadic("args").is_none());
@@ -50,7 +50,7 @@ fn parameter_lookup_by_name() {
 #[test]
 fn parameter_containing_annotation() {
     let parameters = function_parameters("def f(x, *args: Unpack[Ts], **kw): ...");
-    let args = parameters.vararg().unwrap();
+    let args = parameters.first_vararg().unwrap();
     let annotation = args.annotation().unwrap();
     let item = parameters.parameter_containing(annotation.range()).unwrap();
     assert_eq!(item, args);
@@ -75,8 +75,8 @@ fn range_excludes_equal_when_default_is_missing() {
 #[test]
 fn positional_parameters_after_kwargs() {
     let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
-    assert!(parameters.kwarg().is_none());
-    assert_eq!(parameters.find_kwarg().unwrap().name(), "kw");
+    assert_eq!(parameters.first_vararg().unwrap().name(), "args");
+    assert_eq!(parameters.last_kwarg().unwrap().name(), "kw");
     assert!(parameters.any_positional_only());
     let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
     assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
@@ -124,10 +124,11 @@ fn repeated_variadic_parameters() {
     assert_eq!(bound.collect::<Vec<_>>(), [(0, "first"), (3, "last")]);
     assert!(parameters.find("second").is_some());
     assert!(parameters.find("old").is_some());
+    assert!(parameters.split_variadic().next().is_none());
 
-    let mut params = parameters.split_variadic();
-    assert!(params.next().is_none());
-    let (vararg, kwarg) = params.into_variadics();
+    let (vararg, kwarg) = parameters.variadics();
+    assert_eq!(vararg, parameters.first_vararg());
+    assert_eq!(kwarg, parameters.last_kwarg());
     assert_eq!(vararg.unwrap().name(), "first");
     assert_eq!(kwarg.unwrap().name(), "last");
 }

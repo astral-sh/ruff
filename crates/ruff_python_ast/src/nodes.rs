@@ -3535,22 +3535,23 @@ impl Parameters {
     ///
     /// In `def f(*a, *b): ...`, the parser reports an error and keeps both
     /// parameters. This method returns `*a`.
-    pub fn vararg(&self) -> Option<&Parameter> {
+    pub fn first_vararg(&self) -> Option<&Parameter> {
         self.iter().find(|p| p.is_vararg())
-    }
-
-    /// Returns the `**kwargs` parameter if it is the final parameter.
-    ///
-    /// This takes constant time. Use [`Self::find_kwarg`] to include misplaced parameters.
-    pub fn kwarg(&self) -> Option<&Parameter> {
-        self.items.last().filter(|p| p.is_kwarg())
     }
 
     /// Searches backward for the last `**kwargs` parameter, even if other parameters follow it.
     ///
-    /// This can scan every parameter. For valid syntax, [`Self::kwarg`] gives the same result.
-    pub fn find_kwarg(&self) -> Option<&Parameter> {
+    /// In `def f(**a, **b, x): ...`, the parser reports errors but keeps all
+    /// three parameters. This method returns `**b`.
+    pub fn last_kwarg(&self) -> Option<&Parameter> {
         self.iter().rfind(|p| p.is_kwarg())
+    }
+
+    /// Returns the first `*args` and last `**kwargs` in a single pass.
+    ///
+    /// Use [`Self::split_variadic`] to also visit the non-variadic parameters.
+    pub fn variadics(&self) -> (Option<&Parameter>, Option<&Parameter>) {
+        self.split_variadic().into_variadics()
     }
 
     /// Returns the first positional-only or positional-or-keyword parameter, excluding `*args`.

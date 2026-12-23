@@ -526,9 +526,11 @@ fn is_kwarg_parameter(semantic: &SemanticModel, name: &ExprName) -> bool {
     else {
         return false;
     };
+    // On valid syntax, `**kwargs` is always last. Avoid scanning the signature for every use.
     parameters
-        .kwarg()
-        .is_some_and(|kwarg| kwarg.name.as_str() == name.id.as_str())
+        .items
+        .last()
+        .is_some_and(|param| param.is_kwarg() && param.name.as_str() == name.id.as_str())
 }
 
 /// Check whether a removed Airflow class method is called.

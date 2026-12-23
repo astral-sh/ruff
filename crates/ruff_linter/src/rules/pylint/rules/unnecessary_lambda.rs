@@ -139,8 +139,10 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
                 .filter(|arg| !arg.is_starred_expr())
                 .collect::<Vec<_>>();
 
+            let (vararg, kwarg) = parameters.variadics();
+
             // Ex) `lambda **kwargs: func(**kwargs)`
-            match parameters.kwarg() {
+            match kwarg {
                 None => {
                     if !call_kwargs.is_empty() {
                         return;
@@ -162,7 +164,7 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
             }
 
             // Ex) `lambda *args: func(*args)`
-            match parameters.vararg() {
+            match vararg {
                 None => {
                     if !call_varargs.is_empty() {
                         return;

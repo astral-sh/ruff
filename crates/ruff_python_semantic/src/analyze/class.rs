@@ -347,13 +347,17 @@ fn has_metaclass_new_signature(class_def: &ast::StmtClassDef, semantic: &Semanti
             continue;
         }
 
-        // Check that there is no variadic parameter
-        if parameters.vararg().is_some() {
+        // Check that there is no `*args` parameter.
+        if parameters.first_vararg().is_some() {
             continue;
         }
 
         // Check that the last parameter is keyword-variadic (**kwargs)
-        if parameters.kwarg().is_none() {
+        if !parameters
+            .items
+            .last()
+            .is_some_and(ast::Parameter::is_kwarg)
+        {
             continue;
         }
 
