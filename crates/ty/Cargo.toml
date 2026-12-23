@@ -15,8 +15,12 @@ license.workspace = true
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [package.metadata.cargo-shear]
-# Used only to enable parser stack growth.
-ignored = ["ruff_python_parser"]
+ignored = [
+    # Used only to enable parser stack growth.
+    "ruff_python_parser",
+    # Enable the Rust Zstd decoder for the ZIP reader in ruff_db.
+    "zip",
+]
 
 [lib]
 doctest = false
