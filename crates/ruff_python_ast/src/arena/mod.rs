@@ -380,6 +380,7 @@ impl<'ast> SyntaxNode<'ast> {
         unsafe { self.ast.names.at_unchecked(id as usize) }
     }
 
+    #[inline]
     fn retype<N: AstNode<'ast>>(self) -> N {
         // A build ID or list can come from another arena or refer to a reused slot.
         // Check the layout before letting typed getters interpret words as stored IDs.
