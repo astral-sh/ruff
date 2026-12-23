@@ -16,7 +16,7 @@ use crate::expression::parentheses::{
     in_parentheses_only_soft_line_break, in_parentheses_only_soft_line_break_or_space,
     write_in_parentheses_only_group_end_tag, write_in_parentheses_only_group_start_tag,
 };
-use crate::expression::{OperatorPrecedence, OwnParentheses, has_parentheses};
+use crate::expression::{OperatorPrecedence, has_parentheses};
 use crate::prelude::*;
 use crate::preview::is_hug_comparator_enabled;
 use crate::string::implicit::FormatImplicitConcatenatedString;
@@ -63,31 +63,24 @@ impl<'a> BinaryLike<'a> {
                 "Compare expression with an unbalanced number of comparators and operations."
             );
 
-            let mut comparisons = compare.iter();
-            if let Some((_, last_operator, last_expression)) = comparisons.next_back() {
-                for (_, operator, expression) in comparisons {
-                    parts.push(OperandOrOperator::Operator(Operator {
-                        symbol: OperatorSymbol::Comparator(*operator),
-                        trailing_comments: &[],
-                    }));
-
-                    rec(Operand::Middle { expression }, comments, trivia, parts);
-                }
-
+            // Splitting around implicitly concatenated strings can leave just one
+            // operator from a chain in a slice, as in `lo < f(x) < "a" "b"`.
+            let chained = compare.ops.len() > 1;
+            for (index, (_, &op, expression)) in compare.iter().enumerate() {
                 parts.push(OperandOrOperator::Operator(Operator {
-                    symbol: OperatorSymbol::Comparator(*last_operator),
+                    symbol: OperatorSymbol::Comparator { op, chained },
                     trailing_comments: &[],
                 }));
 
-                rec(
+                let operand = if index + 1 == compare.ops.len() {
                     Operand::Right {
-                        expression: last_expression,
+                        expression,
                         trailing_comments,
-                    },
-                    comments,
-                    trivia,
-                    parts,
-                );
+                    }
+                } else {
+                    Operand::Middle { expression }
+                };
+                rec(operand, comments, trivia, parts);
             }
         }
 
@@ -667,14 +660,15 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                 }
 
                 // Group `x not in` separately so the right operand can break first.
-                // Keep a chain like `a < b < c` in a single group.
-                let hug_operator = self.0.len() == 3
-                    && matches!(operator_part.symbol, OperatorSymbol::Comparator(_))
-                    && is_hug_comparator_enabled(f.context())
-                    && has_parentheses(left.last_operand().expression(), f.context()).is_none()
-                    && !right.first_operand().expression().is_subscript_expr()
-                    && has_parentheses(right.first_operand().expression(), f.context())
-                        == Some(OwnParentheses::NonEmpty);
+                let hug_operator = matches!(
+                    operator_part.symbol,
+                    OperatorSymbol::Comparator { chained: false, .. }
+                ) && is_hug_comparator_enabled(f.context())
+                    && right.0.len() == 1
+                    && has_parentheses(right.first_operand().expression(), f.context()).is_some()
+                    && left.operands().all(|(_, operand)| {
+                        has_parentheses(operand.expression(), f.context()).is_none()
+                    });
                 if hug_operator {
                     write_in_parentheses_only_group_start_tag(f);
                 }
@@ -700,7 +694,7 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                     write_in_parentheses_only_group_end_tag(f);
                 }
 
-                // Format the operator on its own line if the right side has any leading comments.
+                // Break after the operator if a comment separates it from the next operand.
                 if operator_part.has_trailing_comments()
                     || right
                         .first_operand()
@@ -1029,7 +1023,10 @@ impl Format<PyFormatContext<'_>> for Operator<'_> {
 #[derive(Copy, Clone, Debug)]
 enum OperatorSymbol {
     Binary(ruff_python_ast::Operator),
-    Comparator(ruff_python_ast::CmpOp),
+    Comparator {
+        op: ruff_python_ast::CmpOp,
+        chained: bool,
+    },
     Bool(ruff_python_ast::BoolOp),
 }
 
@@ -1041,7 +1038,7 @@ impl OperatorSymbol {
     fn precedence(self) -> OperatorPrecedence {
         match self {
             OperatorSymbol::Binary(operator) => OperatorPrecedence::from(operator),
-            OperatorSymbol::Comparator(_) => OperatorPrecedence::Comparator,
+            OperatorSymbol::Comparator { .. } => OperatorPrecedence::Comparator,
             OperatorSymbol::Bool(_) => OperatorPrecedence::BooleanOperation,
         }
     }
@@ -1051,7 +1048,7 @@ impl Format<PyFormatContext<'_>> for OperatorSymbol {
     fn fmt(&self, f: &mut Formatter<PyFormatContext<'_>>) -> FormatResult<()> {
         match self {
             OperatorSymbol::Binary(operator) => operator.format().fmt(f),
-            OperatorSymbol::Comparator(operator) => operator.format().fmt(f),
+            OperatorSymbol::Comparator { op, .. } => op.format().fmt(f),
             OperatorSymbol::Bool(bool) => bool.format().fmt(f),
         }
     }
