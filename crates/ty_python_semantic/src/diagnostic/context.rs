@@ -79,17 +79,13 @@ impl<'db> LintContext<'db> {
         self.program_file.python_file(self.db)
     }
 
-    #[inline]
-    pub(crate) fn severity_and_source(&self, id: LintId) -> Option<(Severity, LintSource)> {
-        self.db.rule_selection(self.file).get(id)
-    }
-
     /// Look up `lint` once for the entire file, returning `None` if it's disabled.
     ///
     /// Pass the returned lint to `report_enabled_lint` for each violation.
+    #[inline]
     pub(crate) fn enabled_lint(&self, lint: &'static LintMetadata) -> Option<LintEnabled> {
         let id = LintId::of(lint);
-        let (severity, source) = self.severity_and_source(id)?;
+        let (severity, source) = self.db.rule_selection(self.file).get(id)?;
 
         Some(LintEnabled {
             id,
@@ -192,9 +188,24 @@ impl UsedSuppressions<'_> {
 /// A rule selected once for a file or inference region.
 #[derive(Clone, Copy)]
 pub(crate) struct LintEnabled {
-    pub(crate) id: LintId,
-    pub(crate) severity: Severity,
-    pub(crate) source: Option<LintSource>,
+    id: LintId,
+    severity: Severity,
+    source: Option<LintSource>,
+}
+
+impl LintEnabled {
+    /// Enable a lint as an error regardless of the configured rule selection.
+    pub(crate) fn error(lint: &'static LintMetadata) -> Self {
+        Self {
+            id: LintId::of(lint),
+            severity: Severity::Error,
+            source: None,
+        }
+    }
+
+    pub(crate) fn id(&self) -> LintId {
+        self.id
+    }
 }
 
 /// An abstraction for mutating a diagnostic through the lense of a lint.

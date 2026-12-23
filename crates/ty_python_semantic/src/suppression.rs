@@ -203,7 +203,7 @@ fn check_blanket_suppressions(context: &SuppressionContext<'_, '_>) {
         if let Some(lint_suppression) = select_preferred_suppression(
             context
                 .suppressions
-                .lint_suppressions(suppression.range, lint.id)
+                .lint_suppressions(suppression.range, lint.id())
                 .filter(|candidate| candidate.target.is_lint()),
             suppression.range,
         ) {

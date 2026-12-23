@@ -20,7 +20,6 @@ use super::{Type, TypeCheckDiagnostics, infer_definition_types};
 use crate::diagnostic::{DiagnosticGuard, LintContext, LintEnabled};
 pub(super) use crate::diagnostic::{LintDiagnosticGuard, LintDiagnosticGuardBuilder};
 use crate::importer::Importer;
-use crate::lint::LintSource;
 use crate::reachability::is_range_reachable;
 use crate::types::diagnostic::INVALID_TYPE_FORM;
 use crate::types::function::FunctionDecorators;
@@ -324,13 +323,22 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         self.diagnostic_mode == DiagnosticMode::TypeExpressionExplanation
     }
 
-    fn severity_and_source(&self, lint: LintId) -> Option<(Severity, Option<LintSource>)> {
+    pub(super) fn is_lint_enabled(&self, lint: &'static LintMetadata) -> bool {
+        self.enabled_lint(lint).is_some()
+    }
+
+    /// Look up `lint` once for this inference region, returning `None` if it's disabled.
+    ///
+    /// Pass the returned lint to `report_enabled_lint` for each violation.
+    #[inline]
+    pub(super) fn enabled_lint(&self, lint: &'static LintMetadata) -> Option<LintEnabled> {
         match self.diagnostic_mode {
             DiagnosticMode::Normal => {}
             DiagnosticMode::Suppressed => return None,
             DiagnosticMode::TypeExpressionExplanation => {
                 // Explanations use neither the rule settings nor the ignores of the defining file.
-                return (lint == LintId::of(&INVALID_TYPE_FORM)).then_some((Severity::Error, None));
+                return (LintId::of(lint) == LintId::of(&INVALID_TYPE_FORM))
+                    .then(|| LintEnabled::error(lint));
             }
         }
 
@@ -345,9 +353,11 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         if !self.should_check_file() {
             return None;
         }
+
         // Skip over diagnostics if the rule
         // is disabled.
-        let (severity, source) = self.lints.severity_and_source(lint)?;
+        let enabled = self.lints.enabled_lint(lint)?;
+
         // If we're not in type checking mode,
         // we can bail now.
         // Check this after rule selection to avoid looking up decorators for disabled rules.
@@ -355,26 +365,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
             return None;
         }
 
-        Some((severity, Some(source)))
-    }
-
-    pub(super) fn is_lint_enabled(&self, lint: &'static LintMetadata) -> bool {
-        self.severity_and_source(LintId::of(lint)).is_some()
-    }
-
-    /// Look up `lint` once for this inference region, returning `None` if it's disabled.
-    ///
-    /// Pass the returned lint to `report_enabled_lint` for each violation.
-    #[inline]
-    pub(super) fn enabled_lint(&self, lint: &'static LintMetadata) -> Option<LintEnabled> {
-        let id = LintId::of(lint);
-        let (severity, source) = self.severity_and_source(id)?;
-
-        Some(LintEnabled {
-            id,
-            severity,
-            source,
-        })
+        Some(enabled)
     }
 
     /// Optionally return a builder for a lint diagnostic guard.
@@ -428,7 +419,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         lint: LintEnabled,
         ranged: impl Ranged,
     ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
-        if lint.id == LintId::of(&INVALID_TYPE_FORM) {
+        if lint.id() == LintId::of(&INVALID_TYPE_FORM) {
             self.mark_invalid_type_form();
         }
 
