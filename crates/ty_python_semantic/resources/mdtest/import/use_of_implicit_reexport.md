@@ -233,6 +233,28 @@ settings.timeout = 5
 reveal_type(settings.timeout)  # revealed: Literal[5]
 ```
 
+### Reassigning a module global
+
+`settings` defines `timeout` itself. We can still import it or read it as an attribute even though
+`set_timeout` reassigns it using `global`.
+
+`settings.py`:
+
+```py
+timeout = 30
+
+def set_timeout(seconds: int) -> None:
+    global timeout
+    timeout = seconds
+```
+
+```py
+import settings
+from settings import timeout  # ok
+
+print(settings.timeout)  # ok
+```
+
 ### Conditional imports
 
 We flag the import of `retries` even though only one branch imports it from `defaults`. Both
