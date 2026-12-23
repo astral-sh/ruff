@@ -725,7 +725,6 @@ impl Format<PyFormatContext<'_>> for FormatEnclosingNode<'_> {
             | AnyNodeRef::Arguments(_)
             | AnyNodeRef::Parameters(_)
             | AnyNodeRef::Parameter(_)
-            | AnyNodeRef::ParameterWithDefault(_)
             | AnyNodeRef::Keyword(_)
             | AnyNodeRef::Alias(_)
             | AnyNodeRef::WithItem(_)

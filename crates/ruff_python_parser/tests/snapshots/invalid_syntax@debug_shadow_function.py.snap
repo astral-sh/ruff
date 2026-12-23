@@ -122,19 +122,16 @@ Module(
                         node_index: NodeIndex(None),
                         posonlyargs: [],
                         args: [
-                            ParameterWithDefault {
+                            Parameter {
                                 range: 91..100,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("__debug__"),
                                     range: 91..100,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("__debug__"),
-                                        range: 91..100,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
@@ -173,19 +170,16 @@ Module(
                                     node_index: NodeIndex(None),
                                     posonlyargs: [],
                                     args: [
-                                        ParameterWithDefault {
+                                        Parameter {
                                             range: 132..141,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("__debug__"),
                                                 range: 132..141,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("__debug__"),
-                                                    range: 132..141,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],

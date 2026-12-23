@@ -123,12 +123,6 @@ impl SourceOrderVisitor<'_> for PullTypesVisitor<'_> {
         source_order::walk_parameter(self, parameter);
     }
 
-    fn visit_parameter_with_default(&mut self, parameter_with_default: &ast::ParameterWithDefault) {
-        let _ty = parameter_with_default.inferred_type(&self.model);
-
-        source_order::walk_parameter_with_default(self, parameter_with_default);
-    }
-
     fn visit_alias(&mut self, alias: &ast::Alias) {
         let _ty = alias.inferred_type(&self.model);
 

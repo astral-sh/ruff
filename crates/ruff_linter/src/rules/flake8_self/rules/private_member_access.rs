@@ -231,16 +231,11 @@ fn is_method_receiver(
         return false;
     };
 
-    let Some(first_parameter) = function
-        .parameters
-        .posonlyargs
-        .first()
-        .or_else(|| function.parameters.args.first())
-    else {
+    let Some(first_parameter) = function.parameters.first_positional() else {
         return false;
     };
 
-    if binding.range != first_parameter.parameter.name.range() {
+    if binding.range != first_parameter.name.range() {
         return false;
     }
 

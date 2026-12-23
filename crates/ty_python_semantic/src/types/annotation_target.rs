@@ -105,11 +105,7 @@ pub(super) fn receiver_method_scope(
     let function = receiver_scope.node().as_function()?;
     index.class_definition_of_method(db, receiver_scope_id)?;
     let module = parsed_module(db, scope.python_file(db)).load(db);
-    let first_parameter = function
-        .node(&module)
-        .parameters
-        .iter_non_variadic_params()
-        .next()?;
+    let first_parameter = function.node(&module).parameters.first_non_variadic()?;
     if first_parameter.name() != receiver_name {
         return None;
     }

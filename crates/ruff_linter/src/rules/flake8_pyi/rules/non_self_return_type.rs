@@ -161,7 +161,7 @@ pub(crate) fn non_self_return_type(
         return;
     };
 
-    if parameters.args.is_empty() && parameters.posonlyargs.is_empty() {
+    if parameters.first_positional().is_none() {
         return;
     }
 
@@ -245,30 +245,33 @@ fn add_diagnostic(
         stmt.identifier(),
     );
 
-    diagnostic.try_set_fix(|| {
-        replace_with_self_fix(checker.semantic(), &importer, stmt, returns, class_def)
-    });
+    diagnostic.try_set_fix(|| replace_with_self_fix(checker, &importer, stmt, returns, class_def));
 }
 
 fn replace_with_self_fix(
-    semantic: &SemanticModel,
+    checker: &Checker,
     importer: &TypingImporter,
     stmt: &ast::Stmt,
     returns: &ast::Expr,
     class_def: &ast::StmtClassDef,
 ) -> anyhow::Result<Fix> {
+    let semantic = checker.semantic();
     let (self_import, self_binding) = importer.import(returns.start())?;
 
     let mut others = Vec::with_capacity(2);
 
     let remove_first_argument_type_hint = || -> Option<Edit> {
         let ast::StmtFunctionDef { parameters, .. } = stmt.as_function_def_stmt()?;
-        let first = parameters.iter().next()?;
+        let first = parameters.first_positional()?;
         let annotation = first.annotation()?;
 
         // The parameter's range includes any parentheses around the annotation, e.g. `self: (Foo)`.
-        is_class_reference(semantic, annotation, &class_def.name)
-            .then(|| Edit::deletion(first.name().end(), first.as_parameter().end()))
+        is_class_reference(semantic, annotation, &class_def.name).then(|| {
+            Edit::deletion(
+                first.name().end(),
+                first.range_without_default(checker.tokens()).end(),
+            )
+        })
     };
 
     others.extend(remove_first_argument_type_hint());

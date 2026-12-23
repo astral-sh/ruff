@@ -1,10 +1,8 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
-use ruff_python_ast::ParameterWithDefault;
 use ruff_python_semantic::Scope;
 use ruff_python_semantic::analyze::function_type;
 use ruff_python_semantic::analyze::function_type::FunctionType;
-use ruff_text_size::Ranged;
 
 use crate::Violation;
 use crate::checkers::ast::Checker;
@@ -89,14 +87,7 @@ pub(crate) fn bad_staticmethod_parameter(checker: &Checker, scope: &Scope) {
         }
     }
 
-    let Some(ParameterWithDefault {
-        parameter: self_or_cls,
-        ..
-    }) = parameters
-        .posonlyargs
-        .first()
-        .or_else(|| parameters.args.first())
-    else {
+    let Some(self_or_cls) = parameters.first_positional() else {
         return;
     };
 
@@ -112,6 +103,6 @@ pub(crate) fn bad_staticmethod_parameter(checker: &Checker, scope: &Scope) {
         BadStaticmethodParameter {
             argument_name: self_or_cls.name.to_string(),
         },
-        self_or_cls.range(),
+        self_or_cls.range_without_default(checker.tokens()),
     );
 }

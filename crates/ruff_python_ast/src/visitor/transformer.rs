@@ -46,6 +46,7 @@ pub trait Transformer {
     fn visit_parameters(&self, parameters: &mut Parameters) {
         walk_parameters(self, parameters);
     }
+    /// Visits the annotation. [`walk_parameters`] visits all defaults before the first annotation.
     fn visit_parameter(&self, parameter: &mut Parameter) {
         walk_parameter(self, parameter);
     }
@@ -656,36 +657,14 @@ pub fn walk_arguments<V: Transformer + ?Sized>(visitor: &V, arguments: &mut Argu
 
 pub fn walk_parameters<V: Transformer + ?Sized>(visitor: &V, parameters: &mut Parameters) {
     // Defaults are evaluated before annotations.
-    for arg in &mut parameters.posonlyargs {
-        if let Some(default) = &mut arg.default {
-            visitor.visit_expr(default);
-        }
-    }
-    for arg in &mut parameters.args {
-        if let Some(default) = &mut arg.default {
-            visitor.visit_expr(default);
-        }
-    }
-    for arg in &mut parameters.kwonlyargs {
-        if let Some(default) = &mut arg.default {
+    for parameter in parameters.iter_in_binding_order_mut() {
+        if let Some(default) = &mut parameter.default {
             visitor.visit_expr(default);
         }
     }
 
-    for arg in &mut parameters.posonlyargs {
-        visitor.visit_parameter(&mut arg.parameter);
-    }
-    for arg in &mut parameters.args {
-        visitor.visit_parameter(&mut arg.parameter);
-    }
-    if let Some(arg) = &mut parameters.vararg {
-        visitor.visit_parameter(arg);
-    }
-    for arg in &mut parameters.kwonlyargs {
-        visitor.visit_parameter(&mut arg.parameter);
-    }
-    if let Some(arg) = &mut parameters.kwarg {
-        visitor.visit_parameter(arg);
+    for parameter in parameters.iter_in_binding_order_mut() {
+        visitor.visit_parameter(parameter);
     }
 }
 

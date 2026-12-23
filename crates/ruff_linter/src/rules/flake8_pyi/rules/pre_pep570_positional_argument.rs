@@ -62,11 +62,12 @@ pub(crate) fn pep_484_positional_parameter(checker: &Checker, function_def: &ast
         return;
     }
 
-    if !function_def.parameters.posonlyargs.is_empty() {
+    // An explicit `/` makes the first positional parameter positional-only.
+    let mut positional = function_def.parameters.iter_positionals();
+    let Some(first) = positional.next() else {
         return;
-    }
-
-    if function_def.parameters.args.is_empty() {
+    };
+    if first.is_positional_only() {
         return;
     }
 
@@ -82,16 +83,20 @@ pub(crate) fn pep_484_positional_parameter(checker: &Checker, function_def: &ast
     );
 
     // If the method has a `self` or `cls` argument, skip it.
-    let skip = usize::from(matches!(
+    let param = if matches!(
         function_type,
         function_type::FunctionType::Method
             | function_type::FunctionType::ClassMethod
             | function_type::FunctionType::NewMethod
-    ));
-
-    if let Some(param) = function_def.parameters.args.get(skip) {
-        if param.uses_pep_484_positional_only_convention() {
-            checker.report_diagnostic(Pep484StylePositionalOnlyParameter, param.identifier());
-        }
+    ) {
+        let Some(second) = positional.next() else {
+            return;
+        };
+        second
+    } else {
+        first
+    };
+    if param.uses_pep_484_positional_only_convention() {
+        checker.report_diagnostic(Pep484StylePositionalOnlyParameter, param.identifier());
     }
 }

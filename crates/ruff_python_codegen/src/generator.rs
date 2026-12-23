@@ -8,9 +8,8 @@ use ruff_python_ast::{
     self as ast, Alias, AnyStringFlags, ArgOrKeyword, BoolOp, BytesLiteralFlags, CmpOp,
     Comprehension, ConversionFlag, DebugText, ExceptHandler, Expr, Identifier, MatchCase, Operator,
     Parameter, Parameters, Pattern, PatternOrKeyword, Singleton, Stmt, StringFlags, Suite,
-    TypeParam, TypeParamKind, WithItem,
+    TypeParam, TypeParamKind, TypeParams, WithItem,
 };
-use ruff_python_ast::{ParameterWithDefault, TypeParams};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
 use ruff_source_file::LineEnding;
 
@@ -1375,14 +1374,14 @@ impl<'a> Generator<'a> {
 
     fn unparse_parameters(&mut self, parameters: &Parameters) {
         let mut first = true;
-        for (i, parameter_with_default) in parameters
+        for (i, parameter) in parameters
             .posonlyargs
             .iter()
             .chain(&parameters.args)
             .enumerate()
         {
             self.p_delim(&mut first, ", ");
-            self.unparse_parameter_with_default(parameter_with_default);
+            self.unparse_parameter(parameter);
             self.p_if(i + 1 == parameters.posonlyargs.len(), ", /");
         }
         if parameters.vararg.is_some() || !parameters.kwonlyargs.is_empty() {
@@ -1394,7 +1393,7 @@ impl<'a> Generator<'a> {
         }
         for kwarg in &parameters.kwonlyargs {
             self.p_delim(&mut first, ", ");
-            self.unparse_parameter_with_default(kwarg);
+            self.unparse_parameter(kwarg);
         }
         if let Some(kwarg) = &parameters.kwarg {
             self.p_delim(&mut first, ", ");
@@ -1409,11 +1408,7 @@ impl<'a> Generator<'a> {
             self.p(": ");
             self.unparse_expr(ann, precedence::COMMA);
         }
-    }
-
-    fn unparse_parameter_with_default(&mut self, parameter_with_default: &ParameterWithDefault) {
-        self.unparse_parameter(&parameter_with_default.parameter);
-        if let Some(default) = &parameter_with_default.default {
+        if let Some(default) = &parameter.default {
             self.p("=");
             self.unparse_expr(default, precedence::COMMA);
         }

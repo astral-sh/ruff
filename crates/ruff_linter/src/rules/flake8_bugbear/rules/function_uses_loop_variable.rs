@@ -101,7 +101,7 @@ impl<'a> Visitor<'a> for SuspiciousVariablesVisitor<'a> {
                             return false;
                         }
 
-                        if parameters.includes(&loaded.id) {
+                        if parameters.find(&loaded.id).is_some() {
                             return false;
                         }
 
@@ -188,7 +188,7 @@ impl<'a> Visitor<'a> for SuspiciousVariablesVisitor<'a> {
 
                         if parameters
                             .as_ref()
-                            .is_some_and(|parameters| parameters.includes(&loaded.id))
+                            .is_some_and(|parameters| parameters.find(&loaded.id).is_some())
                         {
                             return false;
                         }

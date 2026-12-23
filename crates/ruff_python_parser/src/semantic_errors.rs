@@ -485,11 +485,8 @@ impl SemanticSyntaxChecker {
                 } else {
                     return;
                 }
-                for param in parameters
-                    .iter()
-                    .filter_map(ast::AnyParameterRef::annotation)
-                {
-                    visitor.visit_expr(param);
+                for annotation in parameters.iter_annotations() {
+                    visitor.visit_expr(annotation);
                 }
                 if let Some(returns) = returns {
                     visitor.visit_expr(returns);
@@ -621,7 +618,7 @@ impl SemanticSyntaxChecker {
                         Self::check_identifier(type_param.name(), ctx);
                     }
                 }
-                for parameter in parameters {
+                for parameter in parameters.iter() {
                     Self::check_identifier(parameter.name(), ctx);
                 }
             }
@@ -1102,7 +1099,7 @@ impl SemanticSyntaxChecker {
                 parameters: Some(parameters),
                 ..
             }) => {
-                for parameter in parameters {
+                for parameter in parameters.iter() {
                     Self::check_identifier(parameter.name(), ctx);
                 }
                 Self::duplicate_parameter_name(parameters, ctx);

@@ -258,6 +258,24 @@ match 0:
     case first | second first:
 ```
 
+## Defaults on variadic parameters
+
+We check invalid default expressions in the enclosing scope, but omit them from the signature.
+
+```py
+# error: [invalid-syntax] "Parameter with `*` or `**` cannot have a default value"
+# error: [unresolved-reference] "Name `args` used when not defined"
+def f(*args: int = args) -> None: ...
+
+reveal_type(f)  # revealed: def f(*args: int) -> None
+```
+
+```py
+# error: [invalid-syntax] "Parameter with `*` or `**` cannot have a default value"
+# error: [unresolved-reference] "Name `kwargs` used when not defined"
+reveal_type(lambda **kwargs=kwargs: kwargs)  # revealed: (**kwargs) -> dict[str, Unknown]
+```
+
 ## Invalid annotation
 
 ### `typing.Callable`

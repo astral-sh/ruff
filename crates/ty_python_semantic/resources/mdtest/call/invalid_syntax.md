@@ -14,6 +14,15 @@ def f(x: int, x: str) -> int:
 reveal_type(f(1, x=2))  # revealed: int
 ```
 
+In the function body, the keyword-only parameter `x` shadows the earlier `*x`.
+
+```py
+# error: [invalid-syntax] "Duplicate parameter "x""
+def shadow(*x: float, x: str) -> str:
+    reveal_type(x)  # revealed: str
+    return x
+```
+
 A repeated parameter can also conflict with the earlier parameter's type, even in a stub body.
 
 ```py

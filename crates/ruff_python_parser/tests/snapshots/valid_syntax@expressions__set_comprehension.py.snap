@@ -601,19 +601,16 @@ Module(
                                                     node_index: NodeIndex(None),
                                                     posonlyargs: [],
                                                     args: [
-                                                        ParameterWithDefault {
+                                                        Parameter {
                                                             range: 383..384,
                                                             node_index: NodeIndex(None),
-                                                            parameter: Parameter {
+                                                            kind: PositionalOrKeyword,
+                                                            name: Identifier {
+                                                                id: Name("y"),
                                                                 range: 383..384,
                                                                 node_index: NodeIndex(None),
-                                                                name: Identifier {
-                                                                    id: Name("y"),
-                                                                    range: 383..384,
-                                                                    node_index: NodeIndex(None),
-                                                                },
-                                                                annotation: None,
                                                             },
+                                                            annotation: None,
                                                             default: None,
                                                         },
                                                     ],
@@ -807,19 +804,16 @@ Module(
                                                         node_index: NodeIndex(None),
                                                         posonlyargs: [],
                                                         args: [
-                                                            ParameterWithDefault {
+                                                            Parameter {
                                                                 range: 485..486,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("y"),
                                                                     range: 485..486,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("y"),
-                                                                        range: 485..486,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],

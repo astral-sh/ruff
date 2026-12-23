@@ -106,8 +106,8 @@ pub(crate) fn async_function_with_timeout(checker: &Checker, function_def: &ast:
         return;
     }
 
-    // If the function doesn't have a `timeout` parameter, avoid raising the diagnostic.
-    let Some(timeout) = function_def.parameters.find("timeout") else {
+    // A variadic parameter named `timeout` collects arguments instead of specifying a timeout.
+    let Some(timeout) = function_def.parameters.find_non_variadic("timeout") else {
         return;
     };
 

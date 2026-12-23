@@ -40,7 +40,7 @@ pub(crate) fn builtin_lambda_parameter_shadowing(checker: &Checker, lambda: &Exp
     let Some(parameters) = lambda.parameters.as_ref() else {
         return;
     };
-    for param in parameters.iter_non_variadic_params() {
+    for param in parameters.iter_non_variadic() {
         let name = param.name();
         if shadows_builtin(
             name,

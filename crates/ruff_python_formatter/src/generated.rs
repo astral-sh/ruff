@@ -2620,42 +2620,6 @@ impl<'ast> IntoFormat<PyFormatContext<'ast>> for ast::Parameter {
     }
 }
 
-impl FormatRule<ast::ParameterWithDefault, PyFormatContext<'_>>
-    for crate::other::parameter_with_default::FormatParameterWithDefault
-{
-    #[inline]
-    fn fmt(&self, node: &ast::ParameterWithDefault, f: &mut PyFormatter) -> FormatResult<()> {
-        FormatNodeRule::<ast::ParameterWithDefault>::fmt(self, node, f)
-    }
-}
-impl<'ast> AsFormat<PyFormatContext<'ast>> for ast::ParameterWithDefault {
-    type Format<'a> = FormatRefWithRule<
-        'a,
-        ast::ParameterWithDefault,
-        crate::other::parameter_with_default::FormatParameterWithDefault,
-        PyFormatContext<'ast>,
-    >;
-    fn format(&self) -> Self::Format<'_> {
-        FormatRefWithRule::new(
-            self,
-            crate::other::parameter_with_default::FormatParameterWithDefault::default(),
-        )
-    }
-}
-impl<'ast> IntoFormat<PyFormatContext<'ast>> for ast::ParameterWithDefault {
-    type Format = FormatOwnedWithRule<
-        ast::ParameterWithDefault,
-        crate::other::parameter_with_default::FormatParameterWithDefault,
-        PyFormatContext<'ast>,
-    >;
-    fn into_format(self) -> Self::Format {
-        FormatOwnedWithRule::new(
-            self,
-            crate::other::parameter_with_default::FormatParameterWithDefault::default(),
-        )
-    }
-}
-
 impl FormatRule<ast::Keyword, PyFormatContext<'_>> for crate::other::keyword::FormatKeyword {
     #[inline]
     fn fmt(&self, node: &ast::Keyword, f: &mut PyFormatter) -> FormatResult<()> {

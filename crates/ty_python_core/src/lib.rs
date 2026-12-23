@@ -1291,10 +1291,7 @@ mod tests {
     use crate::{
         ast_ids::{HasScopedUseId, ScopedUseId},
         db::tests::{TestDb, TestDbBuilder},
-        definition::{
-            DefinitionKind, DefinitionState, LambdaParameterDefinitionNodeKind,
-            ParameterDefinitionNodeKind,
-        },
+        definition::{DefinitionKind, DefinitionState, LambdaParameterDefinitionNodeKind},
         program::Program,
         use_def::{
             FutureDefinitions, ImportedQualifierAction, PreviousDefinitions, UseDefMapBuilder,
@@ -1684,6 +1681,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
 ",
         );
 
+        let module = parsed_module(&db, program_file(&db, file).python_file(&db)).load(&db);
         let index = semantic_index(&db, program_file(&db, file));
         let global_table = place_table(&db, global_scope(&db, program_file(&db, file)));
 
@@ -1699,7 +1697,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
         let function_table = index.place_table(function_scope_id);
         assert_eq!(
             names(function_table),
-            vec!["a", "b", "c", "d", "args", "kwargs"],
+            vec!["a", "b", "c", "args", "d", "kwargs"],
         );
 
         let use_def = index.use_def_map(&db, function_scope_id);
@@ -1714,14 +1712,14 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             .unwrap();
         assert_matches!(
             args_binding.kind(&db),
-            DefinitionKind::Parameter(ParameterDefinitionNodeKind::VariadicPositionalParameter(_))
+            DefinitionKind::Parameter(parameter) if parameter.node(&module).is_vararg()
         );
         let kwargs_binding = use_def
             .first_public_binding(function_table.symbol_id("kwargs").expect("symbol exists"))
             .unwrap();
         assert_matches!(
             kwargs_binding.kind(&db),
-            DefinitionKind::Parameter(ParameterDefinitionNodeKind::VariadicKeywordParameter(_))
+            DefinitionKind::Parameter(parameter) if parameter.node(&module).is_kwarg()
         );
     }
 
@@ -1812,13 +1810,13 @@ def i(): 'doc'; pass; ...; ...
                 use_def,
                 &reference.finish(&mut crate::use_def::UseDefMapInterner::default())
             );
-            for parameter in &function.parameters {
+            for parameter in function.parameters.iter() {
                 let definition = index.expect_single_definition(&db, parameter);
                 let symbol = table.symbol_id(parameter.name()).unwrap();
                 assert_eq!(use_def.first_public_binding(symbol), Some(definition));
                 assert_eq!(
                     use_def.first_public_declaration(symbol),
-                    parameter.annotation().map(|_| definition),
+                    parameter.has_annotation().then_some(definition),
                 );
                 assert_eq!(
                     use_def
@@ -1835,6 +1833,7 @@ def i(): 'doc'; pass; ...; ...
     fn lambda_parameter_symbols() {
         let TestCase { db, file } = test_case("lambda a, b, c=1, *args, d=2, **kwargs: None");
 
+        let module = parsed_module(&db, program_file(&db, file).python_file(&db)).load(&db);
         let index = semantic_index(&db, program_file(&db, file));
         let global_table = place_table(&db, global_scope(&db, program_file(&db, file)));
 
@@ -1861,10 +1860,8 @@ def i(): 'doc'; pass; ...; ...
             assert_matches!(
                 binding.kind(&db),
                 DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
-                    index: _,
-                    lambda: _,
-                    parameter: ParameterDefinitionNodeKind::Parameter(_)
-                })
+                    parameter, ..
+                }) if !parameter.node(&module).is_variadic()
             );
         }
         let args_binding = use_def
@@ -1874,9 +1871,8 @@ def i(): 'doc'; pass; ...; ...
             args_binding.kind(&db),
             DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 index: 3,
-                lambda: _,
-                parameter: ParameterDefinitionNodeKind::VariadicPositionalParameter(_)
-            })
+                parameter, ..
+            }) if parameter.node(&module).is_vararg()
         );
         let kwargs_binding = use_def
             .first_public_binding(lambda_table.symbol_id("kwargs").expect("symbol exists"))
@@ -1885,9 +1881,8 @@ def i(): 'doc'; pass; ...; ...
             kwargs_binding.kind(&db),
             DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 index: 5,
-                lambda: _,
-                parameter: ParameterDefinitionNodeKind::VariadicKeywordParameter(_)
-            })
+                parameter, ..
+            }) if parameter.node(&module).is_kwarg()
         );
     }
 

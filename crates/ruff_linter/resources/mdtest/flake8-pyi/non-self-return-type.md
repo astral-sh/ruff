@@ -698,14 +698,14 @@ class StubInPlaceOperationReturningOtherType:
     def __iadd__(self, other: int) -> int: ...
 ```
 
-Parentheses around the receiver annotation are removed as part of the fix.
+The fix removes the receiver annotation and its parentheses, preserving any default value.
 
 <!-- fmt:off -->
 
 ```pyi
 class ParenthesizedSelfAnnotation:
     # snapshot: non-self-return-type
-    def __enter__(self: (ParenthesizedSelfAnnotation)) -> ParenthesizedSelfAnnotation: ...
+    def __enter__(self: (ParenthesizedSelfAnnotation) = ...) -> ParenthesizedSelfAnnotation: ...
     # snapshot: non-self-return-type
     def __iadd__(self: ((ParenthesizedSelfAnnotation)), other: int) -> ParenthesizedSelfAnnotation: ...
 ```
@@ -714,13 +714,13 @@ class ParenthesizedSelfAnnotation:
 error[PYI034]: `__enter__` methods in classes like `ParenthesizedSelfAnnotation` usually return `self` at runtime
    --> src/mdtest_snippet.pyi:266:9
     |
-266 |     def __enter__(self: (ParenthesizedSelfAnnotation)) -> ParenthesizedSelfAnnotation: ...
+266 |     def __enter__(self: (ParenthesizedSelfAnnotation) = ...) -> ParenthesizedSelfAnnotation: ...
     |         ^^^^^^^^^
 help: Use `Self` as return type
     |
 265 |     # snapshot: non-self-return-type
-    -     def __enter__(self: (ParenthesizedSelfAnnotation)) -> ParenthesizedSelfAnnotation: ...
-266 +     def __enter__(self) -> typing.Self: ...
+    -     def __enter__(self: (ParenthesizedSelfAnnotation) = ...) -> ParenthesizedSelfAnnotation: ...
+266 +     def __enter__(self = ...) -> typing.Self: ...
 267 |     # snapshot: non-self-return-type
     |
 note: This is an unsafe fix and may change runtime behavior

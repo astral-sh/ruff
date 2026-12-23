@@ -4,8 +4,7 @@ use ruff_python_ast::helpers::{any_over_expr, map_subscript};
 use ruff_python_ast::identifier::Identifier;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    self as ast, Expr, ExprCall, ExprName, Operator, ParameterWithDefault, Parameters, Stmt,
-    StmtAssign,
+    self as ast, Expr, ExprCall, ExprName, Operator, Parameter, Parameters, Stmt, StmtAssign,
 };
 use ruff_python_stdlib::typing::{
     as_pep_585_generic, is_immutable_generic_type, is_immutable_non_generic_type,
@@ -1154,14 +1153,11 @@ pub(crate) fn is_type_var_like(binding: &Binding, semantic: &SemanticModel) -> b
     check_type::<TypeVarLikeChecker>(binding, semantic)
 }
 
-/// Find the [`ParameterWithDefault`] corresponding to the given [`Binding`].
+/// Find the [`Parameter`] corresponding to the given [`Binding`].
 #[inline]
-fn find_parameter<'a>(
-    parameters: &'a Parameters,
-    binding: &Binding,
-) -> Option<&'a ParameterWithDefault> {
+fn find_parameter<'a>(parameters: &'a Parameters, binding: &Binding) -> Option<&'a Parameter> {
     parameters
-        .iter_non_variadic_params()
+        .iter_non_variadic()
         .find(|param| param.identifier() == binding.range())
 }
 
