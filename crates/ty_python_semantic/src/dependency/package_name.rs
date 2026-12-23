@@ -75,7 +75,7 @@ impl PackageName {
     }
 
     /// Returns the underlying package name.
-    fn as_str(&self) -> &str {
+    pub(super) fn as_str(&self) -> &str {
         &self.0
     }
 }
