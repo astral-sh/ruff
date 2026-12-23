@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{self as ast, Expr, ExprLambda, Parameter, visitor};
+use ruff_python_ast::{self as ast, Expr, ExprLambda, visitor};
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
@@ -94,17 +94,6 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
         }
     }
 
-    // If at least one of the lambda parameters has a default value, abort. We can't know if the
-    // defaults provided by the lambda are the same as the defaults provided by the inner
-    // function.
-    if parameters.as_ref().is_some_and(|parameters| {
-        parameters
-            .iter_positional_or_keyword()
-            .any(Parameter::has_default)
-    }) {
-        return;
-    }
-
     match parameters.as_ref() {
         None => {
             if !arguments.is_empty() {
@@ -112,94 +101,52 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
             }
         }
         Some(parameters) => {
-            // Collect all starred arguments (e.g., `lambda *args: func(*args)`).
-            let call_varargs: Vec<&Expr> = arguments
-                .args
-                .iter()
-                .filter_map(|arg| {
-                    if let Expr::Starred(ast::ExprStarred { value, .. }) = arg {
-                        Some(value.as_ref())
-                    } else {
-                        None
+            let mut parameters = parameters.split_variadic();
+            let mut positional = parameters
+                .by_ref()
+                .filter(|param| param.is_positional_or_keyword());
+            let mut call_vararg = None;
+            for arg in &*arguments.args {
+                match arg {
+                    // Ex) `lambda x, y: func(x, y)`
+                    Expr::Name(name) => {
+                        let Some(parameter) = positional.next() else {
+                            return;
+                        };
+                        // We can't know if the defaults provided by the lambda are the same as
+                        // the defaults provided by the inner function.
+                        if parameter.has_default() || parameter.name.id != name.id {
+                            return;
+                        }
                     }
-                })
-                .collect::<Vec<_>>();
+                    // Ex) `lambda *args: func(*args)`
+                    Expr::Starred(starred) if call_vararg.is_none() => {
+                        let Expr::Name(name) = starred.value.as_ref() else {
+                            return;
+                        };
+                        call_vararg = Some(&name.id);
+                    }
+                    _ => return,
+                }
+            }
+            if positional.next().is_some() {
+                return;
+            }
 
-            // Collect all keyword arguments (e.g., `lambda x, y: func(x=x, y=y)`).
-            let call_kwargs: Vec<&Expr> = arguments
-                .keywords
-                .iter()
-                .map(|kw| &kw.value)
-                .collect::<Vec<_>>();
-
-            // Collect all positional arguments (e.g., `lambda x, y: func(x, y)`).
-            let call_posargs: Vec<&Expr> = arguments
-                .args
-                .iter()
-                .filter(|arg| !arg.is_starred_expr())
-                .collect::<Vec<_>>();
-
-            let (vararg, kwarg) = parameters.variadics();
+            let (vararg, kwarg) = parameters.into_variadics();
+            if vararg.map(|param| &param.name.id) != call_vararg {
+                return;
+            }
 
             // Ex) `lambda **kwargs: func(**kwargs)`
-            match kwarg {
-                None => {
-                    if !call_kwargs.is_empty() {
-                        return;
-                    }
-                }
-                Some(kwarg) => {
-                    let [call_kwarg] = &call_kwargs[..] else {
-                        return;
-                    };
-
-                    let Expr::Name(ast::ExprName { id, .. }) = call_kwarg else {
-                        return;
-                    };
-
-                    if id.as_str() != kwarg.name.as_str() {
-                        return;
-                    }
-                }
-            }
-
-            // Ex) `lambda *args: func(*args)`
-            match vararg {
-                None => {
-                    if !call_varargs.is_empty() {
-                        return;
-                    }
-                }
-                Some(vararg) => {
-                    let [call_vararg] = &call_varargs[..] else {
-                        return;
-                    };
-
-                    let Expr::Name(ast::ExprName { id, .. }) = call_vararg else {
-                        return;
-                    };
-
-                    if id.as_str() != vararg.name.as_str() {
-                        return;
-                    }
-                }
-            }
-
-            // Ex) `lambda x, y: func(x, y)`
-            let mut lambda_posargs = parameters.iter_positional_or_keyword();
-            for arg in call_posargs {
-                let Some(param) = lambda_posargs.next() else {
-                    return;
-                };
-                let Expr::Name(ast::ExprName { id, .. }) = arg else {
-                    return;
-                };
-                if id.as_str() != param.name.as_str() {
-                    return;
-                }
-            }
-            if lambda_posargs.next().is_some() {
-                return;
+            match (kwarg, &*arguments.keywords) {
+                (None, []) => {}
+                (Some(kwarg), [keyword])
+                    if keyword
+                        .value
+                        .as_name_expr()
+                        .is_some_and(|name| name.id == kwarg.name.id) => {}
+                _ => return,
             }
         }
     }

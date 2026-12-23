@@ -155,16 +155,18 @@ _ = lambda x: x
 _ = lambda: chained().call()
 ```
 
-Variadic parameters must be forwarded under the matching name.
+Variadic parameters must be forwarded exactly once under the matching name.
 
 ```py
 _ = lambda **kwargs: f()
+_ = lambda **kwargs: f(**kwargs, **kwargs)
 
 _ = lambda **kwargs: f(**dict([("forty-two", 42)]))
 
 _ = lambda **kwargs: f(**{1: 2})
 
 _ = lambda *args: f()
+_ = lambda *args: f(*args, *args)
 
 _ = lambda *args: f(*list([3, 4]))
 _ = lambda *args: f(*[3, 4])
@@ -209,23 +211,23 @@ _ = lambda x: ((x := 1) and str)(x)
 
 ```snapshot
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
-  --> src/mdtest_snippet.py:48:5
+  --> src/mdtest_snippet.py:50:5
    |
-48 | _ = lambda x: (string := str)(x)
+50 | _ = lambda x: (string := str)(x)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Inline function call
    |
-47 | # snapshot: unnecessary-lambda
-   - _ = lambda x: (string := str)(x)
-48 + _ = (string := str)
 49 | # snapshot: unnecessary-lambda
+   - _ = lambda x: (string := str)(x)
+50 + _ = (string := str)
+51 | # snapshot: unnecessary-lambda
    |
 note: This is an unsafe fix and may change runtime behavior
 
 error[PLW0108]: Lambda may be unnecessary; consider inlining inner function
-  --> src/mdtest_snippet.py:50:5
+  --> src/mdtest_snippet.py:52:5
    |
-50 | _ = lambda x: ((x := 1) and str)(x)
+52 | _ = lambda x: ((x := 1) and str)(x)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Inline function call
 ```
