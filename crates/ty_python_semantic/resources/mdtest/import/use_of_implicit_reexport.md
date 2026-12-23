@@ -103,6 +103,24 @@ from api import os, Path, cwd  # ok
 from api import ls  # error: [use-of-implicit-reexport]
 ```
 
+### Importing a submodule after re-exporting its parent
+
+`import xml.etree` binds `xml` to the same package again, so `api` still explicitly re-exports
+`xml`. On its own, `import http.client` only implicitly re-exports `http`.
+
+`api.py`:
+
+```py
+import xml as xml
+import xml.etree
+import http.client
+```
+
+```py
+from api import xml  # ok
+from api import http  # error: [use-of-implicit-reexport]
+```
+
 ### Dynamically computed `__all__`
 
 Some modules export every name that doesn't start with an underscore. We can't determine the
@@ -344,6 +362,38 @@ from pkg import client, generated
 
 reveal_type(client)  # revealed: <module 'pkg.client'>
 reveal_type(generated)  # revealed: Any
+```
+
+### Overlapping search paths
+
+With both `/` and `/src` on the search path, ty can identify `pkg/__init__.py` as `src.pkg`. We
+still recognize `pkg.client` as the package's own submodule.
+
+```toml
+[environment]
+extra-paths = ["/"]
+
+[rules]
+use-of-implicit-reexport = "error"
+```
+
+`pkg/__init__.py`:
+
+```py
+from pkg import client
+import json
+```
+
+`pkg/client.py`:
+
+```py
+```
+
+```py
+import pkg
+
+reveal_type(pkg.client)  # revealed: <module 'pkg.client'>
+print(pkg.json)  # error: [use-of-implicit-reexport]
 ```
 
 ### A submodule shadows an import

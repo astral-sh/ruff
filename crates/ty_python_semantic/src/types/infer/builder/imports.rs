@@ -186,6 +186,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if file.is_stub(db) || file == self.file() {
             return false;
         }
+        // Overlapping search paths can give a package two names. Even if the index
+        // didn't recognize a self-import, `pkg.child` can still resolve to the submodule.
+        if direct_submodule(db, module.name(db), name, place.ty).is_some() {
+            return false;
+        }
 
         let file = self
             .program_environment()
@@ -590,10 +595,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Only replace the binding for `from pkg import child` if it imports the submodule
         // `pkg.child`, not a package attribute or an unrelated re-export.
-        let imported_module = if let Type::ModuleLiteral(literal) = ty
-            && let child = literal.module(db)
-            && child.name(db).relative_to(&module_name).as_deref() == Some(name)
-        {
+        let imported_module = if let Some(child) = direct_submodule(db, &module_name, name, ty) {
             if replacements.matches(child.name(db)).is_include() {
                 self.add_binding(alias.into(), definition)
                     .insert(self, Type::any());
@@ -878,6 +880,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             module,
         );
     }
+}
+
+/// Returns the module in `ty` if its full name is `package.name`.
+fn direct_submodule<'db>(
+    db: &'db dyn Db,
+    package: &ModuleName,
+    name: &str,
+    ty: Type<'db>,
+) -> Option<Module<'db>> {
+    let Type::ModuleLiteral(literal) = ty else {
+        return None;
+    };
+    let child = literal.module(db);
+    (child.name(db).relative_to(package).as_deref() == Some(name)).then_some(child)
 }
 
 /// Returns the range of the import alias without making the caller depend on the
