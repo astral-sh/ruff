@@ -827,6 +827,7 @@ impl<'src> Parser<'src> {
 
         let args_snapshot = self.expr_scratch.snapshot();
         let keywords_snapshot = self.keyword_scratch.snapshot();
+        let mut has_unparenthesized_generator = false;
         let mut seen_keyword_argument = false; // foo = 1
         let mut seen_keyword_unpacking = false; // **foo
 
@@ -866,6 +867,7 @@ impl<'src> Parser<'src> {
                                 Parenthesized::No,
                             ))
                             .into();
+                            has_unparenthesized_generator = true;
                         }
                         _ => {
                             if seen_keyword_unpacking
@@ -961,7 +963,9 @@ impl<'src> Parser<'src> {
             keywords,
         };
 
-        self.validate_arguments(&arguments, has_trailing_comma, context);
+        if has_unparenthesized_generator {
+            self.validate_arguments(&arguments, has_trailing_comma, context);
+        }
 
         arguments
     }
