@@ -2839,14 +2839,23 @@ mod unix {
             "def baz(): print('Version 2')"
         );
 
-        // On Linux, the project watch follows the symlink and the module search path
-        // watch covers its target. notify reports the edit under both paths.
-        if cfg!(target_os = "linux") {
+        if cfg!(target_os = "macos") {
+            // FSEvents doesn't follow the symlink outside the project. Only the explicit
+            // watch on the target reports the edit, leaving the symlinked file stale.
+            assert_eq!(
+                source_text(case.db(), baz_site_packages).as_str(),
+                "def baz(): ..."
+            );
+        } else {
+            // The project watch follows the symlink, so both paths receive the edit.
             assert_eq!(
                 source_text(case.db(), baz_site_packages).as_str(),
                 "def baz(): print('Version 2')"
             );
+        }
+        case.assert_indexed_project_files([]);
 
+        if cfg!(target_os = "linux") {
             // Dropping the explicit search path must leave the project's recursive
             // watch on the symlink intact.
             case.update_options(Options::default())?;
@@ -2861,9 +2870,8 @@ mod unix {
                 source_text(case.db(), baz_site_packages).as_str(),
                 "def baz(): print('Version 3')"
             );
+            case.assert_indexed_project_files([]);
         }
-
-        case.assert_indexed_project_files([]);
 
         Ok(())
     }
