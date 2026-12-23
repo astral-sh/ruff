@@ -10792,13 +10792,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             PlaceLoadMode::Deferred
         } else if let InferenceRegion::Expression(_, ExpressionInferenceMode::AtLoopEntry(header)) =
             self.region
-            && let Some(operand) = source_place.operand()
-            && let Some(snapshot) = self
-                .index
-                .use_def_map(self.db(), operand.scope)
-                .loop_entry_for_use(self.db(), operand.use_id, header)
         {
-            PlaceLoadMode::AtNameSnapshot(snapshot)
+            PlaceLoadMode::AtLoopEntry(expr_ref, header)
         } else {
             PlaceLoadMode::AtExpression(expr_ref)
         };

@@ -1923,7 +1923,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     /// Returns whether to evaluate the first `while` test separately. We do this when the loop
-    /// rebinds a name read by the test and we can evaluate every operand using the bindings at
+    /// rebinds a place read by the test and we can evaluate every operand using the bindings at
     /// loop entry.
     fn needs_while_entry_predicate(
         &self,
@@ -1937,7 +1937,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             condition = &unary.operand;
         }
 
-        // In a chain like `lo < x < hi`, we can read all three names from the entry state.
+        // We can read all the operands of a simple comparison chain from the entry state.
         // More complex conditions can change the bindings we need as we evaluate them.
         // A walrus can rebind a name, and an earlier operand of `and` or `or` can narrow it.
         let operands = match condition {
@@ -1945,19 +1945,31 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             _ => std::slice::from_ref(condition),
         };
         let mut reads_loop_binding = false;
-        for operand in operands {
-            match operand {
-                ast::Expr::Name(name) => {
-                    reads_loop_binding |= self
-                        .current_place_table()
-                        .symbol_id(&name.id)
-                        .is_some_and(|id| bound_places.contains(&ScopedPlaceId::from(id)));
-                }
-                ast::Expr::UnaryOp(unary)
-                    if matches!(unary.op, ast::UnaryOp::USub | ast::UnaryOp::UAdd)
-                        && unary.operand.is_number_literal_expr() => {}
-                _ if operand.is_literal_expr() => {}
-                _ => return false,
+        for mut operand in operands {
+            if operand.is_literal_expr() {
+                continue;
+            }
+            if let ast::Expr::UnaryOp(unary) = operand
+                && matches!(unary.op, ast::UnaryOp::USub | ast::UnaryOp::UAdd)
+                && unary.operand.is_number_literal_expr()
+            {
+                continue;
+            }
+
+            // We create loop headers before visiting the test, so a member first seen here
+            // may have no header of its own. Check every prefix down to the root name to
+            // catch rebindings of the base and reject bases that contain a walrus.
+            loop {
+                let Some(place) = self.ast_ids.try_scoped_place(self.current_scope(), operand)
+                else {
+                    return false;
+                };
+                reads_loop_binding |= bound_places.contains(&place);
+                operand = match operand {
+                    ast::Expr::Attribute(attribute) => &attribute.value,
+                    ast::Expr::Subscript(subscript) => &subscript.value,
+                    _ => break,
+                };
             }
         }
         reads_loop_binding
