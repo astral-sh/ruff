@@ -352,21 +352,13 @@ impl<'src> Lexer<'src> {
     }
 
     fn skip_whitespace(&mut self) -> Result<(), LexicalError> {
-        let whitespace_start = if matches!(self.cursor.first(), ' ' | '\t' | '\\' | '\x0C') {
-            self.offset()
-        } else {
-            return Ok(());
-        };
-
+        let whitespace_start = self.offset();
         loop {
-            match self.cursor.first() {
-                ' ' => {
+            match self.cursor.rest().as_bytes().first() {
+                Some(b' ' | b'\t' | b'\x0C') => {
                     self.cursor.bump();
                 }
-                '\t' => {
-                    self.cursor.bump();
-                }
-                '\\' => {
+                Some(b'\\') => {
                     self.cursor.bump();
                     if self.cursor.eat_char('\r') {
                         self.cursor.eat_char('\n');
@@ -382,10 +374,6 @@ impl<'src> Lexer<'src> {
                             TextRange::new(whitespace_start, self.offset()),
                         ));
                     }
-                }
-                // Form feed
-                '\x0C' => {
-                    self.cursor.bump();
                 }
                 _ => break,
             }
@@ -588,15 +576,14 @@ impl<'src> Lexer<'src> {
                 }
             }
             ',' => TokenKind::Comma,
-            '.' => {
-                if self.cursor.first().is_ascii_digit() {
-                    self.lex_decimal_number('.')
-                } else if self.cursor.eat_char2('.', '.') {
+            '.' => match self.cursor.rest().as_bytes() {
+                [b'0'..=b'9', ..] => self.lex_decimal_number('.'),
+                [b'.', b'.', ..] => {
+                    self.cursor.skip_bytes(2);
                     TokenKind::Ellipsis
-                } else {
-                    TokenKind::Dot
                 }
-            }
+                _ => TokenKind::Dot,
+            },
             '\n' => {
                 return if self.nesting == 0 && !self.state.is_new_logical_line() {
                     self.state = State::AfterNewline;
@@ -1571,21 +1558,18 @@ const ASCII_IDENTIFIER_CONTINUE: [bool; 256] = {
 
 /// Returns the number of leading ASCII identifier-continuation bytes.
 ///
-/// A table lookup classifies each byte without decoding UTF-8. Fixed-size batches
-/// give the compiler an opportunity to unroll the loop; correctness does not depend
-/// on unrolling. The lexer benchmarks in `ruff_benchmark` track performance across
-/// compiler updates.
+/// Group four table lookups into a single check. Bit `i` is set if byte `i`
+/// ends the ASCII run, so the lowest set bit gives the first such byte.
 fn ascii_identifier_prefix_len(bytes: &[u8]) -> usize {
-    let (chunks, rest) = bytes.as_chunks::<16>();
+    let stop = |byte: u8| u32::from(!ASCII_IDENTIFIER_CONTINUE[usize::from(byte)]);
+    let (chunks, rest) = bytes.as_chunks::<4>();
     let mut offset = 0;
-    for chunk in chunks {
-        if let Some(end) = chunk
-            .iter()
-            .position(|&byte| !ASCII_IDENTIFIER_CONTINUE[usize::from(byte)])
-        {
-            return offset + end;
+    for &[a, b, c, d] in chunks {
+        let stops = stop(a) | (stop(b) << 1) | (stop(c) << 2) | (stop(d) << 3);
+        if stops != 0 {
+            return offset + stops.trailing_zeros() as usize;
         }
-        offset += 16;
+        offset += 4;
     }
     offset
         + rest
@@ -2170,6 +2154,31 @@ if first:
     }
 
     #[test]
+    fn adjacent_punctuation() {
+        let source = "value.β**=.5+γ\t\x0C!=...";
+        let tokens = lex_source(source).tokens;
+        let actual: Vec<_> = tokens
+            .iter()
+            .map(|token| (token.kind(), &source[token.range()]))
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                (TokenKind::Identifier, "value"),
+                (TokenKind::Dot, "."),
+                (TokenKind::Identifier, "β"),
+                (TokenKind::DoubleStarEqual, "**="),
+                (TokenKind::Float, ".5"),
+                (TokenKind::Plus, "+"),
+                (TokenKind::Identifier, "γ"),
+                (TokenKind::NotEqual, "!="),
+                (TokenKind::Ellipsis, "..."),
+                (TokenKind::Newline, ""),
+            ]
+        );
+    }
+
+    #[test]
     fn test_string() {
         let source = r#""double" 'single' 'can\'t' "\\\"" '\t\r\n' '\g' r'raw\'' '\420' '\200\0a'"#;
         assert_snapshot!(lex_source(source));
@@ -2236,10 +2245,10 @@ if first:
 
     #[test]
     fn identifier_boundaries() {
-        for len in [1, 7, 8, 9, 15, 16, 17, 31, 32, 33] {
+        for len in (1..=9).chain([15, 16, 17, 31, 32, 33]) {
             for suffix in ["", "β", "\u{0301}", "β_tail0"] {
                 let name = format!("{}{suffix}", "a".repeat(len));
-                for ending in ["", " ", "\n", "=", "\0", "€", "😀"] {
+                for ending in ["", " ", "\n", "=", "=b.c", "\0", "€", "😀"] {
                     let source = format!("{name}{ending}");
                     let mut lexer = Lexer::new(&source, Mode::Module, TextSize::default());
                     assert_eq!(lexer.next_token(), TokenKind::Identifier, "{source:?}");

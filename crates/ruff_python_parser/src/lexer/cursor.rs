@@ -101,13 +101,19 @@ impl<'src> Cursor<'src> {
         Some(prev)
     }
 
+    #[inline]
     pub(super) fn eat_char(&mut self, c: char) -> bool {
-        if self.first() == c {
-            self.bump();
-            true
-        } else {
-            false
+        // For a constant ASCII character, such as the '=' in '+=', this only
+        // needs to compare one byte even when the next character is non-ASCII.
+        let Some(rest) = self.rest().strip_prefix(c) else {
+            return false;
+        };
+        self.chars = rest.chars();
+        #[cfg(debug_assertions)]
+        {
+            self.prev_char = c;
         }
+        true
     }
 
     pub(super) fn eat_char2(&mut self, c1: char, c2: char) -> bool {
