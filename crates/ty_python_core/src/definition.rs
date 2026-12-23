@@ -67,12 +67,11 @@ impl<'db> Definition<'db> {
         scope_id: ScopeId<'db>,
         place: ScopedPlaceId,
         kind: DefinitionKind<'db>,
-        is_reexported: bool,
     ) -> Self {
         Self::new_internal(
             db,
             scope_id,
-            DefinitionPlace::new(place, is_reexported),
+            DefinitionPlace::new(place, kind.is_reexported()),
             kind,
         )
     }
@@ -882,7 +881,7 @@ pub enum DefinitionKind<'db> {
 }
 
 impl<'db> DefinitionKind<'db> {
-    pub(crate) fn is_reexported(&self) -> bool {
+    fn is_reexported(&self) -> bool {
         match self {
             DefinitionKind::Import(import) => import.is_reexported(),
             DefinitionKind::ImportFrom(import) => import.is_reexported(),
