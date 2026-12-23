@@ -334,7 +334,6 @@ the same name, you can add the following:
     known-third-party = ["wandb"]
     ```
 
-
 If the `src` field is omitted, Ruff will default to using the "project root", along with a `"src"`
 subdirectory, as the first-party sources, to support both flat and nested project layouts.
 The "project root" is typically the directory containing your `pyproject.toml`, `ruff.toml`, or
