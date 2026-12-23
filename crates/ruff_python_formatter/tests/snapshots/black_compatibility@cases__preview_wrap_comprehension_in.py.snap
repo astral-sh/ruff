@@ -196,6 +196,23 @@ filtered_trait_instructions: list[str] = [
  }
  {
      key_with_super_really_long_name: key_with_super_really_long_name
+@@ -141,7 +141,7 @@
+     a
+     for a in
+     # foo4
+-    b
++    (b)
+ ]
+ 
+ [
+@@ -162,6 +162,6 @@
+ 
+ [
+     a
+-    for a in b
++    for a in (b)
+     # foo7
+ ]
 ```
 
 ## Ruff Output
@@ -344,7 +361,7 @@ filtered_trait_instructions: list[str] = [
     a
     for a in
     # foo4
-    b
+    (b)
 ]
 
 [
@@ -365,7 +382,7 @@ filtered_trait_instructions: list[str] = [
 
 [
     a
-    for a in b
+    for a in (b)
     # foo7
 ]
 ```

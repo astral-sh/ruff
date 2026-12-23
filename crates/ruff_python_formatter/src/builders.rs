@@ -5,37 +5,6 @@ use crate::context::{NodeLevel, WithNodeLevel};
 use crate::other::commas::has_magic_trailing_comma;
 use crate::prelude::*;
 
-/// Wraps content that overflows the current line but fits on a line of its own.
-/// If it needs to split internally, leave the outer parentheses off.
-pub(crate) fn parenthesize_if_fits_on_own_line<'ast, T>(
-    content: &T,
-) -> impl Format<PyFormatContext<'ast>>
-where
-    T: Format<PyFormatContext<'ast>>,
-{
-    format_with(move |f: &mut PyFormatter| {
-        let content = content.memoized();
-        // Propagate a forced break to the enclosing collection.
-        if content.inspect(f)?.will_break() {
-            return content.fmt(f);
-        }
-        let line = soft_line_break();
-        let newline = group(&line).should_expand(true);
-        best_fitting![
-            content,
-            format_args![
-                token("("),
-                indent(&format_args![newline, content]),
-                newline,
-                token(")")
-            ],
-            content
-        ]
-        .with_mode(BestFittingMode::AllLines)
-        .fmt(f)
-    })
-}
-
 /// Adds parentheses and indents `content` if it doesn't fit on a line.
 pub(crate) fn parenthesize_if_expands<'ast, T>(content: &T) -> ParenthesizeIfExpands<'_, 'ast>
 where

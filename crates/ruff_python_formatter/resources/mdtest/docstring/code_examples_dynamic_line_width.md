@@ -1611,27 +1611,6 @@ def doctest_extra_indent1():
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- four-spaces (preview)
-def doctest_extra_indent1():
-    """
-    Docstring example containing a class.
-
-    Examples
-    --------
-    >>> @pl.api.register_dataframe_namespace("split")
-    ... class SplitFrame:
-    ...     def __init__(self, df: pl.DataFrame):
-    ...         self._df = df
-    ...
-    ...     def by_first_letter_of_column_values(self, col: str) -> list[pl.DataFrame]:
-    ...         return [
-    ...             self._df.filter(pl.col(col).str.starts_with(c))
-    ...             for c in (
-    ...                 sorted(set(df.select(pl.col(col).str.slice(0, 1)).to_series()))
-    ...             )
-    ...         ]
-    """
-
 # --- two-spaces
 def doctest_extra_indent1():
   """
@@ -1651,7 +1630,7 @@ def doctest_extra_indent1():
   ...     ]
   """
 
-# --- tabs (stable)
+# --- tabs
 def doctest_extra_indent1():
 	"""
 	Docstring example containing a class.
@@ -1668,27 +1647,6 @@ def doctest_extra_indent1():
 	...             self._df.filter(pl.col(col).str.starts_with(c))
 	...             for c in sorted(
 	...                 set(df.select(pl.col(col).str.slice(0, 1)).to_series())
-	...             )
-	...         ]
-	"""
-
-# --- tabs (preview)
-def doctest_extra_indent1():
-	"""
-	Docstring example containing a class.
-
-	Examples
-	--------
-	>>> @pl.api.register_dataframe_namespace("split")
-	... class SplitFrame:
-	...     def __init__(self, df: pl.DataFrame):
-	...         self._df = df
-	...
-	...     def by_first_letter_of_column_values(self, col: str) -> list[pl.DataFrame]:
-	...         return [
-	...             self._df.filter(pl.col(col).str.starts_with(c))
-	...             for c in (
-	...                 sorted(set(df.select(pl.col(col).str.slice(0, 1)).to_series()))
 	...             )
 	...         ]
 	"""

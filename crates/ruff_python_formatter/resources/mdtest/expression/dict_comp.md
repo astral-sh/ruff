@@ -18,7 +18,6 @@ next line. A comment after the value also forces a break before `for`.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 {i: i for i in []}
 
 {
@@ -31,22 +30,6 @@ next line. A comment after the value also forces a break before `for`.
 {
     a: a  # a
     for c in e  # for  # c  # in  # e
-}
-
-# --- preview
-{i: i for i in []}
-
-{
-    i: i
-    for i in [
-        1,
-    ]
-}
-
-{
-    a: a  # a
-    for c in  # for  # c  # in
-    e  # e
 }
 ```
 

@@ -1,8 +1,8 @@
 # List comprehensions
 
-The trailing comma in `[1,]` forces us to expand the iterable and break before `for`. In the last
-comprehension, stable moves all four comments after `e`. In preview, the first three follow `in`
-and `e` keeps its own comment on the next line.
+The trailing comma in `[1,]` forces us to expand the iterable and break before `for`. In the
+last comprehension we can put `for c in e` back on one line. All four trailing comments follow
+`e` in their original order.
 
 ```py
 [i for i in []]
@@ -19,7 +19,6 @@ and `e` keeps its own comment on the next line.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 [i for i in []]
 
 [
@@ -32,22 +31,6 @@ and `e` keeps its own comment on the next line.
 [
     a  # a
     for c in e  # for  # c  # in  # e
-]
-
-# --- preview
-[i for i in []]
-
-[
-    i
-    for i in [
-        1,
-    ]
-]
-
-[
-    a  # a
-    for c in  # for  # c  # in
-    e  # e
 ]
 ```
 
@@ -271,8 +254,8 @@ both cases we also give the `if` clause its own line.
 ```
 
 The comma after `y` expands the target and pushes `if` onto a new line. In the second
-comprehension, stable joins `in` and `b` on one line with both comments. In preview we wrap
-`b + c` in parentheses so the comments stay on separate lines.
+comprehension, joining `in` and `b` brings both trailing comments onto the same line, before
+`+ c`.
 
 ```py
 [
@@ -288,7 +271,6 @@ comprehension, stable joins `in` and `b` on one line with both comments. In prev
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 [
     x
     for (
@@ -302,25 +284,6 @@ comprehension, stable joins `in` and `b` on one line with both comments. In prev
     1
     for components in b  # pylint: disable=undefined-loop-variable  # integer 1 may only have decimal 01-09
     + c  # negative decimal
-]
-
-# --- preview
-[
-    x
-    for (
-        x,
-        y,
-    ) in z
-    if head_name
-]
-
-[
-    1
-    for components in  # pylint: disable=undefined-loop-variable
-    (
-        b  # integer 1 may only have decimal 01-09
-        + c
-    )  # negative decimal
 ]
 ```
 

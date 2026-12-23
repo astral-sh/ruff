@@ -18,7 +18,6 @@ though the whole set comprehension would otherwise fit on one line.
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- stable
 {i for i in []}
 
 {
@@ -31,22 +30,6 @@ though the whole set comprehension would otherwise fit on one line.
 {
     a  # a
     for c in e  # for  # c  # in  # e
-}
-
-# --- preview
-{i for i in []}
-
-{
-    i
-    for i in [
-        1,
-    ]
-}
-
-{
-    a  # a
-    for c in  # for  # c  # in
-    e  # e
 }
 ```
 

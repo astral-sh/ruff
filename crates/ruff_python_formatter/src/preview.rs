@@ -61,7 +61,7 @@ pub(crate) const fn is_symmetric_collection_operations_enabled(context: &PyForma
 }
 
 /// Returns `true` if the
-/// [`wrap_comprehension_in`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// [`wrap_comprehension_in`](https://github.com/astral-sh/ruff/pull/32171) preview
 /// style is enabled.
 pub(crate) const fn is_wrap_comprehension_in_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
