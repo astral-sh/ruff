@@ -5,7 +5,7 @@ use clap::builder::styling::{AnsiColor, Effects};
 use clap::error::ErrorKind;
 use clap::{ArgAction, ArgMatches, Error, Parser};
 use ruff_command_line::TerminalColor;
-use ruff_db::system::{ProgramVersion, SystemPathBuf};
+use ruff_db::system::SystemPathBuf;
 use ruff_ranged_value::{RangedValue, ValueSource};
 use ty_combine::Combine;
 use ty_project::metadata::options::{EnvironmentOptions, Options, SrcOptions, TerminalOptions};
@@ -497,13 +497,12 @@ pub(crate) struct ConfigsArg(Option<Options>);
 
 impl clap::FromArgMatches for ConfigsArg {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, Error> {
-        let Some(configs) = matches.get_many::<String>("config") else {
-            return Ok(Self(None));
-        };
-        let version = ProgramVersion::from(crate::version::version());
-        let combined = configs
+        let combined = matches
+            .get_many::<String>("config")
+            .into_iter()
+            .flatten()
             .map(|s| {
-                Options::from_toml_str(s, ValueSource::Cli, Some(&version))
+                Options::from_toml_str(s, ValueSource::Cli, None)
                     .map_err(|err| Error::raw(ErrorKind::InvalidValue, err.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?

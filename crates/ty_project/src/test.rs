@@ -94,8 +94,7 @@ impl ProjectTestBuilder {
 
         let mut overrides = Options::default();
         for config in &self.configs {
-            let options =
-                Options::from_toml_str(config, ValueSource::Cli, system.program_version())?;
+            let options = Options::from_toml_str(config, ValueSource::Cli, None)?;
             overrides = options.combine(overrides);
         }
         metadata.set_override_options(overrides);

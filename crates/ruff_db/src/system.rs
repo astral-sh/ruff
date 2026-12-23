@@ -162,9 +162,6 @@ pub trait System: Debug + Sync + Send {
     }
 
     /// Returns the running program's version, or `None` if no version information is available.
-    ///
-    /// Use [`ProgramVersion::DisplayOnly`] when only a build identifier is known.
-    /// The version must remain stable for the lifetime of the database.
     fn program_version(&self) -> Option<&ProgramVersion>;
 
     /// Returns the current working directory
