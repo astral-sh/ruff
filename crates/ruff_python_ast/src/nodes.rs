@@ -3618,12 +3618,12 @@ impl Parameters {
     pub fn parameter_containing(&self, range: TextRange) -> Option<&Parameter> {
         // Parameters are in source order and never overlap. A range between
         // parameters can still end before the next parameter, so check its start too.
-        let (first, rest) = self.items.split_first()?;
-        let item = if first.end() >= range.end() {
-            first
+        let index = if self.len() <= 8 {
+            self.iter().position(|item| item.end() >= range.end())?
         } else {
-            rest.get(rest.partition_point(|item| item.end() < range.end()))?
+            self.items.partition_point(|item| item.end() < range.end())
         };
+        let item = self.items.get(index)?;
         item.range().contains_range(range).then_some(item)
     }
 

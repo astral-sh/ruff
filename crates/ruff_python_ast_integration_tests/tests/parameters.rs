@@ -87,6 +87,15 @@ fn parameter_containing_annotation() {
 }
 
 #[test]
+fn parameter_containing_last_default() {
+    let parameters = function_parameters("def f(a, b, c, d, e, f, g, h, i=42): ...");
+    let last = parameters.items.last().unwrap();
+    let default = last.default().unwrap().range();
+    assert_eq!(parameters.parameter_containing(default), Some(last));
+    assert!(parameters.parameter_containing(parameters.range).is_none());
+}
+
+#[test]
 fn range_excludes_equal_when_default_is_missing() {
     let source = "def f(x: (int) =): ...";
     let parsed = parse_unchecked_source(source, PySourceType::Python);
