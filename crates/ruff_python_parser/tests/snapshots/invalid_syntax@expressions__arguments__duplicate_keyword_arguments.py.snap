@@ -271,12 +271,12 @@ Module(
 
   |
 2 | foo(1=2, 3=4, x=5, x=6)
-  |     ^ Syntax Error: Expected a parameter name
+  |     ^ Syntax Error: Keyword argument name must be an identifier
 
 
   |
 2 | foo(1=2, 3=4, x=5, x=6)
-  |          ^ Syntax Error: Expected a parameter name
+  |          ^ Syntax Error: Keyword argument name must be an identifier
 
 
 ## Semantic Syntax Errors

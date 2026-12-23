@@ -244,12 +244,12 @@ Module(
 
   |
 1 | call(x + y = 1)
-  |      ^^^^^ Syntax Error: Expected a parameter name
+  |      ^^^^^ Syntax Error: Keyword argument name must be an identifier
 
 
   |
 2 | call(x := 1 = 1)
-  |      ^^^^^^ Syntax Error: Expected a parameter name
+  |      ^^^^^^ Syntax Error: Keyword argument name must be an identifier
 
 
   |

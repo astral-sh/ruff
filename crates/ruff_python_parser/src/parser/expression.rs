@@ -910,7 +910,7 @@ impl<'src> Parser<'src> {
                             }
                         } else {
                             parser.add_error(
-                                ParseErrorType::OtherError("Expected a parameter name".to_string()),
+                                ParseErrorType::InvalidKeywordArgumentName,
                                 &parsed_expr,
                             );
 
