@@ -49,20 +49,24 @@ class B:
     class_variable: ClassVar[list[int]] = []
 ```
 
-Quoted annotations are not resolved in the same way as ordinary annotations ([#15857](https://github.com/astral-sh/ruff/issues/15857)).
+Quoted annotations follow the same exemptions as ordinary annotations
+([#12288](https://github.com/astral-sh/ruff/issues/12288)).
 
 ```py
 @dataclass
 class AWithQuotes:
     # snapshot: mutable-dataclass-field-default
     mutable_default: "list[int]" = []
-    # error: [mutable-dataclass-field-default]
     immutable_annotation: "typing.Sequence[int]" = []
+    immutable_annotation_unqualified: "Sequence[int]" = []
     without_annotation = []
     correct_code: "list[int]" = KNOWINGLY_MUTABLE_DEFAULT
     perfectly_fine: "list[int]" = field(default_factory=list)
-    # snapshot: mutable-dataclass-field-default
     class_variable: "typing.ClassVar[list[int]]" = []
+    class_variable_unqualified: "ClassVar[list[int]]" = []
+    class_variable_without_subscript: "ClassVar" = []
+    # error: [mutable-dataclass-field-default]
+    invalid_annotation: "not valid [" = []
 ```
 
 ```snapshot
@@ -71,12 +75,6 @@ error[RUF008]: Do not use mutable default values for dataclass attributes
    |
 27 |     mutable_default: "list[int]" = []
    |                                    ^^
-
-error[RUF008]: Do not use mutable default values for dataclass attributes
-  --> src/mdtest_snippet.py:34:52
-   |
-34 |     class_variable: "typing.ClassVar[list[int]]" = []
-   |                                                    ^^
 ```
 
 ## Stable and preview behavior

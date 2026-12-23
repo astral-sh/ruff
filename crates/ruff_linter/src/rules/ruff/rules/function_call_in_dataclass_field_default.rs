@@ -2,9 +2,7 @@ use ruff_python_ast::{self as ast, Expr, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::{QualifiedName, UnqualifiedName};
-use ruff_python_semantic::analyze::typing::{
-    is_immutable_annotation, is_immutable_func, is_immutable_newtype_call,
-};
+use ruff_python_semantic::analyze::typing::{is_immutable_func, is_immutable_newtype_call};
 use ruff_python_semantic::{ScopeId, SemanticModel};
 use ruff_text_size::Ranged;
 
@@ -13,7 +11,7 @@ use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::rules::ruff::helpers::{
     AttrsAutoAttribs, DataclassKind, dataclass_kind, is_class_var_annotation, is_dataclass_field,
-    is_descriptor_class, is_frozen_dataclass,
+    is_descriptor_class, is_frozen_dataclass, is_immutable_annotation,
 };
 
 /// ## What it does
@@ -143,8 +141,8 @@ pub(crate) fn function_call_in_dataclass_field_default(
         }
 
         if is_field
-            || is_immutable_annotation(annotation, checker.semantic(), &extend_immutable_calls)
-            || is_class_var_annotation(annotation, checker.semantic())
+            || is_immutable_annotation(annotation, checker, &extend_immutable_calls)
+            || is_class_var_annotation(annotation, checker)
             || is_immutable_func(func, checker.semantic(), &extend_immutable_calls)
             || is_descriptor_class(func, checker.semantic())
             || func.as_name_expr().is_some_and(|name| {

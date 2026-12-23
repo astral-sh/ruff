@@ -2,7 +2,7 @@ use rustc_hash::FxHashSet;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{self as ast, Stmt};
-use ruff_python_semantic::analyze::typing::{is_immutable_annotation, is_mutable_expr};
+use ruff_python_semantic::analyze::typing::is_mutable_expr;
 use ruff_text_size::Ranged;
 
 use crate::Violation;
@@ -10,7 +10,7 @@ use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::rules::ruff::helpers::{
     dataclass_kind, has_default_copy_semantics, is_class_var_annotation,
-    is_ctypes_structure_fields, is_final_annotation, is_special_attribute,
+    is_ctypes_structure_fields, is_final_annotation, is_immutable_annotation, is_special_attribute,
 };
 
 /// ## What it does
@@ -114,16 +114,16 @@ pub(crate) fn mutable_class_default(checker: &Checker, class_def: &ast::StmtClas
                 ..
             }) => {
                 if let ast::Expr::Name(ast::ExprName { id, .. }) = target.as_ref() {
-                    if is_class_var_annotation(annotation, checker.semantic()) {
+                    if is_class_var_annotation(annotation, checker) {
                         class_var_targets.insert(id);
                     }
                 }
 
                 if !is_special_attribute(target)
                     && is_mutable_expr(value, checker.semantic())
-                    && !is_class_var_annotation(annotation, checker.semantic())
-                    && !is_final_annotation(annotation, checker.semantic())
-                    && !is_immutable_annotation(annotation, checker.semantic(), &[])
+                    && !is_class_var_annotation(annotation, checker)
+                    && !is_final_annotation(annotation, checker)
+                    && !is_immutable_annotation(annotation, checker, &[])
                 {
                     if dataclass_kind(class_def, checker.semantic()).is_some() {
                         continue;

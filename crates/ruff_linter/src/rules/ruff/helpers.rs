@@ -1,6 +1,9 @@
 use ruff_python_ast::helpers::{Truthiness, map_callable, map_subscript};
+use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{self as ast, Expr, ExprCall};
 use ruff_python_semantic::{BindingKind, Modules, SemanticModel, analyze};
+
+use crate::checkers::ast::Checker;
 
 /// Return `true` if the given [`Expr`] is a special class attribute, like `__slots__`.
 ///
@@ -55,25 +58,47 @@ pub(super) fn is_dataclass_field(
 }
 
 /// Returns `true` if the given [`Expr`] is a `typing.ClassVar` annotation.
-pub(super) fn is_class_var_annotation(annotation: &Expr, semantic: &SemanticModel) -> bool {
+pub(super) fn is_class_var_annotation(annotation: &Expr, checker: &Checker) -> bool {
+    let semantic = checker.semantic();
     if !semantic.seen_typing() {
         return false;
     }
 
     // ClassVar can be used either with a subscript `ClassVar[...]` or without (the type is
     // inferred).
-    semantic.match_typing_expr(map_subscript(annotation), "ClassVar")
+    checker.match_maybe_stringized_annotation(annotation, |annotation| {
+        semantic.match_typing_expr(map_subscript(annotation), "ClassVar")
+    })
 }
 
 /// Returns `true` if the given [`Expr`] is a `typing.Final` annotation.
-pub(super) fn is_final_annotation(annotation: &Expr, semantic: &SemanticModel) -> bool {
+pub(super) fn is_final_annotation(annotation: &Expr, checker: &Checker) -> bool {
+    let semantic = checker.semantic();
     if !semantic.seen_typing() {
         return false;
     }
 
     // Final can be used either with a subscript `Final[...]` or without (the type is
     // inferred).
-    semantic.match_typing_expr(map_subscript(annotation), "Final")
+    checker.match_maybe_stringized_annotation(annotation, |annotation| {
+        semantic.match_typing_expr(map_subscript(annotation), "Final")
+    })
+}
+
+/// Returns `true` if the given [`Expr`] (including stringized annotations) is an immutable type
+/// annotation.
+pub(super) fn is_immutable_annotation(
+    annotation: &Expr,
+    checker: &Checker,
+    extend_immutable_calls: &[QualifiedName],
+) -> bool {
+    checker.match_maybe_stringized_annotation(annotation, |annotation| {
+        analyze::typing::is_immutable_annotation(
+            annotation,
+            checker.semantic(),
+            extend_immutable_calls,
+        )
+    })
 }
 
 /// Values that [`attrs`'s `auto_attribs`][1] accept.

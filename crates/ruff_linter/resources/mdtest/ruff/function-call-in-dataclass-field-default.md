@@ -607,3 +607,28 @@ class A:
 if TYPE_CHECKING:
     from typing import ClassVar
 ```
+
+## Stringized annotations
+
+Stringized `ClassVar` and immutable annotations are recognized in the same way as ordinary
+annotations ([#12288](https://github.com/astral-sh/ruff/issues/12288)).
+
+```py
+from dataclasses import dataclass
+from typing import ClassVar, Sequence
+
+
+def make_list() -> list[int]:
+    return []
+
+
+@dataclass
+class Stringized:
+    class_variable: "ClassVar[list[int]]" = make_list()
+    class_variable_without_subscript: "ClassVar" = make_list()
+    immutable_annotation: "Sequence[int]" = make_list()
+    # error: 36 [function-call-in-dataclass-field-default] "Do not perform function call `make_list` in dataclass defaults"
+    mutable_default: "list[int]" = make_list()
+    # error: 41 [function-call-in-dataclass-field-default] "Do not perform function call `make_list` in dataclass defaults"
+    invalid_annotation: "not valid [" = make_list()
+```

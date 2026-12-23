@@ -1,14 +1,16 @@
 use ruff_python_ast::{self as ast, Expr, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_semantic::analyze::typing::{is_immutable_annotation, is_mutable_expr};
+use ruff_python_semantic::analyze::typing::is_mutable_expr;
 use ruff_text_size::Ranged;
 
 use crate::Violation;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::preview::is_mutable_default_in_dataclass_field_enabled;
-use crate::rules::ruff::helpers::{dataclass_kind, is_class_var_annotation, is_dataclass_field};
+use crate::rules::ruff::helpers::{
+    dataclass_kind, is_class_var_annotation, is_dataclass_field, is_immutable_annotation,
+};
 
 /// ## What it does
 /// Checks for mutable default values in dataclass attributes.
@@ -105,8 +107,8 @@ pub(crate) fn mutable_dataclass_field_default(checker: &Checker, class_def: &ast
         };
 
         if is_mutable_expr(value, checker.semantic())
-            && !is_class_var_annotation(annotation, checker.semantic())
-            && !is_immutable_annotation(annotation, checker.semantic(), &[])
+            && !is_class_var_annotation(annotation, checker)
+            && !is_immutable_annotation(annotation, checker, &[])
         {
             checker.report_diagnostic(MutableDataclassFieldDefault, value.range());
         }

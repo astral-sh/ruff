@@ -169,8 +169,8 @@ class N(SQLModel):
     i_j: list[L] = list()
 ```
 
-Stringized annotations in this class do not establish the exemptions used by resolved annotations
-([#15857](https://github.com/astral-sh/ruff/issues/15857)).
+Stringized annotations follow the same exemptions as ordinary annotations
+([#12288](https://github.com/astral-sh/ruff/issues/12288)).
 
 ```py
 class AWithQuotes:
@@ -180,17 +180,12 @@ class AWithQuotes:
 
     # error: 36 [mutable-class-default] "Mutable default value for class attribute"
     mutable_default: "list[int]" = []
-    # error: 45 [mutable-class-default] "Mutable default value for class attribute"
     immutable_annotation: "Sequence[int]" = []
     # error: 26 [mutable-class-default] "Mutable default value for class attribute"
     without_annotation = []
-    # error: 45 [mutable-class-default] "Mutable default value for class attribute"
     class_variable: "ClassVar[list[int]]" = []
-    # error: 42 [mutable-class-default] "Mutable default value for class attribute"
     final_variable: "Final[list[int]]" = []
-    # error: 52 [mutable-class-default] "Mutable default value for class attribute"
     class_variable_without_subscript: "ClassVar" = []
-    # error: 49 [mutable-class-default] "Mutable default value for class attribute"
     final_variable_without_subscript: "Final" = []
 ```
 
@@ -221,9 +216,9 @@ class S(ctypes.Structure):
 
 ```snapshot
 error[RUF012]: Mutable default value for class attribute
-   --> src/mdtest_snippet.py:139:12
+   --> src/mdtest_snippet.py:134:12
     |
-139 |     test = [""]
+134 |     test = [""]
     |            ^^^^
 help: Consider initializing in `__init__` or annotating with `typing.ClassVar`
 ```
@@ -302,4 +297,45 @@ class Example:
 
 if typing.TYPE_CHECKING:
     from typing import ClassVar
+```
+
+## Stringized annotations
+
+Single-quoted annotations, qualified `typing` names, reassignment after a stringized `ClassVar`,
+and `TYPE_CHECKING`-only imports are handled consistently
+([#12288](https://github.com/astral-sh/ruff/issues/12288)). Invalid annotation syntax still
+reports `RUF012`.
+
+```py
+import typing
+from typing import ClassVar, Final
+
+
+class C:
+    cv_orig: ClassVar[list[int]] = []
+    cv_str: 'ClassVar[list[int]]' = []
+
+    cv_final_orig: Final[list[int]] = []
+    cv_final_str: 'Final[list[int]]' = []
+
+    use_case: 'Final[list[C]]' = []
+
+    typing_cv_str: 'typing.ClassVar[list[int]]' = []
+    typing_final_str: 'typing.Final[list[int]]' = []
+
+    cv_reassigned: 'ClassVar[list[int]]' = []
+    cv_reassigned = []
+
+    # error: 37 [mutable-class-default] "Mutable default value for class attribute"
+    invalid_syntax: 'not valid [' = []
+    # error: 32 [mutable-class-default] "Mutable default value for class attribute"
+    mutable_str: 'list[int]' = []
+
+
+class DeferredStringized:
+    options: 'DeferredClassVar[dict[str, str]]' = {}
+
+
+if typing.TYPE_CHECKING:
+    from typing import ClassVar as DeferredClassVar
 ```
