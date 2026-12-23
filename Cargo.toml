@@ -164,7 +164,7 @@ memchr = { version = "2.7.1", default-features = false, features = ["std"] }
 # Keep v2 until an updated Rust crate includes the fix.
 mimalloc = { version = "0.1.52", default-features = false, features = ["v2"] }
 natord = { version = "1.0.9", default-features = false }
-notify = { version = "8.0.0", default-features = false, features = ["macos_fsevent"] }
+notify = { version = "9.0.0", default-features = false, features = ["macos_fsevent"] }
 ordermap = { version = "1.0.0", default-features = false, features = ["std"] }
 parking_lot = { version = "0.13.0", default-features = false }
 path-absolutize = { version = "4.0.0", default-features = false }
