@@ -3982,7 +3982,14 @@ impl Arguments {
     /// In `f(a, key=b, *items)`, both the space before `key` and the value `b`
     /// select argument 1. An offset past `*items` returns [`Self::len`].
     pub fn index_at_offset(&self, offset: TextSize) -> usize {
-        self.items.partition_point(|item| item.end() < offset)
+        if self.len() <= 8 {
+            self.items
+                .iter()
+                .position(|item| item.end() >= offset)
+                .unwrap_or(self.len())
+        } else {
+            self.items.partition_point(|item| item.end() < offset)
+        }
     }
 
     /// Return the number of positional and keyword arguments.

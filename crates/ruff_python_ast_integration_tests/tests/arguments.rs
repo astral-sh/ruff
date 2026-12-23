@@ -20,6 +20,15 @@ fn argument_index_in_source_order() {
 }
 
 #[test]
+fn argument_index_in_a_long_call() {
+    let arguments = call_arguments("f(a, b, c, d, e, f, g, h, key=value)");
+
+    assert_eq!(arguments.index_at_offset(arguments.items[7].end()), 7);
+    assert_eq!(arguments.index_at_offset(arguments.items[8].start()), 8);
+    assert_eq!(arguments.index_at_offset(arguments.end()), 9);
+}
+
+#[test]
 fn first_positional_can_be_starred() {
     let arguments = call_arguments("f(key=value, *items)");
 
