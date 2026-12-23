@@ -658,13 +658,13 @@ from typing_extensions import Protocol
 reveal_type(Protocol())  # revealed: Unknown
 
 class MyProtocol(Protocol):
-    x: int
+    x: int = 0
 
 # snapshot: abstract-class-instantiation
 reveal_type(MyProtocol())  # revealed: MyProtocol
 
 class GenericProtocol[T](Protocol):
-    x: T
+    x: T | None = None
 
 # snapshot: abstract-class-instantiation
 reveal_type(GenericProtocol[int]())  # revealed: GenericProtocol[int]
@@ -700,7 +700,7 @@ info: Protocol classes cannot be instantiated
    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `GenericProtocol` declared as a protocol here
 ```
 
-But a non-protocol class can be instantiated, even if it has `Protocol` in its MRO:
+The subclasses below inherit defaults for all required attributes, so we can instantiate them.
 
 ```py
 class SubclassOfMyProtocol(MyProtocol): ...
@@ -3877,6 +3877,19 @@ static_assert(not is_subtype_of(HasSetAttrWithUnsuitableInput, HasMutableXProper
 static_assert(not is_assignable_to(HasSetAttrWithUnsuitableInput, HasMutableXProperty))
 ```
 
+An explicit subclass can also supply `x: int` dynamically if it supports reading and writing an
+`int`.
+
+```py
+class Explicit(HasGetAttrAndSetAttr, HasMutableXAttr): ...
+class WrongReturn(HasGetAttrWithUnsuitableReturn, HasMutableXAttr): ...
+class WrongInput(HasSetAttrWithUnsuitableInput, HasMutableXAttr): ...
+
+Explicit()  # ok
+WrongReturn()  # error: [abstract-class-instantiation] "unimplemented abstract attribute `x`"
+WrongInput()  # error: [abstract-class-instantiation] "unimplemented abstract attribute `x`"
+```
+
 A class object should also satisfy a writable property protocol using `__getattr__` and
 `__setattr__` on its metaclass:
 
@@ -4238,6 +4251,10 @@ class InheritedSelfClassAttribute(SelfClassAttribute, Protocol): ...
 
 static_assert(is_equivalent_to(SelfClassAttribute, object))
 static_assert(is_equivalent_to(InheritedSelfClassAttribute, object))
+
+class Explicit(SelfClassAttribute): ...
+
+Explicit()  # ok, `object` supplies `__class__`
 ```
 
 ## `Self` in universal protocol methods
@@ -5897,7 +5914,7 @@ class Container[T](Protocol):
         return
 
 class Implementation[T](Container[T]):
-    pass
+    value: T
 
 value: Container[int] = Implementation()
 reveal_type(value)  # revealed: Implementation[int]
@@ -9269,6 +9286,8 @@ class Recursive[A, B](Protocol):
     def value(self, child: Recursive[Any, Any]) -> B: ...
 
 class Erased[T, U](Recursive[T, Any]):
+    first: T
+
     def value(self, child: Recursive[Any, Any]) -> U:
         raise NotImplementedError
 
