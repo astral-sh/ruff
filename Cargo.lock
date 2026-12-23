@@ -1962,7 +1962,7 @@ dependencies = [
  "similar 3.2.1",
  "smallvec",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "toml_parser",
  "tracing",
 ]
@@ -2653,16 +2653,16 @@ dependencies = [
 
 [[package]]
 name = "pyproject-toml"
-version = "0.13.7"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6d755483ad14b49e76713b52285235461a5b4f73f17612353e11a5de36a5fd2"
+checksum = "46804beab1a48723dee7ccd56cafa31892c0c65fefaf8b86b0fa21b9b5884daf"
 dependencies = [
  "indexmap",
  "pep440_rs",
  "pep508_rs",
  "serde",
  "thiserror 2.0.21",
- "toml 0.9.12+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -2977,7 +2977,7 @@ dependencies = [
  "test-case",
  "thiserror 2.0.21",
  "tikv-jemallocator",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "tracing",
  "walkdir",
  "wild",
@@ -3137,7 +3137,7 @@ dependencies = [
  "similar 3.2.1",
  "strum",
  "tempfile",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "tracing",
  "tracing-indicatif",
  "tracing-subscriber",
@@ -3261,7 +3261,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "typed-arena",
  "unicode-normalization",
  "unicode-width",
@@ -3566,7 +3566,7 @@ dependencies = [
  "ruff_text_size",
  "schemars",
  "serde",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -3609,7 +3609,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "tracing",
  "tracing-log",
  "tracing-subscriber",
@@ -3676,7 +3676,7 @@ dependencies = [
  "ruff_workspace",
  "serde",
  "serde-wasm-bindgen",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -3720,7 +3720,7 @@ dependencies = [
  "shellexpand",
  "strum",
  "tempfile",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "unicode-normalization",
 ]
 
@@ -4371,41 +4371,17 @@ checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
 
 [[package]]
 name = "toml"
-version = "0.9.12+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
  "serde_spanned",
- "toml_datetime 0.7.5+spec-1.1.0",
+ "toml_datetime",
  "toml_parser",
  "toml_writer",
- "winnow 0.7.13",
-]
-
-[[package]]
-name = "toml"
-version = "1.2.1+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
-dependencies = [
- "indexmap",
- "serde_core",
- "serde_spanned",
- "toml_datetime 1.1.3+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 1.0.0",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.7.5+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347"
-dependencies = [
- "serde_core",
+ "winnow",
 ]
 
 [[package]]
@@ -4424,18 +4400,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2153edc6955a6c354fad8f5efd38b6a8769bdccf9fe50f8e1329f81b0baa5d7"
 dependencies = [
  "indexmap",
- "toml_datetime 1.1.3+spec-1.1.0",
+ "toml_datetime",
  "toml_parser",
- "winnow 1.0.0",
+ "winnow",
 ]
 
 [[package]]
 name = "toml_parser"
-version = "1.1.5+spec-1.1.0"
+version = "1.1.7+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baa693a8032d7e1cada7d0041e96126df243179ff061456783ac7f12bda4744c"
+checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
- "winnow 1.0.0",
+ "winnow",
 ]
 
 [[package]]
@@ -4444,7 +4420,7 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde-wasm-bindgen",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "toml_parser",
  "wasm-bindgen",
 ]
@@ -4573,7 +4549,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "tikv-jemallocator",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "tracing",
  "tracing-flame",
  "tracing-subscriber",
@@ -4625,7 +4601,7 @@ dependencies = [
  "ruff_text_size",
  "serde",
  "tempfile",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "ty_ide",
  "ty_module_resolver",
  "ty_project",
@@ -4741,7 +4717,7 @@ dependencies = [
  "strum_macros",
  "tempfile",
  "thiserror 2.0.21",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "tracing",
  "ty_combine",
  "ty_module_resolver",
@@ -4935,7 +4911,7 @@ dependencies = [
  "serde",
  "tempfile",
  "test-case",
- "toml 1.2.1+spec-1.1.0",
+ "toml",
  "tracing",
  "ty_module_resolver",
  "ty_python_core",
@@ -5569,12 +5545,6 @@ name = "windows_x86_64_msvc"
 version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "271414315aff87387382ec3d271b52d7ae78726f5d44ac98b4f4030c91880486"
-
-[[package]]
-name = "winnow"
-version = "0.7.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21a0236b59786fed61e2a80582dd500fe61f18b5dca67a4a067d0bc9039339cf"
 
 [[package]]
 name = "winnow"
