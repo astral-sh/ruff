@@ -25,7 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 50..56,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
+                        items: [
                             Parameter {
                                 range: 51..52,
                                 node_index: NodeIndex(None),
@@ -39,10 +39,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -76,7 +72,7 @@ Module(
                     parameters: Parameters {
                         range: 69..81,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
+                        items: [
                             Parameter {
                                 range: 70..71,
                                 node_index: NodeIndex(None),
@@ -89,8 +85,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [
                             Parameter {
                                 range: 76..77,
                                 node_index: NodeIndex(None),
@@ -104,9 +98,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -140,7 +131,7 @@ Module(
                     parameters: Parameters {
                         range: 94..110,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
+                        items: [
                             Parameter {
                                 range: 95..96,
                                 node_index: NodeIndex(None),
@@ -153,9 +144,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [],
-                        vararg: Some(
                             Parameter {
                                 range: 98..103,
                                 node_index: NodeIndex(None),
@@ -168,8 +156,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ),
-                        kwonlyargs: [
                             Parameter {
                                 range: 108..109,
                                 node_index: NodeIndex(None),
@@ -183,7 +169,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -217,8 +202,7 @@ Module(
                     parameters: Parameters {
                         range: 123..130,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
+                        items: [
                             Parameter {
                                 range: 124..125,
                                 node_index: NodeIndex(None),
@@ -232,9 +216,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [

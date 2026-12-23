@@ -206,9 +206,9 @@ fn function(
             // positional-only parameters first, then its positional-or-keyword parameters.
             let mut parameters = parameters;
             let positional = parameters
-                .posonlyargs
+                .items
                 .iter_mut()
-                .chain(&mut parameters.args);
+                .filter(|parameter| parameter.is_positional());
             for (idx, parameter) in positional.enumerate() {
                 parameter.annotation = arg_types.get(idx).cloned().map(Box::new);
             }

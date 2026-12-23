@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..9,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         BinOp(
@@ -87,11 +83,7 @@ Module(
                     parameters: Parameters {
                         range: 35..37,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Lambda(
@@ -102,8 +94,7 @@ Module(
                                     Parameters {
                                         range: 48..49,
                                         node_index: NodeIndex(None),
-                                        posonlyargs: [],
-                                        args: [
+                                        items: [
                                             Parameter {
                                                 range: 48..49,
                                                 node_index: NodeIndex(None),
@@ -117,9 +108,6 @@ Module(
                                                 default: None,
                                             },
                                         ],
-                                        vararg: None,
-                                        kwonlyargs: [],
-                                        kwarg: None,
                                     },
                                 ),
                                 body: Name(
@@ -164,11 +152,7 @@ Module(
                     parameters: Parameters {
                         range: 65..67,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         If(

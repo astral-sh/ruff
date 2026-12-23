@@ -25,10 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..23,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [
+                        items: [
                             Parameter {
                                 range: 11..12,
                                 node_index: NodeIndex(None),
@@ -41,8 +38,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ],
-                        kwarg: Some(
                             Parameter {
                                 range: 14..22,
                                 node_index: NodeIndex(None),
@@ -55,7 +50,7 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ),
+                        ],
                     },
                     returns: None,
                     body: [
@@ -89,10 +84,7 @@ Module(
                     parameters: Parameters {
                         range: 36..55,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [
+                        items: [
                             Parameter {
                                 range: 40..44,
                                 node_index: NodeIndex(None),
@@ -115,8 +107,6 @@ Module(
                                     ),
                                 ),
                             },
-                        ],
-                        kwarg: Some(
                             Parameter {
                                 range: 46..54,
                                 node_index: NodeIndex(None),
@@ -129,7 +119,7 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ),
+                        ],
                     },
                     returns: None,
                     body: [

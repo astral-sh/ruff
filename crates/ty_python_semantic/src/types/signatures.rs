@@ -5607,9 +5607,9 @@ impl<'db> Parameters<'db> {
         // preceded by a method receiver.
         let mut legacy_positional_prefix = true;
         let parameters = parameters
-            .iter_in_binding_order()
+            .iter_in_binding_order_with_indices()
             .enumerate()
-            .map(|(i, node)| {
+            .map(|(binding_index, (source_index, node))| {
                 let definition = index.expect_single_definition(db, node);
                 let name = node.name.id.clone();
                 let default_type = node
@@ -5625,7 +5625,8 @@ impl<'db> Parameters<'db> {
                     }
                     ast::ParameterKind::PositionalOrKeyword
                         if legacy_positional_prefix
-                            && ((i == 0 && has_implicitly_positional_first_parameter)
+                            && ((binding_index == 0
+                                && has_implicitly_positional_first_parameter)
                                 || node.uses_pep_484_positional_only_convention()) =>
                     {
                         ParameterKind::PositionalOnly {
@@ -5644,7 +5645,7 @@ impl<'db> Parameters<'db> {
                     ast::ParameterKind::Kwarg => ParameterKind::KeywordVariadic { name },
                 };
                 Parameter::from_node_and_kind(db, definition, annotation, node, kind)
-                    .with_source_parameter_index(Some(i))
+                    .with_source_parameter_index(Some(source_index))
             });
         Self::from_annotation(db, parameters)
     }
@@ -6071,7 +6072,8 @@ pub(crate) struct Parameter<'db> {
     /// Syntax-level annotation kind for cases where the annotation has special parameter semantics.
     annotation_kind: ParameterAnnotationKind,
 
-    /// Position of the source parameter that owns this logical parameter.
+    /// Index into the AST's source-ordered parameter list. This can differ from the
+    /// binding position in an invalid signature such as `def f(**kwargs, x): ...`.
     ///
     /// Expanded tuple and `TypedDict` parameters retain the position of their original `*args` or
     /// `**kwargs` declaration. Store positions one-based so `None` does not increase the size of

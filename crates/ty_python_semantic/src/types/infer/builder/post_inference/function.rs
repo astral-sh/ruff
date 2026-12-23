@@ -239,8 +239,8 @@ fn check_method_typevar_variance<'db>(
                 let parameters = signature.parameters().iter().filter_map(|parameter| {
                     let annotation = node
                         .parameters
-                        .iter_in_binding_order()
-                        .nth(parameter.source_parameter_index()?)?
+                        .items
+                        .get(parameter.source_parameter_index()?)?
                         .annotation()?;
                     // `P.args` and `P.kwargs` both consume `P`, despite having distinct identities.
                     let parameter_type = match parameter.annotated_type() {
@@ -375,12 +375,15 @@ fn check_legacy_positional_only_convention<'db>(
     if ast_parameters.any_positional_only() {
         return;
     }
-    let parsed_parameters = signature.parameters();
     let mut previous_non_positional_only: Option<&ast::Parameter> = None;
 
-    for (param_node, param) in
-        std::iter::zip(ast_parameters.iter_in_binding_order(), parsed_parameters)
-    {
+    for param in signature.parameters() {
+        let Some(param_node) = param
+            .source_parameter_index()
+            .and_then(|i| ast_parameters.items.get(i))
+        else {
+            continue;
+        };
         if param_node.is_variadic() || param.is_positional_only() {
             continue;
         }

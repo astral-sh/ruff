@@ -475,8 +475,7 @@ Module(
                                         Parameters {
                                             range: 236..237,
                                             node_index: NodeIndex(None),
-                                            posonlyargs: [],
-                                            args: [
+                                            items: [
                                                 Parameter {
                                                     range: 236..237,
                                                     node_index: NodeIndex(None),
@@ -490,9 +489,6 @@ Module(
                                                     default: None,
                                                 },
                                             ],
-                                            vararg: None,
-                                            kwonlyargs: [],
-                                            kwarg: None,
                                         },
                                     ),
                                     body: Name(
@@ -611,8 +607,7 @@ Module(
                                         Parameters {
                                             range: 364..365,
                                             node_index: NodeIndex(None),
-                                            posonlyargs: [],
-                                            args: [
+                                            items: [
                                                 Parameter {
                                                     range: 364..365,
                                                     node_index: NodeIndex(None),
@@ -626,9 +621,6 @@ Module(
                                                     default: None,
                                                 },
                                             ],
-                                            vararg: None,
-                                            kwonlyargs: [],
-                                            kwarg: None,
                                         },
                                     ),
                                     body: Name(

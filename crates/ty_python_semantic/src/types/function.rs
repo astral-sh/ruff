@@ -57,7 +57,7 @@ use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, DiagnosticId, Severity, Span};
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
-use ruff_python_ast::{self as ast, Parameter};
+use ruff_python_ast as ast;
 use ruff_text_size::Ranged;
 use salsa::plumbing::AsId;
 use ty_module_resolver::{KnownModule, file_to_module};
@@ -671,15 +671,15 @@ impl<'db> OverloadLiteral<'db> {
         ) -> bool {
             let parameters = &node.parameters;
 
-            if !parameters.posonlyargs.is_empty() {
-                return false;
-            }
-
-            let Some(first_param) = parameters.args.first() else {
+            let mut positional = parameters.iter_positionals();
+            let Some(first_param) = positional.next() else {
                 return false;
             };
 
-            if first_param.uses_pep_484_positional_only_convention() {
+            // An explicit `/` makes the first positional parameter positional-only.
+            if first_param.is_positional_only()
+                || first_param.uses_pep_484_positional_only_convention()
+            {
                 return false;
             }
 
@@ -693,10 +693,9 @@ impl<'db> OverloadLiteral<'db> {
 
             // `self` and `cls` are always positional-only if the next parameter uses the
             // PEP-484 convention.
-            if parameters
-                .args
-                .get(1)
-                .is_some_and(Parameter::uses_pep_484_positional_only_convention)
+            if let Some(next) = positional.next()
+                && next.is_positional_or_keyword()
+                && next.uses_pep_484_positional_only_convention()
             {
                 return true;
             }
@@ -845,13 +844,8 @@ impl<'db> OverloadLiteral<'db> {
         let module = parsed_module(db, self.python_file(db)).load(db);
         let func_def = self.node(db, file, &module);
         let range = parameter_index
-            .and_then(|parameter_index| {
-                func_def
-                    .parameters
-                    .iter_in_binding_order()
-                    .nth(parameter_index)
-                    .map(Ranged::range)
-            })
+            .and_then(|index| func_def.parameters.items.get(index))
+            .map(Ranged::range)
             .unwrap_or(func_def.parameters.range);
         let name_span = span.clone().with_range(func_def.name.range);
         let parameter_span = span.with_range(range);

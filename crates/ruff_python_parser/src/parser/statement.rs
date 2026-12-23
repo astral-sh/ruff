@@ -3333,18 +3333,14 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Lpar);
         }
 
-        // TODO(dhruvmanila): Preserve repeated variadic parameters in the AST.
-        // The AST has only one slot for each kind, so in `def f(*a, *b, **c, **d): ...`
-        // we keep the first vararg (`*a`) and the last kwarg (`**d`).
-        let mut parameters = ast::Parameters::default();
-        let parameters_snapshot = self.parameter_scratch.snapshot();
-        let mut args_snapshot = None;
-        let mut kwonlyargs_snapshot = None;
+        let snapshot = self.parameter_scratch.snapshot();
 
         let mut seen_default_param = false; // `a=10`
-        let mut seen_positional_only_separator = false; // `/`
+        let mut slash_index = None; // `/`
         let mut seen_keyword_only_separator = false; // `*`
         let mut seen_keyword_only_param_after_separator = false;
+        let mut seen_vararg = false; // `*args`
+        let mut seen_kwarg = false; // `**kwargs`
 
         // Range of the keyword only separator if it's the last parameter in the list.
         let mut last_keyword_only_separator_range = None;
@@ -3353,7 +3349,7 @@ impl<'src> Parser<'src> {
             let param_start = parser.node_start();
 
             // A second `**` parameter gets a more specific error below.
-            if parameters.kwarg.is_some() && !parser.at(TokenKind::DoubleStar) {
+            if seen_kwarg && !parser.at(TokenKind::DoubleStar) {
                 // test_err params_follows_var_keyword_param
                 // def foo(**kwargs, a, /, b=10, *, *args): ...
                 parser.add_error(
@@ -3367,8 +3363,6 @@ impl<'src> Parser<'src> {
                     let star_range = parser.current_token_range();
                     parser.bump(TokenKind::Star);
 
-                    kwonlyargs_snapshot.get_or_insert_with(|| parser.parameter_scratch.snapshot());
-
                     if parser.at_identifier_or_soft_keyword() {
                         let param = parser.parse_parameter(
                             param_start,
@@ -3376,7 +3370,7 @@ impl<'src> Parser<'src> {
                             ast::ParameterKind::Vararg,
                         );
 
-                        if seen_keyword_only_separator || parameters.vararg.is_some() {
+                        if seen_keyword_only_separator || seen_vararg {
                             // test_err params_multiple_varargs
                             // def foo(a, *, *args, b): ...
                             // # def foo(a, *, b, c, *args): ...
@@ -3390,10 +3384,8 @@ impl<'src> Parser<'src> {
                             );
                         }
 
-                        // Keep the first vararg so it precedes any keyword-only parameters.
-                        if parameters.vararg.is_none() {
-                            parameters.vararg = Some(Box::new(param));
-                        }
+                        seen_vararg = true;
+                        parser.parameter_scratch.push(param);
 
                         last_keyword_only_separator_range = None;
                     } else {
@@ -3409,7 +3401,7 @@ impl<'src> Parser<'src> {
                             );
                         }
 
-                        if parameters.vararg.is_some() {
+                        if seen_vararg {
                             // test_err params_star_separator_after_star_param
                             // def foo(a, *args, *, b): ...
                             // def foo(a, *args, b, c, *): ...
@@ -3436,7 +3428,7 @@ impl<'src> Parser<'src> {
                         ast::ParameterKind::Kwarg,
                     );
 
-                    if parameters.kwarg.is_some() {
+                    if seen_kwarg {
                         // test_err params_multiple_kwargs
                         // def foo(a, **kwargs1, **kwargs2): ...
                         // def f(**a, **b=1): ...
@@ -3458,17 +3450,16 @@ impl<'src> Parser<'src> {
                         parser.add_error(ParseErrorType::ExpectedKeywordParam, &param);
                     }
 
-                    parameters.kwarg = Some(Box::new(param));
+                    seen_kwarg = true;
+                    parser.parameter_scratch.push(param);
+
                     last_keyword_only_separator_range = None;
                 }
                 TokenKind::Slash => {
                     let slash_range = parser.current_token_range();
                     parser.bump(TokenKind::Slash);
 
-                    if parser.parameter_scratch.is_empty(&parameters_snapshot)
-                        && parameters.vararg.is_none()
-                        && parameters.kwarg.is_none()
-                    {
+                    if parser.parameter_scratch.is_empty(&snapshot) {
                         // test_err params_no_arg_before_slash
                         // def foo(/): ...
                         // def foo(/, a): ...
@@ -3481,7 +3472,7 @@ impl<'src> Parser<'src> {
                         );
                     }
 
-                    if seen_positional_only_separator {
+                    if slash_index.is_some() {
                         // test_err params_multiple_slash_separator
                         // def foo(a, /, /, b): ...
                         // def foo(a, /, b, c, /): ...
@@ -3493,7 +3484,7 @@ impl<'src> Parser<'src> {
                         );
                     }
 
-                    if seen_keyword_only_separator || parameters.vararg.is_some() {
+                    if seen_keyword_only_separator || seen_vararg {
                         // test_err params_star_after_slash
                         // def foo(*a, /): ...
                         // def foo(a, *args, b, /): ...
@@ -3507,13 +3498,9 @@ impl<'src> Parser<'src> {
                         );
                     }
 
-                    if !seen_positional_only_separator {
-                        // We should only split if we're seeing the separator for the
-                        // first time, otherwise it's a user error.
-                        if kwonlyargs_snapshot.is_none() {
-                            args_snapshot = Some(parser.parameter_scratch.snapshot());
-                        }
-                        seen_positional_only_separator = true;
+                    if slash_index.is_none() {
+                        // Keep the first separator as the boundary even if another `/` follows.
+                        slash_index = Some(parser.parameter_scratch.len_since(&snapshot));
 
                         // test_ok pos_only_py38
                         // # parse_options: {"target-version": "3.8"}
@@ -3534,7 +3521,7 @@ impl<'src> Parser<'src> {
                     last_keyword_only_separator_range = None;
                 }
                 _ if parser.at_identifier_or_soft_keyword() => {
-                    let kind = if seen_keyword_only_separator || parameters.vararg.is_some() {
+                    let kind = if seen_keyword_only_separator || seen_vararg {
                         ast::ParameterKind::KeywordOnly
                     } else {
                         ast::ParameterKind::PositionalOrKeyword
@@ -3546,7 +3533,7 @@ impl<'src> Parser<'src> {
                     if !param.has_default()
                         && seen_default_param
                         && !seen_keyword_only_separator
-                        && parameters.vararg.is_none()
+                        && !seen_vararg
                     {
                         // test_ok params_non_default_after_star
                         // def foo(a=10, *, b, c=11, d): ...
@@ -3564,6 +3551,7 @@ impl<'src> Parser<'src> {
                     }
 
                     parser.parameter_scratch.push(param);
+
                     last_keyword_only_separator_range = None;
                 }
                 _ => {
@@ -3587,25 +3575,21 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Rpar);
         }
 
-        if let Some(kwonlyargs_snapshot) = kwonlyargs_snapshot {
-            parameters.kwonlyargs = self.parameter_scratch.take_thin_vec(kwonlyargs_snapshot);
-        }
-        if let Some(args_snapshot) = args_snapshot {
-            parameters.args = self.parameter_scratch.take_thin_vec(args_snapshot);
-            parameters.posonlyargs = self.parameter_scratch.take_thin_vec(parameters_snapshot);
-        } else if seen_positional_only_separator {
-            parameters.posonlyargs = self.parameter_scratch.take_thin_vec(parameters_snapshot);
-        } else {
-            parameters.args = self.parameter_scratch.take_thin_vec(parameters_snapshot);
+        let mut items: Vec<ast::Parameter> = self.parameter_scratch.take(snapshot);
+        // We parse `a` and `b` in `def f(a, b, /): ...` before we know they're positional-only.
+        if let Some(slash) = slash_index {
+            for parameter in &mut items[..slash] {
+                if parameter.is_positional_or_keyword() {
+                    parameter.kind = ast::ParameterKind::PositionalOnly;
+                }
+            }
         }
 
-        // Only the slash tells us which preceding parameters are positional-only.
-        for parameter in &mut parameters.posonlyargs {
-            parameter.kind = ast::ParameterKind::PositionalOnly;
+        ast::Parameters {
+            range: self.node_range(start),
+            node_index: AtomicNodeIndex::NONE,
+            items,
         }
-        parameters.range = self.node_range(start);
-
-        parameters
     }
 
     /// Try to parse a type parameter list. If the parser is not at the start of a

@@ -401,7 +401,7 @@ impl<'db> SemanticModel<'db> {
         match self.node_in_ast(node) {
             ast::AnyNodeRef::Identifier(identifier) => index.try_expression_scope_id(identifier),
 
-            // Nodes implementing `HasDefinition`
+            // Nodes implementing `HasDefinition` or `HasOptionalDefinition`
             ast::AnyNodeRef::StmtFunctionDef(function) => Some(
                 function
                     .definition(self)
@@ -411,12 +411,9 @@ impl<'db> SemanticModel<'db> {
             ast::AnyNodeRef::StmtClassDef(class) => {
                 Some(class.definition(self).scope(self.db).file_scope_id(self.db))
             }
-            ast::AnyNodeRef::Parameter(parameter) => Some(
-                parameter
-                    .definition(self)
-                    .scope(self.db)
-                    .file_scope_id(self.db),
-            ),
+            ast::AnyNodeRef::Parameter(parameter) => parameter
+                .optional_definition(self)
+                .map(|definition| definition.scope(self.db).file_scope_id(self.db)),
             ast::AnyNodeRef::ExceptHandler(handler) => handler
                 .optional_definition(self)
                 .map(|definition| definition.scope(self.db).file_scope_id(self.db))
@@ -1003,7 +1000,7 @@ pub trait HasDefinition {
     fn definition<'db>(&self, model: &SemanticModel<'db>) -> Definition<'db>;
 }
 
-trait HasOptionalDefinition {
+pub trait HasOptionalDefinition {
     /// Returns the definition of `self`, if it has one.
     ///
     /// ## Panics
@@ -1095,7 +1092,6 @@ macro_rules! impl_binding_has_ty_def {
 
 impl_binding_has_ty_def!(ast::StmtFunctionDef);
 impl_binding_has_ty_def!(ast::StmtClassDef);
-impl_binding_has_ty_def!(ast::Parameter);
 impl_binding_has_ty_def!(ast::TypeParam);
 impl_binding_has_ty_def!(ast::StmtTypeAlias);
 
@@ -1109,6 +1105,23 @@ impl HasType for ast::Alias {
             model.db(),
             index.expect_single_definition(model.db, self),
         ))
+    }
+}
+
+// FIXME: Restore `HasDefinition` once every variadic parameter has a definition.
+impl HasOptionalDefinition for ast::Parameter {
+    fn optional_definition<'db>(&self, model: &SemanticModel<'db>) -> Option<Definition<'db>> {
+        // In `def f(*a, *b, **c, **d): ...`, the parser keeps all four parameters,
+        // but ty only creates definitions for `a` and `d`.
+        let index = semantic_index(model.db, model.program_file());
+        index.try_definition(model.db, self)
+    }
+}
+
+impl HasType for ast::Parameter {
+    fn inferred_type<'db>(&self, model: &SemanticModel<'db>) -> Option<Type<'db>> {
+        let definition = self.optional_definition(model)?;
+        Some(binding_type(model.db(), definition))
     }
 }
 

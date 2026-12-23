@@ -1,8 +1,8 @@
 use std::assert_matches;
 
 use ruff_formatter::{FormatRuleWithOptions, write};
+use ruff_python_ast::Parameters;
 use ruff_python_ast::token::{Token, TokenKind};
-use ruff_python_ast::{Parameter, Parameters};
 use ruff_python_trivia::{CommentLinePosition, SimpleToken, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -102,11 +102,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             });
             let mut joiner = f.join_with(separator);
 
-            let mut last_node = None;
-            let mut items = item
-                .iter()
-                .inspect(|parameter| last_node = Some(*parameter))
-                .peekable();
+            let mut items = item.iter().peekable();
             let mut last_positional_only = None;
             while let Some(parameter) = items.next_if(|p| p.is_positional_only()) {
                 joiner.entry(&parameter.format());
@@ -192,14 +188,14 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             if self.parentheses == ParametersParentheses::Never {
                 // For lambdas (no parentheses), preserve the trailing comma. It doesn't
                 // behave like a magic trailing comma, it's just preserved
-                if has_trailing_comma(last_node, source) {
+                if has_trailing_comma(item, source) {
                     write!(f, [token(",")])?;
                 }
             } else {
                 write!(f, [token_if_breaks(",")])?;
 
                 if f.options().magic_trailing_comma().is_respect()
-                    && has_trailing_comma(last_node, source)
+                    && has_trailing_comma(item, source)
                 {
                     // Make the magic trailing comma expand the group
                     write!(f, [hard_line_break()])?;
@@ -215,7 +211,9 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
             // No parameters, format any dangling comments between `()`
             write!(f, [empty_parenthesized("(", dangling, ")")])
-        } else if item.len() == 1 && item.posonlyargs.is_empty() && item.kwonlyargs.is_empty() {
+        } else if let [parameter] = item.items.as_slice()
+            && (parameter.is_positional_or_keyword() || parameter.is_variadic())
+        {
             // If we have a single argument, avoid the inner group, to ensure that we insert a
             // trailing comma if the outer group breaks.
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
@@ -391,9 +389,9 @@ pub(crate) fn find_parameter_separators(
     (slash_separator, star_separator)
 }
 
-fn has_trailing_comma(last_node: Option<&Parameter>, source: &str) -> bool {
+fn has_trailing_comma(parameters: &Parameters, source: &str) -> bool {
     // No nodes, no trailing comma
-    let Some(last_node) = last_node else {
+    let Some(last_node) = parameters.items.last() else {
         return false;
     };
 

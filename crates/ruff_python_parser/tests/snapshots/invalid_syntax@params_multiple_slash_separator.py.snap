@@ -25,7 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..19,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
+                        items: [
                             Parameter {
                                 range: 8..9,
                                 node_index: NodeIndex(None),
@@ -38,8 +38,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [
                             Parameter {
                                 range: 17..18,
                                 node_index: NodeIndex(None),
@@ -53,9 +51,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -89,7 +84,7 @@ Module(
                     parameters: Parameters {
                         range: 32..47,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
+                        items: [
                             Parameter {
                                 range: 33..34,
                                 node_index: NodeIndex(None),
@@ -102,8 +97,6 @@ Module(
                                 annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [
                             Parameter {
                                 range: 39..40,
                                 node_index: NodeIndex(None),
@@ -129,9 +122,6 @@ Module(
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [

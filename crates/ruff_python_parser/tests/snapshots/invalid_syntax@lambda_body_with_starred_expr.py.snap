@@ -22,8 +22,7 @@ Module(
                                 Parameters {
                                     range: 7..8,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
+                                    items: [
                                         Parameter {
                                             range: 7..8,
                                             node_index: NodeIndex(None),
@@ -37,9 +36,6 @@ Module(
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Starred(
@@ -78,8 +74,7 @@ Module(
                                             Parameters {
                                                 range: 20..21,
                                                 node_index: NodeIndex(None),
-                                                posonlyargs: [],
-                                                args: [
+                                                items: [
                                                     Parameter {
                                                         range: 20..21,
                                                         node_index: NodeIndex(None),
@@ -93,9 +88,6 @@ Module(
                                                         default: None,
                                                     },
                                                 ],
-                                                vararg: None,
-                                                kwonlyargs: [],
-                                                kwarg: None,
                                             },
                                         ),
                                         body: Starred(
@@ -139,8 +131,7 @@ Module(
                                             Parameters {
                                                 range: 34..35,
                                                 node_index: NodeIndex(None),
-                                                posonlyargs: [],
-                                                args: [
+                                                items: [
                                                     Parameter {
                                                         range: 34..35,
                                                         node_index: NodeIndex(None),
@@ -154,9 +145,6 @@ Module(
                                                         default: None,
                                                     },
                                                 ],
-                                                vararg: None,
-                                                kwonlyargs: [],
-                                                kwarg: None,
                                             },
                                         ),
                                         body: Starred(
@@ -203,8 +191,7 @@ Module(
                                 Parameters {
                                     range: 50..51,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
+                                    items: [
                                         Parameter {
                                             range: 50..51,
                                             node_index: NodeIndex(None),
@@ -218,9 +205,6 @@ Module(
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Starred(
