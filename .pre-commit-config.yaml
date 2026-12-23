@@ -62,7 +62,7 @@ repos:
   # zizmor detects security vulnerabilities in GitHub Actions workflows.
   # Additional configuration for the tool is found in `.github/zizmor.yml`
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
-    rev: 06a39750ec31860bb44f2acf67182c40016cd1e7 # frozen: v1.32.0
+    rev: 0eb9e4a60caf04df64b499ed1e8bef55f4440eae # frozen: v1.33.0
     hooks:
       - id: zizmor
         priority: 0
@@ -126,7 +126,7 @@ repos:
         args: [--default-index=https://pypi.org/simple, --check, --refresh]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4 # frozen: v0.17.7
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339 # frozen: v0.17.8
     hooks:
       - id: ruff-format
         types_or: [python, pyi, jupyter]
@@ -135,7 +135,7 @@ repos:
 
   # Priority 1: Second-pass fixers (e.g., markdownlint-fix runs after mdformat).
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4 # frozen: v0.17.7
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339 # frozen: v0.17.8
     hooks:
       - id: ruff-check
         args: [--fix, --exit-non-zero-on-fix]
@@ -145,7 +145,7 @@ repos:
         priority: 1
 
   - repo: https://github.com/igorshubovych/markdownlint-cli
-    rev: cbcdc463be5464e25e3e955a511599a67b9b987f # frozen: v0.50.0
+    rev: bf6d1792b8bc7f6cc93f10cc27735a4cb0c38e47 # frozen: v0.50.1
     hooks:
       - id: markdownlint-fix
         exclude: |
@@ -158,7 +158,7 @@ repos:
 
   # Priority 2: ruffen-docs runs after markdownlint-fix (both modify markdown).
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: 38633d9dcfcefeec97cfd6ca7d3466f08dd696d4 # frozen: v0.17.7
+    rev: 580f4ecf88124e8226fb96231fe92f115d14b339 # frozen: v0.17.8
     hooks:
       - id: ruff-format
         name: mdtest format

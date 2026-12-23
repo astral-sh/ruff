@@ -45,7 +45,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     repositories = []
-    for line in github_search_json.read_text().splitlines():
+    for line in github_search_json.read_text(encoding="utf-8").splitlines():
         item = json.loads(line)
         # Pick only the easier case for now.
         if item["path"] != "pyproject.toml":

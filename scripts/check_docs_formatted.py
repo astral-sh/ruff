@@ -214,7 +214,7 @@ def format_file(file: Path, error_known: bool, args: argparse.Namespace) -> int:
 
     Returns the exit code for the script.
     """
-    with file.open() as f:
+    with file.open(encoding="utf-8") as f:
         contents = f.read()
 
     if file.parent.name == "rules":
@@ -282,7 +282,7 @@ def find_backticked_shortcut_links(
     See explanation at #16010.
     """
 
-    with path.open() as file:
+    with path.open(encoding="utf-8") as file:
         contents = file.read()
 
     broken_link_names: set[str] = set()
