@@ -642,6 +642,7 @@ impl Project {
     pub fn set_force_exclude(self, db: &mut dyn Db, force: bool) {
         if self.force_exclude_flag(db) != force {
             self.set_force_exclude_flag(db).to(force);
+            self.reload_files(db);
         }
     }
 
@@ -809,25 +810,35 @@ impl Project {
     pub fn files(self, db: &dyn Db) -> Indexed<'_> {
         let files = self.file_set(db);
 
-        match files.get() {
-            Index::Lazy(vacant) => {
-                let _entered =
-                    tracing::debug_span!("Project::index_files", project = %self.name(db))
-                        .entered();
-                let start = ruff_db::Instant::now();
+        let vacant = match files.get() {
+            Index::Lazy(vacant) => vacant,
+            Index::Indexed(indexed) => return indexed,
+        };
 
-                let walker = ProjectFilesWalker::full();
-                let (files, diagnostics) = walker.collect_vec(db);
+        // Only the first caller walks the project. If `should_check_system_file` builds
+        // the index, it reads `metadata` for the project root. Renaming the project
+        // would then rerun the query with a populated index. Dropping the dependency
+        // on `metadata` can move `changed_at` backwards and trip Salsa's backdating assertion.
+        //
+        // The caller tracks membership through `file_set` above. Use a clone to isolate
+        // the walk's reads and temporarily attach it because the caller's database may
+        // already be attached when the walk runs a query.
+        let db = &*Db::dyn_clone(db);
+        salsa::attach_allow_change(db, || {
+            let _entered =
+                tracing::debug_span!("Project::index_files", project = %self.name(db)).entered();
+            let start = ruff_db::Instant::now();
 
-                tracing::info!(
-                    "Indexed {} file(s) in {:.3}s",
-                    files.len(),
-                    start.elapsed().as_secs_f64()
-                );
-                vacant.set(files, diagnostics)
-            }
-            Index::Indexed(indexed) => indexed,
-        }
+            let walker = ProjectFilesWalker::full();
+            let (files, diagnostics) = walker.collect_vec(db);
+
+            tracing::info!(
+                "Indexed {} file(s) in {:.3}s",
+                files.len(),
+                start.elapsed().as_secs_f64()
+            );
+            vacant.set(files, diagnostics)
+        })
     }
 
     /// Returns all scripts in the project, including explicitly opened scripts.
@@ -1448,7 +1459,6 @@ mod tests {
         assert!(project.files(&db).contains(file));
 
         project.set_force_exclude(&mut db, true);
-        project.reload_files(&mut db);
         assert!(!project.is_file_included(&db, &path).is_included());
         assert!(!project.files(&db).contains(file));
         Ok(())
