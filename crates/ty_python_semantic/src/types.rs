@@ -9644,27 +9644,19 @@ impl<'db> Type<'db> {
         scope_id: ScopeId<'db>,
         typevar_binding_context: Option<Definition<'db>>,
         inference_flags: InferenceFlags,
-    ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
-        self.in_type_expression_impl(db, scope_id, typevar_binding_context, inference_flags)
-    }
-
-    fn in_type_expression_impl(
-        &self,
-        db: &'db dyn Db,
-        scope_id: ScopeId<'db>,
-        typevar_binding_context: Option<Definition<'db>>,
-        inference_flags: InferenceFlags,
+        position: TypeExpressionPosition,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
         let env = &ProgramEnvironment::from_scope(scope_id);
         match self {
             Type::Recursive(recursive) => recursive
                 .unfold(db, env)
                 .map(|unfolded| {
-                    unfolded.in_type_expression_impl(
+                    unfolded.in_type_expression(
                         db,
                         scope_id,
                         typevar_binding_context,
                         inference_flags,
+                        position,
                     )
                 })
                 .unwrap_or(Ok(*self)),
@@ -9721,7 +9713,8 @@ impl<'db> Type<'db> {
                 KnownInstanceType::TypeAliasType(alias) => Ok(Type::TypeAlias(*alias)),
                 KnownInstanceType::NewType(newtype) => Ok(Type::NewTypeInstance(*newtype)),
                 KnownInstanceType::TypeVar(typevar) => {
-                    if !inference_flags.contains(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR)
+                    if position != TypeExpressionPosition::TypeArgument
+                        && !inference_flags.contains(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR)
                         && typevar.is_paramspec(db)
                     {
                         return Err(InvalidTypeExpressionError {
@@ -9846,11 +9839,12 @@ impl<'db> Type<'db> {
                 let mut builder = UnionBuilder::new(db, env);
                 let mut invalid_expressions = smallvec::SmallVec::default();
                 for element in union.elements(db) {
-                    match element.in_type_expression_impl(
+                    match element.in_type_expression(
                         db,
                         scope_id,
                         typevar_binding_context,
                         inference_flags,
+                        TypeExpressionPosition::Ordinary,
                     ) {
                         Ok(type_expr) => builder = builder.add(type_expr),
                         Err(InvalidTypeExpressionError {
@@ -9897,11 +9891,12 @@ impl<'db> Type<'db> {
 
             Type::Intersection(_) => Ok(todo_type!("Type::Intersection.in_type_expression")),
 
-            Type::TypeAlias(alias) => alias.value_type(db).in_type_expression_impl(
+            Type::TypeAlias(alias) => alias.value_type(db).in_type_expression(
                 db,
                 scope_id,
                 typevar_binding_context,
                 inference_flags,
+                position,
             ),
 
             Type::NewTypeInstance(_) => Err(InvalidTypeExpressionError {
@@ -12779,6 +12774,18 @@ pub struct InvalidTypeExpressionError<'db> {
     invalid_expressions: smallvec::SmallVec<[InvalidTypeExpression<'db>; 1]>,
 }
 
+/// The position of a type expression in the surrounding syntax.
+///
+/// A type argument can be a bare `ParamSpec`, as in `Box[P]`. This does not apply to
+/// nested types such as the `P` in `Box[tuple[P, ...]]`. Quotes preserve the position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeExpressionPosition {
+    Ordinary,
+    /// A type argument or default where the caller checks whether it expects a
+    /// parameter list or a single type and diagnoses invalid arguments accordingly.
+    TypeArgument,
+}
+
 /// Enumeration of various types that are invalid in type-expression contexts
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 enum InvalidTypeExpression<'db> {
@@ -13021,7 +13028,13 @@ impl<'db> InvalidTypeExpression<'db> {
                 return;
             };
             if module_member_with_same_name
-                .in_type_expression(db, scope, None, InferenceFlags::empty())
+                .in_type_expression(
+                    db,
+                    scope,
+                    None,
+                    InferenceFlags::empty(),
+                    TypeExpressionPosition::Ordinary,
+                )
                 .is_err()
             {
                 return;

@@ -610,30 +610,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         generic_context: Option<GenericContext<'db>>,
         specialize: &dyn Fn(&[Option<Type<'db>>]) -> Type<'db>,
     ) -> Type<'db> {
-        let previously_allowed_paramspec = self
-            .context
-            .inference_flags
-            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
-        let result = self.infer_explicit_callable_specialization_impl(
-            subscript,
-            value_ty,
-            generic_context,
-            specialize,
-        );
-        self.context.inference_flags.set(
-            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-            previously_allowed_paramspec,
-        );
-        result
-    }
-
-    fn infer_explicit_callable_specialization_impl(
-        &mut self,
-        subscript: &ast::ExprSubscript,
-        value_ty: Type<'db>,
-        generic_context: Option<GenericContext<'db>>,
-        specialize: &dyn Fn(&[Option<Type<'db>>]) -> Type<'db>,
-    ) -> Type<'db> {
         enum ExplicitSpecializationError {
             InvalidParamSpec,
             ParamSpecForTypeVar,
@@ -779,7 +755,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .context
                     .inference_flags
                     .replace(InferenceFlags::IN_VALID_UNPACK_CONTEXT, true);
-                let provided_type = self.infer_type_expression(expr);
+                let provided_type = self.infer_type_argument(expr);
                 self.context.inference_flags.set(
                     InferenceFlags::IN_VALID_UNPACK_CONTEXT,
                     previously_in_valid_unpack_context,
@@ -893,7 +869,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         .context
                         .inference_flags
                         .replace(InferenceFlags::IN_VALID_UNPACK_CONTEXT, true);
-                    let provided_type = self.infer_type_expression(type_argument.node);
+                    let provided_type = self.infer_type_argument(type_argument.node);
                     self.context.inference_flags.set(
                         InferenceFlags::IN_VALID_UNPACK_CONTEXT,
                         previously_in_valid_unpack_context,
@@ -1036,7 +1012,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 .context
                                 .inference_flags
                                 .replace(InferenceFlags::IN_VALID_UNPACK_CONTEXT, true);
-                            let provided_type = self.infer_type_expression(type_argument.node);
+                            let provided_type = self.infer_type_argument(type_argument.node);
                             self.context.inference_flags.set(
                                 InferenceFlags::IN_VALID_UNPACK_CONTEXT,
                                 previously_in_valid_unpack_context,
@@ -1352,10 +1328,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 // Whether to infer `Todo` for the parameters
                 let mut return_todo = false;
 
-                let previously_allowed_paramspec = self
-                    .context
-                    .inference_flags
-                    .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, false);
                 for param in elts {
                     let param_type = self.infer_type_expression(param);
                     // This is similar to what we currently do for inferring tuple type expression.
@@ -1366,11 +1338,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         && matches!(param, ast::Expr::Starred(_) | ast::Expr::Subscript(_));
                     parameter_types.push(param_type);
                 }
-                self.context.inference_flags.set(
-                    InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-                    previously_allowed_paramspec,
-                );
-
                 let parameters = if return_todo {
                     // TODO: `Unpack`
                     Parameters::todo()
@@ -1387,33 +1354,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             ast::Expr::Subscript(subscript) if inferred_type.is_none() => {
-                let value_ty = self.infer_expression(&subscript.value, TypeContext::default());
-
-                if matches!(value_ty, Type::SpecialForm(SpecialFormType::Concatenate)) {
-                    return Ok(Type::paramspec_value_callable(
-                        db,
-                        self.infer_concatenate_special_form(subscript),
-                    ));
-                }
-
-                // Non-Concatenate subscript: fall back to todo
-                return Ok(Type::paramspec_value_callable(db, Parameters::todo()));
+                return Ok(Type::paramspec_value_callable(
+                    db,
+                    self.infer_parameter_list_subscript(subscript),
+                ));
             }
 
             ast::Expr::Name(name) if name.is_invalid() => return Err(()),
-            _ if matches!(expr, ast::Expr::Name(_) | ast::Expr::Attribute(_))
-                || inferred_type.is_some()
-                    && (expr.is_subscript_expr()
-                        || self
-                            .type_expression_flags(expr)
-                            .contains(TypeExpressionFlags::UNPACK)) =>
+            _ if matches!(
+                expr,
+                ast::Expr::Name(_) | ast::Expr::Attribute(_) | ast::Expr::StringLiteral(_)
+            ) || inferred_type.is_some()
+                && (expr.is_subscript_expr()
+                    || self
+                        .type_expression_flags(expr)
+                        .contains(TypeExpressionFlags::UNPACK)) =>
             {
                 let previous_concatenate_context = self
                     .context
                     .inference_flags
                     .replace(InferenceFlags::IN_VALID_CONCATENATE_CONTEXT, true);
                 let param_type = inferred_type.map_or_else(
-                    || self.infer_type_expression(expr),
+                    || self.infer_type_argument(expr),
                     |ty| ty.resolve_type_alias(db),
                 );
                 self.context.inference_flags.set(

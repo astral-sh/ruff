@@ -1,6 +1,6 @@
 use ruff_python_ast::{self as ast};
 
-use super::TypeInferenceBuilder;
+use super::{TypeExpressionPosition, TypeInferenceBuilder};
 use crate::types::diagnostic::INVALID_TYPE_FORM;
 use crate::types::{CycleDetector, KnownClass, Type, TypeContext, TypeFormType};
 
@@ -53,7 +53,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // inference propagate `TypeForm` through conditionals, calls, and `await`.
         if self
             .speculate_without_diagnostics()
-            .infer_type_expression_no_store(expression)
+            .infer_type_expression_no_store(expression, TypeExpressionPosition::Ordinary)
             .is_unknown()
         {
             let contextual_ty = self
@@ -66,7 +66,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         Some(TypeFormType::from_type_expression(
             self.db(),
-            self.infer_type_expression_no_store(expression),
+            self.infer_type_expression_no_store(expression, TypeExpressionPosition::Ordinary),
         ))
     }
 
@@ -90,7 +90,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 // it was produced by an expression that is not itself a type expression.
                 Type::ClassLiteral(_) => builder
                     .speculate_without_diagnostics()
-                    .infer_type_expression_no_store(expression)
+                    .infer_type_expression_no_store(expression, TypeExpressionPosition::Ordinary)
                     .is_unknown(),
                 Type::NominalInstance(instance)
                     if instance.has_known_class(builder.db(), KnownClass::Type) =>

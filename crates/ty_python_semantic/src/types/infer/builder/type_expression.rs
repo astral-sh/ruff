@@ -37,8 +37,9 @@ use crate::types::{
     BindingContext, BoundTypeVarInstance, CallableType, DynamicType, GenericContext,
     IntersectionBuilder, IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType,
     LintDiagnosticGuard, Parameter, Parameters, SpecialFormType, SubclassOfType, Type,
-    TypeCheckDiagnostics, TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping,
-    TypeVarKind, UnionBuilder, UnionType, any_over_type, binding_type, todo_type,
+    TypeCheckDiagnostics, TypeContext, TypeExpressionPosition, TypeFormType, TypeGuardType,
+    TypeIsType, TypeMapping, TypeVarKind, UnionBuilder, UnionType, any_over_type, binding_type,
+    todo_type,
 };
 use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
 
@@ -199,29 +200,41 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Infer the type of a type expression.
     pub(super) fn infer_type_expression(&mut self, expression: &ast::Expr) -> Type<'db> {
+        self.infer_type_expression_with_state(
+            expression,
+            self.deferred_state,
+            TypeExpressionPosition::Ordinary,
+        )
+    }
+
+    /// Infer and store the type denoted by `expression` in the given annotation position.
+    /// Restore the previous deferred state after inference.
+    pub(super) fn infer_type_expression_with_state(
+        &mut self,
+        expression: &ast::Expr,
+        deferred_state: DeferredExpressionState,
+        position: TypeExpressionPosition,
+    ) -> Type<'db> {
+        let previous_deferred_state = self.replace_deferred_state(deferred_state);
         let ty = self.with_type_expression_context(|builder| {
-            builder.infer_type_expression_no_store(expression)
+            builder.infer_type_expression_no_store(expression, position)
         });
         self.store_expression_type(expression, ty);
+        self.deferred_state = previous_deferred_state;
         ty
     }
 
     fn with_type_expression_context<R>(&mut self, infer: impl FnOnce(&mut Self) -> R) -> R {
         let previous_deferred_state = self.deferred_state;
-        let was_in_type_expression = self
-            .inference_flags()
-            .contains(InferenceFlags::IN_TYPE_EXPRESSION);
-        let was_in_nested_type_expression = self
-            .inference_flags()
-            .contains(InferenceFlags::IN_NESTED_TYPE_EXPRESSION);
-        let previously_in_nested_type_expression = self.context.inference_flags.replace(
-            InferenceFlags::IN_NESTED_TYPE_EXPRESSION,
-            was_in_type_expression || was_in_nested_type_expression,
-        );
-        let previously_in_type_expression = self
-            .context
+        let previous_flags = self.inference_flags();
+        if previous_flags.contains(InferenceFlags::IN_TYPE_EXPRESSION) {
+            self.context
+                .inference_flags
+                .insert(InferenceFlags::IN_NESTED_TYPE_EXPRESSION);
+        }
+        self.context
             .inference_flags
-            .replace(InferenceFlags::IN_TYPE_EXPRESSION, true);
+            .insert(InferenceFlags::IN_TYPE_EXPRESSION);
 
         // Annotation expressions are always deferred in stub files.
         if self.in_stub() {
@@ -230,29 +243,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let result = infer(self);
         self.deferred_state = previous_deferred_state;
-        self.context.inference_flags.set(
-            InferenceFlags::IN_NESTED_TYPE_EXPRESSION,
-            previously_in_nested_type_expression,
-        );
-        self.context.inference_flags.set(
-            InferenceFlags::IN_TYPE_EXPRESSION,
-            previously_in_type_expression,
-        );
+        self.context.inference_flags = previous_flags;
         result
-    }
-
-    /// Similar to [`infer_type_expression`], but accepts a [`DeferredExpressionState`].
-    ///
-    /// [`infer_type_expression`]: TypeInferenceBuilder::infer_type_expression
-    pub(super) fn infer_type_expression_with_state(
-        &mut self,
-        expression: &ast::Expr,
-        deferred_state: DeferredExpressionState,
-    ) -> Type<'db> {
-        let previous_deferred_state = self.replace_deferred_state(deferred_state);
-        let annotation_ty = self.infer_type_expression(expression);
-        self.deferred_state = previous_deferred_state;
-        annotation_ty
     }
 
     fn report_invalid_type_expression(
@@ -287,11 +279,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
+    /// Resolve a name or attribute to the type it denotes and check its use at this position.
     pub(super) fn infer_name_or_attribute_type_expression(
         &mut self,
         ty: Type<'db>,
         definition: Option<Definition<'db>>,
         annotation: &ast::Expr,
+        position: TypeExpressionPosition,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
@@ -318,6 +312,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             self.scope(),
             self.typevar_binding_context,
             self.inference_flags(),
+            position,
         );
         let definition = assignment.map(|assignment| assignment.definition);
         // Do not add alias diagnostics when value-to-type conversion is still incomplete.
@@ -449,7 +444,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     }
 
     /// Infer the type of a type expression without storing the result.
-    pub(super) fn infer_type_expression_no_store(&mut self, expression: &ast::Expr) -> Type<'db> {
+    pub(super) fn infer_type_expression_no_store(
+        &mut self,
+        expression: &ast::Expr,
+        position: TypeExpressionPosition,
+    ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
         let ignore_experimental_runtime_errors = |builder: &Self| {
@@ -462,7 +461,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ast::Expr::Name(name) => match name.ctx {
                 ast::ExprContext::Load => {
                     let (ty, definition) = self.infer_type_expression_reference(expression);
-                    self.infer_name_or_attribute_type_expression(ty, definition, expression)
+                    self.infer_name_or_attribute_type_expression(
+                        ty, definition, expression, position,
+                    )
                 }
                 ast::ExprContext::Invalid => Type::unknown(),
                 ast::ExprContext::Store | ast::ExprContext::Del => {
@@ -475,7 +476,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     match attribute_expression.ctx {
                         ast::ExprContext::Load => {
                             let (ty, definition) = self.infer_type_expression_reference(expression);
-                            self.infer_name_or_attribute_type_expression(ty, definition, expression)
+                            self.infer_name_or_attribute_type_expression(
+                                ty, definition, expression, position,
+                            )
                         }
                         ast::ExprContext::Invalid => Type::unknown(),
                         ast::ExprContext::Store | ast::ExprContext::Del => {
@@ -501,7 +504,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ast::Expr::NoneLiteral(_literal) => Type::none(db, env),
 
             // https://typing.python.org/en/latest/spec/annotations.html#string-annotations
-            ast::Expr::StringLiteral(string) => self.infer_string_type_expression(string),
+            ast::Expr::StringLiteral(string) => self.infer_string_type_expression(string, position),
 
             ast::Expr::Subscript(subscript) => {
                 let ast::ExprSubscript {
@@ -513,9 +516,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 } = subscript;
 
                 if is_dotted_name(value) {
-                    let (value_ty, definition) = self.infer_type_expression_reference(value);
-                    let value_ty =
-                        self.finish_expression_type(value, value_ty, TypeContext::default());
+                    let (value_ty, definition) = self.infer_subscript_base(value);
                     // Preserve the flag for another `Unpack` so that nested unpacking emits a
                     // diagnostic. Other subscripts are no longer the direct unpack operand.
                     let previously_in_unpack_type_argument =
@@ -528,9 +529,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                     .replace(InferenceFlags::IN_UNPACK_TYPE_ARGUMENT, false),
                             )
                         };
-                    let ty = self.infer_subscript_type_expression_no_store(
-                        subscript, slice, value_ty, definition,
-                    );
+                    let ty = self
+                        .infer_subscript_type_expression_no_store(subscript, value_ty, definition);
                     if let Some(previously_in_unpack_type_argument) =
                         previously_in_unpack_type_argument
                     {
@@ -1270,13 +1270,18 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 // A bare name has the same runtime value under either set of flags.
                 let (value, definition) = builder.infer_type_expression_reference(expr);
                 InferredUnionOperand {
-                    annotation: builder
-                        .infer_name_or_attribute_type_expression(value, definition, expr),
+                    annotation: builder.infer_name_or_attribute_type_expression(
+                        value,
+                        definition,
+                        expr,
+                        TypeExpressionPosition::Ordinary,
+                    ),
                     runtime_value: Some(value),
                 }
             }
             _ => {
-                let annotation = builder.infer_type_expression_no_store(expr);
+                let annotation =
+                    builder.infer_type_expression_no_store(expr, TypeExpressionPosition::Ordinary);
                 InferredUnionOperand {
                     annotation,
                     runtime_value: expr.is_none_literal_expr().then_some(annotation),
@@ -1496,10 +1501,22 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
+    /// Infer and store the value being subscripted, retaining its definition for alias lookup.
+    pub(super) fn infer_subscript_base(
+        &mut self,
+        value: &ast::Expr,
+    ) -> (Type<'db>, Option<Definition<'db>>) {
+        if !is_dotted_name(value) {
+            return (self.infer_expression(value, TypeContext::default()), None);
+        }
+        let (ty, definition) = self.infer_type_expression_reference(value);
+        let ty = self.finish_expression_type(value, ty, TypeContext::default());
+        (ty, definition)
+    }
+
     pub(super) fn infer_subscript_type_expression_no_store(
         &mut self,
         subscript: &ast::ExprSubscript,
-        slice: &ast::Expr,
         value_ty: Type<'db>,
         definition: Option<Definition<'db>>,
     ) -> Type<'db> {
@@ -1527,7 +1544,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             || self.reject_non_alias_reference(value_ty, definition, &subscript.value)
         {
             if !self.in_string_annotation() {
-                self.infer_expression(slice, TypeContext::default());
+                self.infer_expression(&subscript.slice, TypeContext::default());
             }
             return Type::unknown();
         }
@@ -1556,53 +1573,41 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
-    /// Infer the type of a string type expression.
+    /// Infer a quoted type in a deferred context, preserving the position of the original
+    /// expression so that `Box["P"]` and `Box[P]` get the same diagnostic.
     pub(super) fn infer_string_type_expression(
         &mut self,
         string: &ast::ExprStringLiteral,
+        position: TypeExpressionPosition,
     ) -> Type<'db> {
-        match parse_string_annotation(&self.context, self.inference_flags(), string) {
-            Some(parsed) => {
-                self.string_annotations
-                    .insert(ruff_python_ast::ExprRef::StringLiteral(string).into());
-                // String annotations are always evaluated in the deferred context.
-                let parsed_expr = parsed.expr();
-                let string_was_nested = self
-                    .inference_flags()
-                    .contains(InferenceFlags::IN_NESTED_TYPE_EXPRESSION);
-                let previously_in_type_expression = self
-                    .context
-                    .inference_flags
-                    .replace(InferenceFlags::IN_TYPE_EXPRESSION, false);
-                let previously_in_nested_type_expression = self
-                    .context
-                    .inference_flags
-                    .replace(InferenceFlags::IN_NESTED_TYPE_EXPRESSION, string_was_nested);
-                let ty = self.infer_type_expression_with_state(
-                    parsed_expr,
-                    DeferredExpressionState::InStringAnnotation(
-                        self.enclosing_node_key(string.into()),
-                    ),
-                );
-                self.context.inference_flags.set(
-                    InferenceFlags::IN_NESTED_TYPE_EXPRESSION,
-                    previously_in_nested_type_expression,
-                );
-                self.context.inference_flags.set(
-                    InferenceFlags::IN_TYPE_EXPRESSION,
-                    previously_in_type_expression,
-                );
-                let parsed_flags = self.type_expression_flags(parsed_expr);
-                if !parsed_flags.is_empty() {
-                    self.store_type_expression_flags(
-                        ruff_python_ast::ExprRef::StringLiteral(string),
-                        parsed_flags,
-                    );
-                }
-                ty
-            }
-            None => Type::unknown(),
+        let Some(parsed) = parse_string_annotation(&self.context, self.inference_flags(), string)
+        else {
+            return Type::unknown();
+        };
+        self.string_annotations
+            .insert(ruff_python_ast::ExprRef::StringLiteral(string).into());
+
+        // Clear `IN_TYPE_EXPRESSION` so that re-entering inference for the parsed string
+        // doesn't count the quotes as another level of nesting.
+        let previous_flags = self.inference_flags();
+        self.context
+            .inference_flags
+            .remove(InferenceFlags::IN_TYPE_EXPRESSION);
+        let ty = self.infer_type_expression_with_state(
+            parsed.expr(),
+            DeferredExpressionState::InStringAnnotation(self.enclosing_node_key(string.into())),
+            position,
+        );
+        self.context.inference_flags = previous_flags;
+
+        let parsed_flags = self.type_expression_flags(parsed.expr());
+        if !parsed_flags.is_empty() {
+            self.store_type_expression_flags(
+                ruff_python_ast::ExprRef::StringLiteral(string),
+                parsed_flags,
+            );
         }
+        ty
     }
 
     /// Return the type represented by a `tuple[]` expression in a type annotation.
@@ -2008,6 +2013,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         scope_id,
                         current_typevar_binding_context,
                         current_inference_flags,
+                        TypeExpressionPosition::Ordinary,
                     )
                     .unwrap_or_else(|_| Type::unknown())
             } else {
@@ -2831,25 +2837,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         // store without going through type-expression inference.
                         self.store_expression_type(argument, Type::unknown());
                     } else if i < arguments.len() - 1 {
-                        let previously_allowed_paramspec = self
-                            .context
-                            .inference_flags
-                            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, false);
                         self.infer_type_expression(argument);
-                        self.context.inference_flags.set(
-                            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-                            previously_allowed_paramspec,
-                        );
                     } else {
-                        let previously_allowed_paramspec = self
-                            .context
-                            .inference_flags
-                            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
-                        self.infer_type_expression(argument);
-                        self.context.inference_flags.set(
-                            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-                            previously_allowed_paramspec,
-                        );
+                        self.infer_type_argument(argument);
                     }
                 }
 
@@ -3168,22 +3158,23 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         })
     }
 
+    /// Infer a type argument or default that can be a `ParamSpec`. The caller checks
+    /// whether the corresponding parameter accepts a parameter list.
+    pub(super) fn infer_type_argument(&mut self, expr: &ast::Expr) -> Type<'db> {
+        self.infer_type_expression_with_state(
+            expr,
+            self.deferred_state,
+            TypeExpressionPosition::TypeArgument,
+        )
+    }
+
     /// Resolve a name or attribute to a whole, bound `ParamSpec` for `Callable` or `Concatenate`.
     /// Otherwise return its inferred type in `Err` so the caller can diagnose it.
     fn infer_paramspec_reference(
         &mut self,
         expr: &ast::Expr,
     ) -> Result<BoundTypeVarInstance<'db>, Type<'db>> {
-        let previously_allowed_paramspec = self
-            .context
-            .inference_flags
-            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
-        let ty = self.infer_type_expression_no_store(expr);
-        self.context.inference_flags.set(
-            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-            previously_allowed_paramspec,
-        );
-        match ty {
+        match self.infer_type_expression_no_store(expr, TypeExpressionPosition::TypeArgument) {
             Type::TypeVar(typevar)
                 if typevar.domain(self.db()) == TypeVarDomain::ParameterSignature =>
             {
@@ -3258,16 +3249,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 return Some(Parameters::from_annotation(db, parameters));
             }
             ast::Expr::Subscript(subscript) => {
-                let value_ty = self.infer_expression(&subscript.value, TypeContext::default());
-
-                if matches!(value_ty, Type::SpecialForm(SpecialFormType::Concatenate)) {
-                    return Some(self.infer_concatenate_special_form(subscript));
-                }
-
-                self.infer_subscript_type_expression(subscript, value_ty);
-
-                // Non-Concatenate subscript (e.g. Unpack): fall back to todo
-                return Some(Parameters::todo());
+                return Some(self.infer_parameter_list_subscript(subscript));
             }
             ast::Expr::Name(_) | ast::Expr::Attribute(_) => {
                 if parameters
@@ -3326,11 +3308,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         None
     }
 
-    /// Infer the parameter types represented by a `typing.Concatenate` special form.
-    pub(super) fn infer_concatenate_special_form(
+    /// Infer the parameters described by `Concatenate[...]` in a `Callable` or a `ParamSpec`
+    /// argument. For other subscripts, check the nested types and return `Parameters::todo()`.
+    pub(super) fn infer_parameter_list_subscript(
         &mut self,
         subscript: &ast::ExprSubscript,
     ) -> Parameters<'db> {
+        let (value_ty, definition) = self.infer_subscript_base(&subscript.value);
+        if value_ty != Type::SpecialForm(SpecialFormType::Concatenate) {
+            // Even when we can't model the parameter list, check its nested type expressions.
+            self.infer_subscript_type_expression_no_store(subscript, value_ty, definition);
+            return Parameters::todo();
+        }
+
         let db = self.db();
         let previous_concatenate_context = self
             .context
@@ -3366,10 +3356,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
         };
 
-        let previously_allowed_paramspec = self
-            .context
-            .inference_flags
-            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, false);
         let prefix_params = prefix_args
             .iter()
             .map(|arg| {
@@ -3377,10 +3363,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .with_annotated_type(self.infer_type_expression(arg))
             })
             .collect();
-        self.context.inference_flags.set(
-            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-            previously_allowed_paramspec,
-        );
 
         let parameters = self
             .infer_concatenate_tail(last_arg)

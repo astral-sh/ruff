@@ -4,7 +4,8 @@ use ty_python_core::{definition::Definition, scope::ScopeId};
 
 use super::{
     ApplyTypeMappingVisitor, GenericAlias, InferenceFlags, InvalidTypeExpressionError, KnownClass,
-    KnownInstanceType, Type, TypeContext, TypeMapping, UnionBuilder, visitor::TypeVisitor,
+    KnownInstanceType, Type, TypeContext, TypeExpressionPosition, TypeMapping, UnionBuilder,
+    visitor::TypeVisitor,
 };
 use crate::{Db, FxOrderSet, Program, ProgramEnvironment};
 
@@ -127,7 +128,13 @@ impl<'db> UnionTypeInstance<'db> {
             value => UnionOperand::Leaf {
                 value,
                 ty: value
-                    .in_type_expression_impl(db, scope_id, typevar_binding_context, inference_flags)
+                    .in_type_expression(
+                        db,
+                        scope_id,
+                        typevar_binding_context,
+                        inference_flags,
+                        TypeExpressionPosition::Ordinary,
+                    )
                     .map_err(Box::new),
             },
         });
