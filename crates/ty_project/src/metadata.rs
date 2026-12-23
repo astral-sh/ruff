@@ -18,6 +18,7 @@ use crate::metadata::options::{
     ProjectManager, ToProgramSettingsError, ToSettingsError,
 };
 use crate::metadata::pyproject::{Project, PyProject, PyProjectError, ResolveRequiresPythonError};
+use crate::metadata::required_version::RequiredVersion;
 use crate::metadata::settings::Settings;
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{self, UvWorkspace};
@@ -514,6 +515,13 @@ impl ProjectMetadata {
         self.options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
             .find_map(|options| options.environment.as_ref()?.python.as_ref())
             .map(|path| path.absolute(self.root(), system))
+    }
+
+    /// Returns the `required-version` that applies to the project, without resolving the full
+    /// merged options.
+    pub(crate) fn required_version(&self) -> Option<&RangedValue<RequiredVersion>> {
+        self.options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
+            .find_map(|options| options.required_version.as_ref())
     }
 
     /// Loads the lower-precedence options from the user-level configuration file.

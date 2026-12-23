@@ -292,6 +292,37 @@ mod tests {
         "#);
     }
 
+    /// A script with its own `tool.ty` table doesn't use the project's configuration file, so the
+    /// project's requirement doesn't override the user-level one for the script.
+    #[test]
+    fn script_uses_user_requirement() {
+        let test = ProjectTest::builder()
+            .ty_version("0.0.4")
+            .source("/config/ty/ty.toml", r#"required-version = ">=999""#)
+            .source("ty.toml", r#"required-version = "0.0.4""#)
+            .source(
+                "script.py",
+                r#"
+                # /// script
+                # dependencies = []
+                #
+                # [tool.ty.rules]
+                # division-by-zero = "warn"
+                # ///
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.render_diagnostics(), @r#"
+        error[required-version-mismatch]: Required ty version `>=999` does not match the running version `0.0.4`
+         --> /config/ty/ty.toml:1:20
+          |
+        1 | required-version = ">=999"
+          |                    ^^^^^^^
+        info: Results may differ from a run with a matching version of ty.
+        "#);
+    }
+
     #[test]
     fn mismatch_reported_with_script_parse_error() {
         let test = ProjectTest::builder()

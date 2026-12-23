@@ -121,10 +121,10 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         );
 
         // Check the merged options, so that e.g. `--config` can override the script's requirement.
-        // The project already reports a mismatch with a requirement from any other source.
-        if let Some(required_version) = &options.required_version
-            && matches!(required_version.source(), ValueSource::ScriptMetadata(_))
-        {
+        // The project already reports a mismatch with its own requirement. The script's requirement
+        // can differ even if the script doesn't set one: the script ignores the project's
+        // configuration file, so a user-level requirement can apply to the script only.
+        if options.required_version.as_ref() != project_metadata.required_version() {
             let mut errors = Vec::new();
             options.lint_required_version(db, &mut errors);
             diagnostics.extend(errors.iter().map(OptionDiagnostic::to_diagnostic));
