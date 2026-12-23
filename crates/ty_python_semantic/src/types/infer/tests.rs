@@ -1649,6 +1649,40 @@ fn star_import_infers_unused_bindings_on_demand() -> anyhow::Result<()> {
 }
 
 #[test]
+fn implicit_reexport_tracks_changes_to_conditional_imports() -> anyhow::Result<()> {
+    let registry = crate::default_lint_registry();
+    let mut rules = RuleSelection::from_registry(registry);
+    rules.enable(
+        registry.get("use-of-implicit-reexport")?,
+        Severity::Warning,
+        LintSource::File,
+    );
+    let mut db = TestDbBuilder::new().with_rule_selection(rules).build()?;
+    let api = "if input():\n    value = 0\nelse:\n    from defaults import value";
+    let main = "/src/main.py";
+    db.write_files([
+        ("/src/defaults.py", "value = 1"),
+        ("/src/api.py", api),
+        (main, "from api import value"),
+    ])?;
+    let expected = ["Module `api` does not explicitly export `value`"];
+    assert_file_diagnostics(&db, main, &expected);
+
+    // Neither the type nor the location of the implicit re-export changed.
+    db.write_file("/src/api.py", format!("{api}\n# unrelated edit"))?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, main, &expected);
+    let events = db.take_salsa_events();
+    let binding = first_public_binding(&db, system_path_to_file(&db, main)?, "value");
+    assert_function_query_was_not_run(&db, infer_definition_types, binding, &events);
+
+    // The inferred type stays the same when the import becomes an explicit re-export.
+    db.write_file("/src/api.py", format!("{api} as value"))?;
+    assert_file_diagnostics(&db, main, &[]);
+    Ok(())
+}
+
+#[test]
 fn changing_a_name_use_keeps_imported_places_cached() -> anyhow::Result<()> {
     for (binding, expected) in [("x: int = 1", "int"), ("x = 1", "Literal[1]")] {
         assert_imported_place_stays_cached(binding, expected)?;

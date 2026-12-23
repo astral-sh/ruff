@@ -29,7 +29,7 @@ use ty_python_core::reachability_constraints::{
 };
 use ty_python_core::scope::ScopeId;
 use ty_python_core::static_dunder_all::{ModuleGetAttr, static_dunder_all};
-use ty_python_core::symbol::Symbol;
+use ty_python_core::symbol::{ScopedSymbolId, Symbol};
 use ty_python_core::{
     BindingKind, BindingWithConstraints, BindingWithConstraintsIterator, BoundnessAnalysis,
     DeclarationSources, DeclarationWithConstraint, DeclarationsIterator, FileScopeId,
@@ -2428,24 +2428,39 @@ pub(crate) fn implicit_reexport<'db>(
     name: &str,
     import: Option<Definition<'db>>,
 ) -> Option<Definition<'db>> {
-    let import = import.or_else(|| {
-        definitions::definitions_for_module_global(db, file, name)?
-            .definitions()
-            .iter()
-            .copied()
-            .find(|definition| !definition.is_reexported(db))
-    })?;
+    let scope = global_scope(db, file);
+    let table = place_table(db, scope);
+    let import =
+        import.or_else(|| implicit_import_from_bindings(db, scope, table.symbol_id(name)?))?;
 
-    let has_dunder_all = place_table(db, global_scope(db, file))
+    if !table
         .symbol_by_name("__all__")
-        .is_some_and(Symbol::is_bound);
-    if !has_dunder_all {
+        .is_some_and(Symbol::is_bound)
+    {
         return Some(import);
     }
 
     // If we can't determine the contents of `__all__`, the module may explicitly export `name`.
     let exports = dunder_all_names(db, file)?;
     (!exports.contains(name)).then_some(import)
+}
+
+/// Returns the first import without a redundant alias among the symbol's bindings.
+///
+/// Resolving multiple bindings reads each definition's AST-backed `kind` field.
+/// Keep that dependency here so the importer can reuse an unchanged result.
+#[salsa::tracked(returns(copy), cycle_initial = |_, _, _, _, _| None, heap_size = ruff_memory_usage::heap_size)]
+fn implicit_import_from_bindings<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+    symbol: ScopedSymbolId,
+) -> Option<Definition<'db>> {
+    let bindings = use_def_map(db, scope).end_of_scope_symbol_bindings(symbol);
+    definitions::DefinitionResolution::from_bindings(db, bindings)
+        .definitions()
+        .iter()
+        .copied()
+        .find(|definition| !definition.is_reexported(db))
 }
 
 // Returns `true` if the `definition` is re-exported.
