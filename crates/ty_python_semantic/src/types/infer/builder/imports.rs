@@ -20,8 +20,9 @@ use crate::{
     types::{
         DeclaredType, ModuleLiteralType, ModuleMemberLookup, Type,
         diagnostic::{
-            IMPLICIT_REEXPORT, IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
-            POSSIBLY_MISSING_IMPORT, hint_if_stdlib_attribute_exists_on_other_versions,
+            IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
+            POSSIBLY_MISSING_IMPORT, USE_OF_IMPLICIT_REEXPORT,
+            hint_if_stdlib_attribute_exists_on_other_versions,
             hint_if_stdlib_submodule_exists_on_other_versions,
         },
         infer::TypeInferenceBuilder,
@@ -143,7 +144,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// from api import User  # implicit re-export
     /// user = api.User()     # implicit re-export
     /// ```
-    pub(super) fn check_implicit_reexport(
+    pub(super) fn check_use_of_implicit_reexport(
         &self,
         module: Module<'db>,
         name: &ast::Identifier,
@@ -169,7 +170,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Provenance::SingleDefinition(definition) => Some(definition),
             Provenance::MultipleDefinitions => None,
         };
-        let Some(lint) = self.context.enabled_lint(&IMPLICIT_REEXPORT) else {
+        let Some(lint) = self.context.enabled_lint(&USE_OF_IMPLICIT_REEXPORT) else {
             return false;
         };
         if !module
@@ -609,7 +610,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // A re-exported submodule may already be `Any`. Match its full name
             // before checking either the dependency or the re-export.
             let replaced_submodule = ty == Type::any()
-                && (dependency_lint.is_some() || self.context.is_lint_enabled(&IMPLICIT_REEXPORT))
+                && (dependency_lint.is_some()
+                    || self.context.is_lint_enabled(&USE_OF_IMPLICIT_REEXPORT))
                 && ModuleName::new(name).is_some_and(|name| {
                     replacements.matches(&module_name.join(&name)).is_include()
                 });
@@ -623,7 +625,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     self.check_direct_dependency(lint, imported_module, range);
                 }
                 if imported_module == module {
-                    self.check_implicit_reexport(module, &alias.name, member.place);
+                    self.check_use_of_implicit_reexport(module, &alias.name, member.place);
                 }
             }
 

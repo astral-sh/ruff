@@ -669,16 +669,6 @@
             }
           ]
         },
-        "implicit-reexport": {
-          "title": "detects uses of names implicitly re-exported by first-party modules",
-          "description": "## What it does\n\nChecks for named imports and attribute accesses that rely on a module in your project implicitly\nre-exporting a name it imports from another module.\n\nThe rule skips re-exports from third-party packages. A package may document a name as part of its\npublic API without explicitly re-exporting it.\n\nThe rule also skips wildcard imports (`from module import *`) and modules that define `__all__` when\nty can't determine which names it contains.\n\n## Why is this bad?\n\nA module may import a name solely for its own use. If the module later removes or renames that\nimport, code that relies on the name can break even though the module's public API hasn't changed.\n\n## Examples\n\n`api.py`:\n\n```python\nfrom pathlib import Path\n```\n\n`main.py`:\n\n```python\nfrom api import Path  # error: [implicit-reexport]\n```\n\nImport `Path` directly from `pathlib`. If `Path` is part of the public API of `api`, make the\nre-export explicit in `api.py` by writing `from pathlib import Path as Path` or including `\"Path\"`\nin `__all__`.\n\n## Default level\n\nThis rule is disabled by default. Enabling it leaves the inferred types of runtime imports\nunchanged. In stub files, ty always requires explicit re-exports.",
-          "default": "ignore",
-          "oneOf": [
-            {
-              "$ref": "#/definitions/Level"
-            }
-          ]
-        },
         "implicit-string-concatenation-in-annotation": {
           "title": "detects type expressions written as multiple adjacent string literals",
           "description": "## What it does\n\nChecks for [type expressions][type expression] written as two or more adjacent string literals.\n\n## Why is this bad?\n\nty can't resolve a string annotation when a [type expression] spans multiple string literals.\n\n## Examples\n\n<!-- fmt:off -->\n\n```python\nfrom typing import Literal\n\ndef test() -> \"Literal[\" \"5\" \"]\":  # error\n    return 5\n```\n\n<!-- fmt:on -->\n\nUse instead:\n\n```python\nfrom typing import Literal\n\n\ndef test() -> \"Literal[5]\":\n    return 5\n```\n\nNote that this rule is only applied to [type expressions][type expression] in annotations. Regions\nin type annotations that are interpreted as _value_ expressions -- for example, the second argument\nto `Annotated[]` -- are not reported by this rule:\n\n<!-- fmt:off -->\n\n```python\nfrom typing import Annotated\n\n# the first argument to `Annotated[]` is interpreted as a type expression, so is reported\ncount: Annotated[\"in\" \"t\", \"item count\"]  # error\n\n# all remaining arguments to `Annotated[]` are interpreted as value expressions, so are not reported\ntotal: Annotated[int, \"item \" \"count\"]  # ok\n```\n\n<!-- fmt:on -->\n\n## Rule history\n\n- v0.0.102: Renamed from `implicit-concatenated-string-type-annotation`.\n\n    `implicit-concatenated-string-type-annotation` remains as a compatibility alias for this rule.\n\n[type expression]: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions",
@@ -2063,6 +2053,16 @@
           "title": "detects unused `type: ignore` comments",
           "description": "## What it does\n\nChecks for `type: ignore` directives that are no longer applicable.\n\n## Why is this bad?\n\nA `type: ignore` directive that no longer matches any diagnostic violations is likely included by\nmistake, and should be removed to avoid confusion.\n\n## Examples\n\n```py\n# error\na = 20 / 2  # type: ignore\n```\n\nUse instead:\n\n```py\na = 20 / 2\n```\n\n## Options\n\nThis rule is skipped if\n[`analysis.respect-type-ignore-comments`](https://docs.astral.sh/ty/reference/configuration/#respect-type-ignore-comments)\nis set to `false`.",
           "default": "warn",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
+        "use-of-implicit-reexport": {
+          "title": "detects uses of names implicitly re-exported by first-party modules",
+          "description": "## What it does\n\nChecks for named imports and attribute accesses that use a name implicitly re-exported by a module\nin your project.\n\nThe rule skips re-exports from third-party packages. A package may document a name as part of its\npublic API without explicitly re-exporting it.\n\nThe rule also skips wildcard imports (`from module import *`) and modules that define `__all__` when\nty can't determine which names it contains.\n\n## Why is this bad?\n\nA module may import a name solely for its own use. If the module later removes or renames that\nimport, code that relies on the name can break even though the module's public API hasn't changed.\n\n## Examples\n\n`api.py`:\n\n```python\nfrom pathlib import Path\n```\n\n`main.py`:\n\n```python\nfrom api import Path  # error: [use-of-implicit-reexport]\n```\n\nImport `Path` directly from `pathlib`. If `Path` is part of the public API of `api`, make the\nre-export explicit in `api.py` by writing `from pathlib import Path as Path` or including `\"Path\"`\nin `__all__`.\n\n## Default level\n\nThis rule is disabled by default. Enabling it leaves the inferred types of runtime imports\nunchanged. In stub files, ty always requires explicit re-exports.",
+          "default": "ignore",
           "oneOf": [
             {
               "$ref": "#/definitions/Level"
