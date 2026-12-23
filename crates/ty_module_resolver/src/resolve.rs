@@ -33,6 +33,8 @@ specifies ty's implementation of Python's import resolution algorithm.
 */
 
 mod search;
+#[cfg(test)]
+mod static_root_index_tests;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -40,16 +42,18 @@ use std::iter::FusedIterator;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use compact_str::format_compact;
+use compact_str::{CompactString, format_compact};
+use itertools::Either;
 use memchr::memmem::Finder;
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use ruff_db::PythonFile;
 use ruff_db::files::{File, FilePath, FileRootKind, directory_listing, system_path_to_file};
 use ruff_db::source::source_text;
-use ruff_db::system::{System, SystemPath, SystemPathBuf};
+use ruff_db::system::{FileType, System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_python_ast::{self as ast, PySourceType};
+use ruff_python_stdlib::identifiers::is_identifier;
 
 use crate::db::Db;
 use crate::module::{Module, ModuleKind};
@@ -507,6 +511,100 @@ pub fn search_paths<'db>(
     }
 }
 
+fn search_paths_from_stdlib<'db>(
+    db: &'db dyn Db,
+    resolver_environment: ResolverEnvironment<'db>,
+    resolve_mode: ModuleResolveMode,
+) -> SearchPathIterator<'db> {
+    SearchPathIterator {
+        db,
+        static_paths: [].iter(),
+        stdlib_path: resolver_environment.search_paths(db).stdlib(resolve_mode),
+        dynamic_paths: None,
+        mode: ModuleResolveModeIngredient::new(db, resolver_environment, resolve_mode),
+    }
+}
+
+/// Sorted `(root_name, static_path_index)` entries plus indices of static paths containing `-stubs`.
+#[derive(Clone, Debug, Default, Eq, PartialEq, get_size2::GetSize)]
+struct StaticRootIndex {
+    modules: Box<[(CompactString, usize)]>,
+    stub_paths: Box<[usize]>,
+}
+
+impl StaticRootIndex {
+    fn from_paths(db: &dyn Db, paths: &[SearchPath]) -> Self {
+        let mut modules = Vec::new();
+        let mut stub_paths = Vec::new();
+        for (index, search_path) in paths.iter().enumerate() {
+            let Some(listing) = search_path
+                .as_system_path()
+                .and_then(|path| directory_listing(db, path).ok())
+            else {
+                continue;
+            };
+            let mut has_stub_package = false;
+            for (name, file_type) in listing.iter() {
+                if file_type != FileType::File && name.ends_with("-stubs") {
+                    has_stub_package = true;
+                }
+                if file_type != FileType::Directory
+                    && let Some(stem) = name
+                        .strip_suffix(".pyi")
+                        .or_else(|| name.strip_suffix(".py"))
+                    && is_identifier(stem)
+                {
+                    modules.push((CompactString::new(stem), index));
+                } else if file_type != FileType::File && is_identifier(name) {
+                    modules.push((CompactString::new(name), index));
+                }
+            }
+            if has_stub_package {
+                stub_paths.push(index);
+            }
+        }
+        modules.sort_unstable();
+        modules.dedup();
+        Self {
+            modules: modules.into_boxed_slice(),
+            stub_paths: stub_paths.into_boxed_slice(),
+        }
+    }
+}
+
+#[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+fn static_search_path_index(
+    db: &dyn Db,
+    resolver_environment: ResolverEnvironment<'_>,
+) -> StaticRootIndex {
+    StaticRootIndex::from_paths(db, &resolver_environment.search_paths(db).static_paths)
+}
+
+fn matching_static_paths<'db>(
+    context: &ResolverContext<'db>,
+    name: &str,
+    range: Range<usize>,
+) -> impl Iterator<Item = &'db SearchPath> {
+    let static_paths = &context
+        .resolver_environment
+        .search_paths(context.db)
+        .static_paths;
+    if range.is_empty() || static_paths.len() < 2 {
+        Either::Left(static_paths[range].iter())
+    } else {
+        let modules = &static_search_path_index(context.db, context.resolver_environment).modules;
+        let start = modules.partition_point(|(k, _)| k.as_str() < name);
+        Either::Right(
+            modules[start..]
+                .iter()
+                .take_while(move |(k, _)| k.as_str() == name)
+                .map(|&(_, index)| index)
+                .filter(move |index| range.contains(index))
+                .map(|index| &static_paths[index]),
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct StubPackagePaths<'a> {
     before_stdlib: &'a [SearchPath],
@@ -599,10 +697,19 @@ fn stub_package_index(
     db: &dyn Db,
     resolver_environment: ResolverEnvironment<'_>,
 ) -> StubPackageIndex {
-    StubPackageIndex::from_search_paths(
-        db,
-        search_paths(db, resolver_environment, ModuleResolveMode::Typing),
-    )
+    let configured = resolver_environment.search_paths(db);
+    if configured.static_paths.len() < 2 {
+        return StubPackageIndex::from_search_paths(
+            db,
+            search_paths(db, resolver_environment, ModuleResolveMode::Typing),
+        );
+    }
+    let static_stubs = static_search_path_index(db, resolver_environment)
+        .stub_paths
+        .iter()
+        .map(|&index| &configured.static_paths[index]);
+    let remaining = search_paths_from_stdlib(db, resolver_environment, ModuleResolveMode::Typing);
+    StubPackageIndex::from_search_paths(db, static_stubs.chain(remaining))
 }
 
 fn search_path_may_contain_stub_package(db: &dyn Db, search_path: &SearchPath) -> bool {

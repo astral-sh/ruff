@@ -31,8 +31,9 @@ use crate::path::{ModuleDirectory, ModuleDirectoryEntry, ModulePath, SearchPath}
 use super::{
     CandidateOrigin, ComponentFileFilter, ComponentPosition, ModuleNameIngredient,
     ModuleResolutionCandidate, ModuleResolveMode, PyTyped, ResolvedModule, ResolvedNames,
-    ResolverContext, StubPackageIndex, StubPackagePaths, normalize_candidates, resolve_component,
-    resolve_stub_package_in_search_path, search_paths, stub_package_index,
+    ResolverContext, StubPackageIndex, StubPackagePaths, matching_static_paths,
+    normalize_candidates, resolve_component, resolve_stub_package_in_search_path, search_paths,
+    search_paths_from_stdlib, stub_package_index,
 };
 
 /// Recursively lists all available modules and submodules.
@@ -712,12 +713,16 @@ impl<'db> TypingModeResolver<'db> {
                 let (extra_stub_package_paths, _) =
                     stub_package_index(context.db, context.resolver_environment)
                         .split_by_extra_paths();
+                let extra_count = context
+                    .resolver_environment
+                    .search_paths(context.db)
+                    .static_paths
+                    .partition_point(SearchPath::is_extra);
                 let root_candidates = discover_roots(
                     context,
                     prefix.as_str(),
                     false,
-                    search_paths(context.db, context.resolver_environment, context.mode)
-                        .take_while(|path| path.is_extra()),
+                    matching_static_paths(context, prefix.as_str(), 0..extra_count),
                     extra_stub_package_paths,
                 );
                 let stub_override_candidates = normalize_candidates(
@@ -896,8 +901,7 @@ impl<'db> TypingModeResolver<'db> {
                 context,
                 self.prefix.first_component(),
                 false,
-                search_paths(context.db, context.resolver_environment, context.mode)
-                    .skip_while(|path| path.is_extra()),
+                matching_search_paths(context, self.prefix.first_component(), true),
                 remaining_stub_package_paths,
             ));
             candidates = normalize_candidates(context, candidates, ComponentPosition::Prefix);
@@ -1057,13 +1061,19 @@ impl<'db> RootSearchPaths<'db> {
         // package paths (i.e., no stub package paths at all).
         let stub_paths = stub_packages.as_ref().map_or_default(|index| index.all());
 
-        let candidates = discover_roots(
-            context,
-            name.first_component(),
-            is_non_shadowable,
-            self.iter(context),
-            stub_paths,
-        );
+        let root = name.first_component();
+        let candidates = match self {
+            Self::Configured => discover_roots(
+                context,
+                root,
+                is_non_shadowable,
+                matching_search_paths(context, root, false),
+                stub_paths,
+            ),
+            Self::Supplied(paths) => {
+                discover_roots(context, root, is_non_shadowable, paths.iter(), stub_paths)
+            }
+        };
 
         normalize_candidates(context, candidates, position)
     }
@@ -1078,6 +1088,27 @@ impl<'db> RootSearchPaths<'db> {
             Self::Supplied(paths) => Either::Right(paths.iter()),
         }
     }
+}
+
+fn matching_search_paths<'db>(
+    context: &ResolverContext<'db>,
+    root: &str,
+    skip_extra: bool,
+) -> impl Iterator<Item = &'db SearchPath> {
+    let static_paths = &context
+        .resolver_environment
+        .search_paths(context.db)
+        .static_paths;
+    let start = if skip_extra {
+        static_paths.partition_point(SearchPath::is_extra)
+    } else {
+        0
+    };
+    matching_static_paths(context, root, start..static_paths.len()).chain(search_paths_from_stdlib(
+        context.db,
+        context.resolver_environment,
+        context.mode,
+    ))
 }
 
 /// Finds candidates for the root component of a module name (i.e. `foo`
