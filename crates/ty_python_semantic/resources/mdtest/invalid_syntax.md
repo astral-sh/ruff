@@ -263,6 +263,8 @@ match 0:
 When a signature contains repeated variadic parameters, ty checks every annotation. Only the first
 `*args` and the last `**kwargs` bind names in the function body.
 
+FIXME: Bind all parameter names in the function body, including `other` and `extra`.
+
 ```py
 # error: [invalid-syntax] "Only one '*' parameter allowed"
 # error: [invalid-syntax] "Only one '**' parameter allowed"
@@ -295,6 +297,9 @@ reveal_type(lambda **kwargs=kwargs: kwargs)  # revealed: (**kwargs) -> dict[str,
 ## Global declaration after a repeated variadic parameter
 
 A `global` declaration only conflicts with a parameter that binds its name.
+
+FIXME: Bind `other` to the second variadic parameter and report the conflicting `global`
+declaration.
 
 ```py
 other = 1

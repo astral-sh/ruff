@@ -3334,13 +3334,13 @@ impl<'src> Parser<'src> {
         }
 
         let snapshot = self.parameter_scratch.snapshot();
-        let mut slash_index = None;
-        let mut seen_vararg = false;
-        let mut seen_kwarg = false;
 
         let mut seen_default_param = false; // `a=10`
+        let mut slash_index = None; // `/`
         let mut seen_keyword_only_separator = false; // `*`
         let mut seen_keyword_only_param_after_separator = false;
+        let mut seen_vararg = false; // `*args`
+        let mut seen_kwarg = false; // `**kwargs`
 
         // Range of the keyword only separator if it's the last parameter in the list.
         let mut last_keyword_only_separator_range = None;

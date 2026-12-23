@@ -631,8 +631,10 @@ where
 
 /// Abstraction for a type checker, conservatively checks for the intended type(s).
 pub trait TypeChecker {
-    /// The built-in type this checker recognizes, if any.
-    const BUILTIN_TYPE: Option<PythonType> = None;
+    /// Returns whether this checker accepts the given built-in type.
+    fn match_type(_ty: PythonType) -> bool {
+        false
+    }
 
     /// Check annotation expression to match the intended type(s).
     fn match_annotation(annotation: &Expr, semantic: &SemanticModel) -> bool;
@@ -721,13 +723,13 @@ pub fn check_type<T: TypeChecker>(binding: &Binding, semantic: &SemanticModel) -
                     // def foo(*args):
                     //   ...
                     // ```
-                    ParameterKind::Vararg => T::BUILTIN_TYPE == Some(PythonType::Tuple),
+                    ParameterKind::Vararg => T::match_type(PythonType::Tuple),
 
                     // ```python
                     // def foo(**kwargs):
                     //   ...
                     // ```
-                    ParameterKind::Kwarg => T::BUILTIN_TYPE == Some(PythonType::Dict),
+                    ParameterKind::Kwarg => T::match_type(PythonType::Dict),
 
                     // ```python
                     // def foo(x: annotation):
@@ -814,7 +816,9 @@ trait BuiltinTypeChecker {
 }
 
 impl<T: BuiltinTypeChecker> TypeChecker for T {
-    const BUILTIN_TYPE: Option<PythonType> = Some(T::EXPR_TYPE);
+    fn match_type(ty: PythonType) -> bool {
+        ty == T::EXPR_TYPE
+    }
 
     fn match_annotation(annotation: &Expr, semantic: &SemanticModel) -> bool {
         <Self as BuiltinTypeChecker>::match_annotation(annotation, semantic)
