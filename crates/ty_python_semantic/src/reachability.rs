@@ -204,7 +204,7 @@ use crate::{
     types::{
         CallableType, ClassLiteral, ComparisonSoundnessPolicy, EnumClassLiteral,
         IntersectionBuilder, IntersectionType, KnownClass, KnownInstanceType, NarrowingConstraint,
-        SpecialFormType, SubclassOfInner, Type, TypeContext, UnionType, class_mro_literals,
+        SpecialFormType, SubclassOfInner, Type, TypeContext, UnionType,
         class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, enum_has_distinct_member_equality,
         equality_truthiness, expand_type, infer_narrowing_constraints, infer_predicate_truthiness,
@@ -2122,8 +2122,8 @@ fn visit_caught_exception_classes<'db>(
 ) {
     let mut visit_class = |ty: Type<'db>| {
         if let Type::ClassLiteral(class) = ty
-            && class_mro_literals(db, class)
-                .iter()
+            && class
+                .iter_mro_literals(db)
                 .any(|base| base.is_known(db, KnownClass::BaseException))
         {
             visit(class);
@@ -2237,9 +2237,9 @@ fn exception_is_covered<'db>(
         }
         _ => return false,
     };
-    class_mro_literals(db, class)
-        .iter()
-        .any(|base| caught.contains(base))
+    class
+        .iter_mro_literals(db)
+        .any(|base| caught.contains(&base))
 }
 
 /// Cache the whole predicate so repeated reachability walks can reuse one query result

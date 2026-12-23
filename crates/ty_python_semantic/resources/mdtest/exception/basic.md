@@ -609,3 +609,35 @@ info: Can only catch a subclass of `BaseException` or tuple of `BaseException` s
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Forward reference to a class defined in a later handler
+
+This is a regression test for a panic found by the ty fuzzer.
+
+The first handler catches every `ErrorGroup`, so we can exclude it from the type of `exc` even
+though inference is cyclic. Resolving the annotation on `last_error` requires us to infer the
+definition of `WrappedError`, which uses `exc`. Narrowing `exc` in turn requires us to resolve the
+base of `ErrorGroup`, which refers back to `WrappedError`.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+```py
+last_error: "WrappedError | None" = None
+
+class Wrapper(Exception):
+    def __init_subclass__(cls, *, cause: Exception) -> None: ...
+
+class ErrorGroup(ExceptionGroup["WrappedError"]): ...
+
+try:
+    raise ValueError()
+except ErrorGroup:
+    raise
+except Exception as exc:
+    class WrappedError(Wrapper, cause=exc): ...
+    last_error = WrappedError()
+    reveal_type(exc)  # revealed: Exception & ~ErrorGroup
+```

@@ -2636,8 +2636,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Validates the handler expression and returns the type of the exceptions it can catch.
     fn infer_exception(&mut self, node: Option<&ast::Expr>) -> Type<'db> {
         let db = self.db();
-        // A bare handler has no expression and ignores this result. If the parser recovered an
-        // `as` binding without an exception expression, treat the missing expression as `Unknown`.
+        // If there is no handled exception, it's invalid syntax;
+        // a diagnostic will have already been emitted
         let node_ty = node
             .map(|ty| self.infer_maybe_standalone_expression(ty, TypeContext::default()))
             .unwrap_or_else(Type::unknown);

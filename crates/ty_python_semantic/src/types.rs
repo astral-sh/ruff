@@ -12146,17 +12146,16 @@ fn self_typevar_origin_class_literal<'db>(
     }
 }
 
-/// Returns the class and its known bases in method resolution order, without type arguments.
+/// Caches the class literals in the MRO for repeated `Self` bindings.
+///
+/// This query has no cycle recovery of its own. If resolving a base can re-enter the query,
+/// use [`ClassLiteral::iter_mro_literals`] directly so the underlying MRO queries handle the cycle.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-pub(crate) fn class_mro_literals<'db>(
+fn class_mro_literals<'db>(
     db: &'db dyn Db,
     class_literal: ClassLiteral<'db>,
 ) -> Box<[ClassLiteral<'db>]> {
-    class_literal
-        .iter_mro(db)
-        .filter_map(ClassBase::into_class)
-        .map(|class| class.class_literal(db))
-        .collect()
+    class_literal.iter_mro_literals(db).collect()
 }
 
 /// Information needed to bind `Self` typevars to a concrete type.
