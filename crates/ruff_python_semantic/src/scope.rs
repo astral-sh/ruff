@@ -151,6 +151,15 @@ impl<'a> Scope<'a> {
         self.globals_id
     }
 
+    /// Records that the class header contains no positional arguments.
+    pub fn set_no_class_bases(&mut self) {
+        self.flags.insert(ScopeFlags::NO_CLASS_BASES);
+    }
+
+    pub(crate) const fn has_no_class_bases(&self) -> bool {
+        self.flags.contains(ScopeFlags::NO_CLASS_BASES)
+    }
+
     /// Sets the [`ScopeFlags::USES_LOCALS`] flag.
     pub fn set_uses_locals(&mut self) {
         self.flags.insert(ScopeFlags::USES_LOCALS);
@@ -168,6 +177,10 @@ bitflags! {
     pub struct ScopeFlags: u8 {
         /// The scope uses locals (e.g., `locals()`).
         const USES_LOCALS = 1 << 0;
+
+        /// The class has no bases. Remember this so each subclass needn't scan
+        /// the same keyword arguments to find the end of the inheritance chain.
+        const NO_CLASS_BASES = 1 << 1;
     }
 }
 

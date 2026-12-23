@@ -1508,20 +1508,24 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.visit_type_params(type_params);
                 }
 
+                let mut has_bases = false;
                 if let Some(arguments) = arguments {
                     self.semantic.flags |= SemanticModelFlags::CLASS_BASE;
-                    for base in arguments.args() {
-                        self.visit_expr(base);
-                    }
-                    for keyword in arguments.keywords() {
-                        if keyword.arg.as_ref().is_some_and(|arg| arg == "extra_items")
-                            && self.is_typed_dict(class_def)
-                        {
-                            self.visit_type_definition(&keyword.value);
-                        } else {
-                            self.visit_keyword(keyword);
+                    arguments.for_each_in_evaluation_order(|argument| match argument {
+                        ast::ArgOrKeyword::Arg(base) => {
+                            has_bases = true;
+                            self.visit_expr(base);
                         }
-                    }
+                        ast::ArgOrKeyword::Keyword(keyword) => {
+                            if keyword.arg.as_ref().is_some_and(|arg| arg == "extra_items")
+                                && self.is_typed_dict(class_def)
+                            {
+                                self.visit_type_definition(&keyword.value);
+                            } else {
+                                self.visit_keyword(keyword);
+                            }
+                        }
+                    });
                     self.semantic.flags -= SemanticModelFlags::CLASS_BASE;
                 }
 
@@ -1532,6 +1536,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
                 );
                 self.semantic.push_definition(definition);
                 self.semantic.push_scope(ScopeKind::Class(class_def));
+                if !has_bases {
+                    self.semantic.current_scope_mut().set_no_class_bases();
+                }
                 self.semantic.flags -= SemanticModelFlags::EXCEPTION_HANDLER;
 
                 // Extract any global bindings from the class body.

@@ -59,6 +59,7 @@ where
                         .kind
                         .as_class_definition()
                         .map(|id| &semantic.scopes[*id])
+                        .filter(|scope| !scope.has_no_class_bases())
                         .and_then(|scope| scope.kind.as_class())
                     {
                         if inner(base_class, semantic, func, seen) {
