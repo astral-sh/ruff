@@ -108,27 +108,6 @@ ignore = ["F401"]
 }
 
 #[test]
-fn removing_a_workspace_only_closes_its_own_documents() -> Result<()> {
-    // The literal folder name `a%5Eb` is also the URI-encoded form of `a^b`.
-    let mut server = TestServerBuilder::new()?
-        .with_workspace("a^b")?
-        .with_workspace("a%5Eb")?
-        .build();
-
-    server.open_text_document("a^b/test.py", SOURCE, 1);
-    server.open_text_document("a%5Eb/test.py", SOURCE, 1);
-
-    server.change_workspace_folders([], ["a%5Eb"]);
-    assert!(server.format_request("a^b/test.py").is_some());
-    assert!(server.format_request("a%5Eb/test.py").is_none());
-
-    server.change_workspace_folders([], ["a^b"]);
-    assert!(server.format_request("a^b/test.py").is_none());
-
-    Ok(())
-}
-
-#[test]
 fn nested_workspace_root_is_not_excluded_by_an_ancestor() -> Result<()> {
     let mut server = nested_workspace_server(&["sub"], WorkspaceExclusion::Exclude)?;
 

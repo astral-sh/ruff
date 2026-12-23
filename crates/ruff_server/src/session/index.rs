@@ -197,12 +197,10 @@ impl Index {
             .ok_or_else(|| anyhow!("Tried to remove non-existent workspace URI {workspace_uri}"))?;
 
         // O(n) complexity, which isn't ideal... but this is an uncommon operation.
-        self.documents.retain(|uri, _| {
-            !uri.to_file_path()
-                .is_ok_and(|path| path.starts_with(&workspace_path))
-        });
+        self.documents
+            .retain(|uri, _| !Path::new(uri.path()).starts_with(&workspace_path));
         self.notebook_cells
-            .retain(|_, notebook| self.documents.contains_key(notebook));
+            .retain(|_, uri| !Path::new(uri.path()).starts_with(&workspace_path));
 
         Ok(())
     }

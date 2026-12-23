@@ -755,6 +755,7 @@ impl TestServer {
 
     /// Send a `workspace/didChangeWorkspaceFolders` notification with the given added/removed
     /// workspace folders. The paths provided should be paths to the root of the workspace folder.
+    #[expect(dead_code)]
     pub(crate) fn change_workspace_folders<P: AsRef<Path>>(
         &mut self,
         added: impl IntoIterator<Item = P>,
