@@ -535,15 +535,22 @@ pub(crate) fn check_static_class_definitions<'db>(
     }
 
     // Check for starred variable-length tuples that cannot be unpacked
+    let mut has_starred_base = false;
     for base in class_node.bases() {
-        if let ast::Expr::Starred(starred) = base
-            && let starred_ty = definition_expression_type(db, class_definition, &starred.value)
-            && let Some(tuple_spec) = starred_ty.tuple_instance_spec(db, env)
+        let ast::Expr::Starred(starred) = base else {
+            continue;
+        };
+        has_starred_base = true;
+        let starred_ty = definition_expression_type(db, class_definition, &starred.value);
+        if let Some(tuple_spec) = starred_ty.tuple_instance_spec(db, env)
             && !matches!(tuple_spec.as_ref(), Tuple::Fixed(_))
         {
             report_unsupported_base(context, base, starred_ty, class);
         }
     }
+
+    // Without unpacking, each expanded base corresponds to one expression in the class header.
+    let unstarred_bases = (!has_starred_base).then_some(expanded_base_entries.as_slice());
 
     // Check that the class's MRO is resolvable
     let mut inconsistent_generic_bases = false;
@@ -576,30 +583,28 @@ pub(crate) fn check_static_class_definitions<'db>(
                             .map(|base| base.display(db, env))
                             .join(", ")
                     ));
-                    let can_rewrite_bases = bases_list.len() == class_node.bases().count()
-                        && !class_node.bases().any(ast::Expr::is_starred_expr);
-                    let mut bases = class_node.bases();
-                    if can_rewrite_bases
-                        && let Some(index) = *generic_index
-                        && let Some(generic_base) = class_node.bases().nth(index)
-                        && let (Some(first_base), Some(last_base)) =
-                            (bases.next(), bases.next_back())
+                    if let Some(index) = *generic_index
+                        && let Some(bases @ [first_base, .., last_base]) = unstarred_bases
+                        && bases.len() == bases_list.len()
                     {
                         let source = source_text(db, context.file());
-                        let generic_base = &source[generic_base.range()];
+                        let generic_base = &source[bases[index].source_node().range()];
                         diagnostic.help(format_args!(
                             "Move `{generic_base}` to the end of the bases list"
                         ));
-                        let reordered_bases = class_node
-                            .bases()
+                        let reordered_bases = bases
+                            .iter()
                             .enumerate()
                             .filter(|(i, _)| *i != index)
-                            .map(|(_, base)| &source[base.range()])
+                            .map(|(_, base)| &source[base.source_node().range()])
                             .chain(std::iter::once(generic_base))
                             .join(", ");
                         let fix = Fix::unsafe_edit(Edit::range_replacement(
                             reordered_bases,
-                            TextRange::new(first_base.start(), last_base.end()),
+                            TextRange::new(
+                                first_base.source_node().start(),
+                                last_base.source_node().end(),
+                            ),
                         ));
                         diagnostic.set_fix(fix);
                     }
@@ -627,25 +632,23 @@ pub(crate) fn check_static_class_definitions<'db>(
         Ok(_) => {
             disjoint_bases.remove_redundant_entries(db);
 
-            let base_node = |index: usize| {
-                expanded_base_entries
-                    .get(index)
-                    .map(|entry| entry.source_node())
-            };
             if disjoint_bases.len() > 1 {
+                let bases = class_node.bases().collect::<Vec<_>>();
                 report_instance_layout_conflict(
                     context,
                     class.header_range(db),
-                    base_node,
+                    |index| bases.get(index).copied(),
                     &disjoint_bases,
                 );
             }
 
+            let explicit_bases = class.explicit_bases(db);
+            let base_nodes = unstarred_bases.filter(|bases| bases.len() == explicit_bases.len());
             inconsistent_generic_bases = report_inconsistent_generic_bases(
                 context,
                 class.header_range(db),
-                class.explicit_bases(db),
-                base_node,
+                explicit_bases,
+                |index| base_nodes?.get(index).map(|entry| entry.source_node()),
             );
         }
     }
