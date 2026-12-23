@@ -141,6 +141,9 @@ impl ProjectDatabase {
         // A non-file delete may be a deleted directory or an ambiguous LSP delete for a path
         // that no longer exists. Handle it recursively to keep Salsa's file state in sync.
         let mut removed_paths = BTreeSet::default();
+        // Created or opened files to add once `removed_paths` are removed. A path can be deleted
+        // and created in the same batch, for example when a directory is replaced by a file.
+        let mut added_files = Vec::new();
         let mut reload_project = false;
         let mut reload_project_files = false;
         let mut refresh_program_settings = false;
@@ -267,9 +270,16 @@ impl ProjectDatabase {
                         };
 
                         if is_file {
-                            if !project
-                                .is_file_included(self, path)
-                                .should_index_file(self.system(), path)
+                            let inclusion = project.is_file_included(self, path);
+                            if !inclusion.is_included() {
+                                continue;
+                            }
+
+                            // `should_index_file` also checks the file type. Files named on the command
+                            // line can be extensionless, but must still pass the path filters when
+                            // `--force-exclude` is set.
+                            if !inclusion.should_index_file(self.system(), path)
+                                && !project.is_file_explicitly_included(self, path)
                             {
                                 continue;
                             }
@@ -280,15 +290,17 @@ impl ProjectDatabase {
                                 && let Ok(file) = system_path_to_file(self, path)
                             {
                                 let is_script = script_tag(self, file).is_some();
-                                // Explicitly included files are checked even when scripts are otherwise excluded.
                                 let exclude_script = is_script
                                     && project.settings(self).src().exclude_scripts
-                                    && !project.is_file_explicitly_included(self, file);
+                                    && (project.force_exclude(self)
+                                        || !project.is_file_explicitly_included(self, path));
 
                                 if exclude_script {
                                     project.remove_file(self, file);
-                                } else {
+                                } else if change.is_changed() {
                                     project.add_file(self, file, is_script);
+                                } else {
+                                    added_files.push((file, is_script));
                                 }
 
                                 if let ChangedFiles::Known(changed_files) =
@@ -412,6 +424,7 @@ impl ProjectDatabase {
             // A full project-file reload supersedes incremental project-file updates.
             added_paths.clear();
             removed_paths.clear();
+            added_files.clear();
         }
 
         if refresh_program_settings {
@@ -444,6 +457,10 @@ impl ProjectDatabase {
         }
 
         project.remove_files_under(self, removed_paths);
+
+        for (file, is_script) in added_files {
+            project.add_file(self, file, is_script);
+        }
 
         let diagnostics = if !project.file_set(self).is_lazy() {
             // Use directory walking to discover newly added files.

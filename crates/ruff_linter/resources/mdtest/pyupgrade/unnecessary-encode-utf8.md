@@ -41,7 +41,6 @@ help: Rewrite as bytes literal
 3 | # snapshot: unnecessary-encode-utf8
   |
 
-
 error[UP012]: Unnecessary call to `encode` as UTF-8
  --> src/mdtest_snippet.py:4:1
   |
@@ -54,7 +53,6 @@ help: Rewrite as bytes literal
 4 + b"foo"  # b"foo"
 5 | # snapshot: unnecessary-encode-utf8
   |
-
 
 error[UP012]: Unnecessary call to `encode` as UTF-8
  --> src/mdtest_snippet.py:6:1
@@ -69,7 +67,6 @@ help: Rewrite as bytes literal
 7 | # snapshot: unnecessary-encode-utf8
   |
 
-
 error[UP012]: Unnecessary call to `encode` as UTF-8
  --> src/mdtest_snippet.py:8:1
   |
@@ -83,7 +80,6 @@ help: Rewrite as bytes literal
 9 | # snapshot: unnecessary-encode-utf8
   |
 
-
 error[UP012]: Unnecessary call to `encode` as UTF-8
   --> src/mdtest_snippet.py:10:1
    |
@@ -96,7 +92,6 @@ help: Rewrite as bytes literal
 10 + b"foo"  # b"foo"
 11 | # snapshot: unnecessary-encode-utf8
    |
-
 
 error[UP012]: Unnecessary call to `encode` as UTF-8
   --> src/mdtest_snippet.py:12:1
@@ -298,7 +293,6 @@ help: Remove unnecessary `encoding` argument
 48 | "unicode text©".encode()
    |
 
-
 error[UP012]: Unnecessary UTF-8 `encoding` argument to `encode`
   --> src/mdtest_snippet.py:50:1
    |
@@ -458,7 +452,6 @@ help: Remove unnecessary `encoding` argument
 69 | # snapshot: unnecessary-encode-utf8
    |
 
-
 error[UP012]: Unnecessary UTF-8 `encoding` argument to `encode`
   --> src/mdtest_snippet.py:70:1
    |
@@ -503,7 +496,6 @@ A parenthesized pair of adjacent ASCII strings becomes a pair of bytes literals.
 ```py
 # snapshot: unnecessary-encode-utf8
 ("a" "b").encode()
-
 ```
 
 ```snapshot
@@ -1039,7 +1031,6 @@ help: Rewrite as bytes literal
 3 | # snapshot: unnecessary-encode-utf8
   |
 
-
 error[UP012]: Unnecessary call to `encode` as UTF-8
  --> src/mdtest_snippet.py:4:1
   |
@@ -1052,7 +1043,6 @@ help: Rewrite as bytes literal
 4 + b'\0\b0'
 5 | # snapshot: unnecessary-encode-utf8
   |
-
 
 error[UP012]: Unnecessary call to `encode` as UTF-8
  --> src/mdtest_snippet.py:6:1
@@ -1067,7 +1057,6 @@ help: Rewrite as bytes literal
 7 | # snapshot: unnecessary-encode-utf8
   |
 
-
 error[UP012]: Unnecessary call to `encode` as UTF-8
  --> src/mdtest_snippet.py:8:1
   |
@@ -1080,7 +1069,6 @@ help: Rewrite as bytes literal
 8 + b'\143\\'
 9 |
   |
-
 
 error[UP012]: Unnecessary call to `encode` as UTF-8
   --> src/mdtest_snippet.py:11:1

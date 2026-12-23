@@ -86,7 +86,6 @@ error[PLE0302]: The special method `__eq__` expects 2 parameters, 1 was given
 33 |     def __eq__(self):  # too few mandatory args
    |         ^^^^^^
 
-
 error[PLE0302]: The special method `__eq__` expects 2 parameters, 3 were given
   --> src/mdtest_snippet.py:37:9
    |
@@ -120,7 +119,6 @@ error[PLE0302]: The special method `__round__` expects between 1 and 2 parameter
    |
 47 |     def __round__(self, x, y):  # disallow 2 args
    |         ^^^^^^^^^
-
 
 error[PLE0302]: The special method `__round__` expects between 1 and 2 parameters, 4 were given
   --> src/mdtest_snippet.py:51:9
@@ -244,7 +242,6 @@ error[PLE0302]: The special method `__next__` expects 1 parameter, 2 were given
 104 |     def __next__(
     |         ^^^^^^^^
 
-
 error[PLE0302]: The special method `__buffer__` expects 2 parameters, 1 was given
    --> src/mdtest_snippet.py:110:9
     |
@@ -275,7 +272,6 @@ error[PLE0302]: The special method `__setattr__` expects 3 parameters, 2 were gi
     |
 140 |     def __setattr__(
     |         ^^^^^^^^^^^
-
 
 error[PLE0302]: The special method `__setitem__` expects 3 parameters, 4 were given
    --> src/mdtest_snippet.py:146:9

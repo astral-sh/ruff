@@ -1220,6 +1220,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             db,
             &source.signatures(db).overloads,
             &target.signatures(db).overloads,
+            None,
             goal,
         )
     }

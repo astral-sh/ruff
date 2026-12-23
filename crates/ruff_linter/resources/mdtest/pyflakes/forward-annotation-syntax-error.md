@@ -78,13 +78,11 @@ error[F722]: Syntax error in forward annotation: Unexpected token at the end of 
 8 |     def f(self, arg: "this isn't python") -> "this isn't python either":
   |                      ^^^^^^^^^^^^^^^^^^^
 
-
 error[F722]: Syntax error in forward annotation: Unexpected token at the end of an expression
  --> src/mdtest_snippet.py:8:46
   |
 8 |     def f(self, arg: "this isn't python") -> "this isn't python either":
   |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[F722]: Syntax error in forward annotation: Unexpected token at the end of an expression
  --> src/mdtest_snippet.py:9:12
@@ -192,7 +190,6 @@ error[F722]: Syntax error in forward annotation: Expected an expression
    |
 10 | def g() -> "///":
    |            ^^^^^
-
 
 error[F722]: Syntax error in forward annotation: Got unexpected token ☃
   --> src/mdtest_snippet.py:15:4

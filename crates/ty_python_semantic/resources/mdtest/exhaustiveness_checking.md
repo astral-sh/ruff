@@ -411,6 +411,31 @@ def match_non_exhaustive_literal_or_pattern(v: Literal[Color.RED, Color.GREEN, C
             assert_never(v)  # error: [type-assertion-failure]
 ```
 
+Here, `case _ if value is Color.RED` handles `Color.RED`. The second pattern covers both remaining
+members, so the function always returns an integer.
+
+```py
+def match_guarded_subset(value: Literal[Color.RED, Color.GREEN, Color.BLUE]) -> int:
+    match value:
+        case _ if value is Color.RED:
+            return 1
+        case Color.GREEN | Color.BLUE:
+            return 2
+```
+
+If we also guard `Color.GREEN | Color.BLUE`, either member can reach the end of the function when
+`flag` is false. The function then implicitly returns `None`.
+
+```py
+# error: [invalid-implicit-return]
+def match_guarded_remainder(value: Literal[Color.RED, Color.GREEN, Color.BLUE], flag: bool) -> int:
+    match value:
+        case _ if value is Color.RED:
+            return 1
+        case Color.GREEN | Color.BLUE if flag:
+            return 2
+```
+
 ## `isinstance` checks
 
 ```toml
@@ -751,6 +776,80 @@ class Unmatchable(Enum):
                 return True
 
         reveal_type(self)  # revealed: Self@matches
+```
+
+A value pattern matches when the subject compares equal to the value, so a case can match even if it
+names a different member. Every member of `AlwaysEqual` compares equal to every other, so
+`case AlwaysEqual.B` matches `AlwaysEqual.A`:
+
+```py
+class AlwaysEqual(Enum):
+    A = 1
+    B = 2
+
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def always_equal(x: Literal[AlwaysEqual.A]) -> int:
+    match x:
+        case AlwaysEqual.B:
+            return "matched"  # error: [invalid-explicit-return]
+        case _:
+            return 0
+```
+
+Likewise, a case that names the subject's own member doesn't match when `__eq__` rejects it:
+
+```py
+def never_equal(x: Literal[Unmatchable.A]) -> int:
+    match x:
+        case Unmatchable.A:
+            return 0
+        case _:
+            return "unmatched"  # error: [invalid-explicit-return]
+```
+
+## Enum value patterns with members that may be aliases
+
+We can't always tell whether two members are aliases. Here both values come from `str.lower()`, so
+`Code.B` may be an alias of `Code.A`, and a case naming `Code.B` may match `Code.A`. (At runtime,
+both values are `"a"`, so it does.)
+
+```py
+from enum import StrEnum
+from typing import Literal
+
+class Code(StrEnum):
+    A = "A".lower()
+    B = "a".lower()
+
+def possible_alias(x: Literal[Code.A]) -> int:
+    match x:
+        case Code.B:
+            return "matched"  # error: [invalid-explicit-return]
+        case _:
+            return 0
+```
+
+We can rule out `case Mixed.B` for `Mixed.A` because `"a" != "b"`, regardless of the value of
+`Mixed.C`.
+
+```py
+from typing import assert_never
+
+class Mixed(StrEnum):
+    A = "a"
+    B = "b"
+    C = "A".lower()
+
+def known_values(x: Literal[Mixed.A]) -> None:
+    reveal_type(x == Mixed.B)  # revealed: Literal[False]
+    reveal_type(x != Mixed.B)  # revealed: Literal[True]
+    reveal_type(x == Mixed.C)  # revealed: bool
+
+    match x:
+        case Mixed.B:
+            assert_never(x)
 ```
 
 ## Exhaustiveness checking for type variables with bounds or constraints

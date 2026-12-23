@@ -25,7 +25,6 @@ Module(
                     handlers: [],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -50,7 +49,6 @@ Module(
                         ),
                     ],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
         ],

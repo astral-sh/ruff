@@ -44,7 +44,6 @@ help: Replace `{}.get(key, None)` with `{}.get(key)`
 3 |
   |
 
-
 error[SIM910]: Use `{}.get("key")` instead of `{}.get("key", None)`
  --> src/mdtest_snippet.py:5:1
   |
@@ -92,7 +91,6 @@ help: Replace `{}.get(key, None)` with `{}.get(key)`
 20 |     pass
    |
 
-
 error[SIM910]: Use `{}.get(key)` instead of `{}.get(key, None)`
   --> src/mdtest_snippet.py:23:5
    |
@@ -106,7 +104,6 @@ help: Replace `{}.get(key, None)` with `{}.get(key)`
 24 |
    |
 
-
 error[SIM910]: Use `({}).get(key)` instead of `({}).get(key, None)`
   --> src/mdtest_snippet.py:26:1
    |
@@ -119,7 +116,6 @@ help: Replace `({}).get(key, None)` with `({}).get(key)`
 26 + ({}).get(key)
 27 |
    |
-
 
 error[SIM910]: Use `ages.get("Cat")` instead of `ages.get("Cat", None)`
   --> src/mdtest_snippet.py:30:7
@@ -189,7 +185,6 @@ help: Replace `kwargs.get('a', None)` with `kwargs.get('a')`
 39 |
    |
 
-
 error[SIM910]: Use `some_dict.get('a')` instead of `some_dict.get('a', None)`
   --> src/mdtest_snippet.py:43:9
    |
@@ -202,7 +197,6 @@ help: Replace `some_dict.get('a', None)` with `some_dict.get('a')`
 43 +     a = some_dict.get('a')
 44 |
    |
-
 
 error[SIM910]: Use `dict.get("Cat")` instead of `dict.get("Cat", None)`
   --> src/mdtest_snippet.py:59:11
@@ -266,7 +260,6 @@ help: Replace `ages.get(key_source.get("Thomas", "Tom"), None)` with `ages.get(k
 64 |
    |
 
-
 error[SIM910]: Use `ages.get(data.name)` instead of `ages.get(data.name, None)`
   --> src/mdtest_snippet.py:74:7
    |
@@ -280,7 +273,6 @@ help: Replace `ages.get(data.name, None)` with `ages.get(data.name)`
 75 |
    |
 
-
 error[SIM910]: Use `ages.get("Tom" if True else "Maria")` instead of `ages.get("Tom" if True else "Maria", None)`
   --> src/mdtest_snippet.py:78:7
    |
@@ -293,7 +285,6 @@ help: Replace `ages.get("Tom" if True else "Maria", None)` with `ages.get("Tom" 
 78 + age = ages.get("Tom" if True else "Maria")
 79 |
    |
-
 
 error[SIM910]: Use `ages.get(get_key())` instead of `ages.get(get_key(), None)`
   --> src/mdtest_snippet.py:87:7

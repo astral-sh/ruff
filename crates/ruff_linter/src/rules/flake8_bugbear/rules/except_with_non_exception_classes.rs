@@ -56,9 +56,7 @@ impl Violation for ExceptWithNonExceptionClasses {
 
 /// B030
 pub(crate) fn except_with_non_exception_classes(checker: &Checker, except_handler: &ExceptHandler) {
-    let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, .. }) =
-        except_handler;
-    let Some(type_) = type_ else {
+    let Some(type_) = &except_handler.type_ else {
         return;
     };
     for expr in flatten_iterables(type_) {
@@ -66,11 +64,7 @@ pub(crate) fn except_with_non_exception_classes(checker: &Checker, except_handle
             expr,
             Expr::Subscript(_) | Expr::Attribute(_) | Expr::Name(_) | Expr::Call(_),
         ) {
-            let is_star = checker
-                .semantic()
-                .current_statement()
-                .as_try_stmt()
-                .is_some_and(|try_stmt| try_stmt.is_star);
+            let is_star = except_handler.is_star;
             checker.report_diagnostic(ExceptWithNonExceptionClasses { is_star }, expr.range());
         }
     }

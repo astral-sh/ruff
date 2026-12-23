@@ -652,27 +652,26 @@ impl Session {
         //
         // Note that this is a divergence from previous behavior:
         // https://github.com/astral-sh/ruff/pull/19614
-        let mut global_options: Option<GlobalOptions> = None;
+        //
+        // Resolve the diagnostic mode first because initializing a workspace folder can
+        // publish settings diagnostics.
+        if let Some((_, options)) = workspace_folders.last() {
+            let global_options = self
+                .initialization_options
+                .options
+                .global
+                .clone()
+                .combine(options.global.clone());
+            self.global_settings = Arc::new(global_options.into_settings());
+        }
 
         for (uri, options) in workspace_folders {
-            // Last setting wins.
-            global_options = Some(
-                self.initialization_options
-                    .options
-                    .global
-                    .clone()
-                    .combine(options.global),
-            );
             if !options.unknown.is_empty() {
                 warn_about_unknown_options(client, Some(&uri), &options.unknown);
             }
             self.initialize_workspace_folder(client, &uri, options.workspace);
         }
 
-        if let Some(global_options) = global_options {
-            let global_settings = global_options.into_settings();
-            self.global_settings = Arc::new(global_settings);
-        }
         let diagnostic_mode = self.global_settings.diagnostic_mode();
         if let Some(check_mode) = diagnostic_mode.to_check_mode() {
             for project in self.projects.values_mut() {

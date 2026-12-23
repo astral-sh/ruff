@@ -37,7 +37,6 @@ help: Replace with `math.log2(1)`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB163]: Prefer `math.log10(1)` over `math.log` with a redundant base
  --> src/mdtest_snippet.py:6:1
   |
@@ -51,7 +50,6 @@ help: Replace with `math.log10(1)`
 7 | # snapshot: redundant-log-base
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB163]: Prefer `math.log(1)` over `math.log` with a redundant base
  --> src/mdtest_snippet.py:8:1
@@ -98,7 +96,6 @@ help: Replace with `math.log2(1)`
 18 | # snapshot: redundant-log-base
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB163]: Prefer `math.log10(1)` over `math.log` with a redundant base
   --> src/mdtest_snippet.py:19:1
@@ -180,7 +177,6 @@ help: Replace with `math.log(yield)`
 54 |
    |
 
-
 error[FURB163]: Prefer `math.log(yield from x)` over `math.log` with a redundant base
   --> src/mdtest_snippet.py:58:11
    |
@@ -244,7 +240,6 @@ help: Replace with `math.log10(1)`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB163]: Prefer `math.log10(1)` over `math.log` with a redundant base
   --> src/mdtest_snippet.py:64:1
    |
@@ -262,7 +257,6 @@ help: Replace with `math.log10(1)`
 65 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB163]: Prefer `math.log10(1)` over `math.log` with a redundant base
   --> src/mdtest_snippet.py:69:1
@@ -283,7 +277,6 @@ help: Replace with `math.log10(1)`
 70 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB163]: Prefer `math.log10(1)` over `math.log` with a redundant base
   --> src/mdtest_snippet.py:75:1
@@ -332,7 +325,6 @@ help: Replace with `math.log2(4.13e223)`
 83 | # snapshot: redundant-log-base
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB163]: Prefer `math.log10(4.14e223)` over `math.log` with a redundant base
   --> src/mdtest_snippet.py:84:1

@@ -36,7 +36,6 @@ error[PLC0415]: `import` should be at the top-level of a file
 7 |     import symtable
   |     ^^^^^^^^^^^^^^^
 
-
 error[PLC0415]: `import` should be at the top-level of a file
   --> src/mdtest_snippet.py:10:5
    |
@@ -61,7 +60,6 @@ error[PLC0415]: `import` should be at the top-level of a file
    |
 13 |     import time as thyme
    |     ^^^^^^^^^^^^^^^^^^^^
-
 
 error[PLC0415]: `import` should be at the top-level of a file
   --> src/mdtest_snippet.py:16:5
@@ -88,7 +86,6 @@ error[PLC0415]: `import` should be at the top-level of a file
 19 |     from collections import defaultdict
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PLC0415]: `import` should be at the top-level of a file
   --> src/mdtest_snippet.py:22:5
    |
@@ -114,7 +111,6 @@ error[PLC0415]: `import` should be at the top-level of a file
    |
 25 |     import tokenize
    |     ^^^^^^^^^^^^^^^
-
 
 error[PLC0415]: `import` should be at the top-level of a file
   --> src/mdtest_snippet.py:29:9

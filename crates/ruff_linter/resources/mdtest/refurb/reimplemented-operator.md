@@ -1057,7 +1057,6 @@ help: Replace with `operator.itemgetter(slice(-2, None))`
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB118]: Use `operator.itemgetter(slice(-5, -3))` instead of defining a lambda
    --> src/mdtest_snippet.py:150:14
     |
@@ -1118,4 +1117,15 @@ def add(x, y):
 # Regression https://github.com/astral-sh/ruff/issues/23076
 def func(rows):
     rows.sort(key=lambda x: (x[x.find("=")], x[1]))
+```
+
+Async functions are accepted, since calling them returns a coroutine rather than the operator result.
+
+```py
+async def op_add_async(x, y):
+    return x + y
+
+
+async def op_itemgetter_async(x):
+    return x[0]
 ```

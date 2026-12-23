@@ -21,7 +21,7 @@ use crate::codes::Category;
 /// ## Options
 /// - `lint.pylint.max-locals`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.1.9", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "v0.1.9", category = Category::Restriction)]
 pub(crate) struct TooManyLocals {
     current_amount: usize,
     max_amount: usize,

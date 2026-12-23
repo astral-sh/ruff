@@ -32,7 +32,7 @@ pub struct SubclassOfType<'db> {
 // and leaves room for Type's own tag. Keep the conversions inverse by construction.
 macro_rules! subclass_of_storage {
     ($db:lifetime, $($name:ident $(($value:ident: $ty:ty))? => $variant:ident($($inner:tt)*)),* $(,)?) => {
-        #[derive(Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
         enum SubclassOfStorage<$db> {
             $($name $(($ty))?),*
         }
@@ -79,14 +79,6 @@ subclass_of_storage! {
 impl std::fmt::Debug for SubclassOfStorage<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.view().fmt(f)
-    }
-}
-
-// Keep the structural hash used to order type-relation operands.
-impl std::hash::Hash for SubclassOfStorage<'_> {
-    #[inline]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.view().hash(state);
     }
 }
 
@@ -609,7 +601,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
 /// Note that this enum is similar to the [`super::ClassBase`] enum, but does not include the
 /// `ClassBase::Protocol` and `ClassBase::Generic` special-form variants (`type[Protocol]` and
 /// `type[Generic]` are not valid types).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum SubclassOfInner<'db> {
     Class(ClassType<'db>),
     Dynamic(DynamicType<'db>),

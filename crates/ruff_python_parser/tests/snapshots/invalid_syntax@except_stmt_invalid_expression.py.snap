@@ -23,43 +23,41 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 14..38,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Yield(
-                                        ExprYield {
-                                            node_index: NodeIndex(None),
-                                            range: 21..28,
-                                            value: Some(
-                                                Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 27..28,
-                                                        id: Name("x"),
-                                                        ctx: Load,
-                                                    },
-                                                ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 14..38,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Yield(
+                                    ExprYield {
+                                        node_index: NodeIndex(None),
+                                        range: 21..28,
+                                        value: Some(
+                                            Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 27..28,
+                                                    id: Name("x"),
+                                                    ctx: Load,
+                                                },
                                             ),
-                                        },
-                                    ),
+                                        ),
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 34..38,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 34..38,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             Try(
@@ -75,42 +73,40 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 53..73,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Starred(
-                                        ExprStarred {
-                                            node_index: NodeIndex(None),
-                                            range: 61..63,
-                                            value: Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 62..63,
-                                                    id: Name("x"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                            ctx: Load,
-                                        },
-                                    ),
+                        ExceptHandler {
+                            is_star: true,
+                            range: 53..73,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Starred(
+                                    ExprStarred {
+                                        node_index: NodeIndex(None),
+                                        range: 61..63,
+                                        value: Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 62..63,
+                                                id: Name("x"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                        ctx: Load,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 69..73,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 69..73,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: true,
                 },
             ),
         ],

@@ -422,7 +422,8 @@ impl<'db> SameEnumComparison<'db> {
         let domains_are_closed = self.left.is_closed(members_are_exhaustive)
             && self.right.is_closed(members_are_exhaustive);
         let equality = if domains_are_closed
-            && comparison_keys == SameEnumComparisonKeys::Distinct
+            && (comparison_keys == SameEnumComparisonKeys::Distinct
+                || self.has_distinct_scalar_values(db, operator))
             && !self.left.overlaps(&self.right, db)
         {
             Truthiness::AlwaysFalse
@@ -436,6 +437,24 @@ impl<'db> SameEnumComparison<'db> {
         };
 
         Some(equality.negate_if(operator == ComparisonOperator::Inequality))
+    }
+
+    /// Return whether both operands are single members with known, distinct scalar values.
+    fn has_distinct_scalar_values(&self, db: &'db dyn Db, operator: ComparisonOperator) -> bool {
+        let (
+            EnumValueSetMembers::One { name: left, .. },
+            EnumValueSetMembers::One { name: right, .. },
+        ) = (&self.left.members, &self.right.members)
+        else {
+            return false;
+        };
+
+        // The profile stores keys in canonical member order.
+        let class = self.left.enum_class;
+        let names = class.member_names(db);
+        let profile = enum_class_key_profile(db, class, operator);
+        let key = |name: &Name| profile.members[names.get_index_of(name)?].1;
+        matches!((key(left), key(right)), (Some(a), Some(b)) if a != b)
     }
 
     fn evaluate(
@@ -1298,7 +1317,7 @@ struct SameEnumComparisonProfile {
 }
 
 /// Whether equality between values of this enum is equivalent to canonical member identity.
-pub(in crate::types) fn enum_has_distinct_member_equality(
+pub(crate) fn enum_has_distinct_member_equality(
     db: &dyn Db,
     enum_class: EnumClassLiteral<'_>,
 ) -> bool {

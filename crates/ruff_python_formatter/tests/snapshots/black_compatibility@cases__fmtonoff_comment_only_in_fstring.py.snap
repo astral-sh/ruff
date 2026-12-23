@@ -1,0 +1,284 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtonoff_comment_only_in_fstring.py
+---
+## Input
+
+```python
+# A `# fmt: off` / `# fmt: on` block with only comments in an f-string or t-string
+# field. The newline after `# fmt: on` must stay, or the code after it ends up in
+# the comment.
+
+x = f"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+
+x = f"{a +
+# fmt: off
+# fmt: on
+b}"
+
+x = f"{
+    # comment
+    # fmt: off
+    # hidden
+    # fmt: on
+    a}"
+
+print(f"{f(a,
+    # fmt: off
+    # fmt: on
+    b)} {c
+    # fmt: off
+    # fmt: on
+    !r}")
+
+x = f"{a
+    # fmt: off
+    # fmt: on
+=}"
+
+x = f"""{a
+  
+    # fmt: off
+    # fmt: on
+    = }"""
+
+x = t"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+
+x = f"{a
+    # comment
+    # fmt: off
+    # fmt: on
+    + b}"  # fmt: skip
+
+# fmt: off
+x = t"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+# fmt: on
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,30 +2,43 @@
+ # field. The newline after `# fmt: on` must stay, or the code after it ends up in
+ # the comment.
+ 
+-x = f"{a
++x = f"{
++    a
+     # fmt: off
+     # fmt: on
+-    + b}"
++    + b
++}"
+ 
+-x = f"{a +
+-# fmt: off
+-# fmt: on
+-b}"
++x = f"{
++    a
++    +
++    # fmt: off
++    # fmt: on
++    b
++}"
+ 
+ x = f"{
+     # comment
+     # fmt: off
+     # hidden
+     # fmt: on
+-    a}"
++    a
++}"
+ 
+-print(f"{f(a,
+-    # fmt: off
+-    # fmt: on
+-    b)} {c
+-    # fmt: off
+-    # fmt: on
+-    !r}")
++print(
++    f"{
++        f(
++            a,
++            # fmt: off
++            # fmt: on
++            b,
++        )
++    } {
++        c!r
++        # fmt: off
++        # fmt: on
++    }"
++)
+ 
+ x = f"{a
+     # fmt: off
+@@ -38,10 +51,12 @@
+     # fmt: on
+     = }"""
+ 
+-x = t"{a
++x = t"{
++    a
+     # fmt: off
+     # fmt: on
+-    + b}"
++    + b
++}"
+ 
+ x = f"{a
+     # comment
+```
+
+## Ruff Output
+
+```python
+# A `# fmt: off` / `# fmt: on` block with only comments in an f-string or t-string
+# field. The newline after `# fmt: on` must stay, or the code after it ends up in
+# the comment.
+
+x = f"{
+    a
+    # fmt: off
+    # fmt: on
+    + b
+}"
+
+x = f"{
+    a
+    +
+    # fmt: off
+    # fmt: on
+    b
+}"
+
+x = f"{
+    # comment
+    # fmt: off
+    # hidden
+    # fmt: on
+    a
+}"
+
+print(
+    f"{
+        f(
+            a,
+            # fmt: off
+            # fmt: on
+            b,
+        )
+    } {
+        c!r
+        # fmt: off
+        # fmt: on
+    }"
+)
+
+x = f"{a
+    # fmt: off
+    # fmt: on
+=}"
+
+x = f"""{a
+  
+    # fmt: off
+    # fmt: on
+    = }"""
+
+x = t"{
+    a
+    # fmt: off
+    # fmt: on
+    + b
+}"
+
+x = f"{a
+    # comment
+    # fmt: off
+    # fmt: on
+    + b}"  # fmt: skip
+
+# fmt: off
+x = t"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+# fmt: on
+```
+
+## Black Output
+
+```python
+# A `# fmt: off` / `# fmt: on` block with only comments in an f-string or t-string
+# field. The newline after `# fmt: on` must stay, or the code after it ends up in
+# the comment.
+
+x = f"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+
+x = f"{a +
+# fmt: off
+# fmt: on
+b}"
+
+x = f"{
+    # comment
+    # fmt: off
+    # hidden
+    # fmt: on
+    a}"
+
+print(f"{f(a,
+    # fmt: off
+    # fmt: on
+    b)} {c
+    # fmt: off
+    # fmt: on
+    !r}")
+
+x = f"{a
+    # fmt: off
+    # fmt: on
+=}"
+
+x = f"""{a
+  
+    # fmt: off
+    # fmt: on
+    = }"""
+
+x = t"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+
+x = f"{a
+    # comment
+    # fmt: off
+    # fmt: on
+    + b}"  # fmt: skip
+
+# fmt: off
+x = t"{a
+    # fmt: off
+    # fmt: on
+    + b}"
+# fmt: on
+```

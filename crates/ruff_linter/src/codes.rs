@@ -150,9 +150,6 @@ pub enum Category {
     /// Rules that suggest rewriting code in a more idiomatic way
     Style,
 
-    /// Rules that flag potential security vulnerabilities but may be prone to false positives
-    Security,
-
     /// Rules that flag formatting issues that do not affect semantics
     Formatting,
 
@@ -566,13 +563,13 @@ pub fn code_to_rule(linter: Linter, code: &str) -> Option<(RuleStatus, Rule)> {
         (Flake8Comprehensions, "09") => rules::flake8_comprehensions::rules::UnnecessaryLiteralWithinTupleCall,
         (Flake8Comprehensions, "10") => rules::flake8_comprehensions::rules::UnnecessaryLiteralWithinListCall,
         (Flake8Comprehensions, "11") => rules::flake8_comprehensions::rules::UnnecessaryListCall,
-        (Flake8Comprehensions, "13") => rules::flake8_comprehensions::rules::UnnecessaryCallAroundSorted,
+        (Flake8Comprehensions, "13") => rules::flake8_comprehensions::rules::UnnecessaryListCallAroundSorted,
         (Flake8Comprehensions, "14") => rules::flake8_comprehensions::rules::UnnecessaryDoubleCastOrProcess,
         (Flake8Comprehensions, "15") => rules::flake8_comprehensions::rules::UnnecessarySubscriptReversal,
         (Flake8Comprehensions, "16") => rules::flake8_comprehensions::rules::UnnecessaryComprehension,
         (Flake8Comprehensions, "17") => rules::flake8_comprehensions::rules::UnnecessaryMap,
         (Flake8Comprehensions, "18") => rules::flake8_comprehensions::rules::UnnecessaryLiteralWithinDictCall,
-        (Flake8Comprehensions, "19") => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInCall,
+        (Flake8Comprehensions, "19") => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInAnyOrAll,
         (Flake8Comprehensions, "20") => rules::flake8_comprehensions::rules::UnnecessaryDictComprehensionForIterable,
 
         // flake8-debugger
@@ -1377,7 +1374,9 @@ pub fn code_to_rule(linter: Linter, code: &str) -> Option<(RuleStatus, Rule)> {
         () => rules::ruff::rules::PytestFixtureAutouse,
         () => rules::ruff::rules::SharedClockMock,
         () => rules::ruff::rules::TarfileIgnoreZerosTrue,
+        () => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInReduction,
         () => rules::ruff::rules::UnnecessaryRegularExpressionCompile,
+        () => rules::flake8_comprehensions::rules::UnnecessaryReversedCallAroundSorted,
 
         _ => return None,
     })
@@ -1429,7 +1428,6 @@ mod tests {
         complexity: Rules that suggest rewriting code in a shorter and more readable way
         performance: Rules that suggest rewriting code in a more efficient way
         style: Rules that suggest rewriting code in a more idiomatic way
-        security: Rules that flag potential security vulnerabilities but may be prone to false positives
         formatting: Rules that flag formatting issues that do not affect semantics
         pedantic: Rules that are highly opinionated or prone to false positives
         restriction: Rules that restrict the use of certain features

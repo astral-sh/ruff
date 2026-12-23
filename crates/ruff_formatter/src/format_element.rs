@@ -33,8 +33,11 @@ pub enum FormatElement {
     /// formatted position.
     SourcePosition(TextSize),
 
-    /// A ASCII only Token that contains no line breaks or tab characters.
+    /// An ASCII token that contains no line breaks or tab characters.
     Token { text: &'static str },
+
+    /// A [`Token`](Self::Token) printed only in expanded mode.
+    TokenIfBreaks { text: &'static str },
 
     /// An arbitrary text that can contain tabs, newlines, and unicode characters.
     Text {
@@ -69,6 +72,14 @@ pub enum FormatElement {
 }
 
 impl FormatElement {
+    /// Interns multiple elements, returns a single element directly, or returns `None` for empty content.
+    pub(crate) fn intern(mut elements: Vec<Self>) -> Option<Self> {
+        match elements.len() {
+            0 | 1 => elements.pop(),
+            _ => Some(Self::Interned(Interned(elements.into()))),
+        }
+    }
+
     pub(crate) fn tag_kind(&self) -> Option<TagKind> {
         if let FormatElement::Tag(tag) = self {
             Some(tag.kind())
@@ -85,6 +96,9 @@ impl std::fmt::Debug for FormatElement {
             FormatElement::Line(mode) => fmt.debug_tuple("Line").field(mode).finish(),
             FormatElement::ExpandParent => write!(fmt, "ExpandParent"),
             FormatElement::Token { text } => fmt.debug_tuple("Token").field(text).finish(),
+            FormatElement::TokenIfBreaks { text } => {
+                fmt.debug_tuple("TokenIfBreaks").field(text).finish()
+            }
             FormatElement::Text { text, .. } => fmt.debug_tuple("DynamicText").field(text).finish(),
             FormatElement::SourceCodeSlice { slice, text_width } => fmt
                 .debug_tuple("Text")
@@ -153,12 +167,6 @@ impl From<GroupMode> for PrintMode {
 
 #[derive(Clone)]
 pub struct Interned(Rc<[FormatElement]>);
-
-impl Interned {
-    pub(super) fn new(content: Vec<FormatElement>) -> Self {
-        Self(content.into())
-    }
-}
 
 impl PartialEq for Interned {
     fn eq(&self, other: &Interned) -> bool {
@@ -274,6 +282,7 @@ impl FormatElements for FormatElement {
             | FormatElement::Space
             | FormatElement::Tag(_)
             | FormatElement::Token { .. }
+            | FormatElement::TokenIfBreaks { .. }
             | FormatElement::SourcePosition(_) => false,
         }
     }

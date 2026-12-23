@@ -101,7 +101,7 @@ reveal_type(None | list[int])  # revealed: <types.UnionType special-form 'None |
 reveal_type(Literal[1] | None)  # revealed: <types.UnionType special-form 'Literal[1] | None'>
 reveal_type(None | Annotated[int, "tag"])  # revealed: <types.UnionType special-form 'None | int'>
 reveal_type(Callable[[], int] | None)  # revealed: <types.UnionType special-form '(() -> int) | None'>
-reveal_type(None | T)  # revealed: <types.UnionType special-form 'None | TypeVar'>
+reveal_type(None | T)  # revealed: <types.UnionType special-form 'None | <TypeVar instance 'T'>'>
 reveal_type(UserId | None)  # revealed: <types.UnionType special-form 'UserId | None'>
 reveal_type(None | Alias)  # revealed: <types.UnionType special-form 'None | int'>
 ```

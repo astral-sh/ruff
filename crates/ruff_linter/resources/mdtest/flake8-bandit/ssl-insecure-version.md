@@ -30,13 +30,11 @@ error[S502]: Call made with insecure SSL protocol: `PROTOCOL_SSLv3`
 7 | wrap_socket(ssl_version=ssl.PROTOCOL_SSLv3)
   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S502]: Call made with insecure SSL protocol: `PROTOCOL_TLSv1`
  --> src/mdtest_snippet.py:9:17
   |
 9 | ssl.wrap_socket(ssl_version=ssl.PROTOCOL_TLSv1)
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[S502]: Call made with insecure SSL protocol: `PROTOCOL_SSLv2`
   --> src/mdtest_snippet.py:11:17
@@ -65,20 +63,17 @@ error[S502]: Call made with insecure SSL protocol: `SSLv2_METHOD`
 13 | SSL.Context(method=SSL.SSLv2_METHOD)
    |             ^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S502]: Call made with insecure SSL protocol: `SSLv23_METHOD`
   --> src/mdtest_snippet.py:15:13
    |
 15 | SSL.Context(method=SSL.SSLv23_METHOD)
    |             ^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S502]: Call made with insecure SSL protocol: `SSLv3_METHOD`
   --> src/mdtest_snippet.py:17:9
    |
 17 | Context(method=SSL.SSLv3_METHOD)
    |         ^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[S502]: Call made with insecure SSL protocol: `TLSv1_METHOD`
   --> src/mdtest_snippet.py:19:9

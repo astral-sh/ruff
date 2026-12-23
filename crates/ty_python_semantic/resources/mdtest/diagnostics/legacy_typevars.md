@@ -59,7 +59,6 @@ error[invalid-legacy-type-variable]: A `TypeVar` definition must be a simple var
 5 | U: TypeVar = TypeVar("U")
   |              ^^^^^^^^^^^^
 
-
 error[invalid-legacy-type-variable]: A `TypeVar` definition must be a simple variable assignment
  --> src/mdtest_snippet.py:8:30
   |
@@ -135,7 +134,6 @@ error[invalid-legacy-type-variable]: Starred arguments are not supported in `Typ
   |
 6 | T = TypeVar("T", *types)
   |                  ^^^^^^
-
 
 error[invalid-legacy-type-variable]: Starred arguments are not supported in `TypeVar` creation
  --> src/mdtest_snippet.py:9:18

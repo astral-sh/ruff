@@ -45,6 +45,15 @@ pub enum PlaceExpr {
 }
 
 impl PlaceExpr {
+    /// Create a place for a name or a chain of attributes, e.g. `Color` or `pkg.colors.Color`.
+    /// The caller must provide valid dot-separated identifiers.
+    pub fn from_dotted_name(name: &str) -> Self {
+        match MemberExpr::from_dotted_name(name) {
+            Some(expr) => Self::Member(Member::new(expr)),
+            None => Self::Symbol(Symbol::new(name.into())),
+        }
+    }
+
     /// Create a new `PlaceExpr` from a name.
     ///
     /// This always returns a `PlaceExpr::Symbol` with empty flags and `name`.
@@ -337,6 +346,13 @@ pub struct PlaceTableBuilder {
 }
 
 impl PlaceTableBuilder {
+    pub(super) fn with_symbol_capacity(capacity: usize) -> Self {
+        Self {
+            symbols: SymbolTableBuilder::with_capacity(capacity),
+            ..Self::default()
+        }
+    }
+
     /// Looks up a place ID by its expression.
     pub(crate) fn place_id(&self, expression: PlaceExprRef) -> Option<ScopedPlaceId> {
         match expression {
@@ -382,6 +398,14 @@ impl PlaceTableBuilder {
         self.associated_members
             .get(&place)
             .map_or(&[], SmallVec::as_slice)
+    }
+
+    /// Iterate over the known parents of a place, from its immediate parent to the root name.
+    pub(super) fn parents(&self, place: ScopedPlaceId) -> impl FusedIterator<Item = ScopedPlaceId> {
+        self.place(place).parent_place_ids(
+            |name| self.symbols.symbol_id(name),
+            |expr| self.member.member_id(expr),
+        )
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = PlaceExprRef<'_>> {

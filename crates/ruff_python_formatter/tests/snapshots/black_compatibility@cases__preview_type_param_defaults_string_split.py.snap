@@ -1,0 +1,135 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_type_param_defaults_string_split.py
+---
+## Input
+
+```python
+def func[*Ts = Set["ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"]]():
+    pass
+
+def func[**P = Set["ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"]]():
+    pass
+
+class Class[*Ts = Set["ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"]]:
+    pass
+
+type Alias[**P = Set["ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"]] = int
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,7 +1,6 @@
+ def func[
+     *Ts = Set[
+-        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+-        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
++        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+     ]
+ ]():
+     pass
+@@ -9,8 +8,7 @@
+ 
+ def func[
+     **P = Set[
+-        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+-        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
++        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+     ]
+ ]():
+     pass
+@@ -18,8 +16,7 @@
+ 
+ class Class[
+     *Ts = Set[
+-        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+-        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
++        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+     ]
+ ]:
+     pass
+@@ -27,7 +24,6 @@
+ 
+ type Alias[
+     **P = Set[
+-        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+-        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
++        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+     ]
+ ] = int
+```
+
+## Ruff Output
+
+```python
+def func[
+    *Ts = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+]():
+    pass
+
+
+def func[
+    **P = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+]():
+    pass
+
+
+class Class[
+    *Ts = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+]:
+    pass
+
+
+type Alias[
+    **P = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar | AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+] = int
+```
+
+## Black Output
+
+```python
+def func[
+    *Ts = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+]():
+    pass
+
+
+def func[
+    **P = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+]():
+    pass
+
+
+class Class[
+    *Ts = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+]:
+    pass
+
+
+type Alias[
+    **P = Set[
+        "ThisIsAVeryLongDefaultTypeAnnotationForTheTypeVar |"
+        " AnotherVeryLongDefaultTypeAnnotationForTheTypeVar"
+    ]
+] = int
+```

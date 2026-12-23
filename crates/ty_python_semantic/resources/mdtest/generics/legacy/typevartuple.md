@@ -29,7 +29,8 @@ from typing import TypeVarTuple
 
 Ts = TypeVarTuple("Ts")
 reveal_type(type(Ts))  # revealed: <class 'TypeVarTuple'>
-reveal_type(Ts)  # revealed: TypeVarTuple
+reveal_type(Ts)  # revealed: <TypeVarTuple instance 'Ts'>
+reveal_type([Ts])  # revealed: list[TypeVarTuple]
 reveal_type(Ts.__name__)  # revealed: Literal["Ts"]
 ```
 
@@ -818,6 +819,26 @@ class Array(Generic[*Ts]):
 
     def fixed_shape(self) -> "Top[Array[Any]]":
         return self  # error: [invalid-explicit-return]
+```
+
+Providing all fixed arguments is insufficient when the remaining arguments have unknown arity. An
+explicitly empty pack and a homogeneous pack both allow zero additional arguments.
+
+```py
+class Sink(Generic[*Ts]):
+    def send(self, label: str, *args: *Ts) -> None: ...
+
+def check(
+    unknown: Top[Sink[*tuple[Any, ...]]],
+    empty: Sink[()],
+    integers: Sink[*tuple[int, ...]],
+) -> None:
+    unknown.send("label")  # error: [call-to-function-with-unknown-signature]
+    unknown.send("label", 1)  # error: [call-to-function-with-unknown-signature]
+    empty.send("label")  # ok
+    empty.send("label", 1)  # error: [too-many-positional-arguments]
+    integers.send("label")  # ok
+    integers.send("label", 1)  # ok
 ```
 
 ## Functions

@@ -12,28 +12,22 @@ python-version = "3.13"
 
 ```py
 def foo1[**P]() -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
+    reveal_type([P])  # revealed: list[ParamSpec]
 ```
 
 ## Bounds and constraints
 
-`ParamSpec`, when defined using the new syntax, does not allow defining bounds or constraints.
-
-TODO: This results in a lot of syntax errors mainly because the AST doesn't accept them in this
-position. The parser could do a better job in recovering from these errors.
+PEP 695 syntax forbids bounds and constraints on a `ParamSpec`. After an invalid bound on `P`, both
+`P` and the following type parameter `T` remain in scope.
 
 <!-- fmt:off -->
 
 ```py
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-# error: [invalid-syntax]
-def foo[**P: int]() -> None:
-    # error: [invalid-syntax]
-    pass
+# error: [invalid-syntax] "A variadic type parameter cannot have a bound"
+def foo[**P: int, T](value: T) -> None:
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
+    reveal_type(value)  # revealed: T@foo
 ```
 
 <!-- fmt:on -->
@@ -44,14 +38,14 @@ The default value for a `ParamSpec` can be either a list of types, `...`, or ano
 
 ```py
 def foo2[**P = ...]() -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
 
 def foo3[**P = [int, str]]() -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
 
 def foo4[**P, **Q = P]():
-    reveal_type(P)  # revealed: ParamSpec
-    reveal_type(Q)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
+    reveal_type(Q)  # revealed: <ParamSpec instance 'Q'>
 
 # error: [invalid-type-form] "Bare ParamSpec `Q` is not valid in this context"
 def foo5[**Q, **P = [Q]]() -> None:
@@ -70,8 +64,6 @@ def foo[**P = int]() -> None:
 
 `ParamSpec` is only valid as the first element to `Callable` or the final element to `Concatenate`.
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from typing import Any, Final, ParamSpec, Callable, Concatenate, Union, Optional, Annotated
 
@@ -82,60 +74,282 @@ def valid[**P](
     a4: Callable[Concatenate[int, "P"], int],
 ) -> None: ...
 def invalid[**P](
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a1: P,
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a3: Callable[[P], int],
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a4: Callable[..., P],
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a5: Callable[Concatenate[P, ...], int],
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a6: P | int,
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a7: Union[P, int],
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a8: Optional[P],
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a9: Annotated[P, "metadata"],
 ) -> None: ...
+```
 
-# error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+```snapshot
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:11:9
+   |
+11 |     a1: P,
+   |         ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:13:19
+   |
+13 |     a3: Callable[[P], int],
+   |                   ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:15:23
+   |
+15 |     a4: Callable[..., P],
+   |                       ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:17:30
+   |
+17 |     a5: Callable[Concatenate[P, ...], int],
+   |                              ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:19:9
+   |
+19 |     a6: P | int,
+   |         ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:21:15
+   |
+21 |     a7: Union[P, int],
+   |               ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:23:18
+   |
+23 |     a8: Optional[P],
+   |                  ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:25:19
+   |
+25 |     a9: Annotated[P, "metadata"],
+   |                   ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+```
+
+```py
+# snapshot: invalid-type-form
 def invalid_return[**P]() -> P:
     raise NotImplementedError
 
-# error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+# snapshot: invalid-type-form
 type Alias[**P] = P
+```
 
+```snapshot
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a return type annotation
+  --> src/mdtest_snippet.py:28:30
+   |
+28 | def invalid_return[**P]() -> P:
+   |                              ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type alias definition
+  --> src/mdtest_snippet.py:32:19
+   |
+32 | type Alias[**P] = P
+   |                   ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+```
+
+```py
 def invalid_variable_annotation[**P](y: Any) -> None:
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     x: P = y
 
 def invalid_with_qualifier[**P](y: Any) -> None:
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     x: Final[P] = y
+```
 
-# error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+```snapshot
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type expression
+  --> src/mdtest_snippet.py:35:8
+   |
+35 |     x: P = y
+   |        ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type expression
+  --> src/mdtest_snippet.py:39:14
+   |
+39 |     x: Final[P] = y
+   |              ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+```
+
+```py
+# snapshot: invalid-type-form
 def invalid_stringified_return[**P]() -> "P":
     raise NotImplementedError
 
 def invalid_stringified_annotation[**P](
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     a: "P",
 ) -> None: ...
 def invalid_stringified_variable_annotation[**P](y: Any) -> None:
-    # error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+    # snapshot: invalid-type-form
     x: "P" = y
+```
 
+```snapshot
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a return type annotation
+  --> src/mdtest_snippet.py:41:43
+   |
+41 | def invalid_stringified_return[**P]() -> "P":
+   |                                           ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:46:9
+   |
+46 |     a: "P",
+   |         ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a type expression
+  --> src/mdtest_snippet.py:50:9
+   |
+50 |     x: "P" = y
+   |         ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+```
+
+```py
 class InvalidSpecializationTarget[**P]:
     attr: Callable[P, None]
 
 def invalid_specialization[**Q](
-    # error: [invalid-type-form] "Bare ParamSpec `Q` is not valid in this context"
+    # snapshot: invalid-type-form
     a: InvalidSpecializationTarget[[Q]],
-    # error: [invalid-type-form] "Bare ParamSpec `Q` is not valid in this context"
+    # snapshot: invalid-type-form
     b: InvalidSpecializationTarget[Q,],
 ) -> None: ...
+```
+
+```snapshot
+error[invalid-type-form]: Bare ParamSpec `Q` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:56:37
+   |
+56 |     a: InvalidSpecializationTarget[[Q]],
+   |                                     ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+
+error[invalid-type-form]: Bare ParamSpec `Q` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:58:36
+   |
+58 |     b: InvalidSpecializationTarget[Q,],
+   |                                    ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
 ```
 
 ## Validating `P.args` and `P.kwargs` usage
@@ -187,6 +401,25 @@ class Foo[**P]:
 
     # error: [invalid-paramspec] "`P.kwargs` is only valid for annotating `**kwargs` function parameters"
     kwargs: P.kwargs
+```
+
+Neither `P.args` nor `P.kwargs` can replace `P` in `Callable[P, None]` or `Concatenate[int, P]`,
+even if we give the component another name.
+
+```py
+from typing import Concatenate
+
+def invalid[**P](
+    f: Callable[P.args, None],  # error: [invalid-type-form]
+    g: Callable[Concatenate[int, P.kwargs], None],  # error: [invalid-type-arguments]
+) -> None:
+    Args = P.args
+    Keywords = P.kwargs
+
+    def nested(
+        f: Callable[Args, None],  # error: [invalid-type-form]
+        g: Callable[Concatenate[int, Keywords], None],  # error: [invalid-type-arguments]
+    ) -> None: ...
 ```
 
 The name of these parameters does not need to be `args` or `kwargs`, it's the annotated type to the
@@ -564,8 +797,6 @@ class Task[**P]:
 
 ## `ParamSpec` cannot specialize a `TypeVar`, and vice versa
 
-<!-- snapshot-diagnostics -->
-
 A `ParamSpec` is not a valid type argument for a regular `TypeVar`, and vice versa.
 
 ```py
@@ -578,12 +809,45 @@ class TypeVarAndParamSpec[T, **P]:
     attr: Callable[P, T]
 
 def f[**P, T]():
-    # error: [invalid-type-arguments] "ParamSpec `P` cannot be used to specialize type variable `T`"
+    # snapshot: invalid-type-arguments
     a: OnlyTypeVar[P]
 
-    # error: [invalid-type-arguments] "ParamSpec `P` cannot be used to specialize type variable `T`"
+    # snapshot: invalid-type-arguments
     b: TypeVarAndParamSpec[P, [int]]
+```
 
+```snapshot
+error[invalid-type-arguments]: ParamSpec `P` cannot be used to specialize type variable `T`
+  --> src/mdtest_snippet.py:11:20
+   |
+ 9 | def f[**P, T]():
+   |         - ParamSpec `P` defined here
+10 |     # snapshot: invalid-type-arguments
+11 |     a: OnlyTypeVar[P]
+   |                    ^
+   |
+  ::: src/mdtest_snippet.py:3:19
+   |
+ 3 | class OnlyTypeVar[T]:
+   |                   - Type variable `T` defined here
+
+error[invalid-type-arguments]: ParamSpec `P` cannot be used to specialize type variable `T`
+  --> src/mdtest_snippet.py:14:28
+   |
+14 |     b: TypeVarAndParamSpec[P, [int]]
+   |                            ^
+   |
+  ::: src/mdtest_snippet.py:6:27
+   |
+ 6 | class TypeVarAndParamSpec[T, **P]:
+   |                           - Type variable `T` defined here
+ 7 |     attr: Callable[P, T]
+ 8 |
+ 9 | def f[**P, T]():
+   |         - ParamSpec `P` defined here
+```
+
+```py
 class OnlyParamSpec[**P]:
     attr: Callable[P, None]
 
@@ -596,8 +860,16 @@ def func2[T](c: OnlyParamSpec[T], other: T):
 class ParamSpecAndTypeVar[**P, T]:
     attr: Callable[P, T]
 
-# error: [invalid-type-arguments] "Type argument for `ParamSpec` must be either a list of types, `ParamSpec`, `Concatenate`, or `...`"
+# snapshot: invalid-type-arguments
 def func3[T](c: ParamSpecAndTypeVar[T, int], other: T): ...
+```
+
+```snapshot
+error[invalid-type-arguments]: Type argument for `ParamSpec` must be either a list of types, `ParamSpec`, `Concatenate`, or `...`
+  --> src/mdtest_snippet.py:28:37
+   |
+28 | def func3[T](c: ParamSpecAndTypeVar[T, int], other: T): ...
+   |                                     ^
 ```
 
 ## Specialization when defaults are involved
@@ -722,7 +994,7 @@ reveal_type(with_empty())  # revealed: bytes
 reveal_type(with_empty(1))  # revealed: bytes
 ```
 
-A `ParamSpec` wrapper should preserve the combined callable's supported signatures.
+A `ParamSpec` wrapper preserves the combined callable's supported signatures.
 
 ```py
 def preserve[**P](callback: Callable[P, bytes]) -> Callable[P, bytes]:
@@ -730,11 +1002,24 @@ def preserve[**P](callback: Callable[P, bytes]) -> Callable[P, bytes]:
 
 reveal_type(callback)  # revealed: ((int, /) -> bytes) & ((str, /) -> bytes)
 preserved = preserve(callback)
-# TODO: ((int, /) -> bytes) & ((str, /) -> bytes)
-reveal_type(preserved)  # revealed: (int, /) -> bytes
+reveal_type(preserved)  # revealed: ((int, /) -> bytes) & ((str, /) -> bytes)
 preserved(1)
-# TODO: no error
-preserved("text")  # error: [invalid-argument-type]
+preserved("text")
+```
+
+`twice` returns a function that ignores its arguments and returns the original callback.
+
+```py
+def twice[**P](f: Callable[P, bytes]) -> Callable[P, Callable[P, bytes]]:
+    return lambda *args, **kwargs: f
+
+g = twice(callback)
+reveal_type(g(1)(2))  # revealed: bytes
+reveal_type(g("a")("b"))  # revealed: bytes
+
+# TODO: The returned callback should accept either argument type regardless of the first call.
+g(1)("b")  # error: [invalid-argument-type]
+g("a")(2)  # error: [invalid-argument-type]
 ```
 
 A `Concatenate` prefix is required for every signature in the result.
@@ -773,7 +1058,7 @@ run(accepts_object, 1)  # ok
 run(accepts_str, "text")
 ```
 
-A returned callback accepts either argument regardless of which one the outer call used.
+When we infer `P` from both consumers, the inner and outer calls can use different signatures.
 
 ```py
 def nested[**P](
@@ -937,7 +1222,6 @@ info: Function defined here
 14 | def forward[**P](left: Callable[P, None], right: Callable[P, None], /, *args: P.args, **kwargs: P.kwargs) -> None:
    |     ^^^^^^^                               ------------------------ Parameter declared here
 
-
 error[invalid-argument-type]: Argument to function `forward` is incorrect
   --> src/mdtest_snippet.py:24:32
    |
@@ -989,6 +1273,74 @@ forward(left, right, value=1)  # error: [invalid-argument-type]
 forward(left, right, value="bad")  # error: [invalid-argument-type]
 # error: [invalid-argument-type]
 forward(left, right, value=b"bad")  # error: [invalid-argument-type]
+```
+
+### Deferring a call to an overloaded callback
+
+Without a default, only the overload that can return `None` applies to the deferred lookup.
+
+```py
+from typing import Callable, Concatenate, overload
+
+@overload
+def lookup(key: str, /) -> str | None: ...
+@overload
+def lookup(key: str, default: str, /) -> str: ...
+def lookup(key: str, default: str | None = None, /) -> str | None:
+    return default
+
+def defer[**P, R](fn: Callable[Concatenate[str, P], R], /, *args: P.args, **kwargs: P.kwargs) -> Callable[[], R]:
+    return lambda: fn("missing", *args, **kwargs)
+
+reveal_type(defer(lookup)())  # revealed: str | None
+```
+
+The same applies to a bound method such as `dict.get`.
+
+```py
+values: dict[str, str] = {}
+reveal_type(defer(values.get)())  # revealed: str | None
+```
+
+### Binding a prefix of an overloaded callback
+
+After binding `n`, the callback still accepts `x` when its type is `Any` or omitted.
+
+```py
+from typing import Any, Callable, Concatenate, overload
+
+def bind[**P](f: Callable[Concatenate[int, P], None]) -> Callable[P, None]:
+    return lambda *args, **kwargs: f(0, *args, **kwargs)
+
+@overload
+def explicit(n: int, x: Any, /) -> None: ...
+@overload
+def explicit(n: int, /) -> None: ...
+def explicit(n: int, x: object = None, /) -> None: ...
+
+bind(explicit)(1)  # ok
+
+@overload
+def unannotated(n: int, x, /) -> None: ...
+@overload
+def unannotated(n: int, /) -> None: ...
+def unannotated(n: int, x: object = None, /) -> None: ...
+
+bind(unannotated)(1)  # ok
+```
+
+With `object`, both signatures are preserved.
+
+```py
+@overload
+def concrete(n: int, x: object, /) -> None: ...
+@overload
+def concrete(n: int, /) -> None: ...
+def concrete(n: int, x: object = None, /) -> None: ...
+
+bound = bind(concrete)
+bound()  # ok
+bound(1)  # ok
 ```
 
 ### Combined parameter lists with gradual forwarding
@@ -1869,6 +2221,27 @@ def apply[F, R](transform: Callable[[F], F | R], fn: F) -> F | R:
     return transform(fn)
 
 apply(run, lambda *args, **kwargs: 1)  # ok
+```
+
+### Result types of captured overloads
+
+Although `log` accepts any `int`, the wrapped one-argument overload preserves the literal type of
+its argument.
+
+```pyi
+from collections.abc import Callable
+from typing import overload
+
+type Flag = bool
+
+def wrap[**P, R](f: Callable[P, R], observe: Callable[[R], object]) -> Callable[P, R]: ...
+@overload
+def echo[V: (int, bool)](value: V, flag: Flag) -> V: ...
+@overload
+def echo[U: int](value: U) -> U: ...
+def log(value: int) -> None: ...
+
+reveal_type(wrap(echo, log)(True))  # revealed: Literal[True]
 ```
 
 ### A fixed type variable in the callback's parameter and return types
@@ -3335,6 +3708,129 @@ reveal_type(identity("hello"))  # revealed: Literal["hello"]
 
 reveal_type(pair(1, "a"))  # revealed: tuple[Literal[1], Literal["a"]]
 reveal_type(pair("x", 2.5))  # revealed: tuple[Literal["x"], float*]
+```
+
+### Preserving a constrained type variable
+
+When a decorator preserves a generic function's parameters, callers should still be able to
+specialize the function's constrained typevar. That choice should carry through to the return type,
+even if the decorator changes it.
+
+```py
+from typing import Callable
+
+def decorate[**P, R](fn: Callable[P, R]) -> Callable[P, R | None]:
+    return fn
+
+@decorate
+def identity[T: (int, str)](value: T) -> T:
+    return value
+
+# revealed: [T](value: T) -> T | None
+reveal_type(identity)
+# The argument selects int for T, and the decorator adds None to the return type.
+# revealed: int | None
+reveal_type(identity(1))
+```
+
+### Only some choices of a captured type variable are valid
+
+When we forward arguments to a generic factory and call the resulting callback, both calls can
+constrain the same typevar. We need to consider the forwarded arguments before choosing among the
+specializations that work for the callback.
+
+```py
+from typing import Callable
+
+def make[T: (int, float, str)](default: T | None = None) -> Callable[[T], T]:
+    return lambda value: value if default is None else default
+
+def invoke[**P, R](factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P.kwargs) -> R:
+    return factory(*args, **kwargs)(True)
+
+# The callback must accept True. This rules out str. With no default to
+# consider, we choose int, the narrower of the two remaining choices.
+# revealed: int
+reveal_type(invoke(make))
+
+# TODO(#30566): Infer float. Only float accepts both True and the forwarded default.
+# revealed: int
+reveal_type(invoke(make, 1.5))
+# TODO(#30566): Report missing-union-attribute.
+invoke(make, 1.5).bit_length()
+```
+
+### A parameter list captured in one union member
+
+When we match a generic callable against a union, a `ParamSpec` in one union member can capture the
+parameter list that binds a typevar. We still need to specialize that typevar when matching against
+a union member that doesn't capture it.
+
+```py
+from typing import Callable, overload
+
+class Echo:
+    def __call__[T: (str, bytes)](self, value: T) -> T:
+        return value
+
+@overload
+def as_callback[**Q, V](value: Callable[Q, V]) -> Callable[Q, V]: ...
+@overload
+def as_callback[V](value: V) -> Callable[[], V]: ...
+def as_callback(value: object) -> Callable[..., object]:
+    return value if callable(value) else lambda: value
+
+class Registry[**P, R]:
+    def __init__(self, adapt: Callable[[Echo], Callable[P, str] | Callable[..., R]]) -> None: ...
+    def record(self, value: R) -> None: ...
+
+# as_callback passes the Echo instance through unchanged. In Callable[P, str],
+# P captures the parameter list that binds T. In Callable[..., R], we need
+# R to include both str and bytes so we can record either result of __call__.
+registry = Registry(as_callback)
+registry.record("text")  # ok
+registry.record(b"data")  # ok
+registry.record(42)  # error: [invalid-argument-type]
+```
+
+### Calling and registering the same generic function
+
+Passing a generic function to another function can let a `ParamSpec` capture its parameter list.
+When we also call the generic function, we still need to specialize its typevars for that call.
+
+```py
+from typing import Callable
+
+class Registry[**Q, V]:
+    def __call__(self, fn: Callable[Q, V]) -> None: ...
+
+class Task[**P, R]:
+    def __init__(self, fn: Callable[P, R]) -> None:
+        self.fn = fn
+
+    def run[F, **A](
+        self,
+        item: F,
+        factory: Callable[A, Callable[[F], None]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> tuple[R, Callable[A, None]]:
+        def register(*args: A.args, **kwargs: A.kwargs) -> None:
+            factory(*args, **kwargs)(item)
+
+        return self.fn(*args, **kwargs), register
+
+def identity[T: (int, float)](value: T) -> T:
+    return value
+
+task = Task(identity)
+# We pass task.fn itself as the item to register. Registry's Q captures the
+# parameter list that binds T, but task.run also calls task.fn(1). Both int
+# and float accept 1, so we should infer the narrower int for that call.
+result, register = task.run(task.fn, Registry, 1)
+# revealed: int
+reveal_type(result)
 ```
 
 ### Chained decorators with generic functions

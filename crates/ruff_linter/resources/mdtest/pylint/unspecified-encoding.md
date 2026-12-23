@@ -47,11 +47,27 @@ builtins.open("data.bin", "rb")
 builtin_open("data.bin", mode="wb")
 ```
 
+## Python 3.15 and later
+
+Python 3.15 enables UTF-8 mode by default, so an implicit encoding no longer triggers this rule.
+
+```toml
+target-version = "py315"
+lint.select = ["PLW1514"]
+```
+
+```py
+from pathlib import Path
+
+open("data.txt")
+Path("data.txt").read_text()
+```
+
 ## Text file APIs
 
 ```toml
 lint.preview = false
-target-version = "py315"
+target-version = "py314"
 lint.select = ["PLW1514"]
 ```
 
@@ -95,7 +111,6 @@ help: Add explicit `encoding` argument
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `io.TextIOWrapper` without explicit `encoding` argument
   --> src/mdtest_snippet.py:10:1
    |
@@ -109,7 +124,6 @@ help: Add explicit `encoding` argument
 11 | # snapshot: unspecified-encoding
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `io.TextIOWrapper` without explicit `encoding` argument
   --> src/mdtest_snippet.py:12:1
@@ -125,7 +139,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `tempfile.NamedTemporaryFile` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:14:1
    |
@@ -139,7 +152,6 @@ help: Add explicit `encoding` argument
 15 | # snapshot: unspecified-encoding
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `tempfile.TemporaryFile` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:16:1
@@ -155,7 +167,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `codecs.open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:18:1
    |
@@ -169,7 +180,6 @@ help: Add explicit `encoding` argument
 19 | # snapshot: unspecified-encoding
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `tempfile.SpooledTemporaryFile` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:20:1
@@ -281,7 +291,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:56:1
    |
@@ -295,7 +304,6 @@ help: Add explicit `encoding` argument
 57 | # snapshot: unspecified-encoding
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:58:1
@@ -311,7 +319,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:62:1
    |
@@ -325,7 +332,6 @@ help: Add explicit `encoding` argument
 64 |     # comment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:67:1
@@ -341,7 +347,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:69:1
    |
@@ -355,7 +360,6 @@ help: Add explicit `encoding` argument
 71 | )
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:73:1
@@ -371,7 +375,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:79:1
    |
@@ -386,7 +389,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:81:1
    |
@@ -400,7 +402,6 @@ help: Add explicit `encoding` argument
 83 | )
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:85:1
@@ -450,7 +451,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `pathlib.Path(...).open` in text mode without explicit `encoding` argument
   --> src/mdtest_snippet.py:95:1
    |
@@ -465,7 +465,6 @@ help: Add explicit `encoding` argument
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW1514]: `pathlib.Path(...).read_text` without explicit `encoding` argument
   --> src/mdtest_snippet.py:97:8
    |
@@ -479,7 +478,6 @@ help: Add explicit `encoding` argument
 98 | # snapshot: unspecified-encoding
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `pathlib.Path(...).write_text` without explicit `encoding` argument
   --> src/mdtest_snippet.py:99:1
@@ -546,7 +544,6 @@ help: Add explicit `encoding` argument
 114 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW1514]: `pathlib.Path(...).open` in text mode without explicit `encoding` argument
    --> src/mdtest_snippet.py:124:10

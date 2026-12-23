@@ -41,7 +41,6 @@ space.
 α = 1
 # snapshot: empty-comment
 α#
-
 ```
 
 ```snapshot

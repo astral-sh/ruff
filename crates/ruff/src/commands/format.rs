@@ -11,11 +11,11 @@ use itertools::Itertools;
 use log::{error, warn};
 use rayon::iter::Either::{Left, Right};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
-use ruff_db::diagnostic::{
-    Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, Span,
+use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, Severity, Span};
+use ruff_linter::message::{
+    RenderContext, create_panic_diagnostic, diagnostic_display_config, render_diagnostics,
 };
-use ruff_linter::message::{RenderContext, create_panic_diagnostic, render_diagnostics};
-use ruff_linter::settings::types::OutputFormat;
+use ruff_linter::settings::types::{OutputFormat, PreviewMode};
 use ruff_markdown::{MarkdownResult, format_code_blocks};
 use ruff_notebook::NotebookIndex;
 use ruff_python_parser::ParseError;
@@ -208,7 +208,8 @@ pub(crate) fn format(
     if config_arguments.log_level > LogLevel::Silent && !mode.is_write() {
         let mut writer = BufWriter::new(stdout().lock());
         if mode.is_check() {
-            results.write_changed(&mut writer, output_format, &errors)?;
+            let preview = root_project.project.settings.formatter.preview.is_enabled();
+            results.write_changed(&mut writer, output_format, preview.into(), &errors)?;
         } else {
             results.write_diff(&mut writer)?;
         }
@@ -604,6 +605,7 @@ impl<'a> FormatResults<'a> {
         &self,
         f: &mut impl Write,
         output_format: OutputFormat,
+        preview: PreviewMode,
         errors: &[FormatCommandError],
     ) -> io::Result<()> {
         let mut notebook_index = errors
@@ -632,8 +634,7 @@ impl<'a> FormatResults<'a> {
             a.rendering_sort_key(&context)
                 .cmp(&b.rendering_sort_key(&context))
         });
-        let config = DisplayDiagnosticConfig::new("ruff")
-            .hide_severity(true)
+        let config = diagnostic_display_config(preview)
             .color(!cfg!(test) && colored::control::SHOULD_COLORIZE.should_colorize());
 
         render_diagnostics(f, output_format, &config, &context, &diagnostics)
@@ -1213,20 +1214,6 @@ pub(super) fn warn_incompatible_formatter_settings<'a>(
             );
         }
 
-        // Validate all rules that rely on custom indent widths.
-        if setting.linter.rules.any_enabled(&[
-            Rule::IndentationWithInvalidMultiple,
-            Rule::IndentationWithInvalidMultipleComment,
-        ]) && setting.formatter.indent_width.value() != 4
-        {
-            warn_user_once!(
-                "The `format.indent-width` option with a value other than 4 is incompatible with {invalid_indent:#} and {invalid_comment_indent:#}. We recommend disabling these rules when using the formatter, which enforces a consistent indentation width. Alternatively, set the `format.indent-width` option to `4`.",
-                invalid_indent = Rule::IndentationWithInvalidMultiple.name_and_code(),
-                invalid_comment_indent =
-                    Rule::IndentationWithInvalidMultipleComment.name_and_code()
-            );
-        }
-
         // Validate all rules that rely on quote styles.
         if setting
             .linter
@@ -1329,6 +1316,7 @@ mod tests {
     use insta::assert_snapshot;
 
     use ruff_db::panic::catch_unwind;
+    use ruff_linter::settings::types::{OutputFormat, PreviewMode};
     use ruff_linter::source_kind::{SourceError, SourceKind};
     use ruff_python_formatter::FormatModuleError;
     use ruff_python_parser::{ParseError, ParseErrorType};
@@ -1390,11 +1378,7 @@ mod tests {
 
         let results = FormatResults::new(&[], FormatMode::Check);
         let mut buf = Vec::new();
-        results.write_changed(
-            &mut buf,
-            ruff_linter::settings::types::OutputFormat::Full,
-            &errors,
-        )?;
+        results.write_changed(&mut buf, OutputFormat::Full, PreviewMode::Disabled, &errors)?;
 
         let mut settings = insta::Settings::clone_current();
         settings.add_filter(r"(Panicked at) [^:]+:\d+:\d+", "$1 <location>");

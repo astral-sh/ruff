@@ -47,7 +47,6 @@ help: Replace with `is None`
 6 |
   |
 
-
 error[FURB169]: When checking against `None`, use `is` instead of comparison with `type(None)`
  --> src/mdtest_snippet.py:8:1
   |
@@ -60,7 +59,6 @@ help: Replace with `is None`
 8 + foo is None
 9 |
   |
-
 
 error[FURB169]: When checking against `None`, use `is` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:11:1
@@ -75,7 +73,6 @@ help: Replace with `is None`
 12 |
    |
 
-
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:14:1
    |
@@ -89,7 +86,6 @@ help: Replace with `is not None`
 15 |
    |
 
-
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:17:1
    |
@@ -102,7 +98,6 @@ help: Replace with `is not None`
 17 + foo is not None
 18 |
    |
-
 
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:20:1
@@ -154,7 +149,6 @@ help: Replace with `is None`
 23 |
    |
 
-
 error[FURB169]: When checking against `None`, use `is` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:25:1
    |
@@ -168,7 +162,6 @@ help: Replace with `is None`
 26 |
    |
 
-
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:31:1
    |
@@ -181,7 +174,6 @@ help: Replace with `is not None`
 31 + foo is not None
 32 |
    |
-
 
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:34:1
@@ -241,7 +233,6 @@ help: Replace with `is None`
 40 |
    |
 
-
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:42:1
    |
@@ -264,7 +255,6 @@ help: Replace with `is not None`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB169]: When checking against `None`, use `is` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:49:1
    |
@@ -281,7 +271,6 @@ help: Replace with `is None`
 49 + (a := 1) is None
 50 |
    |
-
 
 error[FURB169]: When checking against `None`, use `is not` instead of comparison with `type(None)`
   --> src/mdtest_snippet.py:54:1

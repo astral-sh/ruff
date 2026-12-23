@@ -496,9 +496,7 @@ impl<'db> SemanticTokenVisitor<'db> {
                 }
             }
             DefinitionKind::Class(_) => Some((SemanticTokenType::Class, modifiers)),
-            DefinitionKind::TypeVar(_) | DefinitionKind::ParamSpec(_) => {
-                Some((SemanticTokenType::TypeParameter, modifiers))
-            }
+            DefinitionKind::TypeParam(_) => Some((SemanticTokenType::TypeParameter, modifiers)),
             DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(parameter)) => {
                 let parsed = parsed_module(db, definition.python_file(db));
                 let ty = parameter.node(&parsed.load(db)).inferred_type(&model);
@@ -901,11 +899,16 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
 
     fn visit_stmt(&mut self, stmt: &Stmt) {
         let expecting_docstring = self.expecting_docstring;
-        self.expecting_docstring = false;
+        // A string following an assignment can document it, even if the assignment
+        // itself is outside the requested range.
+        self.expecting_docstring = matches!(stmt, ast::Stmt::Assign(_) | ast::Stmt::AnnAssign(_));
         match stmt {
-            // These branches bypass `walk_stmt` and its range check. Unlike assignments,
-            // they never make the next statement eligible to be a docstring.
-            ast::Stmt::FunctionDef(_) | ast::Stmt::ClassDef(_) | ast::Stmt::ImportFrom(_)
+            // These branches bypass `walk_stmt` and its range check.
+            ast::Stmt::Assign(_)
+            | ast::Stmt::AnnAssign(_)
+            | ast::Stmt::FunctionDef(_)
+            | ast::Stmt::ClassDef(_)
+            | ast::Stmt::ImportFrom(_)
                 if !self.enter_node(stmt.into()).is_traverse() => {}
             ast::Stmt::FunctionDef(func) => {
                 // Visit decorator expressions
@@ -1070,7 +1073,6 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                 self.in_target_creating_definition = false;
 
                 self.visit_expr(&assignment.value);
-                self.expecting_docstring = true;
             }
             ast::Stmt::AnnAssign(assignment) => {
                 self.in_target_creating_definition = true;
@@ -1088,7 +1090,6 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                         self.visit_expr(value);
                     }
                 }
-                self.expecting_docstring = true;
             }
             ast::Stmt::For(for_stmt) => {
                 self.in_target_creating_definition = true;
@@ -1110,28 +1111,6 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                 }
 
                 self.visit_body(&with_stmt.body);
-            }
-            ast::Stmt::Try(try_stmt) => {
-                self.visit_body(&try_stmt.body);
-                for handler in &try_stmt.handlers {
-                    match handler {
-                        ast::ExceptHandler::ExceptHandler(except_handler) => {
-                            if let Some(expr) = &except_handler.type_ {
-                                self.visit_expr(expr);
-                            }
-                            if let Some(name) = &except_handler.name {
-                                self.add_token(
-                                    name.range(),
-                                    SemanticTokenType::Variable,
-                                    SemanticTokenModifier::DEFINITION,
-                                );
-                            }
-                            self.visit_body(&except_handler.body);
-                        }
-                    }
-                }
-                self.visit_body(&try_stmt.orelse);
-                self.visit_body(&try_stmt.finalbody);
             }
             ast::Stmt::Expr(expr) => {
                 if expecting_docstring && expr.value.is_string_literal_expr() {
@@ -1309,52 +1288,33 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
             SemanticTokenModifier::DEFINITION,
         );
 
-        // Visit bound expression (for TypeVar)
         // TODO: We don't call `walk_type_param` here, because, as of today (20th Oct 2025),
         // `walk_type_param` calls `visit_expr` instead of `visit_annotation`.
-        match type_param {
-            TypeParam::TypeVar(type_var) => {
-                if let Some(bound) = &type_var.bound {
-                    self.visit_annotation(bound);
-                }
-                if let Some(default) = &type_var.default {
-                    self.visit_annotation(default);
-                }
-            }
-            TypeParam::ParamSpec(param_spec) => {
-                if let Some(default) = &param_spec.default {
-                    self.visit_annotation(default);
-                }
-            }
-            TypeParam::TypeVarTuple(type_var_tuple) => {
-                if let Some(default) = &type_var_tuple.default {
-                    self.visit_annotation(default);
-                }
-            }
+        if let Some(bound) = type_param.bound() {
+            self.visit_annotation(bound);
+        }
+        if let Some(default) = type_param.default() {
+            self.visit_annotation(default);
         }
     }
 
-    fn visit_except_handler(&mut self, except_handler: &ast::ExceptHandler) {
-        match except_handler {
-            ast::ExceptHandler::ExceptHandler(handler) => {
-                // Visit the exception type expression if present
-                if let Some(type_expr) = &handler.type_ {
-                    self.visit_expr(type_expr);
-                }
-
-                // Handle the exception variable name (after "as")
-                if let Some(name) = &handler.name {
-                    self.add_token(
-                        name.range(),
-                        SemanticTokenType::Variable,
-                        SemanticTokenModifier::empty(),
-                    );
-                }
-
-                // Visit the handler body
-                self.visit_body(&handler.body);
-            }
+    fn visit_except_handler(&mut self, handler: &ast::ExceptHandler) {
+        // Visit the exception type expression if present
+        if let Some(type_expr) = &handler.type_ {
+            self.visit_expr(type_expr);
         }
+
+        // Handle the exception variable name (after "as")
+        if let Some(name) = &handler.name {
+            self.add_token(
+                name.range(),
+                SemanticTokenType::Variable,
+                SemanticTokenModifier::DEFINITION,
+            );
+        }
+
+        // Visit the handler body
+        self.visit_body(&handler.body);
     }
 
     fn visit_pattern(&mut self, pattern: &ast::Pattern) {
@@ -1374,44 +1334,22 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                     );
                 }
             }
-            ast::Pattern::MatchMapping(pattern_mapping) => {
-                // `**rest` can appear before or after the key-value pairs
-                // (the parser can produce either AST, but emits an
-                // invalid-syntax error for the former).
-                let rest_before_keys = pattern_mapping.rest.as_ref().filter(|rest| {
-                    pattern_mapping
-                        .keys
-                        .first()
-                        .is_some_and(|key| rest.start() < key.start())
-                });
-                let rest_after_keys = pattern_mapping.rest.as_ref().filter(|rest| {
-                    pattern_mapping
-                        .keys
-                        .first()
-                        .is_none_or(|key| rest.start() >= key.start())
-                });
-
-                if let Some(rest_name) = rest_before_keys {
-                    self.add_token(
-                        rest_name.range(),
-                        SemanticTokenType::Variable,
-                        SemanticTokenModifier::empty(),
-                    );
-                }
-
-                for (key, nested_pattern) in
-                    pattern_mapping.keys.iter().zip(&pattern_mapping.patterns)
-                {
-                    self.visit_expr(key);
-                    self.visit_pattern(nested_pattern);
-                }
-
-                if let Some(rest_name) = rest_after_keys {
-                    self.add_token(
-                        rest_name.range(),
-                        SemanticTokenType::Variable,
-                        SemanticTokenModifier::empty(),
-                    );
+            ast::Pattern::MatchMapping(mapping) => {
+                // `**rest` can appear before, between, or after the key-pattern pairs.
+                // The parser preserves source order but reports a syntax error if
+                // a pair follows `**rest`.
+                for item in &mapping.items {
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            self.visit_expr(key);
+                            self.visit_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(name) => self.add_token(
+                            name.range(),
+                            SemanticTokenType::Variable,
+                            SemanticTokenModifier::empty(),
+                        ),
+                    }
                 }
             }
             ast::Pattern::MatchStar(pattern_star) => {
@@ -2242,6 +2180,22 @@ def function2():
                 "Token at {:?} is outside requested range {:?}",
                 token.range(),
                 range
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_tokens_range_after_assignment() {
+        let docstring = r#""Attribute documentation.""#;
+        for assignment in ["x = 1\n", "x: int = 1\n"] {
+            let test = SemanticTokenTest::new(&format!("{assignment}{docstring}"));
+            let range = TextRange::at(assignment.text_len(), docstring.text_len());
+            let tokens = test.highlight_range(range);
+            assert_eq!(tokens.len(), 1);
+            assert!(
+                tokens[0]
+                    .modifiers
+                    .contains(SemanticTokenModifier::DOCUMENTATION)
             );
         }
     }
@@ -4235,9 +4189,9 @@ class BoundedContainer[T: int, U = str]:
         "Ts" @ 174..176: TypeParameter [definition]
         "args" @ 178..182: Parameter [definition]
         "tuple" @ 184..189: Class
-        "Ts" @ 191..193: Variable
+        "Ts" @ 191..193: TypeParameter
         "tuple" @ 199..204: Class
-        "Ts" @ 206..208: Variable
+        "Ts" @ 206..208: TypeParameter
         "args" @ 222..226: Parameter
         "func_paramspec" @ 266..280: Function [definition]
         "P" @ 283..284: TypeParameter [definition]

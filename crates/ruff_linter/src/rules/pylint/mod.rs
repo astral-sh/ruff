@@ -26,7 +26,6 @@ mod tests {
     )]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment.py"))]
     #[test_case(Rule::EmptyComment, Path::new("empty_comment_line_continuation.py"))]
-    #[test_case(Rule::ManualFromImport, Path::new("import_aliasing.py"))]
     #[test_case(Rule::ContinueInFinally, Path::new("continue_in_finally.py"))]
     #[test_case(
         Rule::ImportPrivateName,
@@ -43,7 +42,6 @@ mod tests {
         Path::new("invalid_characters.py")
     )]
     #[test_case(Rule::MagicValueComparison, Path::new("magic_value_comparison.py"))]
-    #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing.py"))]
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
     #[test_case(Rule::NonDecoratorClassmethod, Path::new("non_decorator_methods.py"))]
     #[test_case(Rule::NonDecoratorStaticmethod, Path::new("non_decorator_methods.py"))]

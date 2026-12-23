@@ -236,18 +236,25 @@ impl<'db> BinaryInferenceState<'db> {
                 result.add_in_place(*alternative);
             }
         }
-        let elements = elements.build();
-        // A fixed tuple containing Never can be inhabited by a subclass. Widening must not
-        // turn a nonempty tuple into `tuple[()]`, as `tuple[Never, ...]` would do.
-        let elements = if elements.is_never() {
-            Type::object()
-        } else {
-            elements
-        };
         result
-            .add(Type::homogeneous_tuple(db, env, elements))
+            .add(Type::homogeneous_tuple(db, env, elements.build()))
             .build()
     }
+}
+
+/// Whether a binary expression passes its type context to this operand.
+pub(super) fn operand_uses_context(expr: &ast::Expr) -> bool {
+    matches!(
+        expr,
+        ast::Expr::List(_)
+            | ast::Expr::Tuple(_)
+            | ast::Expr::Set(_)
+            | ast::Expr::Dict(_)
+            | ast::Expr::ListComp(_)
+            | ast::Expr::SetComp(_)
+            | ast::Expr::DictComp(_)
+            | ast::Expr::BinOp(_)
+    )
 }
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
@@ -351,18 +358,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // have any effect in this case, but it could in more complicated cases.
         // TODO: When we support passing `tcx` through generic method calls, we can remove this
         // special case and handle the relevant dunder method instead.
-        let operand_tcx = |expr: &ast::Expr| -> TypeContext<'db> {
-            match expr {
-                ast::Expr::List(_)
-                | ast::Expr::Tuple(_)
-                | ast::Expr::Set(_)
-                | ast::Expr::Dict(_)
-                | ast::Expr::ListComp(_)
-                | ast::Expr::SetComp(_)
-                | ast::Expr::DictComp(_) => tcx,
-                // Also pass `tcx` to nested binary expressions.
-                ast::Expr::BinOp(_) => tcx,
-                _ => TypeContext::default(),
+        let operand_tcx = |expr: &ast::Expr| {
+            if operand_uses_context(expr) {
+                tcx
+            } else {
+                TypeContext::default()
             }
         };
 
@@ -862,17 +862,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             .iter_element_types(db)
                             .chain(right_tuple.iter_element_types(db)),
                     );
-                    let elements = if elements.is_never() {
-                        Type::object()
-                    } else {
-                        elements
-                    };
                     return Some(Type::homogeneous_tuple(db, env, elements));
                 }
                 let tuple = TupleSpecBuilder::from(left_tuple.as_ref())
                     .concat(db, env, right_tuple.as_ref())
                     .build();
-                Some(Type::tuple(TupleType::new(db, env, &tuple)))
+                Some(Type::tuple(TupleType::new(db, env.program(db), tuple)))
             }
 
             (Type::Never, _, _) | (_, Type::Never, _) => Some(Type::Never),

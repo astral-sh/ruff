@@ -13,6 +13,7 @@ use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::{line_index, source_text};
 use ruff_python_ast::str::{Quote, TripleQuotes};
 use ruff_python_literal::escape::{AsciiEscape, UnicodeEscape};
+use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_source_file::LineColumn;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -29,7 +30,7 @@ use crate::types::generics::{GenericContext, Specialization, walk_specialization
 use crate::types::recursive::RecursiveType;
 use crate::types::signatures::{Parameter, Parameters, ParametersKind, Signature};
 use crate::types::tuple::{TupleSpec, VariableSegment};
-use crate::types::type_alias::QualifiedTypeAliasName;
+use crate::types::type_alias::{QualifiedTypeAliasName, walk_type_alias_arguments};
 use crate::types::typevar::BoundTypeVarIdentity;
 use crate::types::visitor::TypeVisitor;
 use crate::types::{
@@ -40,23 +41,21 @@ use crate::types::{
     visitor,
 };
 use ty_python_core::definition::Definition;
-use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, ScopeId};
+use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, ScopeId, ScopeKind};
 use ty_python_core::{SemanticIndex, semantic_index};
 
 /// Bound display expansion even when recursive specialization keeps changing the signature.
 const MAX_SIGNATURE_DISPLAY_DEPTH: usize = 4;
 const MAX_TUPLE_DISPLAY_ELEMENTS: usize = 256;
 
-/// A named item that can be either a class or a type alias.
-///
-/// This wrapper allows tracking both classes and type aliases together for
-/// disambiguation, since a class and type alias with the same name in different
-/// modules need to be distinguished in error messages.
+/// An item whose name may need qualification to distinguish it from another item
+/// in the same type display.
 #[derive(Clone, Copy, Debug)]
 enum NamedItem<'db> {
     Class(ClassLiteral<'db>),
     TypeAlias(TypeAliasType<'db>),
     Recursive(RecursiveType<'db>),
+    TypeVar(Definition<'db>, &'db str),
 }
 
 impl<'db> NamedItem<'db> {
@@ -70,6 +69,7 @@ impl<'db> NamedItem<'db> {
             (NamedItem::Recursive(left), NamedItem::Recursive(right)) => {
                 left.definition(db) == right.definition(db)
             }
+            (NamedItem::TypeVar(left, _), NamedItem::TypeVar(right, _)) => left == right,
             _ => false,
         }
     }
@@ -79,10 +79,15 @@ impl<'db> NamedItem<'db> {
             NamedItem::Class(class) => class.name(db),
             NamedItem::TypeAlias(type_alias) => type_alias.name(db),
             NamedItem::Recursive(recursive) => recursive.name(db),
+            NamedItem::TypeVar(_, name) => name,
         }
     }
 
-    fn qualified_name_components(self, db: &'db dyn Db) -> Vec<String> {
+    /// Return the displayed qualified name without the item's own name.
+    ///
+    /// A `T` defined in the class `pkg.sub` and one in the module `pkg.sub` both have
+    /// the prefix `pkg.sub`, so we need source locations to distinguish them.
+    fn qualified_name_prefix(self, db: &'db dyn Db) -> String {
         match self {
             NamedItem::Class(class) => class.qualified_name(db).components_excluding_self(),
             NamedItem::TypeAlias(type_alias) => {
@@ -92,7 +97,11 @@ impl<'db> NamedItem<'db> {
                 QualifiedTypeAliasName::new(db, recursive.definition(db), recursive.name(db))
                     .components_excluding_self()
             }
+            NamedItem::TypeVar(definition, _) => {
+                qualified_name_components_from_scope(db, definition.scope_id(db))
+            }
         }
+        .join(".")
     }
 }
 
@@ -135,12 +144,9 @@ pub struct DisplaySettings<'db> {
     multiline: bool,
     /// Whether callable signatures should include their definition name.
     signature_name_display: SignatureNameDisplay,
-    /// Class names that should be displayed fully qualified
+    /// Names that should be displayed fully qualified
     /// (e.g., `module.ClassName` instead of just `ClassName`)
     qualified: Rc<FxHashMap<&'db str, QualificationLevel>>,
-    /// Type alias names that should be displayed fully qualified
-    /// (e.g., `A.Alias` instead of just `Alias`)
-    qualified_type_aliases: Rc<FxHashMap<&'db str, QualificationLevel>>,
     /// Whether long unions and literals are displayed in full
     preserve_full_unions: bool,
     /// How numeric-tower unions should be displayed.
@@ -271,19 +277,6 @@ impl<'db> DisplaySettings<'db> {
         I: IntoIterator<Item = T>,
         T: Into<Type<'db>>,
     {
-        fn build_display_settings<'db>(
-            collector: &AmbiguousNameCollector<'_, 'db>,
-        ) -> DisplaySettings<'db> {
-            // Both classes and type aliases use the same qualification map since
-            // a class and type alias with the same name need to be disambiguated.
-            let qualification_map = Rc::new(collector.qualification_map());
-            DisplaySettings {
-                qualified: Rc::clone(&qualification_map),
-                qualified_type_aliases: qualification_map,
-                ..DisplaySettings::default()
-            }
-        }
-
         let collector = AmbiguousNameCollector {
             env,
             visited_types: RefCell::default(),
@@ -294,7 +287,10 @@ impl<'db> DisplaySettings<'db> {
             collector.visit_type(db, ty.into());
         }
 
-        build_display_settings(&collector)
+        DisplaySettings {
+            qualified: Rc::new(collector.qualification_map()),
+            ..DisplaySettings::default()
+        }
     }
 }
 
@@ -414,6 +410,13 @@ impl<'a, 'b, 'db> TypeWriter<'a, 'b, 'db> {
     /// Convenience for `with_detail(TypeDetail::Type(ty))`
     fn with_type<'c>(&'c mut self, ty: Type<'db>) -> TypeDetailGuard<'a, 'b, 'c, 'db> {
         self.with_detail(TypeDetail::Type(ty))
+    }
+
+    fn write_string_literal(&mut self, value: &str) -> fmt::Result {
+        UnicodeEscape::with_preferred_quote(value, Quote::Double)
+            .escape_for_display()
+            .str_repr(TripleQuotes::No)
+            .write(self)
     }
 
     fn set_invalid_type_annotation(&mut self) {
@@ -586,7 +589,7 @@ impl QualificationLevel {
     const fn from_ambiguity_state(state: &AmbiguityState) -> Option<Self> {
         match state {
             AmbiguityState::Unambiguous(_) => None,
-            AmbiguityState::RequiresFullyQualifiedName { .. } => Some(Self::ModuleName),
+            AmbiguityState::RequiresFullyQualifiedName(_) => Some(Self::ModuleName),
             AmbiguityState::RequiresFileAndLineNumber => Some(Self::FileAndLineNumber),
         }
     }
@@ -606,40 +609,38 @@ impl<'db> AmbiguousNameCollector<'_, 'db> {
     /// - Different qualified paths: `RequiresFullyQualifiedName`
     /// - Same qualified paths: `RequiresFileAndLineNumber`
     fn record(&self, db: &'db dyn Db, item: NamedItem<'db>) {
-        match self.names.borrow_mut().entry(item.name(db)) {
+        let mut names = self.names.borrow_mut();
+        let state = match names.entry(item.name(db)) {
             Entry::Vacant(entry) => {
                 entry.insert(AmbiguityState::Unambiguous(item));
+                return;
             }
-            Entry::Occupied(mut entry) => {
-                let value = entry.get_mut();
-                match value {
-                    AmbiguityState::Unambiguous(existing) => {
-                        if !existing.is_same_item(db, item) {
-                            let qualified_name_components = item.qualified_name_components(db);
-                            if existing.qualified_name_components(db) == qualified_name_components {
-                                *value = AmbiguityState::RequiresFileAndLineNumber;
-                            } else {
-                                *value = AmbiguityState::RequiresFullyQualifiedName {
-                                    item,
-                                    qualified_name_components,
-                                };
-                            }
-                        }
-                    }
-                    AmbiguityState::RequiresFullyQualifiedName {
-                        item: existing,
-                        qualified_name_components,
-                    } => {
-                        if !existing.is_same_item(db, item) {
-                            let new_components = item.qualified_name_components(db);
-                            if *qualified_name_components == new_components {
-                                *value = AmbiguityState::RequiresFileAndLineNumber;
-                            }
-                        }
-                    }
-                    AmbiguityState::RequiresFileAndLineNumber => {}
+            Entry::Occupied(entry) => entry.into_mut(),
+        };
+        match state {
+            AmbiguityState::Unambiguous(existing) => {
+                if existing.is_same_item(db, item) {
+                    return;
+                }
+                let existing_path = existing.qualified_name_prefix(db);
+                let path = item.qualified_name_prefix(db);
+                *state = if existing_path == path {
+                    AmbiguityState::RequiresFileAndLineNumber
+                } else {
+                    AmbiguityState::RequiresFullyQualifiedName(FxHashMap::from_iter([
+                        (existing_path, *existing),
+                        (path, item),
+                    ]))
+                };
+            }
+            AmbiguityState::RequiresFullyQualifiedName(by_path) => {
+                if let Some(existing) = by_path.insert(item.qualified_name_prefix(db), item)
+                    && !existing.is_same_item(db, item)
+                {
+                    *state = AmbiguityState::RequiresFileAndLineNumber;
                 }
             }
+            AmbiguityState::RequiresFileAndLineNumber => {}
         }
     }
 
@@ -673,10 +674,8 @@ enum AmbiguityState<'db> {
     /// The item can be displayed unambiguously using its unqualified name.
     Unambiguous(NamedItem<'db>),
     /// The item must be displayed using its fully qualified name to avoid ambiguity.
-    RequiresFullyQualifiedName {
-        item: NamedItem<'db>,
-        qualified_name_components: Vec<String>,
-    },
+    /// Keep every path so a later item can collide with any earlier definition.
+    RequiresFullyQualifiedName(FxHashMap<String, NamedItem<'db>>),
     /// Even the item's fully qualified name is not sufficient;
     /// we must also include the file and line number.
     RequiresFileAndLineNumber,
@@ -704,6 +703,11 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
             }
             Type::TypeAlias(type_alias) => self.record_type_alias(db, type_alias),
             Type::Recursive(recursive) => self.record(db, NamedItem::Recursive(recursive)),
+            Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) => {
+                if let Some(definition) = typevar.definition(db) {
+                    self.record(db, NamedItem::TypeVar(definition, typevar.name(db)));
+                }
+            }
             // Visit the class (as if it were a nominal-instance type)
             // rather than the protocol members, if it is a class-based protocol.
             // (For the purposes of displaying the type, we'll use the class name.)
@@ -722,6 +726,14 @@ impl<'db> TypeVisitor<'db> for AmbiguousNameCollector<'_, 'db> {
             }
             visitor::walk_non_atomic_type(db, t, self);
         }
+    }
+
+    fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        walk_type_alias_arguments(db, alias, self);
+    }
+
+    fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        walk_type_alias_arguments(db, alias, self);
     }
 
     fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
@@ -758,6 +770,16 @@ impl<'db> Type<'db> {
             env,
             settings,
         }
+    }
+
+    /// Display the value of a literal without the surrounding `Literal[...]`.
+    pub(super) fn display_literal_value_with<'env>(
+        self,
+        db: &'db dyn Db,
+        env: &'env ProgramEnvironment<'db>,
+        settings: DisplaySettings<'db>,
+    ) -> impl Display + 'env {
+        self.representation(db, env, settings)
     }
 
     fn representation<'env>(
@@ -862,6 +884,18 @@ fn fmt_file_location<'db>(
     write!(f, " @ {path}:{line}:{column}")
 }
 
+fn fmt_definition_location<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+    f: &mut TypeWriter<'_, '_, 'db>,
+) -> fmt::Result {
+    let offset = definition
+        .focus_range(db, &parsed_module(db, definition.python_file(db)).load(db))
+        .range()
+        .start();
+    fmt_file_location(db, definition.file(db), offset, f)
+}
+
 /// Returns the path from the module to the scope enclosing an item, excluding the item itself.
 ///
 /// This is the shared logic used by both [`QualifiedClassName`](super::class::QualifiedClassName)
@@ -878,10 +912,10 @@ pub(super) fn qualified_name_components_from_scope(
     let module_ast = parsed_module(db, file.python_file(db)).load(db);
     let index = semantic_index(db, file);
 
-    let mut name_parts: Vec<_> =
-        scope_name_components(&module_ast, index, enclosing_scope.file_scope_id(db))
-            .map(Cow::into_owned)
-            .collect();
+    let scope = enclosing_scope.file_scope_id(db);
+    let mut name_parts: Vec<String> = scope_name_components(&module_ast, index, scope)
+        .map(Cow::into_owned)
+        .collect();
 
     if let Some(module) = file_to_module(db, file.resolver_file(db)) {
         let module_name = module.name(db);
@@ -889,6 +923,11 @@ pub(super) fn qualified_name_components_from_scope(
     }
 
     name_parts.reverse();
+    // `scope_name_components` skips type parameter scopes. For `class C[T]`, include `C`
+    // when qualifying `T`. For members of `C`, the class scope already supplies its name.
+    if index.scope(scope).kind() == ScopeKind::TypeParams {
+        name_parts.push(enclosing_scope.name(db, &module_ast).to_owned());
+    }
     name_parts
 }
 
@@ -1063,7 +1102,7 @@ impl<'db> TypeAliasDisplay<'db> {
 
 impl<'db> FmtDetailed<'db> for TypeAliasDisplay<'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
-        let qualification_level = self.settings.qualified_type_aliases.get(self.name);
+        let qualification_level = self.settings.qualified.get(self.name);
 
         let ty = self.ty;
         if qualification_level.is_some() {
@@ -1074,16 +1113,7 @@ impl<'db> FmtDetailed<'db> for TypeAliasDisplay<'db> {
         }
 
         if qualification_level == Some(&QualificationLevel::FileAndLineNumber) {
-            let definition = self.definition;
-            let file = definition.file(self.db);
-            let offset = definition
-                .focus_range(
-                    self.db,
-                    &parsed_module(self.db, definition.python_file(self.db)).load(self.db),
-                )
-                .range()
-                .start();
-            fmt_file_location(self.db, file, offset, f)?;
+            fmt_definition_location(self.db, self.definition, f)?;
         }
         Ok(())
     }
@@ -1405,13 +1435,6 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
 
                 match bound_signatures.overloads.as_slice() {
                     [signature] => {
-                        let hide_unused_self =
-                            signature.should_hide_self_from_display(db, self.env);
-                        let type_parameters = DisplayOptionalGenericContext {
-                            generic_context: signature.generic_context.as_ref(),
-                            db,
-                            hide_unused_self,
-                        };
                         f.set_invalid_type_annotation();
                         f.write_str("bound method ")?;
                         DisplayMaybeParenthesizedType {
@@ -1433,10 +1456,7 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         }
                         f.write_char('.')?;
                         f.with_type(self.ty).write_str(function.name(db))?;
-                        type_parameters.fmt_detailed(f)?;
-                        signature
-                            .display_with(db, self.env, self.settings.disallow_signature_name())
-                            .fmt_detailed(f)
+                        signature.fmt_after_name(db, self.env, &self.settings, f)
                     }
                     signatures => {
                         // TODO: How to display overloads?
@@ -1692,14 +1712,7 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         .write_str(if boolean { "True" } else { "False" })
                 }
                 LiteralValueTypeKind::String(string) => {
-                    let escape =
-                        UnicodeEscape::with_preferred_quote(string.value(db), Quote::Double)
-                            .escape_for_display();
-                    write!(
-                        f.with_type(self.ty),
-                        "{}",
-                        escape.str_repr(TripleQuotes::No)
-                    )
+                    f.with_type(self.ty).write_string_literal(string.value(db))
                 }
                 // We used to return `str` as the type here because that feels generally more useful.
                 // However, the inconsistency between the type shown in the inlay hint and its hover, and the
@@ -1722,12 +1735,19 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         .enum_class(db)
                         .display_with(db, self.settings.clone())
                         .fmt_detailed(f)?;
-                    f.write_char('.')?;
-                    write!(
-                        f.with_type(Type::enum_literal(enum_literal)),
-                        "{}",
-                        enum_literal.name(db)
-                    )
+                    let ty = Type::enum_literal(enum_literal);
+                    let name = enum_literal.name(db);
+                    if is_identifier(name) {
+                        f.write_char('.')?;
+                        f.with_type(ty).write_str(name)
+                    } else {
+                        // `Color["not-green"]` looks up the member at runtime, but it isn't a
+                        // valid argument to `Literal` in a type annotation.
+                        f.set_invalid_type_annotation();
+                        f.write_char('[')?;
+                        f.with_type(ty).write_string_literal(name)?;
+                        f.write_char(']')
+                    }
                 }
             },
             Type::TypeVar(bound_typevar) => {
@@ -1890,6 +1910,18 @@ struct DisplayTuple<'a, 'db> {
 impl<'db> FmtDetailed<'db> for DisplayTuple<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
+        let display_bottom = |f: &mut TypeWriter<'_, '_, 'db>| {
+            f.with_type(Type::SpecialForm(SpecialFormType::Bottom))
+                .write_str("Bottom")?;
+            f.write_char('[')?;
+            TupleSpec::homogeneous(Type::any())
+                .display_with(db, self.env, self.settings.clone())
+                .fmt_detailed(f)?;
+            f.write_char(']')
+        };
+        if self.tuple.has_bottom_segment() && self.tuple.fixed_elements().len() == 0 {
+            return display_bottom(f);
+        }
         f.with_type(KnownClass::Tuple.to_class_literal(db, self.env))
             .write_str("tuple")?;
         f.write_char('[')?;
@@ -1932,6 +1964,10 @@ impl<'db> FmtDetailed<'db> for DisplayTuple<'_, 'db> {
                     f.write_str(", ")?;
                 }
                 match tuple.variable() {
+                    VariableSegment::Bottom => {
+                        f.write_char('*')?;
+                        display_bottom(f)?;
+                    }
                     VariableSegment::TypeVarTuple(typevar) => {
                         f.write_char('*')?;
                         Type::TypeVar(typevar)
@@ -2015,20 +2051,11 @@ impl<'db> FmtDetailed<'db> for DisplayOverloadLiteral<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
         let signature = self.literal.signature(db);
-        let hide_unused_self = signature.should_hide_self_from_display(db, self.env);
-        let type_parameters = DisplayOptionalGenericContext {
-            generic_context: signature.generic_context.as_ref(),
-            db,
-            hide_unused_self,
-        };
 
         f.set_invalid_type_annotation();
         f.write_str("def ")?;
         write!(f, "{}", self.literal.name(db))?;
-        type_parameters.fmt_detailed(f)?;
-        signature
-            .display_with(db, self.env, self.settings.disallow_signature_name())
-            .fmt_detailed(f)
+        signature.fmt_after_name(db, self.env, &self.settings, f)
     }
 }
 
@@ -2085,20 +2112,10 @@ impl<'db> FmtDetailed<'db> for DisplayFunctionType<'_, 'db> {
 
         match signature.overloads.as_slice() {
             [signature] => {
-                let hide_unused_self = signature.should_hide_self_from_display(db, self.env);
-
-                let type_parameters = DisplayOptionalGenericContext {
-                    generic_context: signature.generic_context.as_ref(),
-                    db,
-                    hide_unused_self,
-                };
                 f.set_invalid_type_annotation();
                 f.write_str("def ")?;
                 write!(f, "{}", self.ty.name(db))?;
-                type_parameters.fmt_detailed(f)?;
-                signature
-                    .display_with(db, self.env, settings.disallow_signature_name())
-                    .fmt_detailed(f)
+                signature.fmt_after_name(db, self.env, &settings, f)
             }
             signatures => {
                 // TODO: How to display overloads?
@@ -2588,6 +2605,28 @@ impl Display for DisplayCallableType<'_, '_> {
 }
 
 impl<'db> Signature<'db> {
+    /// Writes the type parameters and signature after the caller has written the function name.
+    fn fmt_after_name(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        settings: &DisplaySettings<'db>,
+        f: &mut TypeWriter<'_, '_, 'db>,
+    ) -> fmt::Result {
+        DisplayOptionalGenericContext {
+            generic_context: self.generic_context.as_ref(),
+            db,
+            hide_unused_self: self.should_hide_self_from_display(db, env),
+        }
+        .fmt_detailed(f)?;
+        if self.parameters().is_top() {
+            // The signature starts with `Top[` instead of an opening parenthesis.
+            f.write_str(": ")?;
+        }
+        self.display_with(db, env, settings.disallow_signature_name())
+            .fmt_detailed(f)
+    }
+
     /// Displays this signature with qualification inferred across all parameter and return types.
     ///
     /// For example, considering the annotations together keeps the two `float` classes distinct:
@@ -3860,21 +3899,14 @@ impl Display for DisplayTypeArray<'_, '_> {
     }
 }
 
-pub(crate) struct DisplayKnownInstanceRepr<'env, 'db> {
-    known_instance: KnownInstanceType<'db>,
-    db: &'db dyn Db,
-    env: &'env ProgramEnvironment<'db>,
-    settings: DisplaySettings<'db>,
-}
-
 impl<'db> KnownInstanceType<'db> {
-    pub(crate) fn display_with<'env>(
+    fn display_with<'env>(
         self,
         db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
-    ) -> DisplayKnownInstanceRepr<'env, 'db> {
-        DisplayKnownInstanceRepr {
+    ) -> DisplayKnownInstance<'env, 'db> {
+        DisplayKnownInstance {
             known_instance: self,
             db,
             env,
@@ -3883,16 +3915,23 @@ impl<'db> KnownInstanceType<'db> {
     }
 }
 
-impl Display for DisplayKnownInstanceRepr<'_, '_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.fmt_detailed(&mut TypeWriter::Formatter(f))
-    }
+/// The display of a known instance in diagnostics and editor features.
+///
+/// Don't use this display to infer the result of Python's `repr()`. For example, we display
+/// `Annotated` with a `<metadata>` placeholder because we store only the wrapped type.
+struct DisplayKnownInstance<'env, 'db> {
+    known_instance: KnownInstanceType<'db>,
+    db: &'db dyn Db,
+    env: &'env ProgramEnvironment<'db>,
+    settings: DisplaySettings<'db>,
 }
 
-impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
+impl<'db> FmtDetailed<'db> for DisplayKnownInstance<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
         let ty = Type::KnownInstance(self.known_instance);
+        let display_inner =
+            |inner: Type<'db>| inner.display_with(db, self.env, self.settings.clone());
         match self.known_instance {
             KnownInstanceType::SubscriptedProtocol(generic_context) => {
                 f.set_invalid_type_annotation();
@@ -3926,29 +3965,41 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
                     f.write_str("<type alias '")?;
                     f.with_type(ty).write_str(alias.name(db))?;
                     specialization
-                        .display_short(
-                            db,
-                            self.env,
-                            TupleSpecialization::No,
-                            DisplaySettings::default(),
-                        )
+                        .display_short(db, self.env, TupleSpecialization::No, self.settings.clone())
                         .fmt_detailed(f)?;
                     f.write_str("'>")
                 } else {
                     f.with_type(ty).write_str("TypeAliasType")
                 }
             }
-            // This is a legacy `TypeVar` _outside_ of any generic class or function, so we render
-            // it as an instance of `typing.TypeVar`. Inside of a generic class or function, we'll
-            // have a `Type::TypeVar(_)`, which is rendered as the typevar's name.
-            KnownInstanceType::TypeVar(typevar_instance) => {
-                if typevar_instance.kind(db).is_paramspec() {
-                    f.with_type(ty).write_str("ParamSpec")
-                } else if typevar_instance.kind(db).is_typevartuple() {
-                    f.with_type(ty).write_str("TypeVarTuple")
-                } else {
-                    f.with_type(ty).write_str("TypeVar")
+            // In the body of `def f[T](x: T)`, evaluating `T` gives the runtime object.
+            // We display it as `<TypeVar instance 'T'>`. We display the bound type of `x` via
+            // `Type::TypeVar` as `T@f`.
+            KnownInstanceType::TypeVar(typevar) => {
+                let class = self.known_instance.class(db);
+                f.set_invalid_type_annotation();
+                f.write_char('<')?;
+                f.with_type(class.to_class_literal(db, self.env))
+                    .write_str(class.name(self.env.python_version(db)))?;
+                f.write_str(" instance '")?;
+                let name = typevar.name(db);
+                let qualification = self.settings.qualified.get(name.as_str());
+                if qualification.is_some()
+                    && let Some(definition) = typevar.definition(db)
+                {
+                    for parent in qualified_name_components_from_scope(db, definition.scope_id(db))
+                    {
+                        write!(f, "{parent}.")?;
+                    }
                 }
+                f.with_type(ty).write_str(name)?;
+                f.write_str("'>")?;
+                if qualification == Some(&QualificationLevel::FileAndLineNumber)
+                    && let Some(definition) = typevar.definition(db)
+                {
+                    fmt_definition_location(db, definition, f)?;
+                }
+                Ok(())
             }
             KnownInstanceType::Deprecated(_) => f.write_str("warnings.deprecated"),
             KnownInstanceType::Field(field) => {
@@ -3961,7 +4012,7 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
 
                 if let Some(field_ty) = field_type {
                     f.write_char('[')?;
-                    write!(f.with_type(field_ty), "{}", field_ty.display(db, self.env))?;
+                    display_inner(field_ty).fmt_detailed(f)?;
                     f.write_char(']')?;
                 }
                 Ok(())
@@ -4016,7 +4067,7 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
                 f.write_str(" special-form")?;
                 if let Ok(ty) = union.union_type(db, self.env) {
                     f.write_str(" '")?;
-                    ty.display(db, self.env).fmt_detailed(f)?;
+                    display_inner(ty).fmt_detailed(f)?;
                     f.write_char('\'')?;
                 }
                 f.write_char('>')
@@ -4024,7 +4075,7 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
             KnownInstanceType::Literal(inner) => {
                 f.set_invalid_type_annotation();
                 f.write_str("<special-form '")?;
-                inner.inner(db).display(db, self.env).fmt_detailed(f)?;
+                display_inner(inner.inner(db)).fmt_detailed(f)?;
                 f.write_str("'>")
             }
             KnownInstanceType::Annotated(inner) => {
@@ -4033,7 +4084,7 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
                 f.with_type(Type::SpecialForm(SpecialFormType::Annotated))
                     .write_str("typing.Annotated")?;
                 f.write_char('[')?;
-                inner.inner(db).display(db, self.env).fmt_detailed(f)?;
+                display_inner(inner.inner(db)).fmt_detailed(f)?;
                 f.write_str(", <metadata>]'>")
             }
             KnownInstanceType::Callable(callable) => {
@@ -4057,7 +4108,7 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
                 f.with_type(KnownClass::Type.to_class_literal(db, self.env))
                     .write_str("type")?;
                 f.write_char('[')?;
-                inner.inner(db).display(db, self.env).fmt_detailed(f)?;
+                display_inner(inner.inner(db)).fmt_detailed(f)?;
                 f.write_str("]'>")
             }
             KnownInstanceType::LiteralStringAlias(_) => f
@@ -4079,7 +4130,7 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
             KnownInstanceType::FunctoolsPartial(partial) => {
                 f.write_str("partial[")?;
                 Type::Callable(partial.partial(db))
-                    .display_with(db, self.env, DisplaySettings::default().singleline())
+                    .display_with(db, self.env, self.settings.singleline())
                     .fmt_detailed(f)?;
                 f.write_str("]")
             }
@@ -4087,13 +4138,13 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
                 .with_type(KnownClass::Range.to_class_literal(db, self.env))
                 .write_str("range"),
             KnownInstanceType::FunctoolsPartialCall(partial) => Type::Callable(partial.partial(db))
-                .display_with(db, self.env, DisplaySettings::default().singleline())
+                .display_with(db, self.env, self.settings.singleline())
                 .fmt_detailed(f),
             KnownInstanceType::MethodWrapper(wrapper) => {
                 f.set_invalid_type_annotation();
                 f.write_str(wrapper.class(db).name(self.env.python_version(db)))?;
                 f.write_char('[')?;
-                wrapper.wrapped(db).display(db, self.env).fmt_detailed(f)?;
+                display_inner(wrapper.wrapped(db)).fmt_detailed(f)?;
                 f.write_char(']')
             }
         }

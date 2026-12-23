@@ -25,7 +25,6 @@ Module(
                     handlers: [],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             AnnAssign(
@@ -102,26 +101,24 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 97..113,
-                                node_index: NodeIndex(None),
-                                type_: None,
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 109..113,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 97..113,
+                            node_index: NodeIndex(None),
+                            type_: None,
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 109..113,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
             AnnAssign(

@@ -1,4 +1,4 @@
-use ruff_python_ast::{self as ast, ExceptHandler, Stmt};
+use ruff_python_ast::{ExceptHandler, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_text_size::Ranged;
@@ -17,26 +17,32 @@ use crate::codes::Category;
 ///
 /// ## Example
 /// ```python
-/// def squared(n):
+/// import logging
+///
+///
+/// def read_count(stream):
 ///     try:
-///         sqr = n**2
-///         return sqr
-///     except Exception:
-///         return "An exception occurred"
+///         return int(stream.readline())
+///     except ValueError:
+///         logging.warning("Invalid count")
 ///     finally:
-///         return -1  # Always returns -1.
+///         stream.close()
+///         return -1  # Overrides the parsed count.
 /// ```
 ///
 /// Use instead:
 /// ```python
-/// def squared(n):
+/// import logging
+///
+///
+/// def read_count(stream):
 ///     try:
-///         return_value = n**2
-///     except Exception:
-///         return_value = "An exception occurred"
+///         return int(stream.readline())
+///     except ValueError:
+///         logging.warning("Invalid count")
 ///     finally:
-///         return_value = -1
-///     return return_value
+///         stream.close()
+///     return -1
 /// ```
 ///
 /// ## References
@@ -64,10 +70,9 @@ pub(crate) fn return_in_try_except_finally(
     finalbody: &[Stmt],
 ) {
     let try_has_return = find_return(body).is_some();
-    let except_has_return = handlers.iter().any(|handler| {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { body, .. }) = handler;
-        find_return(body).is_some()
-    });
+    let except_has_return = handlers
+        .iter()
+        .any(|handler| find_return(&handler.body).is_some());
 
     if try_has_return || except_has_return {
         if let Some(finally_return) = find_return(finalbody) {

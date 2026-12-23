@@ -97,7 +97,6 @@ help: Replace `assertRaises` with `pytest.raises`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaises`
   --> src/mdtest_snippet.py:10:14
    |
@@ -115,7 +114,6 @@ help: Replace `assertRaises` with `pytest.raises`
 12 |             raise ValueError
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT027]: Use `pytest.raises` instead of unittest-style `failUnlessRaises`
   --> src/mdtest_snippet.py:14:14
@@ -135,7 +133,6 @@ help: Replace `failUnlessRaises` with `pytest.raises`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaisesRegex`
   --> src/mdtest_snippet.py:18:14
    |
@@ -154,7 +151,6 @@ help: Replace `assertRaisesRegex` with `pytest.raises`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaisesRegex`
   --> src/mdtest_snippet.py:22:14
    |
@@ -172,7 +168,6 @@ help: Replace `assertRaisesRegex` with `pytest.raises`
 24 |             raise ValueError("test")
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaisesRegex`
   --> src/mdtest_snippet.py:26:14
@@ -194,7 +189,6 @@ help: Replace `assertRaisesRegex` with `pytest.raises`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaisesRegex`
   --> src/mdtest_snippet.py:32:14
    |
@@ -215,7 +209,6 @@ help: Replace `assertRaisesRegex` with `pytest.raises`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaisesRegexp`
   --> src/mdtest_snippet.py:38:14
    |
@@ -234,7 +227,6 @@ help: Replace `assertRaisesRegexp` with `pytest.raises`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaises`
   --> src/mdtest_snippet.py:43:14
    |
@@ -242,14 +234,12 @@ error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaises`
    |              ^^^^^^^^^^^^^^^^^
 help: Replace `assertRaises` with `pytest.raises`
 
-
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaises`
   --> src/mdtest_snippet.py:47:14
    |
 47 |         with self.assertRaises(
    |              ^^^^^^^^^^^^^^^^^
 help: Replace `assertRaises` with `pytest.raises`
-
 
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaises`
   --> src/mdtest_snippet.py:55:13
@@ -305,7 +295,6 @@ help: Replace `assertRaises` with `pytest.raises`
 13 |             raise ValueError
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PT027]: Use `pytest.raises` instead of unittest-style `assertRaises`
   --> src/mdtest_snippet.py:17:14

@@ -53,7 +53,6 @@ help: Combine `with` statements
 4 |
   |
 
-
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
  --> src/mdtest_snippet.py:7:1
   |
@@ -73,7 +72,6 @@ help: Combine `with` statements
 10 |
    |
 
-
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:13:1
    |
@@ -82,7 +80,6 @@ error[SIM117]: Use a single `with` statement with multiple contexts instead of n
 15 | |     with B() as b:
    | |__________________^
 help: Combine `with` statements
-
 
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:19:1
@@ -213,7 +210,6 @@ help: Combine `with` statements
 7 |
   |
 
-
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:10:1
    |
@@ -239,7 +235,6 @@ help: Combine `with` statements
 14 +     print("hello")
 15 |
    |
-
 
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:18:1
@@ -302,7 +297,6 @@ help: Combine `with` statements
 29 +     print("hello")
 30 |
    |
-
 
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:33:1
@@ -371,7 +365,6 @@ with A() as a:
         f" something { my_dict["key"] } something else "
 
         f"foo {f"bar {x}"} baz"
-
 ```
 
 <!-- fmt:on -->
@@ -506,7 +499,6 @@ help: Combine `with` statements
 32 |
    |
 
-
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:36:5
    |
@@ -523,7 +515,6 @@ help: Combine `with` statements
 37 +         print(a, b, c)
 38 |
    |
-
 
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
   --> src/mdtest_snippet.py:42:5
@@ -638,7 +629,6 @@ help: Combine `with` statements
 6 +             async with D():
 7 +                 pass
   |
-
 
 error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
  --> src/mdtest_snippet.py:6:13

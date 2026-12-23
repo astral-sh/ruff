@@ -120,6 +120,9 @@ pub enum KnownClass {
     /// `django.forms.models.ModelForm`
     DjangoModelForm,
 
+    /// `rest_framework.serializers.ModelSerializer`
+    DjangoModelSerializer,
+
     /// `enum.auto`
     Auto,
     /// `enum.Enum`
@@ -166,6 +169,9 @@ pub enum KnownClass {
     PydanticBaseSettings,
     /// `pydantic_settings.main.SettingsConfigDict`
     PydanticSettingsConfigDict,
+
+    /// `_pytest._py.path.LocalPath`
+    PytestLocalPath,
 
     /// `_pytest.mark.structures._ParametrizeMarkDecorator`
     PytestParametrizeMarkDecorator,
@@ -248,6 +254,8 @@ pub enum KnownClass {
     AsyncIterator,
     /// `typing.Awaitable`
     Awaitable,
+    /// `typing.Coroutine`
+    Coroutine,
     /// `typing.Generator`
     Generator,
     /// `typing.Hashable`
@@ -266,8 +274,14 @@ pub enum KnownClass {
     ParamSpec,
     /// `typing._ProtocolMeta`
     ProtocolMeta,
+    /// `typing.AbstractSet`
+    AbstractSet,
+    /// `typing.MutableSet`
+    MutableSet,
     /// `typing.Sequence`
     Sequence,
+    /// `typing.MutableSequence`
+    MutableSequence,
     /// `typing._SpecialForm`
     SpecialForm,
     /// `typing.SupportsIndex`
@@ -384,6 +398,7 @@ impl KnownClass {
             | Self::NoneType
             | Self::SupportsKeysAndGetItem
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Deprecated
@@ -406,7 +421,10 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::ExtensionsTypeVar
@@ -438,6 +456,7 @@ impl KnownClass {
             | Self::DjangoDateField
             | Self::DjangoForeignKey
             | Self::DjangoModelForm
+            | Self::DjangoModelSerializer
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -445,6 +464,7 @@ impl KnownClass {
             | Self::PydanticSettingsConfigDict
             | Self::PydanticRootModel
             | Self::PydanticStrict
+            | Self::PytestLocalPath
             | Self::PytestParametrizeMarkDecorator
             | Self::SqlModelSqlModel => false,
         }
@@ -553,7 +573,10 @@ impl KnownClass {
             | Self::Iterator
             | Self::TyExtensionsIterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::SupportsKeysAndGetItem
@@ -561,6 +584,7 @@ impl KnownClass {
             | Self::Classmethod
             | Self::Super
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Deprecated
@@ -583,6 +607,7 @@ impl KnownClass {
             | Self::DjangoDateField
             | Self::DjangoForeignKey
             | Self::DjangoModelForm
+            | Self::DjangoModelSerializer
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -590,6 +615,7 @@ impl KnownClass {
             | Self::PydanticSettingsConfigDict
             | Self::PydanticRootModel
             | Self::PydanticStrict
+            | Self::PytestLocalPath
             | Self::PytestParametrizeMarkDecorator
             | Self::SqlModelSqlModel => Some(Truthiness::Ambiguous),
 
@@ -630,6 +656,7 @@ impl KnownClass {
             Self::AsyncGenerator => Properties::PROTOCOL,
             Self::AsyncIterator => Properties::PROTOCOL,
             Self::Awaitable => Properties::PROTOCOL,
+            Self::Coroutine => Properties::PROTOCOL,
             Self::Generator => Properties::PROTOCOL,
             Self::Hashable => Properties::PROTOCOL,
             Self::Iterable => Properties::PROTOCOL,
@@ -648,6 +675,7 @@ impl KnownClass {
             Self::NotImplementedType => Properties::SINGLETON,
 
             Self::ABCMeta => Properties::empty(),
+            Self::AbstractSet => Properties::empty(),
             Self::AsyncGeneratorType => Properties::empty(),
             Self::Auto => Properties::empty(),
             Self::BaseException => Properties::empty(),
@@ -672,6 +700,7 @@ impl KnownClass {
             Self::DjangoForeignKey => Properties::empty(),
             Self::DjangoModel => Properties::empty(),
             Self::DjangoModelForm => Properties::empty(),
+            Self::DjangoModelSerializer => Properties::empty(),
             Self::Enum => Properties::empty(),
             Self::EnumProperty => Properties::empty(),
             Self::EnumType => Properties::empty(),
@@ -705,6 +734,8 @@ impl KnownClass {
             Self::MethodWrapperType => Properties::empty(),
             Self::ModuleType => Properties::empty(),
             Self::MutableMapping => Properties::empty(),
+            Self::MutableSequence => Properties::empty(),
+            Self::MutableSet => Properties::empty(),
             Self::NewType => Properties::empty(),
             Self::Nonmember => Properties::empty(),
             Self::NotImplementedError => Properties::empty(),
@@ -720,6 +751,7 @@ impl KnownClass {
             Self::PydanticBaseSettings => Properties::empty(),
             Self::PydanticRootModel => Properties::empty(),
             Self::PydanticStrict => Properties::empty(),
+            Self::PytestLocalPath => Properties::empty(),
             Self::PytestParametrizeMarkDecorator => Properties::empty(),
             Self::Range => Properties::empty(),
             Self::Sentinel => Properties::empty(),
@@ -817,6 +849,7 @@ impl KnownClass {
             Self::Staticmethod => "staticmethod",
             Self::Classmethod => "classmethod",
             Self::Awaitable => "Awaitable",
+            Self::Coroutine => "Coroutine",
             Self::Generator => "Generator",
             Self::AsyncGenerator => "AsyncGenerator",
             Self::Deprecated => "deprecated",
@@ -880,7 +913,10 @@ impl KnownClass {
             Self::Iterator => "Iterator",
             Self::TyExtensionsIterator => "Iterator",
             Self::AsyncIterator => "AsyncIterator",
+            Self::AbstractSet => "AbstractSet",
+            Self::MutableSet => "MutableSet",
             Self::Sequence => "Sequence",
+            Self::MutableSequence => "MutableSequence",
             Self::Mapping => "Mapping",
             Self::MutableMapping => "MutableMapping",
             // For example, `typing.List` is defined as `List = _Alias()` in typeshed
@@ -913,6 +949,7 @@ impl KnownClass {
             Self::DjangoDateField => "DateField",
             Self::DjangoForeignKey => "ForeignKey",
             Self::DjangoModelForm => "ModelForm",
+            Self::DjangoModelSerializer => "ModelSerializer",
             Self::FactoryMetaClass => "FactoryMetaClass",
             Self::PydanticBaseModel => "BaseModel",
             Self::PydanticBaseSettings => "BaseSettings",
@@ -920,6 +957,7 @@ impl KnownClass {
             Self::PydanticSettingsConfigDict => "SettingsConfigDict",
             Self::PydanticRootModel => "RootModel",
             Self::PydanticStrict => "Strict",
+            Self::PytestLocalPath => "LocalPath",
             Self::PytestParametrizeMarkDecorator => "_ParametrizeMarkDecorator",
             Self::SqlModelSqlModel => "SQLModel",
         }
@@ -1219,6 +1257,14 @@ impl KnownClass {
         ConstraintSet::from_bool(constraints, self.is_subclass_of(db, env, other))
     }
 
+    /// Returns whether this class is provided by a third-party package.
+    pub(in crate::types) fn is_third_party(self) -> bool {
+        // The Python version only affects which of our bundled stubs defines
+        // a class (e.g. `typing` or `typing_extensions`).
+        self.canonical_module(PythonVersion::latest_ty())
+            .is_third_party()
+    }
+
     /// Return the module in which we should look up the definition for this class
     fn canonical_module(self, python_version: PythonVersion) -> KnownModule {
         match self {
@@ -1278,6 +1324,7 @@ impl KnownClass {
             | Self::GetSetDescriptorType => KnownModule::Types,
             Self::NoneType | Self::SupportsKeysAndGetItem => KnownModule::Typeshed,
             Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::SpecialForm
@@ -1286,7 +1333,10 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::ProtocolMeta
@@ -1357,6 +1407,7 @@ impl KnownClass {
             Self::DjangoField | Self::DjangoDateField => KnownModule::DjangoDbModelsFields,
             Self::DjangoForeignKey => KnownModule::DjangoDbModelsFieldsRelated,
             Self::DjangoModelForm => KnownModule::DjangoFormsModels,
+            Self::DjangoModelSerializer => KnownModule::RestFrameworkSerializers,
             Self::FactoryMetaClass => KnownModule::FactoryBase,
             Self::PydanticBaseModel => KnownModule::PydanticMain,
             Self::PydanticBaseSettings | Self::PydanticSettingsConfigDict => {
@@ -1365,6 +1416,7 @@ impl KnownClass {
             Self::PydanticConfigDict => KnownModule::PydanticConfig,
             Self::PydanticRootModel => KnownModule::PydanticRootModel,
             Self::PydanticStrict => KnownModule::PydanticTypes,
+            Self::PytestLocalPath => KnownModule::PytestPyPath,
             Self::PytestParametrizeMarkDecorator => KnownModule::PytestMarkStructures,
             Self::SqlModelSqlModel => KnownModule::SqlModelMain,
         }
@@ -1412,6 +1464,7 @@ impl KnownClass {
             "staticmethod" => &[Self::Staticmethod],
             "classmethod" => &[Self::Classmethod],
             "Awaitable" => &[Self::Awaitable],
+            "Coroutine" => &[Self::Coroutine],
             "Generator" => &[Self::Generator],
             "AsyncGenerator" => &[Self::AsyncGenerator],
             "deprecated" => &[Self::Deprecated],
@@ -1437,7 +1490,10 @@ impl KnownClass {
             "Iterator" => &[Self::Iterator, Self::TyExtensionsIterator],
             "AsyncIterable" => &[Self::TyExtensionsAsyncIterable],
             "AsyncIterator" => &[Self::AsyncIterator, Self::TyExtensionsAsyncIterator],
+            "AbstractSet" => &[Self::AbstractSet],
+            "MutableSet" => &[Self::MutableSet],
             "Sequence" => &[Self::Sequence],
+            "MutableSequence" => &[Self::MutableSequence],
             "Mapping" => &[Self::Mapping],
             "MutableMapping" => &[Self::MutableMapping],
             "ParamSpec" => &[Self::ParamSpec, Self::ExtensionsParamSpec],
@@ -1492,12 +1548,14 @@ impl KnownClass {
             "TestCase" => &[Self::UnittestTestCase],
             "Model" => &[Self::DjangoModel],
             "ModelForm" => &[Self::DjangoModelForm],
+            "ModelSerializer" => &[Self::DjangoModelSerializer],
             "BaseModel" => &[Self::PydanticBaseModel],
             "BaseSettings" => &[Self::PydanticBaseSettings],
             "ConfigDict" => &[Self::PydanticConfigDict],
             "SettingsConfigDict" => &[Self::PydanticSettingsConfigDict],
             "RootModel" => &[Self::PydanticRootModel],
             "Strict" => &[Self::PydanticStrict],
+            "LocalPath" => &[Self::PytestLocalPath],
             "_ParametrizeMarkDecorator" => &[Self::PytestParametrizeMarkDecorator],
             "SQLModel" => &[Self::SqlModelSqlModel],
             _ => return None,
@@ -1598,6 +1656,7 @@ impl KnownClass {
             | Self::TyExtensionsIterable
             | Self::TyExtensionsIterator
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Template
@@ -1609,6 +1668,7 @@ impl KnownClass {
             | Self::DjangoDateField
             | Self::DjangoForeignKey
             | Self::DjangoModelForm
+            | Self::DjangoModelSerializer
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -1616,6 +1676,7 @@ impl KnownClass {
             | Self::PydanticSettingsConfigDict
             | Self::PydanticRootModel
             | Self::PydanticStrict
+            | Self::PytestLocalPath
             | Self::PytestParametrizeMarkDecorator
             | Self::SqlModelSqlModel => module == self.canonical_module(python_version),
 
@@ -1633,7 +1694,10 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::ProtocolMeta
@@ -1884,6 +1948,7 @@ impl<'db> KnownClassLookupError<'db> {
 mod tests {
     use super::*;
     use crate::db::tests::{TestDbBuilder, setup_db};
+    use crate::types::ClassBase;
     use strum::IntoEnumIterator;
     use ty_module_resolver::resolve_module_confident;
     use ty_python_core::TestProgramDb as _;
@@ -2005,6 +2070,32 @@ mod tests {
                     "Unexpectedly fell back to `Unknown` for `{class:?}` on Python {version_added}"
                 );
             }
+        }
+    }
+
+    // `Type::is_coroutine` skips the MRO walk for known stdlib classes. If we add a
+    // `Coroutine` subclass to `KnownClass` without updating that shortcut,
+    // `unused-coroutine` will silently stop flagging instances of that class.
+    #[test]
+    fn known_class_coroutine_check_matches_mro() {
+        let db = TestDbBuilder::new()
+            .with_python_version(PythonVersion::latest_ty())
+            .build()
+            .expect("valid TestDb setup");
+        let env = db.program_environment();
+
+        for class in KnownClass::iter() {
+            if class.is_third_party() {
+                continue;
+            }
+
+            let literal = class.try_to_class_literal(&db, &env).unwrap();
+            let instance = Type::instance(&db, &env, literal.default_specialization(&db));
+            let coroutine_in_mro = literal
+                .iter_mro(&db, None)
+                .filter_map(ClassBase::into_class)
+                .any(|base| base.is_known(&db, KnownClass::Coroutine));
+            assert_eq!(instance.is_coroutine(&db), coroutine_in_mro, "{class:?}");
         }
     }
 }

@@ -9,7 +9,7 @@ exclude-newer-span = "P7D"
 [manifest]
 requirements = [
     { name = "rich" },
-    { name = "watchfiles", specifier = ">=1.1.0" },
+    { name = "watchfiles", specifier = ">=1.1" },
 ]
 
 [[package]]

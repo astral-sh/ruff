@@ -129,7 +129,6 @@ help: Replace with `not None`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[E711]: Comparison to `None` should be `cond is None`
  --> src/mdtest_snippet.py:3:13
   |
@@ -166,7 +165,6 @@ help: Replace with `cond is None`
 8 |     pass
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[E712]: Avoid equality comparisons to `False`; use `not None:` for false checks
  --> src/mdtest_snippet.py:7:4

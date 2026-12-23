@@ -32,7 +32,6 @@ help: Remove `Never`
 5 | # snapshot: never-union
   |
 
-
 error[RUF020]: `Union[NoReturn, T]` is equivalent to `T`
  --> src/mdtest_snippet.py:6:7
   |
@@ -69,7 +68,6 @@ help: Remove `Never`
 8 + int
 9 | # snapshot: never-union
   |
-
 
 error[RUF020]: `NoReturn | T` is equivalent to `T`
   --> src/mdtest_snippet.py:10:1
@@ -109,7 +107,6 @@ help: Remove `Never`
 14 | # snapshot: never-union
    |
 
-
 error[RUF020]: `Union[NoReturn, T]` is equivalent to `T`
   --> src/mdtest_snippet.py:13:32
    |
@@ -122,7 +119,6 @@ help: Remove `NoReturn`
 13 + Union[Union[Never, int], int]
 14 | # snapshot: never-union
    |
-
 
 error[RUF020]: `Union[NoReturn, T]` is equivalent to `T`
   --> src/mdtest_snippet.py:15:7
@@ -158,14 +154,12 @@ error[RUF020]: `Never | T` is equivalent to `T`
    |           ^^^^^
 help: Remove `Never`
 
-
 error[RUF020]: `Never | T` is equivalent to `T`
   --> src/mdtest_snippet.py:19:12
    |
 19 | y: (None | Never) | None
    |            ^^^^^
 help: Remove `Never`
-
 
 error[RUF020]: `Never | T` is equivalent to `T`
   --> src/mdtest_snippet.py:21:12
@@ -194,14 +188,12 @@ error[RUF020]: `Never | T` is equivalent to `T`
    |          ^^^^^
 help: Remove `Never`
 
-
 error[RUF020]: `Never | T` is equivalent to `T`
   --> src/mdtest_snippet.py:26:4
    |
 26 | b: Never | Never | None
    |    ^^^^^
 help: Remove `Never`
-
 
 error[RUF020]: `Never | T` is equivalent to `T`
   --> src/mdtest_snippet.py:26:12

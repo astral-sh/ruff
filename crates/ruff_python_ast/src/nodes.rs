@@ -24,7 +24,7 @@ use crate::str_prefix::{
 };
 use crate::{
     Expr, ExprRef, InterpolatedStringElement, LiteralExpressionRef, OperatorPrecedence, Pattern,
-    PythonVersion, Stmt, TypeParam, int,
+    PythonVersion, Stmt, int,
     name::Name,
     str::{Quote, TripleQuotes},
 };
@@ -2714,6 +2714,17 @@ pub enum Number {
     Complex { real: f64, imag: f64 },
 }
 
+impl Number {
+    /// Return `true` if `self` represents a number that compares equal to `0` at runtime.
+    pub fn is_equal_to_zero(&self) -> bool {
+        match self {
+            Number::Int(int) => *int == 0,
+            Number::Float(f) => *f == 0.0,
+            Number::Complex { real, imag } => *real == 0.0 && *imag == 0.0,
+        }
+    }
+}
+
 impl ExprName {
     pub fn id(&self) -> &Name {
         &self.id
@@ -3005,7 +3016,12 @@ pub struct Comprehension {
 /// See also [ExceptHandler](https://docs.python.org/3/library/ast.html#ast.ExceptHandler)
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct ExceptHandlerExceptHandler {
+pub struct ExceptHandler {
+    /// Whether this clause uses `except*`.
+    ///
+    /// Python requires all handlers in a `try` statement to agree. During error
+    /// recovery, each handler records what was written in its own header.
+    pub is_star: bool,
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
     pub type_: Option<Box<Expr>>,
@@ -3074,7 +3090,56 @@ pub struct MatchCase {
     pub body: Suite,
 }
 
+/// A key and its pattern, or the `**name` capture in a mapping pattern.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum MappingPatternItem {
+    KeyPatternPair { key: Expr, pattern: Pattern },
+    Rest(Identifier),
+}
+
+impl crate::PatternMatchMapping {
+    /// Iterates over key-pattern pairs in source order, skipping `**name` captures.
+    pub fn key_pattern_pairs(&self) -> impl DoubleEndedIterator<Item = (&Expr, &Pattern)> {
+        self.items.iter().filter_map(|item| match item {
+            MappingPatternItem::KeyPatternPair { key, pattern } => Some((key, pattern)),
+            MappingPatternItem::Rest(_) => None,
+        })
+    }
+
+    /// Returns the `**name` capture if it is the final item.
+    ///
+    /// This takes constant time. Use [`Self::find_rest`] to include misplaced captures.
+    pub fn rest(&self) -> Option<&Identifier> {
+        match self.items.last()? {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::KeyPatternPair { .. } => None,
+        }
+    }
+
+    /// Searches backward for the last `**name` capture, even if other items follow it.
+    ///
+    /// This can scan every item. For valid syntax, [`Self::rest`] gives the same result.
+    pub fn find_rest(&self) -> Option<&Identifier> {
+        self.items.iter().rev().find_map(|item| match item {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::KeyPatternPair { .. } => None,
+        })
+    }
+}
+
 impl Pattern {
+    /// Returns the name bound by this pattern itself, excluding nested patterns.
+    /// For a recovered mapping pattern, only the last `**name` binds.
+    pub fn capture_name(&self) -> Option<&Identifier> {
+        match self {
+            Self::MatchAs(pattern) => pattern.name.as_ref(),
+            Self::MatchStar(pattern) => pattern.name.as_ref(),
+            Self::MatchMapping(pattern) => pattern.find_rest(),
+            _ => None,
+        }
+    }
+
     /// Checks if the [`Pattern`] is an [irrefutable pattern].
     ///
     /// [irrefutable pattern]: https://peps.python.org/pep-0634/#irrefutable-case-blocks
@@ -3158,8 +3223,18 @@ pub enum IrrefutablePatternKind {
 pub struct PatternArguments {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub patterns: ThinVec<Pattern>,
-    pub keywords: Vec<PatternKeyword>,
+    /// Positional and keyword patterns in source order, including in recovered syntax.
+    pub items: Box<[PatternOrKeyword]>,
+}
+
+impl PatternArguments {
+    /// Iterates over positional patterns, including any that follow a keyword during error recovery.
+    pub fn iter_positionals(&self) -> impl DoubleEndedIterator<Item = &Pattern> {
+        self.items.iter().filter_map(|item| match item {
+            PatternOrKeyword::Pattern(pattern) => Some(pattern),
+            PatternOrKeyword::Keyword(_) => None,
+        })
+    }
 }
 
 /// An AST node to represent the keyword arguments to a [`crate::PatternMatchClass`], i.e., the
@@ -3175,72 +3250,88 @@ pub struct PatternKeyword {
     pub pattern: Pattern,
 }
 
-impl PatternArguments {
-    /// Returns an iterator over the patterns and keywords in source order.
-    pub fn iter_source_order(&self) -> PatternArgumentsSourceOrder<'_> {
-        PatternArgumentsSourceOrder {
-            patterns: &self.patterns,
-            keywords: &self.keywords,
-            next_pattern: 0,
-            next_keyword: 0,
+/// A positional pattern or a named attribute pattern in a class pattern.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum PatternOrKeyword {
+    Pattern(Pattern),
+    Keyword(PatternKeyword),
+}
+
+impl PatternOrKeyword {
+    /// Returns the nested pattern, regardless of whether it was passed by keyword.
+    pub const fn pattern(&self) -> &Pattern {
+        match self {
+            Self::Pattern(pattern) => pattern,
+            Self::Keyword(keyword) => &keyword.pattern,
         }
     }
 }
 
-/// The iterator returned by [`PatternArguments::iter_source_order`].
-#[derive(Clone)]
-pub struct PatternArgumentsSourceOrder<'a> {
-    patterns: &'a [Pattern],
-    keywords: &'a [PatternKeyword],
-    next_pattern: usize,
-    next_keyword: usize,
+/// A type parameter in a function, class, or type alias declaration.
+///
+/// Every type parameter has a name. In valid Python, only a `TypeVar` can have
+/// a bound or constraints. Since Python 3.13, all three kinds can have a default.
+///
+/// | Declaration              | `kind`         | `name` | `bound`  | `default`          |
+/// |--------------------------|----------------|--------|----------|--------------------|
+/// | `T: object = int`        | `TypeVar`      | `T`    | `object` | `int`              |
+/// | `*Ts = *tuple[int, str]` | `TypeVarTuple` | `Ts`   | `None`   | `*tuple[int, str]` |
+/// | `**P = [int, str]`       | `ParamSpec`    | `P`    | `None`   | `[int, str]`       |
+///
+/// See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub struct TypeParam {
+    pub range: TextRange,
+    pub node_index: AtomicNodeIndex,
+    pub kind: TypeParamKind,
+    pub name: Identifier,
+    /// The bound or constraints after `:`. During error recovery, the parser can
+    /// also preserve an invalid bound, e.g. `int` in `*Ts: int` or `**P: int`.
+    pub bound: Option<Box<Expr>>,
+    pub default: Option<Box<Expr>>,
 }
-
-/// An entry in the argument list of a class pattern.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum PatternOrKeyword<'a> {
-    Pattern(&'a Pattern),
-    Keyword(&'a PatternKeyword),
-}
-
-impl<'a> Iterator for PatternArgumentsSourceOrder<'a> {
-    type Item = PatternOrKeyword<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let pattern = self.patterns.get(self.next_pattern);
-        let keyword = self.keywords.get(self.next_keyword);
-
-        if let Some(pattern) = pattern
-            && keyword.is_none_or(|keyword| pattern.start() <= keyword.start())
-        {
-            self.next_pattern += 1;
-            Some(PatternOrKeyword::Pattern(pattern))
-        } else if let Some(keyword) = keyword {
-            self.next_keyword += 1;
-            Some(PatternOrKeyword::Keyword(keyword))
-        } else {
-            None
-        }
-    }
-}
-
-impl FusedIterator for PatternArgumentsSourceOrder<'_> {}
 
 impl TypeParam {
     pub const fn name(&self) -> &Identifier {
-        match self {
-            Self::TypeVar(x) => &x.name,
-            Self::ParamSpec(x) => &x.name,
-            Self::TypeVarTuple(x) => &x.name,
-        }
+        &self.name
     }
 
+    /// Returns the bound or constraints after `:`, if present.
+    ///
+    /// In valid Python, only a `TypeVar` can have a bound (`T: int`) or constraints
+    /// (`T: (int, str)`). During error recovery, the parser also preserves invalid
+    /// bounds on `*Ts` and `**P`.
+    pub fn bound(&self) -> Option<&Expr> {
+        self.bound.as_deref()
+    }
+
+    /// Returns the default after `=`, if present.
+    ///
+    /// Since Python 3.13, all three kinds can have a default, as in `T = int`,
+    /// `*Ts = *tuple[int, str]`, or `**P = [int, str]`.
     pub fn default(&self) -> Option<&Expr> {
-        match self {
-            Self::TypeVar(x) => x.default.as_deref(),
-            Self::ParamSpec(x) => x.default.as_deref(),
-            Self::TypeVarTuple(x) => x.default.as_deref(),
-        }
+        self.default.as_deref()
+    }
+}
+
+/// The kind of a type parameter in a declaration such as `class C[T, *Ts, **P]: ...`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum TypeParamKind {
+    /// A [type variable](https://docs.python.org/3/library/ast.html#ast.TypeVar) (`T`).
+    TypeVar,
+    /// A [type variable tuple](https://docs.python.org/3/library/ast.html#ast.TypeVarTuple) (`*Ts`).
+    TypeVarTuple,
+    /// A [parameter specification](https://docs.python.org/3/library/ast.html#ast.ParamSpec) (`**P`).
+    ParamSpec,
+}
+
+impl TypeParamKind {
+    /// Returns whether the type parameter is declared with `*` or `**`.
+    pub const fn is_variadic(self) -> bool {
+        matches!(self, Self::TypeVarTuple | Self::ParamSpec)
     }
 }
 
@@ -3921,10 +4012,6 @@ pub type Suite = ThinVec<Stmt>;
 
 pub type DecoratorList = ThinVec<Decorator>;
 
-pub type Patterns = ThinVec<Pattern>;
-
-pub type PatternKeys = ThinVec<Expr>;
-
 pub type ParameterWithDefaults = ThinVec<ParameterWithDefault>;
 
 /// The kind of escape command as defined in [IPython Syntax] in the IPython codebase.
@@ -4194,7 +4281,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<StmtClassDef>(), 80);
         assert_eq!(std::mem::size_of::<StmtTry>(), 64);
         assert_eq!(std::mem::size_of::<Mod>(), 32);
-        assert_eq!(std::mem::size_of::<Pattern>(), 72);
+        assert_eq!(std::mem::size_of::<Pattern>(), 64);
         assert_eq!(std::mem::size_of::<Parameters>(), 56);
         assert_eq!(std::mem::size_of::<Arguments>(), 32);
         assert_eq!(std::mem::size_of::<Expr>(), 56);

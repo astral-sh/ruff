@@ -167,7 +167,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `-=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:17:1
    |
@@ -182,7 +181,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `+=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:19:1
    |
@@ -196,7 +194,6 @@ help: Replace with augmented assignment
 20 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `|=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:21:1
@@ -248,7 +245,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `*=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:25:1
    |
@@ -262,7 +258,6 @@ help: Replace with augmented assignment
 26 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `*=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:27:1
@@ -278,7 +273,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `/=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:29:1
    |
@@ -292,7 +286,6 @@ help: Replace with augmented assignment
 30 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `//=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:31:1
@@ -308,7 +301,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `**=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:33:1
    |
@@ -322,7 +314,6 @@ help: Replace with augmented assignment
 34 | to_cube = 3**to_cube
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `**=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:36:1
@@ -375,7 +366,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `&=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:40:1
    |
@@ -389,7 +379,6 @@ help: Replace with augmented assignment
 41 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `|=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:42:1
@@ -405,7 +394,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `^=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:44:1
    |
@@ -419,7 +407,6 @@ help: Replace with augmented assignment
 45 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `<<=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:46:1
@@ -435,7 +422,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `>>=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:48:1
    |
@@ -450,7 +436,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `@=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:50:1
    |
@@ -464,7 +449,6 @@ help: Replace with augmented assignment
 51 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `+=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:52:1
@@ -512,7 +496,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `*=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:56:1
    |
@@ -526,7 +509,6 @@ help: Replace with augmented assignment
 57 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `*=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:58:1
@@ -542,7 +524,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `*=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:60:1
    |
@@ -556,7 +537,6 @@ help: Replace with augmented assignment
 61 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `*=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:63:1
@@ -676,7 +656,6 @@ help: Replace with augmented assignment
 77 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `+=` to perform an augmented assignment directly
   --> src/mdtest_snippet.py:80:1
@@ -839,7 +818,6 @@ help: Replace with augmented assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR6104]: Use `+=` to perform an augmented assignment directly
    --> src/mdtest_snippet.py:106:1
     |
@@ -857,7 +835,6 @@ help: Replace with augmented assignment
 107 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR6104]: Use `+=` to perform an augmented assignment directly
    --> src/mdtest_snippet.py:111:1

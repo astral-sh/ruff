@@ -80,10 +80,15 @@ impl<'a> Queue<'a> for PrintQueue<'a> {
         let elements = self.element_slices.last_mut()?;
         elements.next().or_else(
             #[cold]
-            || {
+            || loop {
+                // Popping the last element of a slice leaves the exhausted slice
+                // on the stack. Another slice can be pushed on top of it before
+                // the next pop, so multiple consecutive slices may be exhausted.
                 self.element_slices.pop();
                 let elements = self.element_slices.last_mut()?;
-                elements.next()
+                if let Some(element) = elements.next() {
+                    return Some(element);
+                }
             },
         )
     }
@@ -94,11 +99,7 @@ impl<'a> Queue<'a> for PrintQueue<'a> {
 
         slice.as_slice().first().or_else(
             #[cold]
-            || {
-                slices
-                    .next()
-                    .and_then(|next_elements| next_elements.as_slice().first())
-            },
+            || slices.find_map(|slice| slice.as_slice().first()),
         )
     }
 
@@ -150,12 +151,11 @@ impl<'a> Queue<'a> for FitsQueue<'a, '_> {
         self.queue.pop().or_else(
             #[cold]
             || {
-                if let Some(next_slice) = self.rest_elements.next_back() {
-                    self.queue.extend_back(next_slice.as_slice());
-                    self.queue.pop()
-                } else {
-                    None
-                }
+                let next_slice = self
+                    .rest_elements
+                    .rfind(|slice| !slice.as_slice().is_empty())?;
+                self.queue.extend_back(next_slice.as_slice());
+                self.queue.pop()
             },
         )
     }
@@ -164,11 +164,11 @@ impl<'a> Queue<'a> for FitsQueue<'a, '_> {
         self.queue.top_with_interned().or_else(
             #[cold]
             || {
-                if let Some(next_elements) = self.rest_elements.as_slice().last() {
-                    next_elements.as_slice().first()
-                } else {
-                    None
-                }
+                self.rest_elements
+                    .as_slice()
+                    .iter()
+                    .rev()
+                    .find_map(|slice| slice.as_slice().first())
             },
         )
     }
@@ -328,7 +328,22 @@ mod tests {
     use crate::FormatElement;
     use crate::format_element::LineMode;
     use crate::prelude::Tag;
-    use crate::printer::queue::{PrintQueue, Queue};
+    use crate::printer::queue::{FitsQueue, PrintQueue, Queue};
+
+    #[test]
+    fn skip_multiple_exhausted_slices() {
+        let mut queue = PrintQueue::new(&[FormatElement::Space]);
+        for _ in 0..2 {
+            queue.push(&FormatElement::Tag(Tag::StartEntry));
+            assert_eq!(queue.pop(), Some(&FormatElement::Tag(Tag::StartEntry)));
+        }
+
+        let mut fits = FitsQueue::new(&queue, Vec::new());
+        assert_eq!(fits.top(), Some(&FormatElement::Space));
+        assert_eq!(fits.pop(), Some(&FormatElement::Space));
+        assert_eq!(queue.top(), Some(&FormatElement::Space));
+        assert_eq!(queue.pop(), Some(&FormatElement::Space));
+    }
 
     #[test]
     fn extend_back_pop_last() {

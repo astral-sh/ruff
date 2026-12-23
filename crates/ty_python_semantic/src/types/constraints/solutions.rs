@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use crate::types::constraints::paths::PathAssignments;
-use crate::types::constraints::sequents::SequentMap;
+use crate::types::constraints::sequents::{CachedDiagram, SequentMap};
 use crate::types::constraints::support::Support;
 use crate::types::constraints::variables::{
     AtomicConstraint, ConcreteEquivalenceBound, Constraint, ConstraintProvenance,
@@ -17,9 +17,10 @@ use crate::types::constraints::variables::{
 use crate::types::constraints::{
     ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, BoundedSolutionLimits,
     CandidateSearch, CandidateSolution, CandidateSolutions, CandidateTypeVarSolution,
-    CandidateTypeVarSolver, ConstraintFailureEvidence, ConstraintSetStorage, EvidenceSource,
-    InteriorNodeData, Node, NodeId, ProjectionError, SolutionContext, SolutionValidity,
-    SolutionViolation, SolutionViolationKind, continue_if_ok,
+    CandidateTypeVarSolver, ConstraintFailureEvidence, ConstraintSetStorage,
+    DeclaredConstraintSolution, EvidenceSource, InteriorNodeData, Node, NodeId, ProjectionError,
+    SolutionContext, SolutionDependencies, SolutionValidity, SolutionViolation,
+    SolutionViolationKind, continue_if_ok,
 };
 use crate::types::typevar::{TypeVarBoundOrConstraints, TypeVarConstraints, TypeVarSet};
 use crate::types::visitor::any_over_type_expanding_aliases;
@@ -29,7 +30,7 @@ use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
 type ProcessNode<'a, 'db, 'budget, B, R> = dyn Fn(
         &mut SolutionWalker<'db, 'budget>,
         &mut ConstraintSetStorage<'db>,
-        &mut PathAssignments,
+        &mut PathAssignments<'db>,
         Polarity,
         NodeId,
     ) -> ControlFlow<B, R>
@@ -38,7 +39,7 @@ type ProcessNode<'a, 'db, 'budget, B, R> = dyn Fn(
 type ProcessSatisfied<'a, 'db, 'budget, B> = dyn Fn(
         &mut SolutionWalker<'db, 'budget>,
         &mut ConstraintSetStorage<'db>,
-        &mut PathAssignments,
+        &mut PathAssignments<'db>,
     ) -> ControlFlow<B>
     + 'a;
 
@@ -79,18 +80,37 @@ impl Break {
 }
 
 pub(super) struct SolutionWalker<'db, 'budget> {
+    /// The source order of any constraints we encounter during this walk. This
+    /// determines the order of the bounds within each candidate solution, the
+    /// order of elements of any union or intersection types we construct within
+    /// those bounds, and the order of the candidate solutions themselves.
+    ///
+    /// We determine the source order of the original BDD constraints before
+    /// walking any paths. A derived constraint inherits its source order from
+    /// the constraint that triggered its derivation, so that related constraints,
+    /// and the resulting types, appear near each other.
+    ///
+    /// TODO: Can we also determine the source order of validity constraints
+    /// before walking any paths? Currently their source order depends on when
+    /// we first visit them, which means that pruning a validation on one path
+    /// can affect the order of solutions on another. Decoupling source order
+    /// from traversal order would let us remove `record_skipped_choice`.
     source_orders: FxIndexSet<AtomicConstraintId>,
     /// The root of the relation. Used to recover the original upper bounds for diagnostics,
     /// since derived bounds can obscure the original evidence.
     original_node: NodeId,
     inferable: TypeVarSet<'db>,
+    /// Start each path's capture search here. `inferable` also includes typevars
+    /// captured on other paths.
+    requested_typevars: TypeVarSet<'db>,
     context: SolutionContext<'budget, 'db>,
     /// Number of valid candidates still needed, if the caller can stop early.
     remaining_valid: Option<usize>,
     /// How many rejected paths can be rechecked within the traversal budget.
     remaining_failed_paths: Option<usize>,
 
-    declared_constraint_solutions: FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>>,
+    declared_constraint_solutions:
+        FxHashMap<BoundTypeVarIdentity<'db>, DeclaredConstraintSolution<'db>>,
 
     /// Different paths often share atoms. Cache only facts that are independent
     /// of the path, and compute them lazily so pruned paths do no extra work.
@@ -138,17 +158,17 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         inferable: TypeVarSet<'db>,
         context: SolutionContext<'budget, 'db>,
         original_node: NodeId,
-    ) -> (Self, PathAssignments) {
+    ) -> (Self, PathAssignments<'db>) {
         // Sequent discovery must also happen in source order. Sorting the collected paths is
         // too late: sequent pairs are not commutative, and TDD traversal order can otherwise
         // discard gradual evidence before solution extraction.
         let path = original_node.path_assignments(db, env, storage, &source_orders);
         let captures = inferable.captured_typevars(db, storage, || path.discovered_constraints());
-        let inferable = inferable.merge(db, captures);
         let walker = Self {
             source_orders,
             original_node,
-            inferable,
+            requested_typevars: inferable,
+            inferable: inferable.merge(db, captures),
             context,
             remaining_valid: None,
             remaining_failed_paths: None,
@@ -188,21 +208,26 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         atoms: &[AtomicConstraintId],
     ) -> ControlFlow<ProjectionError, bool> {
+        for atom in atoms {
+            // With only negative assignments, no pair implication can fire.
+            if !continue_if_ok(path.assume(
+                db,
+                env,
+                storage,
+                self.inferable,
+                atom.when_false(),
+                self.unspecialized_type_var_policy,
+                None,
+                self.context.limits.construction,
+            ))? {
+                return ControlFlow::Continue(false);
+            }
+        }
         ControlFlow::Continue(
-            atoms.iter().all(|atom| {
-                path.assume(
-                    db,
-                    env,
-                    storage,
-                    self.inferable,
-                    atom.when_false(),
-                    self.unspecialized_type_var_policy,
-                )
-            }) && self
-                .pending_candidate_solution(db, env, storage, path, None)?
+            self.pending_candidate_solution(db, env, storage, path, None)?
                 .is_some(),
         )
     }
@@ -212,7 +237,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
     ) -> ControlFlow<ProjectionError, bool> {
         let node = self.original_node;
@@ -240,7 +265,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         all_typevars: Option<&Support>,
         polarity: Polarity,
         node: NodeId,
@@ -378,7 +403,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
         node: NodeId,
         validations: Option<&Validations<'db>>,
@@ -413,6 +438,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             path,
             polarity,
             node,
+            None,
             &|this, storage, path, polarity, child| {
                 this.visit_node_inner(db, env, storage, path, polarity, child, validations)
             },
@@ -424,7 +450,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         validations: Option<&Validations<'db>>,
     ) -> ControlFlow<ProjectionError> {
         let initially_pending = self.pending.len();
@@ -473,7 +499,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
         node: NodeId,
         validations: Option<&Validations<'db>>,
@@ -500,7 +526,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
         node: NodeId,
         validations: Option<&Validations<'db>>,
@@ -554,6 +580,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 path,
                 polarity,
                 node,
+                None,
                 &|this, storage, path, polarity, child| {
                     this.node_is_satisfiable_on_path_inner(
                         db,
@@ -575,7 +602,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
     }
 
     fn explored_node_key(
-        path: &PathAssignments,
+        path: &PathAssignments<'db>,
         polarity: Polarity,
         node: NodeId,
     ) -> ExploredNodeKey {
@@ -597,9 +624,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
         node: NodeId,
+        derived_fuel: Option<u16>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
         let interior = storage.interior_node_data(node);
@@ -614,6 +642,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 polarity,
                 interior,
                 AtomicConstraintId(constraint_id),
+                derived_fuel,
                 process_node,
             ),
         }
@@ -625,10 +654,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
         interior: InteriorNodeData,
         constraint: AtomicConstraintId,
+        derived_fuel: Option<u16>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
         debug_assert!(
@@ -658,6 +688,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             polarity,
             constraint.when_true(),
             if_true,
+            derived_fuel,
             process_node,
         )?;
 
@@ -670,6 +701,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 polarity,
                 constraint.when_unconstrained(),
                 interior.if_uncertain,
+                derived_fuel,
                 process_node,
             )?;
         }
@@ -691,6 +723,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             polarity,
             constraint.when_false(),
             if_false,
+            derived_fuel,
             process_node,
         )?;
 
@@ -699,15 +732,16 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
     /// Visits one of the outgoing edges from a BDD node.
     #[expect(clippy::too_many_arguments)]
-    fn visit_atomic_edge<B>(
+    fn visit_atomic_edge<B: From<ProjectionError>>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         polarity: Polarity,
         assignment: Assignment<AtomicConstraintId>,
         child: NodeId,
+        derived_fuel: Option<u16>,
         process_node: &ProcessNode<'_, 'db, 'budget, B, ()>,
     ) -> ControlFlow<B> {
         // Don't bother adding the assignment and checking the sequent map if the edge takes us to
@@ -718,6 +752,28 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             return ControlFlow::Continue(());
         }
 
+        self.visit_assignment(
+            db,
+            env,
+            storage,
+            path,
+            assignment,
+            derived_fuel,
+            &|this, storage, path| process_node(this, storage, path, polarity, child),
+        )
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn visit_assignment<B: From<ProjectionError>>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &mut PathAssignments<'db>,
+        assignment: Assignment<AtomicConstraintId>,
+        derived_fuel: Option<u16>,
+        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
+    ) -> ControlFlow<B> {
         path.walk_edge(
             db,
             env,
@@ -725,20 +781,193 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             self.inferable,
             assignment,
             self.unspecialized_type_var_policy,
-            |storage, path, _new_range, found_conflict| {
-                if found_conflict {
+            derived_fuel,
+            self.context.limits.construction,
+            |storage, path, extension| {
+                let Some(extension) = extension else {
                     return ControlFlow::Continue(());
-                }
-                process_node(self, storage, path, polarity, child)
+                };
+                self.visit_implied_diagrams(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    extension.diagrams,
+                    process_satisfied,
+                )
             },
         )
+    }
+
+    /// Returns whether we can reach the `true` terminal of `diagram` using only what
+    /// we already know about its atoms on the current path.
+    ///
+    /// We can always follow an `if_uncertain` edge. We can follow a guarded edge only
+    /// if the path establishes the corresponding assignment. Otherwise we may still
+    /// satisfy the diagram by adding assignments.
+    fn already_satisfied(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &PathAssignments<'db>,
+        diagram: &CachedDiagram<'db>,
+    ) -> ControlFlow<ProjectionError, bool> {
+        let mut pending = SmallVec::<[_; 4]>::from_slice(&[diagram.constraints.node]);
+        let mut seen = FxHashSet::default();
+        while let Some(node) = pending.pop() {
+            self.context.limits.visit_node()?;
+            match node {
+                ALWAYS_TRUE => return ControlFlow::Continue(true),
+                ALWAYS_FALSE => continue,
+                _ if !seen.insert(node) => continue,
+                _ => {}
+            }
+            let interior = diagram.constraints.interior(node);
+            pending.push(interior.if_uncertain);
+            let post = diagram.atom(interior.constraint);
+            if let Some(value) = path.assigned_value(storage, post) {
+                pending.push(if value {
+                    interior.if_true
+                } else {
+                    interior.if_false
+                });
+            } else if path.positive_constraints().any(|(ante, _)| {
+                storage
+                    .atomic_constraint_data(ante)
+                    .directly_implies(db, env, post)
+            }) {
+                // The path may already imply an atom that sequent discovery hasn't seen yet.
+                // For example, `T = str` proves every `Literal["..."] ≤ T` in a union without
+                // having to propagate each literal as a new assignment.
+                pending.push(interior.if_true);
+            }
+        }
+        ControlFlow::Continue(false)
+    }
+
+    fn visit_implied_diagrams<B: From<ProjectionError>>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &mut PathAssignments<'db>,
+        mut diagrams: Range<usize>,
+        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
+    ) -> ControlFlow<B> {
+        while let Some(index) = diagrams.next() {
+            let (diagram, fuel) = path.implied_diagram(index);
+            // A single alternative established by the current path discharges the implication.
+            // Exploring the others can introduce redundant bounds and trigger more implications.
+            // Even interning the atoms of a redundant conclusion can give later diagrams
+            // an exponentially worse variable order when we load them into this builder.
+            if self
+                .already_satisfied(db, env, storage, path, diagram)
+                .map_break(B::from)?
+            {
+                continue;
+            }
+            // Preserve discovery order independently of the order in which we visit edges.
+            for atom in diagram.atoms() {
+                let local = storage.intern_atomic_constraint(db, env, atom);
+                self.source_orders.insert(local);
+                path.seed_implied_atom(local);
+            }
+            return self.visit_implied_node(
+                db,
+                env,
+                storage,
+                path,
+                diagram,
+                diagram.constraints.node,
+                fuel,
+                &|this, storage, path| {
+                    this.visit_implied_diagrams(
+                        db,
+                        env,
+                        storage,
+                        path,
+                        diagrams.clone(),
+                        process_satisfied,
+                    )
+                },
+            );
+        }
+        process_satisfied(self, storage, path)
+    }
+
+    // Only resume the cached walk once we've satisfied all the diagrams, since
+    // the cache key doesn't include the continuation.
+    #[expect(clippy::too_many_arguments)]
+    fn visit_implied_node<B: From<ProjectionError>>(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
+        path: &mut PathAssignments<'db>,
+        diagram: &CachedDiagram<'db>,
+        node: NodeId,
+        fuel: u16,
+        process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
+    ) -> ControlFlow<B> {
+        if self.remaining_valid == Some(0) {
+            return ControlFlow::Continue(());
+        }
+        self.context.limits.visit_node().map_break(B::from)?;
+        match node {
+            ALWAYS_FALSE => ControlFlow::Continue(()),
+            ALWAYS_TRUE => process_satisfied(self, storage, path),
+            _ => {
+                // Follow edges in the owned diagram. Only the assignments on the path
+                // need IDs from the current builder. Rebuilding the diagram in that
+                // builder's order can separate correlated atoms and take exponential space.
+                let interior = diagram.constraints.interior(node);
+                let atom = diagram.atom(interior.constraint);
+                let atom = storage.intern_atomic_constraint(db, env, atom);
+                // In positive polarity, the edge visitor passes each child straight back
+                // to us, so it never looks up an owned node ID in the current builder.
+                self.visit_atomic_constraint(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    Polarity::Positive,
+                    interior,
+                    atom,
+                    Some(fuel),
+                    &|this, storage, path, _, child| {
+                        this.visit_implied_node(
+                            db,
+                            env,
+                            storage,
+                            path,
+                            diagram,
+                            child,
+                            fuel,
+                            process_satisfied,
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fn declared_constraint(
+        &self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarInstance<'db>,
+    ) -> DeclaredConstraintSolution<'db> {
+        self.declared_constraint_solutions
+            .get(&typevar.identity(db))
+            .copied()
+            .unwrap_or(DeclaredConstraintSolution::Unrestricted)
     }
 
     fn with_declared_constraint_solution<R>(
         &mut self,
         db: &'db dyn Db,
         bound_typevar: BoundTypeVarInstance<'db>,
-        declared_constraint_solution: Type<'db>,
+        declared_constraint_solution: DeclaredConstraintSolution<'db>,
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let identity = bound_typevar.identity(db);
@@ -749,12 +978,12 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         result
     }
 
-    fn visit_constraints_and_then<B>(
+    fn visit_constraints_and_then<B: From<ProjectionError>>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         constraints: &[AtomicConstraintId],
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, B>,
     ) -> ControlFlow<B> {
@@ -762,25 +991,22 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             return process_satisfied(self, storage, path);
         };
         self.source_orders.insert(*constraint);
-        path.walk_edge(
+        self.visit_assignment(
             db,
             env,
             storage,
-            self.inferable,
+            path,
             constraint.when_true(),
-            self.unspecialized_type_var_policy,
-            |storage, path, _new_range, found_conflict| {
-                if !found_conflict {
-                    self.visit_constraints_and_then(
-                        db,
-                        env,
-                        storage,
-                        path,
-                        constraints,
-                        process_satisfied,
-                    )?;
-                }
-                ControlFlow::Continue(())
+            None,
+            &|this, storage, path| {
+                this.visit_constraints_and_then(
+                    db,
+                    env,
+                    storage,
+                    path,
+                    constraints,
+                    process_satisfied,
+                )
             },
         )
     }
@@ -827,7 +1053,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> ControlFlow<Break, bool> {
         if !bound_typevar.is_inferable(db, self.inferable) {
@@ -915,26 +1141,47 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         ControlFlow::Continue(!has_counterexample)
     }
 
-    fn evidence_satisfies_declared_constraint<B: From<ProjectionError>>(
-        &self,
+    /// Give a skipped choice the source position it would get in `visit_constraints_and_then`.
+    /// A later path may admit this choice alongside others. Its solutions must not be ordered
+    /// by which choices happened to pass validation on earlier paths.
+    fn record_skipped_choice(&mut self, choice: &DeclaredConstraint<'db>) {
+        if let Some(assignments) = &choice.constraints {
+            for &assignment in assignments {
+                self.source_orders.insert(assignment);
+            }
+        }
+    }
+
+    /// Returns the assignments for a declared choice that admits the original evidence.
+    /// This check is independent of extending the path with those assignments. In particular,
+    /// selecting a choice must not specialize a caller's fixed typevar to make it fit.
+    fn compatible_assignments<'a, B: From<ProjectionError>>(
+        &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         evidence: &CandidateTypeVarSolution<'db>,
-        constrained_ty: Type<'db>,
-    ) -> ControlFlow<B, bool> {
-        continue_if_ok(
+        choice: &'a DeclaredConstraint<'db>,
+    ) -> ControlFlow<B, Option<&'a [AtomicConstraintId]>> {
+        let Some(assignments) = choice.constraints.as_deref() else {
+            return ControlFlow::Continue(None);
+        };
+        let compatible = continue_if_ok(
             self.declared_constraint_accepts_bounds(
                 db,
                 env,
                 storage,
-                constrained_ty,
+                choice.constrained_ty,
                 evidence.evidence_lower,
                 evidence
                     .upper
                     .iter_evidence_without_validity(EvidenceSource::All),
             ),
-        )
+        )?;
+        if !compatible {
+            self.record_skipped_choice(choice);
+        }
+        ControlFlow::Continue(compatible.then_some(assignments))
     }
 
     fn declared_constraint_accepts_bounds(
@@ -955,6 +1202,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             Some(lower) => assignable(storage, lower, constrained_ty.top_materialization(db, env))?,
             None => (ALWAYS_TRUE, None),
         };
+        if when_lower == ALWAYS_FALSE {
+            return Ok(false);
+        }
         let mut uppers = uppers.peekable();
         let (mut when_upper, mut upper_order) = (ALWAYS_TRUE, None);
         if uppers.peek().is_some() {
@@ -962,6 +1212,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             for upper in uppers {
                 let (next, next_order) = assignable(storage, constraint_lower, upper)?;
                 when_upper = when_upper.and(storage, next, construction)?;
+                if when_upper == ALWAYS_FALSE {
+                    return Ok(false);
+                }
                 upper_order = storage.ordered_source_order(upper_order, next_order);
             }
         }
@@ -1019,7 +1272,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // The projected path may contain derived constraints such as `T <= Never`, and source
         // order also contains constraints from other alternatives. Only collect individual bounds
         // from the original relation when it is a single conjunction: then each positive edge
-        // necessarily applies to the whole relation. As in `NodeId::is_single_conjunction`, both
+        // necessarily applies to the whole relation. Both
         // a second live branch and an uncertain branch rule out that interpretation. Charge this
         // scan to the traversal budget because diagnostic collection can occur on many paths.
         let bound_typevar = evidence.bound_typevar;
@@ -1096,7 +1349,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         validations: Option<&Validations<'db>>,
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, Break>,
     ) -> ControlFlow<Break> {
@@ -1125,7 +1378,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         upper_bounds: &Slice<BoundTypeVarInstance<'db>, UpperBound>,
         constrained: &Slice<BoundTypeVarInstance<'db>, Constrained<'db>>,
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, Break>,
@@ -1180,7 +1433,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         constrained: &Slice<BoundTypeVarInstance<'db>, Constrained<'db>>,
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, Break>,
     ) -> ControlFlow<Break> {
@@ -1257,7 +1510,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         }
         let try_witness = |this: &mut Self,
                            storage: &mut ConstraintSetStorage<'db>,
-                           path: &mut PathAssignments,
+                           path: &mut PathAssignments<'db>,
                            witness: Type<'db>| {
             let satisfied = Cell::new(false);
             let check_candidate: &ProcessSatisfied<'_, 'db, 'budget, Break> =
@@ -1335,8 +1588,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 .has_evidence_without_validity(EvidenceSource::All);
         let is_preservable_typevar = |typevar: BoundTypeVarInstance<'db>| {
             typevar.can_specialize_typevar(db, env, bound_typevar)
-                || (typevar.is_inferable(db, self.inferable)
-                    && bound_typevar.can_specialize_typevar(db, env, typevar))
         };
         let mut bounds = evidence
             .evidence_lower
@@ -1344,24 +1595,47 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             .chain(evidence.as_single_upper_bound(db, env));
         let mut try_family_solution =
             has_no_evidence || evidence.has_only_non_concrete_evidence == Some(true);
+        let mut preserve = false;
         for peer in bounds.clone().filter_map(Type::as_typevar) {
             if is_preservable_typevar(peer) {
                 try_family_solution = true;
             } else if peer.is_inferable(db, self.inferable) {
-                // Neither variable can stand for this family. Checking individual alternatives
-                // retains directional assignments such as `bool <= int`.
-                try_family_solution = false;
-                break;
+                if !bound_typevar.can_specialize_typevar(db, env, peer) {
+                    try_family_solution = false;
+                    break;
+                }
+                // For example, matching `[T](x: T) -> T` against `Callable[P, R]` gives
+                // `T ≤ R`. The captured signature can bind T in the result, so we can
+                // choose R = T without having to choose a particular T.
+                try_family_solution = true;
+                preserve = true;
             }
         }
 
-        if try_family_solution {
-            let has_preservable_typevar_evidence = bounds.any(|ty| {
-                any_over_type(db, env, ty, false, |ty| {
-                    ty.as_typevar().is_some_and(is_preservable_typevar)
-                })
+        if try_family_solution && preserve {
+            // A capture on a different path cannot supply the binder for this solution.
+            let captures = self.requested_typevars.captured_typevars(db, storage, || {
+                path.positive_constraints().map(|(id, _)| id)
             });
+            try_family_solution = bound_typevar.is_inferable(db, captures);
+        }
 
+        if try_family_solution {
+            // Keeping the original binder exposes all its declared choices to the caller.
+            let required_choices = if preserve {
+                constrained_typevar.declared_constraints.len()
+            } else {
+                2
+            };
+            let has_preservable_typevar_evidence = preserve
+                || bounds.any(|ty| {
+                    any_over_type(db, env, ty, false, |ty| {
+                        ty.as_typevar().is_some_and(is_preservable_typevar)
+                    })
+                });
+
+            // Visit all choices in both family checks, even after two match. Walking a choice
+            // can discover implications that affect solutions on later paths.
             let mut potentially_satisfied_constraint_count = 0;
             for declared_constraint in &constrained_typevar.declared_constraints {
                 let Some(constraints) = declared_constraint.constraints.as_deref() else {
@@ -1390,7 +1664,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 }
             }
 
-            if potentially_satisfied_constraint_count > 1 {
+            if potentially_satisfied_constraint_count >= required_choices {
                 // We're eligible to return a family solution, but first we need to find it! First
                 // check any remaining constrained typevars with _no_ validity assignment for this
                 // typevar.
@@ -1412,7 +1686,18 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         let mut satisfied_constraint_count = 0;
                         for declared_constraint in &constrained_typevar.declared_constraints {
                             let satisfied = Cell::new(false);
-                            if let Some(constraints) = declared_constraint.constraints.as_deref() {
+                            let assignments = if has_preservable_typevar_evidence {
+                                declared_constraint.constraints.as_deref()
+                            } else {
+                                this.compatible_assignments(
+                                    db,
+                                    env,
+                                    storage,
+                                    &evidence,
+                                    declared_constraint,
+                                )?
+                            };
+                            if let Some(constraints) = assignments {
                                 this.visit_constraints_and_then(
                                     db,
                                     env,
@@ -1420,17 +1705,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                                     path,
                                     constraints,
                                     &|this, storage, path| {
-                                        if !has_preservable_typevar_evidence
-                                            && !this.evidence_satisfies_declared_constraint(
-                                                db,
-                                                env,
-                                                storage,
-                                                &evidence,
-                                                declared_constraint.constrained_ty,
-                                            )?
-                                        {
-                                            return ControlFlow::Continue(());
-                                        }
                                         let solution = this.pending_candidate_solution(
                                             db, env, storage, path, None,
                                         )?;
@@ -1446,47 +1720,35 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                             }
                         }
 
-                        match satisfied_constraint_count {
-                            0 => {
-                                // This family solution does not satisfy _any_ of the declared
-                                // constraints. It definitely cannot be used as a solution, and
-                                // also does not affect whether any other potential family
-                                // solutions can be used.
-                                ControlFlow::Continue(())
-                            }
-                            1 => {
-                                // This family solution satisfies exactly one declared constraint.
-                                // Family solutions are only used when the can consolidate more
-                                // than one declared constraint. That means we don't want to use
-                                // this family solution _or any other_. We'll create one or more
-                                // individual solutions below.
-                                individual_solution_is_required.set(true);
-                                ControlFlow::Continue(())
-                            }
-                            _ => {
-                                // This solution satisfies more than one declared constraint, so
-                                // it's one of the eligible family solutions that we can report.
-                                has_family_solution.set(true);
-                                process_satisfied(this, storage, path)
-                            }
+                        if satisfied_constraint_count == 0 {
+                            return ControlFlow::Continue(());
+                        }
+                        if satisfied_constraint_count < required_choices {
+                            individual_solution_is_required.set(true);
+                            return ControlFlow::Continue(());
+                        }
+
+                        has_family_solution.set(true);
+                        if preserve {
+                            this.with_declared_constraint_solution(
+                                db,
+                                bound_typevar,
+                                DeclaredConstraintSolution::Preserve,
+                                |this| process_satisfied(this, storage, path),
+                            )
+                        } else {
+                            process_satisfied(this, storage, path)
                         }
                     },
                 )?;
 
-                // If we found at least one valid family solution, we can go ahead and return them.
-                // If any potential family solution only matched a single declared constraint, we
-                // need to fall through and find individual solutions
-                // If every valid assignment for the remaining typevars admitted a family
-                // solution, there is no need to also record the individual constraints.
                 if has_family_solution.into_inner() && !individual_solution_is_required.into_inner()
                 {
                     return ControlFlow::Continue(());
                 }
 
-                // If any family solution only matched a single declared constraint; or if we
-                // didn't find any family solutions at all, we have to fall through and look for
-                // individual solutions. Before proceeding, we remove any potential family
-                // solutions we might have found during our search.
+                // If any viable path needs individual solutions, discard the tentative
+                // families and check each declared choice below.
                 self.pending.truncate(previously_pending);
             }
         }
@@ -1607,7 +1869,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         bound_typevar: BoundTypeVarInstance<'db>,
         evidence: &CandidateTypeVarSolution<'db>,
         declared_constraint: &DeclaredConstraint<'db>,
@@ -1615,11 +1877,13 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, Break>,
     ) -> ControlFlow<Break, bool> {
         let satisfied = Cell::new(false);
-        if let Some(constraints) = declared_constraint.constraints.as_deref() {
+        let assignments =
+            self.compatible_assignments(db, env, storage, evidence, declared_constraint)?;
+        if let Some(constraints) = assignments {
             self.with_declared_constraint_solution(
                 db,
                 bound_typevar,
-                declared_constraint.constrained_ty,
+                DeclaredConstraintSolution::Individual(declared_constraint.constrained_ty),
                 |this| {
                     this.visit_constraints_and_then(
                         db,
@@ -1628,18 +1892,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         path,
                         constraints,
                         &|this, storage, path| {
-                            // Selecting a concrete constraint must not specialize a caller's fixed
-                            // typevar: `S & str <= int` may hold for some `S`, but not for every `S`.
-                            if !this.evidence_satisfies_declared_constraint(
-                                db,
-                                env,
-                                storage,
-                                evidence,
-                                declared_constraint.constrained_ty,
-                            )? {
-                                return ControlFlow::Continue(());
-                            }
-
                             // The candidate solution satisfies this declared constraint, but we still
                             // need to check any remaining constrained typevars.
                             this.validate_constrained(
@@ -1676,7 +1928,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'db>,
         typevar_violations: Option<
             &FxHashMap<BoundTypeVarInstance<'db>, SolutionViolationKind<'db>>,
         >,
@@ -1686,14 +1938,15 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         let typevars = path.ordered_constraints(&self.source_orders);
         let source_orders = typevars
             .iter()
-            .map(|(_, source_order)| *source_order)
+            .map(|(_, source_order, _)| *source_order)
             .collect();
 
         // Then collect the combined lower and upper bounds for each typevar.
         let mut mappings: FxIndexMap<BoundTypeVarInstance<'db>, CandidateTypeVarSolver<'db>> =
             FxIndexMap::default();
 
-        for (id, _) in typevars {
+        let mut dependencies = Vec::new();
+        for (id, _, is_original) in typevars {
             let constraint = storage.atomic_constraint_data(id);
             let subjects = self.candidate_subjects.entry(id).or_insert_with(|| {
                 constraint.candidate_subjects(
@@ -1704,17 +1957,53 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     self.unspecialized_type_var_policy,
                 )
             });
-            for typevar in subjects.iter().copied().flatten() {
-                mappings
-                    .entry(typevar)
-                    .or_default()
-                    .add_constraint(db, typevar, constraint);
+            let mut add_bound = |typevar| {
+                let entry = mappings.entry(typevar);
+                let index = entry.index();
+                entry.or_default().add_constraint(db, typevar, constraint);
+                (typevar, index)
+            };
+            let left = subjects[0].map(&mut add_bound);
+            let right = subjects[1].map(add_bound);
+
+            // A fixed or preserved endpoint is a symbolic bound. Deferring that bound
+            // would assume we can still choose a specialization for it later.
+            if let (Some((left, i)), Some((right, j))) = (left, right)
+                && left.is_inferable(db, self.inferable)
+                && right.is_inferable(db, self.inferable)
+                && self.declared_constraint(db, left) != DeclaredConstraintSolution::Preserve
+                && self.declared_constraint(db, right) != DeclaredConstraintSolution::Preserve
+            {
+                dependencies.resize_with(mappings.len(), SolutionDependencies::default);
+                if dependencies[i].successors.insert(right, j).is_none() {
+                    dependencies[j].predecessors += 1;
+                }
+                if matches!(constraint, AtomicConstraint::TypeVarEquivalence(_))
+                    && dependencies[j].successors.insert(left, i).is_none()
+                {
+                    dependencies[i].predecessors += 1;
+                }
+            } else if is_original && constraint.provenance().is_evidence() {
+                for (_, index) in [left, right].into_iter().flatten() {
+                    mappings[index].has_original_evidence = true;
+                }
             }
+        }
+
+        if !dependencies.is_empty() {
+            dependencies.resize_with(mappings.len(), SolutionDependencies::default);
         }
 
         let mut violations = Vec::new();
         let mut typevars = Vec::with_capacity(mappings.len());
         for (bound_typevar, solver) in mappings {
+            if let Some(node) = dependencies.get_mut(typevars.len())
+                && (node.predecessors != 0 || !node.successors.is_empty())
+            {
+                node.lower = solver.lower.clauses.iter().copied().collect();
+                node.has_original_evidence = solver.has_original_evidence;
+                node.successors.shrink_to_fit();
+            }
             let Some(mut solution) = continue_if_ok(solver.finish(
                 db,
                 env,
@@ -1725,14 +2014,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             else {
                 return ControlFlow::Continue(None);
             };
-            let argument = match self
-                .declared_constraint_solutions
-                .get(&bound_typevar.identity(db))
-            {
-                Some(&ty) => {
-                    solution.selected_declared_constraint = Some(ty);
-                    Some(ty)
-                }
+            solution.declared_constraint = self.declared_constraint(db, bound_typevar);
+            let argument = match solution.declared_constraint.individual() {
+                Some(ty) => Some(ty),
                 None => solution
                     .has_lower_inference()
                     .then(|| solution.effective_lower(db, env, EvidenceSource::All)),
@@ -1762,7 +2046,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             Some(_) if violations.is_empty() => return ControlFlow::Continue(None),
             Some(_) => SolutionValidity::Invalid(violations.into_boxed_slice()),
         };
-        let candidate = CandidateSolution { typevars, validity };
+        let candidate = CandidateSolution {
+            typevars,
+            dependencies: dependencies.into_boxed_slice(),
+            validity,
+        };
         let pending = PendingCandidateSolution {
             candidate,
             source_orders,
@@ -1775,7 +2063,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments,
+        path: &PathAssignments<'db>,
     ) -> ControlFlow<Break, bool> {
         let Some(pending) = self.pending_candidate_solution(db, env, storage, path, None)? else {
             return ControlFlow::Continue(false);
@@ -1798,7 +2086,7 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &mut PathAssignments,
+        path: &mut PathAssignments<'db>,
         upper_bounds: &Slice<BoundTypeVarInstance<'db>, UpperBound>,
         constrained: &Slice<BoundTypeVarInstance<'db>, Constrained<'db>>,
     ) -> ControlFlow<ProjectionError> {
@@ -1860,9 +2148,13 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 continue;
             };
 
+            // One match rules out this typevar as the cause of the failure, but walking the
+            // remaining compatible choices can discover implications for later paths.
             let satisfied = Cell::new(false);
             for declared_constraint in &constrained_typevar.declared_constraints {
-                if let Some(constraints) = declared_constraint.constraints.as_deref() {
+                let assignments =
+                    self.compatible_assignments(db, env, storage, &evidence, declared_constraint)?;
+                if let Some(constraints) = assignments {
                     self.visit_constraints_and_then(
                         db,
                         env,
@@ -1870,15 +2162,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         path,
                         constraints,
                         &|this, storage, path| {
-                            if !this.evidence_satisfies_declared_constraint(
-                                db,
-                                env,
-                                storage,
-                                &evidence,
-                                declared_constraint.constrained_ty,
-                            )? {
-                                return ControlFlow::Continue(());
-                            }
                             let pending =
                                 this.pending_candidate_solution(db, env, storage, path, None)?;
                             if pending.is_some() {

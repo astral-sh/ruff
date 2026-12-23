@@ -48,13 +48,11 @@ error[S324]: Probable use of insecure hash functions in `hashlib`: `md5`
 7 | hashlib.new("md5")
   |             ^^^^^
 
-
 error[S324]: Probable use of insecure hash functions in `hashlib`: `md4`
  --> src/mdtest_snippet.py:9:13
   |
 9 | hashlib.new("md4", b"test")
   |             ^^^^^
-
 
 error[S324]: Probable use of insecure hash functions in `hashlib`: `MD4`
   --> src/mdtest_snippet.py:13:13
@@ -62,13 +60,11 @@ error[S324]: Probable use of insecure hash functions in `hashlib`: `MD4`
 13 | hashlib.new("MD4", data=b"test")
    |             ^^^^^
 
-
 error[S324]: Probable use of insecure hash functions in `hashlib`: `sha1`
   --> src/mdtest_snippet.py:15:13
    |
 15 | hashlib.new("sha1")
    |             ^^^^^^
-
 
 error[S324]: Probable use of insecure hash functions in `hashlib`: `sha`
   --> src/mdtest_snippet.py:19:13
@@ -76,13 +72,11 @@ error[S324]: Probable use of insecure hash functions in `hashlib`: `sha`
 19 | hashlib.new("sha", data=b"test")
    |             ^^^^^
 
-
 error[S324]: Probable use of insecure hash functions in `hashlib`: `SHA`
   --> src/mdtest_snippet.py:21:18
    |
 21 | hashlib.new(name="SHA", data=b"test")
    |                  ^^^^^
-
 
 error[S324]: Probable use of insecure hash functions in `hashlib`: `sha`
   --> src/mdtest_snippet.py:23:1
@@ -90,13 +84,11 @@ error[S324]: Probable use of insecure hash functions in `hashlib`: `sha`
 23 | hashlib.sha(data=b"test")
    | ^^^^^^^^^^^
 
-
 error[S324]: Probable use of insecure hash functions in `hashlib`: `md5`
   --> src/mdtest_snippet.py:25:1
    |
 25 | hashlib.md5()
    | ^^^^^^^^^^^
-
 
 error[S324]: Probable use of insecure hash functions in `hashlib`: `sha1`
   --> src/mdtest_snippet.py:29:1
@@ -139,13 +131,11 @@ error[S324]: Probable use of insecure hash functions in `crypt`: `crypt.METHOD_C
 33 | crypt.crypt("test", salt=crypt.METHOD_CRYPT)
    |                          ^^^^^^^^^^^^^^^^^^
 
-
 error[S324]: Probable use of insecure hash functions in `crypt`: `crypt.METHOD_MD5`
   --> src/mdtest_snippet.py:35:26
    |
 35 | crypt.crypt("test", salt=crypt.METHOD_MD5)
    |                          ^^^^^^^^^^^^^^^^
-
 
 error[S324]: Probable use of insecure hash functions in `crypt`: `crypt.METHOD_BLOWFISH`
   --> src/mdtest_snippet.py:37:26

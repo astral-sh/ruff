@@ -95,7 +95,6 @@ from typing import Any, Literal
 `foo.pyi`:
 
 ```pyi
-
 ```
 
 ## Nested non-exports
@@ -290,13 +289,11 @@ class Foo: ...
 `a/b/__init__.pyi`:
 
 ```pyi
-
 ```
 
 `a/b/c.pyi`:
 
 ```pyi
-
 ```
 
 ## Conditional re-export in stub file

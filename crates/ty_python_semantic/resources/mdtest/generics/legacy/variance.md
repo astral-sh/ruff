@@ -355,7 +355,6 @@ error[invalid-generic-class]: Variance of type variable `T_co` is incompatible w
    |                         ^^^^^^^^^^
 info: Type variable `T_co` is declared as covariant, but this method requires it to be invariant
 
-
 error[invalid-generic-class]: Variance of type variable `T_co` is incompatible with method `identity`
   --> src/mdtest_snippet.py:26:65
    |
@@ -2103,7 +2102,6 @@ error[invalid-generic-class]: Variance of type variable `T_co` is incompatible w
    |                      ^^^^^^^^^^^^^^^
 help: Type variable `T_co` is declared as covariant, but base class `Invariant` requires it to be invariant
 
-
 error[invalid-generic-class]: Variance of type variable `T_contra` is incompatible with base class `Invariant`
   --> src/mdtest_snippet.py:21:26
    |
@@ -2111,14 +2109,12 @@ error[invalid-generic-class]: Variance of type variable `T_contra` is incompatib
    |                          ^^^^^^^^^^^^^^^^^^^
 help: Type variable `T_contra` is declared as contravariant, but base class `Invariant` requires it to be invariant
 
-
 error[invalid-generic-class]: Variance of type variable `T_contra` is incompatible with base class `Covariant`
   --> src/mdtest_snippet.py:24:20
    |
 24 | class BadCovariant(Covariant[T_contra]): ...
    |                    ^^^^^^^^^^^^^^^^^^^
 help: Type variable `T_contra` is declared as contravariant, but base class `Covariant` requires it to be covariant
-
 
 error[invalid-generic-class]: Variance of type variable `T_co` is incompatible with base class `Contravariant`
   --> src/mdtest_snippet.py:27:24

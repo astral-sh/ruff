@@ -32,7 +32,6 @@ error[PLR0133]: Two constants compared in a comparison, consider replacing `100 
 2 | if 100 == 100:
   |    ^^^
 
-
 error[PLR0133]: Two constants compared in a comparison, consider replacing `1 != 3`
   --> src/mdtest_snippet.py:10:4
    |
@@ -89,7 +88,6 @@ error[PLR0133]: Two constants compared in a comparison, consider replacing `1 > 
    |
 24 | if 1 > 0:
    |    ^
-
 
 error[PLR0133]: Two constants compared in a comparison, consider replacing `1 >= 0`
   --> src/mdtest_snippet.py:31:4

@@ -37,7 +37,6 @@ error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither
   |                                           ^^^^^^
 help: Use a raw string or `re.escape()` to make the intention explicit
 
-
 error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither escaped nor raw
   --> src/mdtest_snippet.py:16:50
    |
@@ -68,7 +67,6 @@ error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither
 20 |     with pytest.raises(PackageExtraSpecifier, match="Install `foo[bar]` to enjoy all features"): ...
    |                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Use a raw string or `re.escape()` to make the intention explicit
-
 
 error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither escaped nor raw
   --> src/mdtest_snippet.py:24:51
@@ -309,7 +307,6 @@ error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither
 9 |         match="C:\\\\Users\\\\Foo\\\\.config",
   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Use a raw string or `re.escape()` to make the intention explicit
-
 
 error[RUF043]: Pattern passed to `match=` contains metacharacters but is neither escaped nor raw
   --> src/mdtest_snippet.py:13:58

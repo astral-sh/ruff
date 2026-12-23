@@ -163,7 +163,6 @@ help: Replace with `Fraction` constructor
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB164]: Verbose method `from_float` in `Decimal` construction
   --> src/mdtest_snippet.py:15:27
    |

@@ -18,6 +18,7 @@ Settings: WorkspaceSettings {
     disable_language_services: false,
     inlay_hints: InlayHintSettings {
         variable_types: true,
+        parameter_types: true,
         call_argument_names: true,
         return_types: true,
     },

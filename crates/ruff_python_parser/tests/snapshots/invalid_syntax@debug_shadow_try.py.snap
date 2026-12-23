@@ -29,47 +29,45 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 9..43,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 16..25,
-                                            id: Name("Exception"),
-                                            ctx: Load,
-                                        },
-                                    ),
-                                ),
-                                name: Some(
-                                    Identifier {
-                                        id: Name("__debug__"),
-                                        range: 29..38,
+                        ExceptHandler {
+                            is_star: false,
+                            range: 9..43,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
                                         node_index: NodeIndex(None),
+                                        range: 16..25,
+                                        id: Name("Exception"),
+                                        ctx: Load,
                                     },
                                 ),
-                                body: [
-                                    Expr(
-                                        StmtExpr {
-                                            node_index: NodeIndex(None),
-                                            range: 40..43,
-                                            value: EllipsisLiteral(
-                                                ExprEllipsisLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 40..43,
-                                                },
-                                            ),
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: Some(
+                                Identifier {
+                                    id: Name("__debug__"),
+                                    range: 29..38,
+                                    node_index: NodeIndex(None),
+                                },
+                            ),
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 40..43,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 40..43,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [],
                     finalbody: [],
-                    is_star: false,
                 },
             ),
         ],

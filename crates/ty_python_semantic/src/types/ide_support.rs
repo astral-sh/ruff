@@ -5,7 +5,7 @@ use crate::FxIndexSet;
 use crate::place::implicit_builtins_symbol_scope;
 use crate::reachability::is_range_reachable;
 use crate::types::call::bind::CheckTypesMode;
-use crate::types::call::{CallArguments, CallError, MatchedArgument};
+use crate::types::call::{Binding, Bindings, CallArguments, CallError, MatchedArgument};
 use crate::types::class::{DynamicClassAnchor, DynamicEnumAnchor, DynamicNamedTupleAnchor};
 use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::infer::infer_definition_types;
@@ -15,6 +15,7 @@ use crate::types::{
     PropertyAccessorRole, Type, TypeContext, TypeVarBoundOrConstraints, binding_type,
 };
 use crate::{Db, HasDefinition, HasType, ProgramEnvironment, SemanticModel};
+use itertools::Either;
 use ruff_db::files::FileRange;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
@@ -39,14 +40,51 @@ pub use unused_binding_support::{UnusedBinding, unused_bindings};
 static CLASS_MATCHER: LazyLock<NameMatcher<'static>> =
     LazyLock::new(|| NameMatcher::keyword("class"));
 
+/// Returns the inferred type to show beside a required, unannotated function parameter.
+pub fn inlay_hint_parameter_type<'db>(
+    model: &SemanticModel<'db>,
+    parameter: &ast::ParameterWithDefault,
+) -> Option<Type<'db>> {
+    // We currently show parameter type hints only for pytest fixtures,
+    // and pytest doesn't inject fixtures for parameters with defaults.
+    if parameter.annotation().is_some() || parameter.default().is_some() {
+        return None;
+    }
+
+    let db = model.db();
+    let definition = parameter.definition(model);
+
+    // Skip lambda parameters because Python doesn't allow annotations there.
+    if matches!(definition.kind(db), DefinitionKind::LambdaParameter(_)) {
+        return None;
+    }
+
+    let ty = binding_type(db, definition);
+
+    // Skip inference placeholders like `Unknown`, but preserve explicitly annotated `Any`.
+    if ty.is_dynamic() && ty != Type::any() {
+        return None;
+    }
+
+    // Omit implicit method receivers, whose types are `Self` or `type[Self]`.
+    let typevar = match ty {
+        Type::TypeVar(typevar) => Some(typevar),
+        Type::SubclassOf(subclass) => subclass.into_type_var(),
+        _ => None,
+    };
+    if typevar.is_some_and(|typevar| typevar.typevar(db).is_self(db)) {
+        return None;
+    }
+
+    Some(ty)
+}
+
 /// Returns the inferred return type of an unannotated function.
 pub fn inlay_hint_return_type<'db>(
     model: &SemanticModel<'db>,
     function: &ast::StmtFunctionDef,
 ) -> Option<Type<'db>> {
-    // TODO: Remove the async check once return-type inference supports async functions,
-    // using the awaited return type for the hint instead of the coroutine type.
-    if function.returns.is_some() || function.is_async {
+    if function.returns.is_some() {
         return None;
     }
     let db = model.db();
@@ -56,7 +94,18 @@ pub fn inlay_hint_return_type<'db>(
     let [overload] = signature.overloads.as_slice() else {
         return None;
     };
-    (!overload.return_ty.is_unknown()).then_some(overload.return_ty)
+    let ty = if function.is_async {
+        overload
+            .return_ty
+            .coroutine_return_type(db)
+            .unwrap_or(overload.return_ty)
+    } else {
+        overload.return_ty
+    };
+    if ty.is_unknown() {
+        return None;
+    }
+    Some(ty)
 }
 
 /// Get the primary definition kind for a name expression within a specific file.
@@ -86,6 +135,12 @@ pub fn definitions_for_name<'db>(
     node: AnyNodeRef<'_>,
     alias_resolution: ImportAliasResolution,
 ) -> Vec<ResolvedDefinition<'db>> {
+    // Error recovery can preserve a name's spelling without a binding or a use.
+    // Looking it up by spelling could resolve to an unrelated definition.
+    if matches!(node, AnyNodeRef::ExprName(name) if name.is_invalid()) {
+        return vec![];
+    }
+
     let db = model.db();
     let env = model.program_environment();
 
@@ -926,26 +981,20 @@ pub fn definitions_for_imported_symbol<'db>(
     )
 }
 
-/// Returns the definition and overload co-definitions for a function declaration.
-///
-/// For overloaded functions this includes sibling overload declarations and the
-/// implementation, if present.
-pub fn definitions_and_overloads_for_function<'db>(
+/// Return the definitions of a function declaration, newest first. Walking back
+/// through preceding overloads lets reference searches stop at a known prefix.
+pub fn function_definitions_rev<'db>(
     model: &SemanticModel<'db>,
     function: &ast::StmtFunctionDef,
-) -> Vec<ResolvedDefinition<'db>> {
+) -> impl Iterator<Item = Definition<'db>> + 'db {
     let db = model.db();
     if let Some(function_type) = function
         .inferred_type(model)
         .and_then(Type::as_function_literal)
     {
-        function_type
-            .iter_overloads_and_implementation(db)
-            .filter_map(|overload| overload.signature(db).definition())
-            .map(ResolvedDefinition::Definition)
-            .collect()
+        Either::Left(function_type.literal(db).declarations_rev(db))
     } else {
-        vec![ResolvedDefinition::Definition(function.definition(model))]
+        Either::Right(std::iter::once(function.definition(model)))
     }
 }
 
@@ -1003,7 +1052,7 @@ impl<'db> CallSignatureDetails<'db> {
     fn from_binding(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        binding: &crate::types::call::Binding<'db>,
+        binding: &Binding<'db>,
     ) -> Self {
         let argument_to_parameter_mapping = binding.argument_matches().to_vec();
         let specialization = binding.merged_specialization(db);
@@ -1135,6 +1184,40 @@ fn displayed_parameters_for_signature<'db>(
     }
 }
 
+fn call_signature_type<'db>(model: &SemanticModel<'db>, call: &ast::ExprCall) -> Option<Type<'db>> {
+    let db = model.db();
+    let env = &model.program_environment();
+    let callables = call
+        .func
+        .inferred_type(model)?
+        .try_upcast_to_callable(db, env)?;
+    Some(callables.to_type(db, env))
+}
+
+/// Definitions of the signatures used by signature help, in the same order.
+pub fn definitions_for_callable<'db>(
+    model: &SemanticModel<'db>,
+    call: &ast::ExprCall,
+) -> Vec<ResolvedDefinition<'db>> {
+    let db = model.db();
+    let Some(ty) = call_signature_type(model, call) else {
+        return Vec::new();
+    };
+    // Use the simplified union, as signature help does. Matching arguments specializes
+    // signatures but retains every overload, even those that don't match the call.
+    let types = match ty {
+        Type::Union(union) => union.elements(db),
+        _ => std::slice::from_ref(&ty),
+    };
+    types
+        .iter()
+        .filter_map(|ty| ty.as_callable())
+        .flat_map(|callable| callable.signatures(db))
+        .filter_map(Signature::definition)
+        .map(ResolvedDefinition::Definition)
+        .collect()
+}
+
 /// Extract signature details from a function call expression.
 /// This function analyzes the callable being invoked and returns zero or more
 /// `CallSignatureDetails` objects, each representing one possible signature
@@ -1144,16 +1227,8 @@ pub fn call_signature_details<'db>(
     call_expr: &ast::ExprCall,
 ) -> Vec<CallSignatureDetails<'db>> {
     let db = model.db();
-    let Some(func_type) = call_expr.func.inferred_type(model) else {
-        return Vec::new();
-    };
-
-    // Use into_callable to handle all the complex type conversions
     let env = &model.program_environment();
-    if let Some(callable_type) = func_type
-        .try_upcast_to_callable(db, env)
-        .map(|callables| callables.to_type(db, env))
-    {
+    if let Some(callable_type) = call_signature_type(model, call_expr) {
         // Use from_arguments_typed so that check_types can infer TypeVar
         // specializations from the actual argument types at this call site.
         let call_arguments =
@@ -1167,10 +1242,9 @@ pub fn call_signature_details<'db>(
 
         // Run type checking to resolve TypeVar bindings from argument types.
         // For example, calling `dict[str, int].get("a")` resolves the `_KT`
-        // TypeVar to `str`. We ignore errors since we still want signature
-        // details even if the call has type errors.
+        // TypeVar to `str`. Even calls with type errors provide signature details.
         let constraints = ConstraintSetBuilder::new();
-        let _ = bindings.check_types_impl(
+        bindings.check_types_impl(
             db,
             env,
             &constraints,
@@ -1212,7 +1286,7 @@ fn resolve_single_overload<'db>(
         .match_parameters(db, env, &args)
         .check_types(db, env, &constraints, &args, TypeContext::default(), &[])
         .iter()
-        .flat_map(super::call::bind::Bindings::iter_flat)
+        .flat_map(Bindings::iter_flat)
         .flat_map(|binding| {
             binding
                 .matching_overloads()
@@ -1237,14 +1311,12 @@ pub enum CallArgumentForm {
 
 /// Fully binds and type-checks a call expression against the given callee type.
 ///
-/// This is the expensive path for call-argument form analysis: it matches call-site arguments to
-/// parameters, checks argument types, and preserves the resulting bindings even when the call is
-/// invalid so IDE features can inspect the best available binding information.
+/// Preserve the bindings even for invalid calls so IDE features can use the best available match.
 fn full_type_bindings_for_call<'db>(
     model: &SemanticModel<'db>,
     func_type: Type<'db>,
     call_expr: &ast::ExprCall,
-) -> crate::types::call::Bindings<'db> {
+) -> Bindings<'db> {
     let db = model.db();
     let env = &model.program_environment();
     let call_arguments = CallArguments::from_arguments_typed(&call_expr.arguments, |expression| {
@@ -1294,7 +1366,7 @@ fn known_type_form_parameter_index(db: &dyn Db, callable_type: Type<'_>) -> Opti
 fn argument_form_from_binding<'db>(
     db: &'db dyn Db,
     callable_binding: &crate::types::call::CallableBinding<'db>,
-    binding: &crate::types::call::Binding<'db>,
+    binding: &Binding<'db>,
     argument_index: usize,
 ) -> CallArgumentForm {
     if let Some(argument_match) = binding.argument_matches().get(argument_index)
@@ -1534,44 +1606,48 @@ fn promote_for_self<'db>(
 }
 
 /// Find the active signature index from `CallSignatureDetails`.
-/// The active signature is the first signature where all arguments present in the call
-/// have valid mappings to parameters (i.e., none of the mappings are None).
 pub fn find_active_signature_from_details(
     signature_details: &[CallSignatureDetails],
 ) -> Option<usize> {
-    let first = signature_details.first()?;
+    select_signature(signature_details.iter().enumerate(), |(_, details)| {
+        &details.argument_to_parameter_mapping
+    })
+    .map(|(index, _)| index)
+}
 
-    // If there are no arguments in the mapping, just return the first signature.
-    if first.argument_to_parameter_mapping.is_empty() {
-        return Some(0);
+/// Prefer the first signature that matches every argument. Otherwise, prefer the
+/// last signature among those that match the most arguments.
+fn select_signature<'db, T>(
+    candidates: impl Iterator<Item = T>,
+    arguments: impl Fn(&T) -> &[MatchedArgument<'db>],
+) -> Option<T> {
+    let mut best = None;
+    let mut best_count = 0;
+    for candidate in candidates {
+        let arguments = arguments(&candidate);
+        let matched = arguments.iter().filter(|arg| arg.matched).count();
+        if matched == arguments.len() {
+            return Some(candidate);
+        }
+        if matched >= best_count {
+            best = Some(candidate);
+            best_count = matched;
+        }
     }
+    best
+}
 
-    // First, try to find a signature where all arguments have valid parameter mappings.
-    let perfect_match = signature_details.iter().position(|details| {
-        // Check if all arguments have valid parameter mappings.
-        details
-            .argument_to_parameter_mapping
-            .iter()
-            .all(|mapping| mapping.matched)
-    });
-
-    if let Some(index) = perfect_match {
-        return Some(index);
-    }
-
-    // If no perfect match, find the signature with the most valid argument mappings.
-    let (best_index, _) = signature_details
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, details)| {
-            details
-                .argument_to_parameter_mapping
-                .iter()
-                .filter(|mapping| mapping.matched)
-                .count()
-        })?;
-
-    Some(best_index)
+/// Select the binding before formatting any signatures. If type checking ruled
+/// out every overload, fall back to arity matching across all overloads.
+fn active_call_binding<'a, 'db>(bindings: &'a Bindings<'db>) -> Option<&'a Binding<'db>> {
+    let matching = bindings
+        .iter_flat()
+        .flat_map(|binding| binding.matching_overloads().map(|(_, overload)| overload));
+    select_signature(matching, |binding| binding.argument_matches()).or_else(|| {
+        select_signature(bindings.iter_flat().flatten(), |binding| {
+            binding.argument_matches()
+        })
+    })
 }
 
 /// Resolve a call expression to its matching overload's signature details,
@@ -1582,50 +1658,31 @@ pub fn resolved_call_signature<'db>(
     model: &SemanticModel<'db>,
     call_expr: &ast::ExprCall,
 ) -> Option<CallSignatureDetails<'db>> {
-    let db = model.db();
-    let func_type = call_expr.func.inferred_type(model)?;
-    let env = &model.program_environment();
-    let callable_type = func_type.try_upcast_to_callable(db, env)?.to_type(db, env);
+    let callable = call_signature_type(model, call_expr)?;
+    let bindings = full_type_bindings_for_call(model, callable, call_expr);
+    let binding = active_call_binding(&bindings)?;
+    Some(CallSignatureDetails::from_binding(
+        model.db(),
+        &model.program_environment(),
+        binding,
+    ))
+}
 
-    let args = CallArguments::from_arguments_typed(&call_expr.arguments, |expression| {
-        expression.inferred_type(model)
-    });
-
-    // Extract the `Bindings` regardless of whether type checking succeeded or failed.
-    let constraints = ConstraintSetBuilder::new();
-    let bindings = callable_type
-        .bindings(db, env)
-        .match_parameters(db, env, &args)
-        .check_types(db, env, &constraints, &args, TypeContext::default(), &[])
-        .unwrap_or_else(|CallError(_, bindings)| *bindings);
-
-    // First, try to find the matching overload after full type checking.
-    let type_checked_details: Vec<_> = bindings
-        .iter_flat()
-        .flat_map(|binding| binding.matching_overloads().map(|(_, overload)| overload))
-        .map(|binding| CallSignatureDetails::from_binding(db, env, binding))
-        .collect();
-
-    if !type_checked_details.is_empty() {
-        let active = find_active_signature_from_details(&type_checked_details)?;
-        return type_checked_details.into_iter().nth(active);
+/// Return the definition of the signature selected for this call.
+pub fn resolved_call_definition<'db>(
+    model: &SemanticModel<'db>,
+    call: &ast::ExprCall,
+) -> Option<Definition<'db>> {
+    let callable = call_signature_type(model, call)?;
+    // With one signature, even an invalid call falls back to that signature.
+    // Its definition is independent of any specialization at the call site.
+    if let Type::Callable(ty) = callable
+        && let [signature] = ty.signatures(model.db()).overloads.as_slice()
+    {
+        return signature.definition();
     }
-
-    // If all overloads have type-checking errors (e.g., `InvalidArgumentType`),
-    // `matching_overloads()` returns empty. Fall back to arity-based matching
-    // across all overloads to pick the best candidate for showing hints.
-    let all_details: Vec<_> = bindings
-        .iter_flat()
-        .flatten()
-        .map(|binding| CallSignatureDetails::from_binding(db, env, binding))
-        .collect();
-
-    if all_details.is_empty() {
-        return None;
-    }
-
-    let active = find_active_signature_from_details(&all_details)?;
-    all_details.into_iter().nth(active)
+    let bindings = full_type_bindings_for_call(model, callable, call);
+    active_call_binding(&bindings)?.signature.definition()
 }
 
 #[derive(Default)]

@@ -333,7 +333,9 @@ max-line-length = 100
 ```
 ````
 
-Mdtests are run as part of a normal `cargo test` invocation as part of the `ruff_mdtest` crate.
+Mdtests are run as part of a normal `cargo test` invocation from the workspace root.
+Although the files live in `crates/ruff_linter/resources/mdtest`, the `ruff_mdtest` crate runs them,
+so `cargo test -p ruff_linter` skips them. Use `cargo test-linter` to run the tests for both crates.
 
 #### Testing preview behavior
 
@@ -345,8 +347,7 @@ When one example illustrates how the modes differ, use `# error(preview)` or `# 
 for assertions that apply only in preview. Use `(stable)` for assertions that apply only in stable mode.
 
 If both modes need snapshots and the output differs, use separate sections with `preview = false`
-and `preview = true`. Section-level `<!-- snapshot-diagnostics -->` snapshots always require an
-explicit `preview` or `lint.preview` setting.
+and `preview = true`.
 
 ### Example: Adding an auto-fix
 

@@ -105,6 +105,11 @@ impl<'a> Printer<'a> {
         match element {
             FormatElement::Space => self.print_text(Text::Token(" ")),
             FormatElement::Token { text } => self.print_text(Text::Token(text)),
+            FormatElement::TokenIfBreaks { text } => {
+                if args.mode().is_expanded() {
+                    self.print_text(Text::Token(text));
+                }
+            }
             FormatElement::Text { text, text_width } => self.print_text(Text::Text {
                 text,
                 text_width: *text_width,
@@ -325,6 +330,10 @@ impl<'a> Printer<'a> {
             }
 
             FormatElement::Tag(StartLineSuffix { reserved_width }) => {
+                debug_assert!(
+                    !stack.contains(TagKind::LineSuffix),
+                    "Line suffixes cannot be nested"
+                );
                 self.state.line_width += reserved_width;
                 self.state
                     .line_suffixes
@@ -1205,6 +1214,11 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Token { text } => return Ok(self.fits_text(Text::Token(text), args)),
+            FormatElement::TokenIfBreaks { text } => {
+                if args.mode().is_expanded() {
+                    return Ok(self.fits_text(Text::Token(text), args));
+                }
+            }
             FormatElement::Text { text, text_width } => {
                 return Ok(self.fits_text(
                     Text::Text {
@@ -1375,10 +1389,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 self.state.has_line_suffix = true;
             }
 
-            FormatElement::Tag(EndLineSuffix) => {
-                return invalid_end_tag(TagKind::LineSuffix, self.stack.top_kind());
-            }
-
             FormatElement::Tag(StartFitsExpanded(tag::FitsExpanded {
                 condition,
                 propagate_expand,
@@ -1437,6 +1447,8 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 | EndVerbatim
                 | EndLabelled
                 | EndEntry
+                // A group measured while flushing a suffix can reach its synthetic end tag.
+                | EndLineSuffix
                 | EndGroup
                 | EndConditionalGroup
                 | EndIndentIfGroupBreaks
@@ -1968,6 +1980,19 @@ two lines`,
         ]);
 
         assert_eq!(printed.as_code(), "[1, 2, 3]; // trailing");
+    }
+
+    #[test]
+    fn group_inside_line_suffix() {
+        let printed = format(&line_suffix(&group(&token("x")), 0));
+        assert_eq!(printed.as_code(), "x");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "Line suffixes cannot be nested")]
+    fn nested_line_suffixes() {
+        format(&line_suffix(&line_suffix(&token("x"), 0), 0));
     }
 
     #[test]

@@ -33,7 +33,7 @@ use ty_python_semantic::{
 #[derive(Clone)]
 struct TestDb {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: TestSystem,
     vendored: VendoredFileSystem,
     rule_selection: Arc<RuleSelection>,
@@ -53,7 +53,7 @@ impl TestDb {
             }))),
             system: TestSystem::default(),
             vendored,
-            files: Files::default(),
+            files: Arc::default(),
             rule_selection: RuleSelection::from_registry(default_lint_registry()).into(),
             analysis_settings: AnalysisSettings::default().into(),
             program_settings,

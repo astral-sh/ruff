@@ -743,6 +743,22 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
     reveal_type(result)  # revealed: Literal[1, 2, 3]
 ```
 
+Although `missing` has type `bool`, it's always true when the guard runs. The first case handles
+every integer, leaving only `None`. The final `return None` is unreachable, and the function can't
+fall through to an implicit return.
+
+```py
+def unreachable_case(value: int | None) -> int:
+    missing = value is None
+    match value:
+        case int():
+            return 1
+        case _ if missing:
+            return 0
+        case None:
+            return None  # ok
+```
+
 ## Calling an object after several guarded patterns
 
 A value can match several class patterns and fail the guard each time. For example, a `Callback`

@@ -324,7 +324,7 @@ if sys.version_info >= (3, 11):
         """
 
 else:
-    def median_grouped(data: Iterable[_NumberT], interval: _NumberT | FloatInt = 1) -> _NumberT | float:
+    def median_grouped(data: Iterable[_NumberT], interval: _NumberT | float | int = 1) -> _NumberT | float:
         """Return the 50th percentile (median) of grouped continuous data.
 
         >>> median_grouped([1, 2, 2, 3, 4, 4, 4, 4, 4, 5])

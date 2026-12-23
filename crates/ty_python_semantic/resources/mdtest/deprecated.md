@@ -2,8 +2,6 @@
 
 ## Introduction
 
-<!-- snapshot-diagnostics -->
-
 The decorator `@deprecated("some message")` can be applied to functions, methods, overloads, and
 classes. Uses of these items should subsequently produce a warning.
 
@@ -13,7 +11,15 @@ from typing_extensions import deprecated
 @deprecated("use OtherClass")
 def myfunc(x: int): ...
 
-myfunc(1)  # error: [deprecated] "use OtherClass"
+myfunc(1)  # snapshot: deprecated
+```
+
+```snapshot
+warning[deprecated]: The function `myfunc` is deprecated
+ --> src/mdtest_snippet.py:6:1
+  |
+6 | myfunc(1)  # snapshot: deprecated
+  | ^^^^^^ use OtherClass
 ```
 
 ```py
@@ -22,7 +28,15 @@ from typing_extensions import deprecated
 @deprecated("use BetterClass")
 class MyClass: ...
 
-MyClass()  # error: [deprecated] "use BetterClass"
+MyClass()  # snapshot: deprecated
+```
+
+```snapshot
+warning[deprecated]: The class `MyClass` is deprecated
+  --> src/mdtest_snippet.py:12:1
+   |
+12 | MyClass()  # snapshot: deprecated
+   | ^^^^^^^ use BetterClass
 ```
 
 ```py
@@ -34,8 +48,22 @@ class MyClass:
     @deprecated("don't use this!")
     def amethod(self): ...
 
-MyClass.afunc()  # error: [deprecated] "use something else"
-MyClass().amethod()  # error: [deprecated] "don't use this!"
+MyClass.afunc()  # snapshot: deprecated
+MyClass().amethod()  # snapshot: deprecated
+```
+
+```snapshot
+warning[deprecated]: The function `afunc` is deprecated
+  --> src/mdtest_snippet.py:21:9
+   |
+21 | MyClass.afunc()  # snapshot: deprecated
+   |         ^^^^^ use something else
+
+warning[deprecated]: The function `amethod` is deprecated
+  --> src/mdtest_snippet.py:22:11
+   |
+22 | MyClass().amethod()  # snapshot: deprecated
+   |           ^^^^^^^ don't use this!
 ```
 
 ## Function replacements
@@ -260,8 +288,6 @@ old()  # TODO: error: [deprecated] "use Replacement directly"
 
 ## Syntax
 
-<!-- snapshot-diagnostics -->
-
 The typeshed declaration of the decorator is as follows:
 
 ```ignore
@@ -279,19 +305,46 @@ runtime behavior.
 ```py
 from typing_extensions import deprecated
 
-@deprecated  # error: [invalid-argument-type] "LiteralString"
+@deprecated  # snapshot: invalid-argument-type
 def invalid_deco(): ...
 
-invalid_deco()  # error: [missing-argument]
+invalid_deco()  # snapshot: missing-argument
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to class `deprecated` is incorrect
+ --> src/mdtest_snippet.py:3:1
+  |
+3 | @deprecated  # snapshot: invalid-argument-type
+  | ^^^^^^^^^^^ Expected `LiteralString`, found `def invalid_deco() -> Unknown`
+
+error[missing-argument]: No argument provided for required parameter `arg` of bound method `deprecated.__call__`
+ --> src/mdtest_snippet.py:6:1
+  |
+6 | invalid_deco()  # snapshot: missing-argument
+  | ^^^^^^^^^^^^^^
+info: Parameter declared here
+    --> stdlib/typing_extensions.pyi:1223:28
+     |
+1223 |         def __call__(self, arg: _T, /) -> _T: ...
+     |                            ^^^^^^^
 ```
 
 ```py
 from typing_extensions import deprecated
 
-@deprecated()  # error: [missing-argument] "message"
+@deprecated()  # snapshot: missing-argument
 def invalid_deco(): ...
 
 invalid_deco()
+```
+
+```snapshot
+error[missing-argument]: No argument provided for required parameter `message` of class `deprecated`
+ --> src/mdtest_snippet.py:9:2
+  |
+9 | @deprecated()  # snapshot: missing-argument
+  |  ^^^^^^^^^^^^
 ```
 
 The argument is supposed to be a LiteralString, and we can handle simple constant propagations like
@@ -305,7 +358,15 @@ x = "message"
 @deprecated(x)
 def invalid_deco(): ...
 
-invalid_deco()  # error: [deprecated] "message"
+invalid_deco()  # snapshot: deprecated
+```
+
+```snapshot
+warning[deprecated]: The function `invalid_deco` is deprecated
+  --> src/mdtest_snippet.py:20:1
+   |
+20 | invalid_deco()  # snapshot: deprecated
+   | ^^^^^^^^^^^^ message
 ```
 
 However sufficiently opaque LiteralStrings we can't resolve, and so we lose the message:
@@ -319,7 +380,15 @@ def opaque() -> LiteralString:
 @deprecated(opaque())
 def valid_deco(): ...
 
-valid_deco()  # error: [deprecated]
+valid_deco()  # snapshot: deprecated
+```
+
+```snapshot
+warning[deprecated]: The function `valid_deco` is deprecated
+  --> src/mdtest_snippet.py:29:1
+   |
+29 | valid_deco()  # snapshot: deprecated
+   | ^^^^^^^^^^
 ```
 
 Fully dynamic strings are technically allowed at runtime, but typeshed mandates that the input is a
@@ -331,10 +400,18 @@ from typing_extensions import deprecated
 def opaque() -> str:
     return "message"
 
-@deprecated(opaque())  # error: [invalid-argument-type] "LiteralString"
+@deprecated(opaque())  # snapshot: invalid-argument-type
 def dubious_deco(): ...
 
 dubious_deco()
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to class `deprecated` is incorrect
+  --> src/mdtest_snippet.py:35:13
+   |
+35 | @deprecated(opaque())  # snapshot: invalid-argument-type
+   |             ^^^^^^^^ Expected `LiteralString`, found `str`
 ```
 
 Although we have no use for the other arguments, we should still error if they're wrong.
@@ -342,10 +419,18 @@ Although we have no use for the other arguments, we should still error if they'r
 ```py
 from typing_extensions import deprecated
 
-@deprecated("some message", dsfsdf="whatever")  # error: [unknown-argument] "dsfsdf"
+@deprecated("some message", dsfsdf="whatever")  # snapshot: unknown-argument
 def invalid_deco(): ...
 
 invalid_deco()
+```
+
+```snapshot
+error[unknown-argument]: Argument `dsfsdf` does not match any known parameter of class `deprecated`
+  --> src/mdtest_snippet.py:41:29
+   |
+41 | @deprecated("some message", dsfsdf="whatever")  # snapshot: unknown-argument
+   |                             ^^^^^^^^^^^^^^^^^
 ```
 
 And we should always handle correct ones fine.
@@ -356,7 +441,15 @@ from typing_extensions import deprecated
 @deprecated("some message", category=DeprecationWarning, stacklevel=1)
 def valid_deco(): ...
 
-valid_deco()  # error: [deprecated] "some message"
+valid_deco()  # snapshot: deprecated
+```
+
+```snapshot
+warning[deprecated]: The function `valid_deco` is deprecated
+  --> src/mdtest_snippet.py:50:1
+   |
+50 | valid_deco()  # snapshot: deprecated
+   | ^^^^^^^^^^ some message
 ```
 
 ## Category
@@ -2016,29 +2109,31 @@ f("hello")  # error: [deprecated] "entire function"
 
 ### Equivalent return types
 
-An `Any` argument matches both overloads below. Their return types are equivalent, so overload
-resolution selects the first. The deprecated second overload does not produce a warning.
+An `Any` argument matches both overloads. Their return types are equivalent, so overload resolution
+selects the first. We don't warn because the argument could also match the non-deprecated overload.
+For a known `str`, the first overload always applies, so we do warn.
 
 ```py
 from typing import Any, overload
 from typing_extensions import deprecated
 
 @overload
-def convert(value: int) -> str: ...
-@overload
 @deprecated("strings are no longer supported")
 def convert(value: str) -> str: ...
-def convert(value: int | str) -> str:
+@overload
+def convert(value: object) -> str: ...
+def convert(value: object) -> str:
     return str(value)
 
 def check(value: Any):
-    convert(value)
+    convert(value)  # ok
+    convert("x")  # error: [deprecated] "strings are no longer supported"
 ```
 
 ### Ambiguous overloads
 
-All three overloads remain possible for an `Any` argument. Their return types differ, so no single
-overload wins. The call reports the deprecated overload that remains a possible target.
+When a gradual argument leaves several overloads possible, we warn only if all of them are
+deprecated. This also applies when the return types differ.
 
 ```py
 from typing import Any, overload
@@ -2053,21 +2148,46 @@ def convert(value: list[str]) -> str: ...
 def convert(value: bytes) -> bytes: ...
 def convert(value): ...
 def check(value: Any):
-    convert(value)  # error: [deprecated] "string lists are no longer supported"
+    convert(value)  # ok
 ```
 
-The same ambiguity can occur within one member of a union. The `list[Any]` member can select the
-deprecated overload, even though the `bytes` member selects a non-deprecated overload.
+The same ambiguity can occur within one member of a union. The `list[Any]` member can match the
+non-deprecated `list[int]` overload, and the `bytes` member matches a non-deprecated overload too.
 
 ```py
 def check_union(value: list[Any] | bytes):
-    convert(value)  # error: [deprecated] "string lists are no longer supported"
+    convert(value)  # ok
+```
+
+### Deprecated fallback overloads
+
+An `Any` argument can match either of the first two overloads as well as the deprecated fallback. In
+contrast, only the fallback accepts the entire `int | str` union, so overload resolution selects it
+without expanding the union.
+
+```py
+from typing import Any, overload
+from typing_extensions import deprecated
+
+@overload
+def choose(value: int) -> int: ...
+@overload
+def choose(value: str) -> str: ...
+@overload
+@deprecated("narrow the argument first")
+def choose(value: int | str) -> int | str: ...
+def choose(value: int | str) -> int | str:
+    return value
+
+def check(dynamic: Any, union: int | str):
+    reveal_type(choose(dynamic))  # revealed: Unknown
+    choose(union)  # error: [deprecated] "narrow the argument first"
 ```
 
 ### Union arguments
 
-A union argument can select different overloads for different members. The call reports a
-deprecation if any selected overload is deprecated.
+When overload resolution expands a union argument, we warn if any member requires a deprecated
+overload.
 
 ```py
 from typing import overload
@@ -2093,19 +2213,18 @@ convert(None)  # error: [no-matching-overload]
 
 ### Equivalent return types within a union
 
-Each member of a union resolves its overloads separately. The `list[Any]` member matches the first
-two overloads, whose equivalent return types select the first. The `bytes` member selects the third
-overload. Neither selected overload is deprecated.
+The `list[Any]` member can match a non-deprecated overload even though the equivalent return types
+make overload resolution select the deprecated one.
 
 ```py
 from typing import Any, overload
 from typing_extensions import deprecated
 
 @overload
-def convert(value: list[int]) -> str: ...
-@overload
 @deprecated("string lists are no longer supported")
 def convert(value: list[str]) -> str: ...
+@overload
+def convert(value: list[int]) -> str: ...
 @overload
 def convert(value: bytes) -> str: ...
 def convert(value) -> str:
@@ -2117,9 +2236,8 @@ def check(value: list[Any] | bytes):
 
 ### Ambiguity in one union member
 
-Ambiguity in one union member does not change how another member selects its overload. The
-`list[Any]` member can select the deprecated overload for lists of strings. The `set[Any]` member's
-two overloads have equivalent return types, so only its non-deprecated first overload is selected.
+The `list[Any]` member can match a non-deprecated overload, but the `bytes` member cannot. Only the
+deprecation for `bytes` appears in the warning.
 
 ```py
 from typing import Any, overload
@@ -2131,37 +2249,85 @@ def convert(value: list[int]) -> int: ...
 @deprecated("string lists are no longer supported")
 def convert(value: list[str]) -> str: ...
 @overload
-def convert(value: set[int]) -> int: ...
-@overload
-@deprecated("string sets are no longer supported")
-def convert(value: set[str]) -> int: ...
+@deprecated("bytes are no longer supported")
+def convert(value: bytes) -> bytes: ...
 def convert(value): ...
-def check(value: list[Any] | set[Any]):
-    # error: [deprecated] "The overload of `convert` is deprecated: string lists are no longer supported"
+def check(value: list[Any] | bytes):
+    # error: [deprecated] "The overload of `convert` is deprecated: bytes are no longer supported"
     convert(value)
+```
+
+### Unpacking a union of TypedDicts
+
+None of the overloads of `f` is deprecated. Unpacking `A` matches the first overload even though
+that overload doesn't accept the `y` key from `B`.
+
+```py
+from typing import TypedDict, overload
+
+class A(TypedDict):
+    x: int
+
+class B(TypedDict):
+    x: str
+    y: int
+
+@overload
+def f(*, x: int) -> None: ...
+@overload
+def f(*, x: str, y: int) -> None: ...
+@overload
+def f(*, x: bytes, y: int) -> None: ...
+def f(*, x: int | str | bytes, y: int = 0) -> None: ...
+def check(kwargs: A | B):
+    f(**kwargs)  # ok
+```
+
+When we unpack `A`, an `Any` argument matches both the `str` and `bytes` overloads of `g`, even
+though only the latter accepts `y`. We warn only when a `bytes` argument rules out the `str`
+overload.
+
+```py
+from typing import Any
+from typing_extensions import deprecated
+
+@overload
+def g(value: str, *, x: int) -> None: ...
+@overload
+@deprecated("use str")
+def g(value: bytes, *, x: int, y: int = 0) -> None: ...
+@overload
+def g(value: object, *, x: str, y: int) -> None: ...
+def g(value: object, *, x: int | str, y: int = 0) -> None: ...
+def check_dynamic(value: Any, kwargs: A | B):
+    g(value, **kwargs)  # ok
+    g(b"", **kwargs)  # error: [deprecated] "use str"
 ```
 
 ### Calls that select several deprecated overloads
 
-An `int | str` argument selects a different overload for each member of the union. When both
-overloads are deprecated, the warning names the function once.
+An `int | str` argument selects a different overload for each member of the union. An `Any` argument
+leaves both overloads possible. Since both are deprecated, we warn in either case and name the
+function once.
 
 ```py
-from typing import overload
+from typing import Any, overload
 from typing_extensions import deprecated
 
 @overload
 @deprecated("integer overload")
-def convert(value: int) -> str: ...
+def convert(value: int) -> int: ...
 @overload
 @deprecated("string overload")
 def convert(value: str) -> str: ...
-def convert(value: int | str) -> str:
-    return str(value)
+def convert(value: int | str) -> int | str:
+    return value
 
-def check(value: int | str):
+def check(value: int | str, dynamic: Any):
     # error: [deprecated] "Possible use of deprecated function: `convert`"
     convert(value)
+    # error: [deprecated] "Possible use of deprecated function: `convert`"
+    convert(dynamic)
 ```
 
 ### Shared deprecation messages across overloads

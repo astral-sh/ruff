@@ -191,7 +191,6 @@ help: Combine multiple `type` members
 8 |     # snapshot: unnecessary-type-union
   |
 
-
 error[PYI055]: Multiple `type` members in a union. Combine them into one, e.g., `type[Union[requests_mock.Mocker, httpretty, str]]`.
  --> src/mdtest_snippet.pyi:9:12
   |
@@ -204,7 +203,6 @@ help: Combine multiple `type` members
 9  +     item2: type[Union[requests_mock.Mocker, httpretty, str]] = requests_mock.Mocker
 10 |     # snapshot: unnecessary-type-union
    |
-
 
 error[PYI055]: Multiple `type` members in a union. Combine them into one, e.g., `type[Union[requests_mock.Mocker, httpretty, str]]`.
   --> src/mdtest_snippet.pyi:11:12

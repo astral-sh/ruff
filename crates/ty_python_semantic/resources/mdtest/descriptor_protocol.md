@@ -1254,7 +1254,6 @@ info: Function defined here
 4 |     def __get__(self, instance: None, owner: type[C]) -> int:
   |         ^^^^^^^       -------------- Parameter declared here
 
-
 error[invalid-attribute-access]: Invalid access to descriptor attribute `instance_access` on type `<class 'C'>`
   --> src/mdtest_snippet.py:29:13
    |

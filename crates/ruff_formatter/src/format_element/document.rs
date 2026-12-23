@@ -327,6 +327,9 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                     }
                 }
 
+                FormatElement::TokenIfBreaks { text: value } => {
+                    write!(f, [text(&std::format!("token_if_breaks({value:?})"))])?;
+                }
                 FormatElement::Line(mode) => match mode {
                     LineMode::SoftOrSpace => {
                         write!(f, [token("soft_line_break_or_space")])?;

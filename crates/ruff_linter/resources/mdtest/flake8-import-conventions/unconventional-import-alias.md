@@ -64,7 +64,6 @@ help: Alias `altair` to `alt`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[ICN001]: `matplotlib.pyplot` should be imported as `plt`
   --> src/mdtest_snippet.py:13:12
    |
@@ -118,7 +117,6 @@ help: Alias `altair` to `alt`
 4 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[ICN001]: `matplotlib.pyplot` should be imported as `plt`
  --> src/mdtest_snippet.py:9:33
@@ -258,7 +256,6 @@ error[ICN001]: `altair` should be imported as `alt`
   |        ^^^^^^
 help: Alias `altair` to `alt`
 
-
 error[ICN001]: `dask.array` should be imported as `da`
  --> src/mdtest_snippet.py:7:8
   |
@@ -322,7 +319,6 @@ error[ICN001]: `altair` should be imported as `alt`
    |                  ^^^^
 help: Alias `altair` to `alt`
 
-
 error[ICN001]: `dask.array` should be imported as `da`
   --> src/mdtest_snippet.py:51:22
    |
@@ -370,7 +366,6 @@ error[ICN001]: `numpy.typing` should be imported as `npt`
 102 | import numpy.typing  # unconventional
     |        ^^^^^^^^^^^^
 help: Alias `numpy.typing` to `npt`
-
 
 error[ICN001]: `numpy.typing` should be imported as `npt`
    --> src/mdtest_snippet.py:105:24
@@ -562,7 +557,6 @@ error[ICN001]: `xml.dom.minidom` should be imported as `md`
   |        ^^^^^^^^^^^^^^^
 help: Alias `xml.dom.minidom` to `md`
 
-
 error[ICN001]: `xml.dom.minidom` should be imported as `md`
  --> src/mdtest_snippet.py:7:27
   |
@@ -586,7 +580,6 @@ error[ICN001]: `xml.dom.minidom` should be imported as `md`
 9 | from xml.dom import minidom as wrong
   |                                ^^^^^
 help: Alias `xml.dom.minidom` to `md`
-
 
 error[ICN001]: `xml.dom.minidom` should be imported as `md`
   --> src/mdtest_snippet.py:12:21
@@ -619,7 +612,6 @@ error[ICN001]: `xml.dom.minidom.parseString` should be imported as `pstr`
    |                                            ^^^^^
 help: Alias `xml.dom.minidom.parseString` to `pstr`
 
-
 error[ICN001]: `xml.dom.minidom.parseString` should be imported as `pstr`
   --> src/mdtest_snippet.py:18:29
    |
@@ -627,14 +619,12 @@ error[ICN001]: `xml.dom.minidom.parseString` should be imported as `pstr`
    |                             ^^^^^^^^^^^
 help: Alias `xml.dom.minidom.parseString` to `pstr`
 
-
 error[ICN001]: `xml.dom.minidom.parseString` should be imported as `pstr`
   --> src/mdtest_snippet.py:21:36
    |
 21 | from xml.dom.minidom import parse, parseString
    |                                    ^^^^^^^^^^^
 help: Alias `xml.dom.minidom.parseString` to `pstr`
-
 
 error[ICN001]: `xml.dom.minidom.parseString` should be imported as `pstr`
   --> src/mdtest_snippet.py:24:57

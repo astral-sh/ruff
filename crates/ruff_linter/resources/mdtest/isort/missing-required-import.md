@@ -172,7 +172,6 @@ help: Remove unused import: `sys`
 6 |
   |
 
-
 error[F401]: `pathlib` imported but unused
   --> src/required_imports/unused.py:10:19
    |

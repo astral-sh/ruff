@@ -1,13 +1,17 @@
 # Invert, UAdd, USub
 
-## Float literals
+## Float and complex literals
 
-Either sign preserves the type of a float literal.
+Either sign preserves the type of a float or complex literal, displayed as
+[`float*` or `complex*`](../annotations/int_float_complex.md#float).
 
 ```py
 reveal_type(0.5)  # revealed: float*
 reveal_type(-0.5)  # revealed: float*
 reveal_type(+1e3)  # revealed: float*
+reveal_type(-2j)  # revealed: complex*
+reveal_type(+2j)  # revealed: complex*
+
 ~0.5  # error: [unsupported-operator]
 ```
 

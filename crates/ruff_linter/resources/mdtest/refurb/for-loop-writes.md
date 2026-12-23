@@ -594,7 +594,6 @@ def _():
         # snapshot: for-loop-writes
         for line in ((1,) if True else (2,)):
             f.write(f"{line}")
-
 ```
 
 <!-- fmt:on -->

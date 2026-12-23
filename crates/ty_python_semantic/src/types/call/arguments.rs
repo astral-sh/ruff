@@ -16,7 +16,7 @@ use crate::types::type_expansion::expand_elements;
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
 };
-use crate::types::{IntersectionType, Parameter, Type, TypeContext, UnionType, expand_type};
+use crate::types::{IntersectionType, Type, TypeContext, UnionType, expand_type};
 use crate::{FxIndexMap, FxIndexSet};
 
 /// Maximum total number of expanded argument type combinations across all arguments
@@ -319,12 +319,13 @@ impl<'db> VariadicArgument<'db> {
         // Iterating a union as a whole can introduce arities absent from every member. Iterating
         // members separately allows matching to use their minimum length and per-position types,
         // but loses correlations between members.
-        if preserve_union_alternatives && let Type::Union(union) = ty {
-            let sequences: Vec<_> = union
-                .elements(db)
-                .iter()
-                .map(|ty| ty.iterate(db, env))
-                .collect();
+        if preserve_union_alternatives && let Type::Union(union) = ty.resolve_type_alias(db) {
+            let mut sequences = Vec::with_capacity(union.elements(db).len());
+            if union.has_aliases(db) {
+                union.for_each_expanded_element(db, |ty| sequences.push(ty.iterate(db, env)));
+            } else {
+                sequences.extend(union.elements(db).iter().map(|ty| ty.iterate(db, env)));
+            }
             let minimum = sequences
                 .iter()
                 .map(|spec| spec.len().minimum())
@@ -497,6 +498,7 @@ pub(crate) struct CallArgumentTypes<'db> {
 }
 
 /// Maps each declared parameter type to the argument type inferred against it.
+/// For an unpacked tuple parameter, the key is the type of the matched element.
 ///
 /// Keep the first pair inline. Only a second distinct declared type requires a hash map.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -547,10 +549,10 @@ impl<'db> CallArgumentTypes<'db> {
         .or_else(|| self.get_default())
     }
 
-    /// Returns the argument type inferred for this parameter, falling back to
+    /// Returns the argument type inferred for this declared type, falling back to
     /// [`Self::get_default`] or `Unknown` if that inference is unavailable.
-    pub(super) fn get_for_parameter(&self, parameter: &Parameter<'db>) -> Type<'db> {
-        self.try_get_for_declared_type(parameter.argument_context_type())
+    pub(super) fn get_for_declared_type(&self, declared: Option<Type<'db>>) -> Type<'db> {
+        self.try_get_for_declared_type(declared)
             .unwrap_or(Type::unknown())
     }
 

@@ -1064,6 +1064,16 @@ BadTypeAlias15: TypeAlias = Literal[-3.14]
 BadTypeAlias16: TypeAlias = list["int" | "str"]
 ```
 
+The call `(lambda: int)()` in `BadTypeAlias6` returns the class `int` at runtime. Since a call is
+invalid in a type expression, a parameter annotated with this alias has type `Unknown`.
+
+```py
+reveal_type(BadTypeAlias6)  # revealed: <class 'int'>
+
+def _(x: BadTypeAlias6):
+    reveal_type(x)  # revealed: Unknown
+```
+
 A tuple alias reports both a misplaced ellipsis and multiple unpacked variadic tuples, even though
 both errors point to the same specialization.
 

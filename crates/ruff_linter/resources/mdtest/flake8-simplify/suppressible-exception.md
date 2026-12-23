@@ -479,7 +479,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(OSError): ...
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM105]: Use `contextlib.suppress(OSError)` instead of `try`-`except`-`pass`
    --> src/mdtest_snippet.py:109:5
     |
@@ -500,7 +499,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(OSError): ...
 111 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM105]: Use `contextlib.suppress(OSError)` instead of `try`-`except`-`pass`
    --> src/mdtest_snippet.py:114:5
@@ -637,10 +635,10 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(ValueError): 
 --------------------------------------------------------------------------------
 10 | # snapshot: suppressible-exception
    - try:
+   -     pass
+   - except ValueError:
 11 + with contextlib.suppress(ValueError):
 12 |     pass
-   - except ValueError:
-   -     pass
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -26,8 +26,8 @@ ruff_notebook = { workspace = true }
 ruff_python_ast = { workspace = true }
 ruff_source_file = { workspace = true }
 ty_module_resolver = { workspace = true }
-ty_python_semantic = { workspace = true, features = ["serde", "testing"] }
-ty_python_core = { workspace = true }
+ty_python_core = { workspace = true, features = ["testing"] }
+ty_python_semantic = { workspace = true, features = ["serde"] }
 ty_vendored = { workspace = true }
 
 anyhow = { workspace = true }
@@ -42,6 +42,15 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 ruff_python_trivia = { workspace = true }
+test-case = { workspace = true }
+
+datatest-stable = { workspace = true }
+glob = { workspace = true }
+rayon = { workspace = true }
+
+[[test]]
+name = "mdtest"
+harness = false
 
 [lints]
 workspace = true

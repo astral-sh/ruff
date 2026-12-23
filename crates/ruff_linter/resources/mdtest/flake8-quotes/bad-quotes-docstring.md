@@ -104,14 +104,12 @@ error[Q002]: Double quote docstring found but single quotes preferred
   |     ^^
 help: Replace double quotes docstring with single quotes
 
-
 error[Q002]: Double quote docstring found but single quotes preferred
  --> src/mdtest_snippet.py:8:9
   |
 8 |         ""'Start with empty string' ' and lint docstring safely'
   |         ^^
 help: Replace double quotes docstring with single quotes
-
 
 error[Q002]: Double quote docstring found but single quotes preferred
   --> src/mdtest_snippet.py:12:29
@@ -143,7 +141,6 @@ class SingleLineDocstrings():
 
     # snapshot: bad-quotes-docstring
     class Nested(foo()[:]): "Do not"' start with empty string' ' and lint docstring safely'; pass
-
 ```
 
 ```snapshot
@@ -160,7 +157,6 @@ help: Replace double quotes docstring with single quotes
 4 |     """ Not a docstring """
   |
 
-
 error[Q002]: Double quote docstring found but single quotes preferred
  --> src/mdtest_snippet.py:8:9
   |
@@ -173,7 +169,6 @@ help: Replace double quotes docstring with single quotes
 8 +         'Do not'' start with empty string' ' and lint docstring safely'
 9 |         pass
   |
-
 
 error[Q002]: Double quote docstring found but single quotes preferred
   --> src/mdtest_snippet.py:12:29
@@ -216,7 +211,6 @@ def foo():
     pass
 # snapshot: bad-quotes-multiline-string
 """ this is not a docstring """
-
 ```
 
 ```snapshot
@@ -226,7 +220,6 @@ error[Q002]: Single quote docstring found but double quotes preferred
 3 | ''"Start with empty string" ' and lint docstring safely'
   | ^^
 help: Replace single quotes docstring with double quotes
-
 
 error[Q002]: Single quote docstring found but double quotes preferred
  --> src/mdtest_snippet.py:3:29
@@ -240,7 +233,6 @@ help: Replace single quotes docstring with double quotes
 3 + ''"Start with empty string" " and lint docstring safely"
 4 |
   |
-
 
 error[Q001]: Double quote multiline found but single quotes preferred
  --> src/mdtest_snippet.py:8:1
@@ -283,7 +275,6 @@ def foo():
     pass
 # snapshot: bad-quotes-multiline-string
 """ this is not a docstring """
-
 ```
 
 ```snapshot
@@ -300,7 +291,6 @@ help: Replace single quotes docstring with double quotes
 4 |
   |
 
-
 error[Q002]: Single quote docstring found but double quotes preferred
  --> src/mdtest_snippet.py:3:36
   |
@@ -313,7 +303,6 @@ help: Replace single quotes docstring with double quotes
 3 + 'Do not'" start with empty string" " and lint docstring safely"
 4 |
   |
-
 
 error[Q001]: Double quote multiline found but single quotes preferred
  --> src/mdtest_snippet.py:8:1
@@ -362,7 +351,6 @@ class SingleLineDocstrings():
     # snapshot: bad-quotes-docstring
     # snapshot: bad-quotes-docstring
     class Nested(foo()[:]): ''"Start with empty string" ' and lint docstring safely'; pass
-
 ```
 
 ```snapshot
@@ -372,7 +360,6 @@ error[Q002]: Single quote docstring found but double quotes preferred
 4 |     ''"Start with empty string" ' and lint docstring safely'
   |     ^^
 help: Replace single quotes docstring with double quotes
-
 
 error[Q002]: Single quote docstring found but double quotes preferred
  --> src/mdtest_snippet.py:4:33
@@ -387,14 +374,12 @@ help: Replace single quotes docstring with double quotes
 5 |     ''' Not a docstring '''
   |
 
-
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:10:9
    |
 10 |         ''"Start with empty string" ' and lint docstring safely'
    |         ^^
 help: Replace single quotes docstring with double quotes
-
 
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:10:37
@@ -409,14 +394,12 @@ help: Replace single quotes docstring with double quotes
 11 |         pass
    |
 
-
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:15:29
    |
 15 |     class Nested(foo()[:]): ''"Start with empty string" ' and lint docstring safely'; pass
    |                             ^^
 help: Replace single quotes docstring with double quotes
-
 
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:15:57
@@ -465,7 +448,6 @@ class SingleLineDocstrings():
     # snapshot: bad-quotes-docstring
     # snapshot: bad-quotes-docstring
     class Nested(foo()[:]): 'Do not'" start with empty string" ' and lint docstring safely'; pass
-
 ```
 
 ```snapshot
@@ -482,7 +464,6 @@ help: Replace single quotes docstring with double quotes
 5 |     ''' Not a docstring '''
   |
 
-
 error[Q002]: Single quote docstring found but double quotes preferred
  --> src/mdtest_snippet.py:4:40
   |
@@ -495,7 +476,6 @@ help: Replace single quotes docstring with double quotes
 4 +     'Do not'" start with empty string" " and lint docstring safely"
 5 |     ''' Not a docstring '''
   |
-
 
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:10:9
@@ -510,7 +490,6 @@ help: Replace single quotes docstring with double quotes
 11 |         pass
    |
 
-
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:10:44
    |
@@ -524,7 +503,6 @@ help: Replace single quotes docstring with double quotes
 11 |         pass
    |
 
-
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:15:29
    |
@@ -536,7 +514,6 @@ help: Replace single quotes docstring with double quotes
    -     class Nested(foo()[:]): 'Do not'" start with empty string" ' and lint docstring safely'; pass
 15 +     class Nested(foo()[:]): "Do not"" start with empty string" ' and lint docstring safely'; pass
    |
-
 
 error[Q002]: Single quote docstring found but double quotes preferred
   --> src/mdtest_snippet.py:15:64

@@ -119,7 +119,6 @@ error[PT012]: `pytest.raises()` block should contain a single simple statement
 46 | |             [].size
    | |___________________^
 
-
 error[PT012]: `pytest.raises()` block should contain a single simple statement
   --> src/mdtest_snippet.py:64:5
    |

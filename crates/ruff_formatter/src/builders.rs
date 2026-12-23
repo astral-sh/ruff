@@ -279,6 +279,65 @@ impl std::fmt::Debug for Token {
     }
 }
 
+/// Prints a [`token`] only when the enclosing group breaks.
+///
+/// This is equivalent to `if_group_breaks(&token(text))` but emits a single element.
+/// Use [`if_group_breaks`] to test a specific group by ID.
+///
+/// # Examples
+///
+/// The outer group always expands, so the comma after `]` takes up one column.
+/// At width seven, `[1, 2],` fits on one line. At width six, the list breaks
+/// and prints its own trailing comma after `2`.
+///
+/// ```
+/// use ruff_formatter::{format, format_args, LineWidth, Printed, SimpleFormatOptions};
+/// use ruff_formatter::prelude::*;
+///
+/// # fn main() -> FormatResult<()> {
+/// let print = |width| -> FormatResult<Printed> {
+///     let context = SimpleFormatContext::new(SimpleFormatOptions {
+///         line_width: LineWidth::try_from(width).unwrap(),
+///         ..SimpleFormatOptions::default()
+///     });
+///     let formatted = format!(context, [
+///         group(&format_args![
+///             group(&format_args![
+///                 token("["),
+///                 soft_block_indent(&format_args![
+///                     token("1,"),
+///                     soft_line_break_or_space(),
+///                     token("2"),
+///                     token_if_breaks(",")
+///                 ]),
+///                 token("]")
+///             ]),
+///             token_if_breaks(",")
+///         ]).should_expand(true)
+///     ])?;
+///     Ok(formatted.print()?)
+/// };
+///
+/// assert_eq!(print(7)?.as_code(), "[1, 2],");
+/// assert_eq!(print(6)?.as_code(), "[\n\t1,\n\t2,\n],");
+/// # Ok(())
+/// # }
+/// ```
+#[inline]
+pub fn token_if_breaks(text: &'static str) -> TokenIfBreaks {
+    TokenIfBreaks(token(text))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TokenIfBreaks(Token);
+
+impl<Context> Format<Context> for TokenIfBreaks {
+    fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
+        f.write_element(FormatElement::TokenIfBreaks { text: self.0.text });
+        Ok(())
+    }
+}
+
 /// Creates a source map entry from the passed source `position` to the position in the formatted output.
 ///
 /// ## Examples
@@ -415,6 +474,9 @@ fn debug_assert_no_newlines(text: &str) {
 }
 
 /// Pushes some content to the end of the current line.
+///
+/// Line suffixes cannot be nested. To append more content to the same line,
+/// emit consecutive line suffixes.
 ///
 /// ## Examples
 ///

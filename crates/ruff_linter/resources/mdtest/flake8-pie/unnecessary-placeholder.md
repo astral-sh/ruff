@@ -15,7 +15,6 @@ class Foo:
 
     # snapshot: unnecessary-placeholder
     pass
-
 ```
 
 ```snapshot

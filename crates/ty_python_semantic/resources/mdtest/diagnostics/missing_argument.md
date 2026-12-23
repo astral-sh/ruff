@@ -54,7 +54,6 @@ info: Parameter declared here
 1 | def f(a, b=42): ...
   |       ^
 
-
 error[missing-argument]: No argument provided for required parameter `a` of function `f`
   --> src/main.py:12:1
    |
@@ -63,7 +62,6 @@ error[missing-argument]: No argument provided for required parameter `a` of func
 info: Union variant `def f(a, b=42) -> Unknown` is incompatible with this call site
 info: Attempted to call union type `(def f(a, b=42) -> Unknown) | (def g(a, b) -> Unknown)`
 
-
 error[missing-argument]: No argument provided for required parameter `a` of function `g`
   --> src/main.py:12:1
    |
@@ -71,7 +69,6 @@ error[missing-argument]: No argument provided for required parameter `a` of func
    | ^^^^^^^
 info: Union variant `def g(a, b) -> Unknown` is incompatible with this call site
 info: Attempted to call union type `(def f(a, b=42) -> Unknown) | (def g(a, b) -> Unknown)`
-
 
 error[missing-argument]: No argument provided for required parameter `a` of bound method `Foo.method`
   --> src/main.py:14:1
@@ -83,7 +80,6 @@ info: Parameter declared here
   |
 5 |     def method(self, a): ...
   |                      ^
-
 
 error[missing-argument]: No argument provided for required parameter `value` of bound method `P.method`
   --> src/main.py:22:5

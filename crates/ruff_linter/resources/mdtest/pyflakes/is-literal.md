@@ -34,7 +34,6 @@ help: Replace `is` with `==`
 3 |     pass
   |
 
-
 error[F632]: Use `!=` to compare constant literals
  --> src/mdtest_snippet.py:6:4
   |
@@ -94,7 +93,6 @@ help: Replace `is not` with `!=`
 10 |     pass
    |
 
-
 error[F632]: Use `==` to compare constant literals
   --> src/mdtest_snippet.py:14:4
    |
@@ -107,7 +105,6 @@ help: Replace `is` with `==`
 14 + if "123" == x < 3:
 15 |     pass
    |
-
 
 error[F632]: Use `==` to compare constant literals
   --> src/mdtest_snippet.py:18:4
@@ -122,7 +119,6 @@ help: Replace `is` with `==`
 19 |     pass
    |
 
-
 error[F632]: Use `==` to compare constant literals
   --> src/mdtest_snippet.py:22:4
    |
@@ -135,7 +131,6 @@ help: Replace `is` with `==`
 22 + if ("123" != x) == 3:
 23 |     pass
    |
-
 
 error[F632]: Use `==` to compare constant literals
   --> src/mdtest_snippet.py:26:14
@@ -190,7 +185,6 @@ help: Replace `is not` with `!=`
 31 |
    |
 
-
 error[F632]: Use `!=` to compare constant literals
   --> src/mdtest_snippet.py:34:2
    |
@@ -207,7 +201,6 @@ help: Replace `is not` with `!=`
 35 |
    |
 
-
 error[F632]: Use `!=` to compare constant literals
   --> src/mdtest_snippet.py:39:4
    |
@@ -220,7 +213,6 @@ help: Replace `is not` with `!=`
 39 + if values[1is not None ] != '-':
 40 |     pass
    |
-
 
 error[F632]: Use `!=` to compare constant literals
   --> src/mdtest_snippet.py:39:11

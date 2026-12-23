@@ -46,7 +46,6 @@ error[RUF016]: Indexed access to type `str` uses type `str` instead of an intege
 17 | var = "abc"["x"]
    |             ^^^
 
-
 error[RUF016]: Indexed access to type `bytes` uses type `str` instead of an integer or slice
   --> src/mdtest_snippet.py:22:14
    |
@@ -73,13 +72,11 @@ error[RUF016]: Indexed access to type `list` uses type `str` instead of an integ
 24 | var = [1, 2, 3]["x"]
    |                 ^^^
 
-
 error[RUF016]: Indexed access to type `tuple` uses type `str` instead of an integer or slice
   --> src/mdtest_snippet.py:26:17
    |
 26 | var = (1, 2, 3)["x"]
    |                 ^^^
-
 
 error[RUF016]: Indexed access to type `list comprehension` uses type `str` instead of an integer or slice
   --> src/mdtest_snippet.py:29:30
@@ -107,7 +104,6 @@ error[RUF016]: Indexed access to type `str` uses type `tuple` instead of an inte
    |
 31 | var = "abc"[1, 2]
    |             ^^^^
-
 
 error[RUF016]: Indexed access to type `list` uses type `float` instead of an integer or slice
   --> src/mdtest_snippet.py:37:14
@@ -140,20 +136,17 @@ error[RUF016]: Indexed access to type `list` uses type `dict` instead of an inte
 39 | var = [1, 2][{"x": "y"}]
    |              ^^^^^^^^^^
 
-
 error[RUF016]: Indexed access to type `list` uses type `dict comprehension` instead of an integer or slice
   --> src/mdtest_snippet.py:42:14
    |
 42 | var = [1, 2][{x: "y" for x in range(2)}]
    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[RUF016]: Indexed access to type `list` uses type `tuple` instead of an integer or slice
   --> src/mdtest_snippet.py:45:14
    |
 45 | var = [1, 2][2, 3]
    |              ^^^^
-
 
 error[RUF016]: Indexed access to type `list` uses type `list comprehension` instead of an integer or slice
   --> src/mdtest_snippet.py:48:14
@@ -182,13 +175,11 @@ error[RUF016]: Indexed access to type `list` uses type `set` instead of an integ
 50 | var = [1, 2][{"x", "y"}]
    |              ^^^^^^^^^^
 
-
 error[RUF016]: Indexed access to type `list` uses type `set comprehension` instead of an integer or slice
   --> src/mdtest_snippet.py:53:14
    |
 53 | var = [1, 2][{x for x in range(2)}]
    |              ^^^^^^^^^^^^^^^^^^^^^
-
 
 error[RUF016]: Indexed access to type `list` uses type `bytes` instead of an integer or slice
   --> src/mdtest_snippet.py:56:14
@@ -223,13 +214,11 @@ error[RUF016]: Slice in indexed access to type `list` uses type `str` instead of
 58 | var = [1, 2, 3]["x":2]
    |                 ^^^
 
-
 error[RUF016]: Slice in indexed access to type `list` uses type `str` instead of an integer
   --> src/mdtest_snippet.py:60:17
    |
 60 | var = [1, 2, 3][f"x" : 2]
    |                 ^^^^
-
 
 error[RUF016]: Slice in indexed access to type `list` uses type `float` instead of an integer
   --> src/mdtest_snippet.py:62:17
@@ -237,13 +226,11 @@ error[RUF016]: Slice in indexed access to type `list` uses type `float` instead 
 62 | var = [1, 2, 3][1.2:2]
    |                 ^^^
 
-
 error[RUF016]: Slice in indexed access to type `list` uses type `set` instead of an integer
   --> src/mdtest_snippet.py:64:17
    |
 64 | var = [1, 2, 3][{"x"} : 2]
    |                 ^^^^^
-
 
 error[RUF016]: Slice in indexed access to type `list` uses type `set comprehension` instead of an integer
   --> src/mdtest_snippet.py:66:17
@@ -251,13 +238,11 @@ error[RUF016]: Slice in indexed access to type `list` uses type `set comprehensi
 66 | var = [1, 2, 3][{x for x in range(2)} : 2]
    |                 ^^^^^^^^^^^^^^^^^^^^^
 
-
 error[RUF016]: Slice in indexed access to type `list` uses type `dict comprehension` instead of an integer
   --> src/mdtest_snippet.py:68:17
    |
 68 | var = [1, 2, 3][{"x": x for x in range(2)} : 2]
    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[RUF016]: Slice in indexed access to type `list` uses type `list comprehension` instead of an integer
   --> src/mdtest_snippet.py:70:17
@@ -335,7 +320,6 @@ error[RUF016]: Slice in indexed access to type `list` uses type `str` instead of
 101 | var = [1, 2, 3]["x":"y"]
     |                 ^^^
 
-
 error[RUF016]: Slice in indexed access to type `list` uses type `str` instead of an integer
    --> src/mdtest_snippet.py:101:21
     |
@@ -405,13 +389,11 @@ error[RUF016]: Indexed access to type `list` uses type `Template` instead of an 
 124 | var = [1, 2][t"x"]
     |              ^^^^
 
-
 error[RUF016]: Indexed access to type `list` uses type `lambda` instead of an integer or slice
    --> src/mdtest_snippet.py:127:17
     |
 127 | var = [1, 2, 3][lambda: 0]
     |                 ^^^^^^^^^
-
 
 error[RUF016]: Indexed access to type `list` uses type `generator` instead of an integer or slice
    --> src/mdtest_snippet.py:130:17

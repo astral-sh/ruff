@@ -129,7 +129,7 @@ impl Violation for ExtraneousDocstringParameter {
 /// - `lint.pydocstyle.convention`
 /// - `lint.pydocstyle.property-decorators`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.5.6", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.5.6", category = Category::Restriction)]
 pub(crate) struct MissingDocstringReturnsSection;
 
 impl Violation for MissingDocstringReturnsSection {
@@ -244,7 +244,7 @@ impl Violation for ExtraneousDocstringReturnsSection {
 /// - `lint.pydoclint.ignore-one-line-docstrings`
 /// - `lint.pydocstyle.convention`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.5.7", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.5.7", category = Category::Restriction)]
 pub(crate) struct MissingDocstringYieldsSection;
 
 impl Violation for MissingDocstringYieldsSection {
@@ -378,7 +378,7 @@ impl Violation for ExtraneousDocstringYieldsSection {
 /// - `lint.pydoclint.ignore-one-line-docstrings`
 /// - `lint.pydocstyle.convention`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.5.5", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.5.5", category = Category::Restriction)]
 pub(crate) struct UndocumentedRaisedException {
     id: String,
 }
@@ -982,11 +982,10 @@ impl<'a> BodyVisitor<'a> {
 
 impl<'a> Visitor<'a> for BodyVisitor<'a> {
     fn visit_except_handler(&mut self, handler: &'a ast::ExceptHandler) {
-        let ast::ExceptHandler::ExceptHandler(handler_inner) = handler;
-        self.currently_suspended_exceptions = handler_inner.type_.as_deref();
+        self.currently_suspended_exceptions = handler.type_.as_deref();
 
         // Track exception variable bindings
-        if let Some(name) = handler_inner.name.as_ref() {
+        if let Some(name) = handler.name.as_ref() {
             if let Some(exceptions) = self.currently_suspended_exceptions {
                 // Store the exception expression(s) for later resolution
                 self.exception_variables

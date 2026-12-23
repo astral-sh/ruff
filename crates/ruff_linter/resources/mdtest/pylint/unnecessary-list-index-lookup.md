@@ -54,7 +54,6 @@ help: Use the loop variable directly
 9 |     # snapshot: unnecessary-list-index-lookup
   |
 
-
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:10:6
    |
@@ -67,7 +66,6 @@ help: Use the loop variable directly
 10 +     {letter for index, letter in enumerate(letters)}  # PLR1736
 11 |     # snapshot: unnecessary-list-index-lookup
    |
-
 
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:12:14
@@ -82,7 +80,6 @@ help: Use the loop variable directly
 13 |
    |
 
-
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:16:15
    |
@@ -95,7 +92,6 @@ help: Use the loop variable directly
 16 +         print(letter)  # PLR1736
 17 |         # snapshot: unnecessary-list-index-lookup
    |
-
 
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:18:16
@@ -110,7 +106,6 @@ help: Use the loop variable directly
 19 |         # snapshot: unnecessary-list-index-lookup
    |
 
-
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:20:16
    |
@@ -123,7 +118,6 @@ help: Use the loop variable directly
 20 +         assert letter == "d"  # PLR1736
 21 |
    |
-
 
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:24:15
@@ -138,7 +132,6 @@ help: Use the loop variable directly
 25 |         # snapshot: unnecessary-list-index-lookup
    |
 
-
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:26:16
    |
@@ -151,7 +144,6 @@ help: Use the loop variable directly
 26 +         blah = letter  # PLR1736
 27 |         # snapshot: unnecessary-list-index-lookup
    |
-
 
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:28:16
@@ -248,7 +240,6 @@ help: Use the loop variable directly
 81 |
    |
 
-
 error[PLR1736]: List index lookup in `enumerate()` loop
   --> src/mdtest_snippet.py:85:15
    |
@@ -334,7 +325,6 @@ help: Use the loop variable directly
 108 +     return [1 for i, x in enumerate(xs) if x]  # PLR1736
 109 |
     |
-
 
 error[PLR1736]: List index lookup in `enumerate()` loop
    --> src/mdtest_snippet.py:113:13

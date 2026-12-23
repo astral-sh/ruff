@@ -64,7 +64,7 @@ use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
 ///
 /// [PEP 586]: https://peps.python.org/pep-0586/
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "0.10.0", category = Category::Style)]
+#[violation_metadata(stable_since = "0.10.0", category = Category::Complexity)]
 pub(crate) struct UnnecessaryNestedLiteral;
 
 impl Violation for UnnecessaryNestedLiteral {

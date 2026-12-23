@@ -135,7 +135,6 @@ A TODO on the final line is reported when no issue reference follows it.
 ```py
 # snapshot: missing-todo-link
 # TODO: here's a TODO on the last line with no link
-
 ```
 
 ```snapshot

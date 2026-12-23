@@ -1,0 +1,212 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_conditional_in_brackets.py
+---
+## Input
+
+```python
+x = (
+    a + b if c else d,  # fmt: skip
+    (e),
+)
+
+y = {
+    k: a + b if c else d,  # fmt: skip
+    j: (e),
+}
+
+z = (
+    a.b if c else d,  # fmt: skip
+    e,
+)
+
+w = (
+    a  +  b if c else d,  # fmt: skip
+    (e),
+)
+
+
+def limit_offset_sql(limit, offset):
+    return " ".join(
+        sql
+        for sql in (
+            "LIMIT %d" % limit if limit else None,  # fmt: skip
+            ("OFFSET %d" % offset) if offset else None,
+        )
+        if sql
+    )
+
+
+# The conditional expression starts on an earlier line, so the skipped code on the
+# last line ends the expression and takes the comma after it along.
+x = (
+    a
+    if c else d,  # fmt: skip
+    e,
+)
+
+x = (
+    a  # comment
+    + b if c else d,  # fmt: skip
+    (e),
+)
+
+foo(
+    a
+    or b if c else d,  # fmt: skip
+    e,
+)
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -14,7 +14,7 @@
+ )
+ 
+ w = (
+-    a  +  b if c else d,  # fmt: skip
++    a + b if c else d,  # fmt: skip
+     (e),
+ )
+ 
+@@ -33,19 +33,19 @@
+ # The conditional expression starts on an earlier line, so the skipped code on the
+ # last line ends the expression and takes the comma after it along.
+ x = (
+-    a
+-    if c else d,  # fmt: skip
++    a if c else d,  # fmt: skip
+     e,
+ )
+ 
+ x = (
+     a  # comment
+-    + b if c else d,  # fmt: skip
++    + b
++    if c
++    else d,  # fmt: skip
+     (e),
+ )
+ 
+ foo(
+-    a
+-    or b if c else d,  # fmt: skip
++    a or b if c else d,  # fmt: skip
+     e,
+ )
+```
+
+## Ruff Output
+
+```python
+x = (
+    a + b if c else d,  # fmt: skip
+    (e),
+)
+
+y = {
+    k: a + b if c else d,  # fmt: skip
+    j: (e),
+}
+
+z = (
+    a.b if c else d,  # fmt: skip
+    e,
+)
+
+w = (
+    a + b if c else d,  # fmt: skip
+    (e),
+)
+
+
+def limit_offset_sql(limit, offset):
+    return " ".join(
+        sql
+        for sql in (
+            "LIMIT %d" % limit if limit else None,  # fmt: skip
+            ("OFFSET %d" % offset) if offset else None,
+        )
+        if sql
+    )
+
+
+# The conditional expression starts on an earlier line, so the skipped code on the
+# last line ends the expression and takes the comma after it along.
+x = (
+    a if c else d,  # fmt: skip
+    e,
+)
+
+x = (
+    a  # comment
+    + b
+    if c
+    else d,  # fmt: skip
+    (e),
+)
+
+foo(
+    a or b if c else d,  # fmt: skip
+    e,
+)
+```
+
+## Black Output
+
+```python
+x = (
+    a + b if c else d,  # fmt: skip
+    (e),
+)
+
+y = {
+    k: a + b if c else d,  # fmt: skip
+    j: (e),
+}
+
+z = (
+    a.b if c else d,  # fmt: skip
+    e,
+)
+
+w = (
+    a  +  b if c else d,  # fmt: skip
+    (e),
+)
+
+
+def limit_offset_sql(limit, offset):
+    return " ".join(
+        sql
+        for sql in (
+            "LIMIT %d" % limit if limit else None,  # fmt: skip
+            ("OFFSET %d" % offset) if offset else None,
+        )
+        if sql
+    )
+
+
+# The conditional expression starts on an earlier line, so the skipped code on the
+# last line ends the expression and takes the comma after it along.
+x = (
+    a
+    if c else d,  # fmt: skip
+    e,
+)
+
+x = (
+    a  # comment
+    + b if c else d,  # fmt: skip
+    (e),
+)
+
+foo(
+    a
+    or b if c else d,  # fmt: skip
+    e,
+)
+```

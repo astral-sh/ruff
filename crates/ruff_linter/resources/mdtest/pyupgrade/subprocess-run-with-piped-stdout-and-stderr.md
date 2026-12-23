@@ -261,7 +261,6 @@ error[UP022]: Prefer `capture_output` over sending `stdout` and `stderr` to `PIP
    | |_^
 help: Replace with `capture_output` keyword argument
 
-
 error[UP022]: Prefer `capture_output` over sending `stdout` and `stderr` to `PIPE`
   --> src/mdtest_snippet.py:48:10
    |

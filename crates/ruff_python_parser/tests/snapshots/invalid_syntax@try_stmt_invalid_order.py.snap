@@ -32,7 +32,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
             Pass(

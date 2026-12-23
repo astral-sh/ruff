@@ -38,13 +38,11 @@ error[SIM115]: Use a context manager for opening files
 8 | f = open("foo.txt")
   |     ^^^^
 
-
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:10:5
    |
 10 | f = Path("foo.txt").open()
    |     ^^^^^^^^^^^^^^^^^^^^
-
 
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:12:5
@@ -52,13 +50,11 @@ error[SIM115]: Use a context manager for opening files
 12 | f = pathlib.Path("foo.txt").open()
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:14:5
    |
 14 | f = pl.Path("foo.txt").open()
    |     ^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:16:5
@@ -187,13 +183,11 @@ error[SIM115]: Use a context manager for opening files
 83 | f = tempfile.NamedTemporaryFile()
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:89:5
    |
 89 | f = tarfile.open("foo.tar")
    |     ^^^^^^^^^^^^
-
 
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:91:5
@@ -201,20 +195,17 @@ error[SIM115]: Use a context manager for opening files
 91 | f = TarFile("foo.tar").open()
    |     ^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:93:5
    |
 93 | f = tarfile.TarFile("foo.tar").open()
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:95:5
    |
 95 | f = tarfile.TarFile().open()
    |     ^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[SIM115]: Use a context manager for opening files
   --> src/mdtest_snippet.py:97:5
@@ -462,7 +453,6 @@ error[SIM115]: Use a context manager for opening files
     |
 263 |     x = open_shelf("foo.dbm")
     |         ^^^^^^^^^^
-
 
 error[SIM115]: Use a context manager for opening files
    --> src/mdtest_snippet.py:269:9

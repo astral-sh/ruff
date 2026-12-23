@@ -3,7 +3,7 @@ use anyhow::Result;
 use ast::whitespace::indentation;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier;
-use ruff_python_ast::{self as ast, ExceptHandler, MatchCase, Stmt};
+use ruff_python_ast::{self as ast, MatchCase, Stmt};
 use ruff_python_codegen::Stylist;
 use ruff_python_index::Indexer;
 use ruff_python_trivia::CommentRanges;
@@ -53,7 +53,7 @@ use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
 /// ## References
 /// - [Python documentation: `break` and `continue` Statements, and `else` Clauses on Loops](https://docs.python.org/3/tutorial/controlflow.html#break-and-continue-statements-and-else-clauses-on-loops)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.156", category = Category::Suspicious)]
+#[violation_metadata(stable_since = "v0.0.156", category = Category::Complexity)]
 pub(crate) struct UselessElseOnLoop;
 
 impl Violation for UselessElseOnLoop {
@@ -120,11 +120,9 @@ fn loop_exits_early(body: &[Stmt]) -> bool {
             loop_exits_early(body)
                 || loop_exits_early(orelse)
                 || loop_exits_early(finalbody)
-                || handlers.iter().any(|handler| match handler {
-                    ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                        body, ..
-                    }) => loop_exits_early(body),
-                })
+                || handlers
+                    .iter()
+                    .any(|handler| loop_exits_early(&handler.body))
         }
         Stmt::For(ast::StmtFor { orelse, .. }) | Stmt::While(ast::StmtWhile { orelse, .. }) => {
             loop_exits_early(orelse)

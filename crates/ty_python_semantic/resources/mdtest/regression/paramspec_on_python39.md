@@ -13,7 +13,7 @@ diagnostic message for `invalid-exception-caught` expects to construct `typing.P
 def foo[**P]() -> None:
     try:
         raise Exception
-    # error: [invalid-exception-caught] "Invalid object caught in an exception handler: Object has type `ParamSpec`"
+    # error: [invalid-exception-caught] "Invalid object caught in an exception handler: Object has type `<ParamSpec instance 'P'>`"
     except P:
         pass
 ```

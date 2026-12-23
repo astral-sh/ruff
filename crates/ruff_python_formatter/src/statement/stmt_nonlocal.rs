@@ -24,7 +24,7 @@ impl FormatNodeRule<StmtNonlocal> for FormatStmtNonlocal {
                 f.join_with(&format_args![
                     token(","),
                     space(),
-                    if_group_breaks(&token("\\")),
+                    token_if_breaks("\\"),
                     soft_line_break(),
                 ])
                 .entries(item.names.iter().formatted())
@@ -37,7 +37,7 @@ impl FormatNodeRule<StmtNonlocal> for FormatStmtNonlocal {
                     token("nonlocal"),
                     space(),
                     group(&format_args!(
-                        if_group_breaks(&token("\\")),
+                        token_if_breaks("\\"),
                         soft_line_break(),
                         soft_block_indent(&joined)
                     ))

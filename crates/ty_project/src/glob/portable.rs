@@ -13,7 +13,7 @@ use std::ops::Deref;
 use std::{fmt::Write, path::MAIN_SEPARATOR};
 use thiserror::Error;
 
-/// Pattern that only uses cross-language glob syntax based on [PEP 639](https://packaging.python.org/en/latest/specifications/glob-patterns/):
+/// A glob pattern using ty's extended [PEP 639](https://packaging.python.org/en/latest/specifications/glob-patterns/) syntax.
 ///
 /// - Alphanumeric characters, underscores (`_`), hyphens (`-`) and dots (`.`) are matched verbatim.
 /// - The special glob characters are:
@@ -24,8 +24,7 @@ use thiserror::Error;
 ///     `[...]`, the hyphen indicates a locale-agnostic range (e.g. `a-z`, order based on Unicode code points). Hyphens at
 ///     the start or end are matched literally.
 ///   - `\`: It escapes the following character to be matched verbatim (extension to PEP 639).
-/// - The path separator is the forward slash character (`/`). Patterns are relative to the given directory, a leading slash
-///   character for absolute paths is not supported.
+/// - The path separator is `/`. As an extension to PEP 639, ty accepts absolute paths starting with `/`.
 /// - Parent directory indicators (`..`) are not allowed.
 ///
 /// These rules mean that matching the backslash (`\`) is forbidden, which avoid collisions with the windows path separator.

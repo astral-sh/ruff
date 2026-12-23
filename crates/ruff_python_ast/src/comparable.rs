@@ -127,27 +127,6 @@ impl<'a> From<&'a ast::WithItem> for ComparableWithItem<'a> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct ComparablePatternKeyword<'a> {
-    attr: &'a str,
-    pattern: ComparablePattern<'a>,
-}
-
-impl<'a> From<&'a ast::PatternKeyword> for ComparablePatternKeyword<'a> {
-    fn from(keyword: &'a ast::PatternKeyword) -> Self {
-        let ast::PatternKeyword {
-            attr,
-            pattern,
-            range: _,
-            node_index: _,
-        } = keyword;
-        Self {
-            attr: attr.as_str(),
-            pattern: pattern.into(),
-        }
-    }
-}
-
 /// A borrowed structural comparison key for a match pattern.
 #[derive(Clone, Copy)]
 pub struct ComparablePattern<'a>(&'a ast::Pattern);
@@ -197,32 +176,63 @@ fn match_sequence_fields(node: &ast::PatternMatchSequence) -> ComparablePatternS
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
-struct MatchMappingFields<'a> {
-    keys: ComparableExprSlice<'a>,
-    patterns: ComparablePatternSlice<'a>,
-    rest: Option<&'a str>,
+enum ComparableMappingPatternItem<'a> {
+    KeyPatternPair(ComparableExpr<'a>, ComparablePattern<'a>),
+    Rest(&'a str),
 }
 
-fn match_mapping_fields(node: &ast::PatternMatchMapping) -> MatchMappingFields<'_> {
+impl<'a> From<&'a ast::MappingPatternItem> for ComparableMappingPatternItem<'a> {
+    fn from(item: &'a ast::MappingPatternItem) -> Self {
+        match item {
+            ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                Self::KeyPatternPair(key.into(), pattern.into())
+            }
+            ast::MappingPatternItem::Rest(identifier) => Self::Rest(identifier.as_str()),
+        }
+    }
+}
+
+fn match_mapping_fields(
+    node: &ast::PatternMatchMapping,
+) -> ComparableSlice<'_, ast::MappingPatternItem, ComparableMappingPatternItem<'_>> {
     let ast::PatternMatchMapping {
-        keys,
-        patterns,
-        rest,
+        items,
         range: _,
         node_index: _,
     } = node;
-    MatchMappingFields {
-        keys: ComparableSlice::new(keys),
-        patterns: ComparableSlice::new(patterns),
-        rest: rest.as_deref(),
+    ComparableSlice::new(items)
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum ComparablePatternOrKeyword<'a> {
+    Pattern(ComparablePattern<'a>),
+    Keyword {
+        attr: &'a str,
+        pattern: ComparablePattern<'a>,
+    },
+}
+
+impl<'a> From<&'a ast::PatternOrKeyword> for ComparablePatternOrKeyword<'a> {
+    fn from(item: &'a ast::PatternOrKeyword) -> Self {
+        match item {
+            ast::PatternOrKeyword::Pattern(pattern) => Self::Pattern(pattern.into()),
+            ast::PatternOrKeyword::Keyword(ast::PatternKeyword {
+                attr,
+                pattern,
+                range: _,
+                node_index: _,
+            }) => Self::Keyword {
+                attr: attr.as_str(),
+                pattern: pattern.into(),
+            },
+        }
     }
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct MatchClassFields<'a> {
     cls: ComparableExpr<'a>,
-    patterns: ComparablePatternSlice<'a>,
-    keywords: ComparableSlice<'a, ast::PatternKeyword, ComparablePatternKeyword<'a>>,
+    items: ComparableSlice<'a, ast::PatternOrKeyword, ComparablePatternOrKeyword<'a>>,
 }
 
 fn match_class_fields(node: &ast::PatternMatchClass) -> MatchClassFields<'_> {
@@ -230,8 +240,7 @@ fn match_class_fields(node: &ast::PatternMatchClass) -> MatchClassFields<'_> {
         cls,
         arguments:
             ast::PatternArguments {
-                patterns,
-                keywords,
+                items,
                 range: _,
                 node_index: _,
             },
@@ -240,8 +249,7 @@ fn match_class_fields(node: &ast::PatternMatchClass) -> MatchClassFields<'_> {
     } = node;
     MatchClassFields {
         cls: cls.into(),
-        patterns: ComparableSlice::new(patterns),
-        keywords: ComparableSlice::new(keywords),
+        items: ComparableSlice::new(items),
     }
 }
 
@@ -594,6 +602,7 @@ impl<'a> From<&'a ast::Comprehension> for ComparableComprehension<'a> {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ComparableExceptHandler<'a> {
+    is_star: bool,
     type_: Option<ComparableExpr<'a>>,
     name: Option<&'a str>,
     body: ComparableStmtSlice<'a>,
@@ -601,14 +610,16 @@ struct ComparableExceptHandler<'a> {
 
 impl<'a> From<&'a ast::ExceptHandler> for ComparableExceptHandler<'a> {
     fn from(except_handler: &'a ast::ExceptHandler) -> Self {
-        let ast::ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
+        let ast::ExceptHandler {
+            is_star,
             type_,
             name,
             body,
             range: _,
             node_index: _,
-        }) = except_handler;
+        } = except_handler;
         Self {
+            is_star: *is_star,
             type_: type_.as_ref().map(Into::into),
             name: name.as_deref(),
             body: ComparableSlice::new(body),
@@ -1527,71 +1538,30 @@ impl<'a> From<&'a ast::TypeParams> for ComparableTypeParams<'a> {
     }
 }
 
-struct ComparableTypeParam<'a>(&'a ast::TypeParam);
-
-impl<'a> From<&'a ast::TypeParam> for ComparableTypeParam<'a> {
-    fn from(node: &'a ast::TypeParam) -> Self {
-        Self(node)
-    }
-}
-
-compare_enum!(ComparableTypeParam(TypeParam) {
-    TypeVar => type_var_fields,
-    TypeVarTuple => type_var_tuple_fields,
-    ParamSpec => param_spec_fields,
-});
-
 #[derive(Debug, PartialEq, Eq, Hash)]
-struct TypeVarFields<'a> {
+struct ComparableTypeParam<'a> {
+    kind: ast::TypeParamKind,
     name: &'a str,
     bound: Option<ComparableExpr<'a>>,
     default: Option<ComparableExpr<'a>>,
 }
 
-fn type_var_fields(node: &ast::TypeParamTypeVar) -> TypeVarFields<'_> {
-    let ast::TypeParamTypeVar {
-        name,
-        bound,
-        default,
-        range: _,
-        node_index: _,
-    } = node;
-    TypeVarFields {
-        name: name.as_str(),
-        bound: bound.as_ref().map(Into::into),
-        default: default.as_ref().map(Into::into),
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct VariadicTypeParamFields<'a> {
-    name: &'a str,
-    default: Option<ComparableExpr<'a>>,
-}
-
-fn type_var_tuple_fields(node: &ast::TypeParamTypeVarTuple) -> VariadicTypeParamFields<'_> {
-    let ast::TypeParamTypeVarTuple {
-        name,
-        default,
-        range: _,
-        node_index: _,
-    } = node;
-    VariadicTypeParamFields {
-        name: name.as_str(),
-        default: default.as_ref().map(Into::into),
-    }
-}
-
-fn param_spec_fields(node: &ast::TypeParamParamSpec) -> VariadicTypeParamFields<'_> {
-    let ast::TypeParamParamSpec {
-        name,
-        default,
-        range: _,
-        node_index: _,
-    } = node;
-    VariadicTypeParamFields {
-        name: name.as_str(),
-        default: default.as_ref().map(Into::into),
+impl<'a> From<&'a ast::TypeParam> for ComparableTypeParam<'a> {
+    fn from(node: &'a ast::TypeParam) -> Self {
+        let ast::TypeParam {
+            kind,
+            name,
+            bound,
+            default,
+            range: _,
+            node_index: _,
+        } = node;
+        Self {
+            kind: *kind,
+            name: name.as_str(),
+            bound: bound.as_ref().map(Into::into),
+            default: default.as_ref().map(Into::into),
+        }
     }
 }
 
@@ -1939,7 +1909,6 @@ struct StmtTryFields<'a> {
     handlers: ComparableSlice<'a, ast::ExceptHandler, ComparableExceptHandler<'a>>,
     orelse: ComparableStmtSlice<'a>,
     finalbody: ComparableStmtSlice<'a>,
-    is_star: bool,
 }
 
 fn stmt_try_fields(node: &ast::StmtTry) -> StmtTryFields<'_> {
@@ -1948,7 +1917,6 @@ fn stmt_try_fields(node: &ast::StmtTry) -> StmtTryFields<'_> {
         handlers,
         orelse,
         finalbody,
-        is_star,
         range: _,
         node_index: _,
     } = node;
@@ -1957,7 +1925,6 @@ fn stmt_try_fields(node: &ast::StmtTry) -> StmtTryFields<'_> {
         handlers: ComparableSlice::new(handlers),
         orelse: ComparableSlice::new(orelse),
         finalbody: ComparableSlice::new(finalbody),
-        is_star: *is_star,
     }
 }
 

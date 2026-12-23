@@ -830,12 +830,8 @@ fn overrides_invalid_include_glob() -> anyhow::Result<()> {
       Cause: error[invalid-glob]: Invalid pattern
      --> pyproject.toml:6:12
       |
-    5 | [[tool.ty.overrides]]
     6 | include = ["tests/[invalid"]  # Invalid glob: unclosed bracket
       |            ^^^^^^^^^^^^^^^^ unclosed character class; missing ']'
-    7 | [tool.ty.overrides.rules]
-    8 | division-by-zero = "warn"
-      |
     "#);
 
     Ok(())
@@ -876,13 +872,8 @@ fn overrides_invalid_exclude_glob() -> anyhow::Result<()> {
       Cause: error[invalid-glob]: Invalid pattern
      --> pyproject.toml:7:12
       |
-    5 | [[tool.ty.overrides]]
-    6 | include = ["tests/**"]
     7 | exclude = ["***/invalid"]     # Invalid glob: triple asterisk
       |            ^^^^^^^^^^^^^ Too many stars at position 1
-    8 | [tool.ty.overrides.rules]
-    9 | division-by-zero = "warn"
-      |
     "#);
 
     Ok(())

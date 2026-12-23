@@ -1,61 +1,17 @@
-use ruff_formatter::{FormatRuleWithOptions, write};
-use ruff_python_ast::{ExceptHandler, StmtTry};
+use ruff_formatter::write;
+use ruff_python_ast::StmtTry;
 use ruff_text_size::Ranged;
 
 use crate::comments;
 use crate::comments::SourceComment;
 use crate::comments::leading_alternate_branch_comments;
-use crate::other::except_handler_except_handler::{
-    ExceptHandlerKind, FormatExceptHandlerExceptHandler,
-};
 use crate::prelude::*;
+use crate::statement::Stmt;
 use crate::statement::clause::{ClauseHeader, ElseClause, clause};
 use crate::statement::suite::SuiteKind;
-use crate::statement::{FormatRefWithRule, Stmt};
 
 #[derive(Default)]
 pub struct FormatStmtTry;
-
-#[derive(Copy, Clone, Default)]
-pub struct FormatExceptHandler {
-    except_handler_kind: ExceptHandlerKind,
-    last_suite_in_statement: bool,
-}
-
-impl FormatRuleWithOptions<ExceptHandler, PyFormatContext<'_>> for FormatExceptHandler {
-    type Options = FormatExceptHandler;
-
-    fn with_options(mut self, options: Self::Options) -> Self {
-        self.except_handler_kind = options.except_handler_kind;
-        self.last_suite_in_statement = options.last_suite_in_statement;
-        self
-    }
-}
-
-impl FormatRule<ExceptHandler, PyFormatContext<'_>> for FormatExceptHandler {
-    fn fmt(&self, item: &ExceptHandler, f: &mut PyFormatter) -> FormatResult<()> {
-        match item {
-            ExceptHandler::ExceptHandler(except_handler) => except_handler
-                .format()
-                .with_options(FormatExceptHandlerExceptHandler {
-                    except_handler_kind: self.except_handler_kind,
-                    last_suite_in_statement: self.last_suite_in_statement,
-                })
-                .fmt(f),
-        }
-    }
-}
-
-impl<'ast> AsFormat<PyFormatContext<'ast>> for ExceptHandler {
-    type Format<'a>
-        = FormatRefWithRule<'a, ExceptHandler, FormatExceptHandler, PyFormatContext<'ast>>
-    where
-        Self: 'a;
-
-    fn format(&self) -> Self::Format<'_> {
-        FormatRefWithRule::new(self, FormatExceptHandler::default())
-    }
-}
 
 impl FormatNodeRule<StmtTry> for FormatStmtTry {
     fn fmt_fields(&self, item: &StmtTry, f: &mut PyFormatter) -> FormatResult<()> {
@@ -64,7 +20,6 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
             handlers,
             orelse,
             finalbody,
-            is_star,
             range: _,
             node_index: _,
         } = item;
@@ -78,12 +33,6 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
 
         for handler in handlers {
             let handler_comments = comments_info.leading(handler);
-            let ExceptHandler::ExceptHandler(except_handler) = handler;
-            let except_handler_kind = if *is_star {
-                ExceptHandlerKind::Starred
-            } else {
-                ExceptHandlerKind::Regular
-            };
             let last_suite_in_statement =
                 handler == handlers.last().unwrap() && orelse.is_empty() && finalbody.is_empty();
 
@@ -91,13 +40,10 @@ impl FormatNodeRule<StmtTry> for FormatStmtTry {
                 f,
                 [
                     leading_alternate_branch_comments(handler_comments, previous_node),
-                    &handler.format().with_options(FormatExceptHandler {
-                        except_handler_kind,
-                        last_suite_in_statement
-                    })
+                    &handler.format().with_options(last_suite_in_statement)
                 ]
             )?;
-            previous_node = except_handler.body.last();
+            previous_node = handler.body.last();
         }
 
         (previous_node, dangling_comments) = format_case(

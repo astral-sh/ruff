@@ -1,0 +1,48 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/type_ignore_attribute_chain_unstable.py
+---
+## Input
+
+```python
+def _get_light_style(app: sphinx.application.Sphinx) -> Style:
+    return (
+        app  # type: ignore[no-any-return]
+            .builder
+            .highlighter  # type: ignore[attr-defined]
+            .formatter_args["style"]
+        )
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,6 +1,2 @@
+ def _get_light_style(app: sphinx.application.Sphinx) -> Style:
+-    return (
+-        app  # type: ignore[no-any-return]
+-        .builder.highlighter  # type: ignore[attr-defined]
+-        .formatter_args["style"]
+-    )
++    return app.builder.highlighter.formatter_args["style"]  # type: ignore[no-any-return]  # type: ignore[attr-defined]
+```
+
+## Ruff Output
+
+```python
+def _get_light_style(app: sphinx.application.Sphinx) -> Style:
+    return app.builder.highlighter.formatter_args["style"]  # type: ignore[no-any-return]  # type: ignore[attr-defined]
+```
+
+## Black Output
+
+```python
+def _get_light_style(app: sphinx.application.Sphinx) -> Style:
+    return (
+        app  # type: ignore[no-any-return]
+        .builder.highlighter  # type: ignore[attr-defined]
+        .formatter_args["style"]
+    )
+```

@@ -21,7 +21,7 @@ use ty_python_core::definition::{
 };
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{
-    ProgramFile, attribute_scopes, global_scope, place_table, semantic_index, use_def_map,
+    ProgramFile, global_scope, place_table, receiver_attribute_places, semantic_index, use_def_map,
 };
 
 use crate::place::implicit_builtins_symbol_scope;
@@ -42,7 +42,7 @@ pub enum ImportAliasResolution {
 /// This enum helps distinguish between cases where an import resolves to:
 /// - A specific definition within a module (e.g., `from os import path` -> definition of `path`)
 /// - A specific range within a file, sometimes an empty range at the top of the file
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResolvedDefinition<'db> {
     /// The import resolved to a specific definition within a module
     Definition(Definition<'db>),
@@ -364,6 +364,28 @@ pub(crate) fn definitions_for_attribute<'db>(
     for ty in expanded_tys {
         // Handle modules
         if let Type::ModuleLiteral(module_literal) = ty {
+            // After `import pkg.sub`, `pkg.sub` refers to the submodule even when `pkg/__init__.py`
+            // doesn't bind `sub` (or binds it to something else). Attribute type inference gives
+            // the submodule priority, so go-to-definition does the same.
+            if let Some(Type::ModuleLiteral(submodule)) = module_literal
+                .member_lookup(db)
+                .resolve_submodule(db, name_str)
+            {
+                if let Some(submodule_file) = submodule.module(db).file(db) {
+                    resolved.push(ResolvedDefinition::Module(ProgramFile::new(
+                        db,
+                        submodule_file,
+                        env.program(db),
+                    )));
+                }
+
+                // Skip the global scope search for namespace packages also (i.e., where the
+                // above file resolution failed because namespace packages don't have an
+                // `__init__.py` file). A namespace package still shadows the parent package's
+                // symbol even though it has no file to navigate to.
+                continue;
+            }
+
             if let Some(module_file) = module_literal
                 .module(db)
                 .file(db)
@@ -483,29 +505,26 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
         // Look for instance attributes in method scopes (e.g., self.x = 1)
         let index = semantic_index(db, class_scope.program_file(db));
 
-        for function_scope_id in attribute_scopes(db, class_scope) {
-            if let Some(place_id) = index
-                .place_table(function_scope_id)
-                .member_id_by_instance_attribute_name(attribute_name)
-            {
-                let use_def = index.use_def_map(db, function_scope_id);
-                let resolved_in_scope = resolve_reachable_definitions(
-                    db,
-                    env,
-                    attribute_name,
-                    use_def
-                        .reachable_member_declarations(place_id)
-                        .filter_map(|declaration| declaration.declaration.definition())
-                        .chain(
-                            use_def
-                                .reachable_member_bindings(place_id)
-                                .filter_map(|binding| binding.binding.definition()),
-                        ),
-                );
-                if !resolved_in_scope.is_empty() {
-                    resolved.extend(resolved_in_scope);
-                    break 'scopes;
-                }
+        for (function_scope_id, place_id) in
+            receiver_attribute_places(db, class_scope, attribute_name)
+        {
+            let use_def = index.use_def_map(db, function_scope_id);
+            let resolved_in_scope = resolve_reachable_definitions(
+                db,
+                env,
+                attribute_name,
+                use_def
+                    .reachable_member_declarations(place_id)
+                    .filter_map(|declaration| declaration.declaration.definition())
+                    .chain(
+                        use_def
+                            .reachable_member_bindings(place_id)
+                            .filter_map(|binding| binding.binding.definition()),
+                    ),
+            );
+            if !resolved_in_scope.is_empty() {
+                resolved.extend(resolved_in_scope);
+                break 'scopes;
             }
         }
     }

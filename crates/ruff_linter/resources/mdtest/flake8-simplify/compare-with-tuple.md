@@ -39,7 +39,6 @@ help: Replace with `a in (b, c)`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM109]: Use `a in (b, c)` instead of multiple equality comparisons
  --> src/mdtest_snippet.py:6:5
   |
@@ -53,7 +52,6 @@ help: Replace with `a in (b, c)`
 7 |     d
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM109]: Use `a in (b, c)` instead of multiple equality comparisons
   --> src/mdtest_snippet.py:10:4

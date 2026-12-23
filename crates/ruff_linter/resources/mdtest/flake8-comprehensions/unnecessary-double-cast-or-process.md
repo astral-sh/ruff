@@ -36,7 +36,6 @@ help: Remove the inner `set()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `list()` call within `set()`
  --> src/mdtest_snippet.py:4:1
   |
@@ -51,7 +50,6 @@ help: Remove the inner `list()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `tuple()` call within `set()`
  --> src/mdtest_snippet.py:6:1
   |
@@ -65,7 +63,6 @@ help: Remove the inner `tuple()` call
 7 | # snapshot: unnecessary-double-cast-or-process
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C414]: Unnecessary `reversed()` call within `sorted()`
  --> src/mdtest_snippet.py:8:1
@@ -112,7 +109,6 @@ help: Remove the inner `list()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `tuple()` call within `list()`
  --> src/mdtest_snippet.py:5:1
   |
@@ -127,7 +123,6 @@ help: Remove the inner `tuple()` call
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `list()` call within `tuple()`
  --> src/mdtest_snippet.py:7:1
   |
@@ -141,7 +136,6 @@ help: Remove the inner `list()` call
 8 | # snapshot: unnecessary-double-cast-or-process
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C414]: Unnecessary `tuple()` call within `tuple()`
  --> src/mdtest_snippet.py:9:1
@@ -188,7 +182,6 @@ help: Remove the inner `set()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `list()` call within `set()`
   --> src/mdtest_snippet.py:13:1
    |
@@ -202,7 +195,6 @@ help: Remove the inner `list()` call
 14 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C414]: Unnecessary `tuple()` call within `set()`
   --> src/mdtest_snippet.py:15:1
@@ -218,7 +210,6 @@ help: Remove the inner `tuple()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `sorted()` call within `set()`
   --> src/mdtest_snippet.py:17:1
    |
@@ -232,7 +223,6 @@ help: Remove the inner `sorted()` call
 18 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C414]: Unnecessary `sorted()` call within `set()`
   --> src/mdtest_snippet.py:19:1
@@ -277,7 +267,6 @@ help: Remove the inner `reversed()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `list()` call within `sorted()`
   --> src/mdtest_snippet.py:23:1
    |
@@ -292,7 +281,6 @@ help: Remove the inner `list()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `tuple()` call within `sorted()`
   --> src/mdtest_snippet.py:25:1
    |
@@ -306,7 +294,6 @@ help: Remove the inner `tuple()` call
 26 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C414]: Unnecessary `sorted()` call within `sorted()`
   --> src/mdtest_snippet.py:27:1
@@ -351,7 +338,6 @@ help: Remove the inner `sorted()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `sorted()` call within `sorted()`
   --> src/mdtest_snippet.py:31:1
    |
@@ -366,7 +352,6 @@ help: Remove the inner `sorted()` call
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C414]: Unnecessary `reversed()` call within `sorted()`
   --> src/mdtest_snippet.py:33:1
    |
@@ -380,7 +365,6 @@ help: Remove the inner `reversed()` call
 34 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C414]: Unnecessary `list()` call within `sorted()`
   --> src/mdtest_snippet.py:35:1

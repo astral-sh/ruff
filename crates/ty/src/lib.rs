@@ -753,8 +753,7 @@ impl MainLoop {
                 let mut stdout = BufWriter::new(stdout);
                 let display_config = DisplayDiagnosticConfig::new("ty")
                     .color(colored::control::SHOULD_COLORIZE.should_colorize())
-                    .with_cancellation_token(Some(self.cancellation_token.clone()))
-                    .context(0);
+                    .with_cancellation_token(Some(self.cancellation_token.clone()));
 
                 write!(
                     stdout,

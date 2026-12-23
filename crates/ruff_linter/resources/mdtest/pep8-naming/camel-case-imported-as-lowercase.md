@@ -28,7 +28,6 @@ error[N813]: Camelcase `Camel` imported as lowercase `camel`
 2 | import mod.Camel as camel
   |        ^^^^^^^^^^^^^^^^^^
 
-
 error[N813]: Camelcase `CamelCase` imported as lowercase `camelcase`
  --> src/mdtest_snippet.py:5:17
   |

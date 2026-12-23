@@ -42,7 +42,6 @@ error[PLW1508]: Invalid type for environment variable default; expected `str` or
 7 | dictVarBad = os.getenv("AAA", {"a", 7})  # [invalid-envvar-default]
   |                               ^^^^^^^^
 
-
 error[PLW1508]: Invalid type for environment variable default; expected `str` or `None`
  --> src/mdtest_snippet.py:9:25
   |

@@ -3,7 +3,7 @@
 Any Markdown file can be a test suite.
 
 In order for it to be run as one, `ty_test::run` must be called with its path; see
-`crates/ty_python_semantic/tests/mdtest.rs` for an example that treats all Markdown files
+`crates/ty_test/tests/mdtest.rs` for an example that treats all Markdown files
 under a certain directory as test suites.
 
 A Markdown test suite can contain any number of tests. A test consists of one or more embedded
@@ -142,6 +142,25 @@ f(2)  # error: [invalid-argument-type]
 ```
 ````
 
+### Trailing newlines
+
+Mdtest keeps each line between the fences, including its line ending. An empty block represents
+`""`, and a block with one blank line represents `"\n"`.
+
+A block containing `x = 1` normally gives the test runner `"x = 1\n"`. To test `"x = 1"` without
+the trailing newline, add `data-mdtest-trailing-newline="false"` to the file's last block.
+
+````markdown
+```py {data-mdtest-trailing-newline="false"}
+x = 1
+```
+````
+
+Write the attribute without spaces around `=`. The last line must be nonempty because mdtest
+removes only the newline immediately before the closing fence. See Ruff's
+[W292 tests](../ruff_linter/resources/mdtest/pycodestyle/missing-newline-at-end-of-file.md)
+for an example.
+
 ## Diagnostic Snapshotting
 
 Inline snapshots store the rendered diagnostics directly in the Markdown file. The test compares
@@ -191,17 +210,14 @@ containing snapshot assertions, or updates the existing block for that code. The
 `crates/ty_python_semantic/resources/mdtest`. For example:
 
 ```sh
-MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_python_semantic --test mdtest -- diagnostics/missing_argument.md
+MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ty_test --test mdtest -- diagnostics/missing_argument.md
 ```
 
 Or with a test-name filter:
 
 ```sh
-MDTEST_UPDATE_SNAPSHOTS=1 MDTEST_TEST_FILTER="Missing argument diagnostics" cargo test -p ty_python_semantic --test mdtest
+MDTEST_UPDATE_SNAPSHOTS=1 MDTEST_TEST_FILTER="Missing argument diagnostics" cargo test -p ty_test --test mdtest
 ```
-
-External `<!-- snapshot-diagnostics -->` snapshots are still supported, but
-inline snapshots are generally preferred for new tests.
 
 ## Expected panics
 
@@ -394,7 +410,7 @@ with either of the following commands:
 uv run crates/ty_python_semantic/mdtest.py -e external/
 
 # Using `cargo`:
-MDTEST_EXTERNAL=1 MDTEST_UPGRADE_LOCKFILES=1 cargo test -p ty_python_semantic --test mdtest mdtest__external
+MDTEST_EXTERNAL=1 MDTEST_UPGRADE_LOCKFILES=1 cargo test -p ty_test --test mdtest mdtest__external
 ```
 
 After regenerating, commit the updated lockfiles to the repository.
@@ -534,11 +550,15 @@ x: int = "foo"  # error: [invalid-assignment]
 
 ## Running the tests
 
-All Markdown-based tests are executed in a normal `cargo test` / `cargo nextest run` invocation. If you want to run the Markdown tests
-*only*, you can filter the tests using `mdtest`:
+Workspace test runs include all Markdown tests. The Markdown files live in
+`crates/ty_python_semantic/resources/mdtest`, and the `ty_test` package builds
+the Markdown and corpus test binaries. Use `cargo test-semantic` to run the tests
+for both `ty_python_semantic` and `ty_test`.
+
+To run just the Markdown tests, use
 
 ```bash
-cargo test -p ty_python_semantic -- mdtest
+cargo test -p ty_test --test mdtest
 ```
 
 Alternatively, you can use the `mdtest.py` runner which has a watch mode that will re-run corresponding tests when Markdown files change, and recompile automatically when Rust code changes:

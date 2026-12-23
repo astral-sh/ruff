@@ -37,7 +37,6 @@ error[S701]: Using jinja2 templates with `autoescape=False` is dangerous and can
 10 | Environment(loader=templateLoader, load=templateLoader, autoescape=something)
    |                                                         ^^^^^^^^^^^^^^^^^^^^
 
-
 error[S701]: Using jinja2 templates with `autoescape=False` is dangerous and can lead to XSS. Ensure `autoescape=True` or use the `select_autoescape` function.
   --> src/mdtest_snippet.py:12:34
    |
@@ -66,7 +65,6 @@ error[S701]: Using jinja2 templates with `autoescape=False` is dangerous and can
    |
 16 |             autoescape=False)
    |             ^^^^^^^^^^^^^^^^
-
 
 error[S701]: By default, jinja2 sets `autoescape` to `False`. Consider using `autoescape=True` or the `select_autoescape` function to mitigate XSS vulnerabilities.
   --> src/mdtest_snippet.py:19:1

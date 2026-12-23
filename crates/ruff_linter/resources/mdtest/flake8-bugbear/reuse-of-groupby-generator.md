@@ -57,13 +57,11 @@ error[B031]: Using the generator returned from `itertools.groupby()` more than o
 26 |         collect_shop_items(shopper, section_items)
    |                                     ^^^^^^^^^^^^^
 
-
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
   --> src/mdtest_snippet.py:29:33
    |
 29 |     collect_shop_items(shopper, section_items)
    |                                 ^^^^^^^^^^^^^
-
 
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
   --> src/mdtest_snippet.py:34:31
@@ -109,7 +107,6 @@ error[B031]: Using the generator returned from `itertools.groupby()` more than o
    |
 47 |     collection.append([list(section_items) for _ in range(3)])
    |                             ^^^^^^^^^^^^^
-
 
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
   --> src/mdtest_snippet.py:58:17
@@ -175,7 +172,6 @@ error[B031]: Using the generator returned from `itertools.groupby()` more than o
 84 |     _ = [collect_shop_items(shopper, section_items) for shopper in shoppers]
    |                                      ^^^^^^^^^^^^^
 
-
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
   --> src/mdtest_snippet.py:97:65
    |
@@ -234,7 +230,6 @@ error[B031]: Using the generator returned from `itertools.groupby()` more than o
 104 |         collect_shop_items(shopper, section_items)
     |                                     ^^^^^^^^^^^^^
 
-
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
    --> src/mdtest_snippet.py:128:49
     |
@@ -275,7 +270,6 @@ error[B031]: Using the generator returned from `itertools.groupby()` more than o
     |
 144 |                     collect_shop_items(shopper, section_items)
     |                                                 ^^^^^^^^^^^^^
-
 
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
    --> src/mdtest_snippet.py:156:33
@@ -440,13 +434,11 @@ error[B031]: Using the generator returned from `itertools.groupby()` more than o
 260 |             collect_shop_items(shopper, section_items)
     |                                         ^^^^^^^^^^^^^
 
-
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
    --> src/mdtest_snippet.py:267:38
     |
 267 |     match (list(section_items), list(section_items)):
     |                                      ^^^^^^^^^^^^^
-
 
 error[B031]: Using the generator returned from `itertools.groupby()` more than once will do nothing on the second usage
    --> src/mdtest_snippet.py:278:37

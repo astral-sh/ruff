@@ -100,7 +100,6 @@ help: Remove unnecessary `...`
 11 |     ...  # snapshot: ellipsis-in-non-empty-class-body # Error
    |
 
-
 error[PYI013]: Non-empty class body must not contain `...`
   --> src/mdtest_snippet.pyi:12:5
    |

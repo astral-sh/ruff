@@ -44,7 +44,6 @@ error[F821]: Undefined name `DoesNotExist`
 12 | type Foo = DoesNotExist
    |            ^^^^^^^^^^^^
 
-
 error[F821]: Undefined name `T`
   --> src/mdtest_snippet.py:19:1
    |
@@ -178,13 +177,11 @@ error[F821]: Undefined name `DoesNotExist`
 77 | type Foo[T: DoesNotExist] = T
    |             ^^^^^^^^^^^^
 
-
 error[F821]: Undefined name `DoesNotExist1`
   --> src/mdtest_snippet.py:91:14
    |
 91 | type Foo[T: (DoesNotExist1, DoesNotExist2)] = T
    |              ^^^^^^^^^^^^^
-
 
 error[F821]: Undefined name `DoesNotExist2`
   --> src/mdtest_snippet.py:91:29
@@ -232,13 +229,11 @@ error[F821]: Undefined name `DoesNotExist`
 104 | type Foo[T = DoesNotExist] = T
     |              ^^^^^^^^^^^^
 
-
 error[F821]: Undefined name `DoesNotExist1`
    --> src/mdtest_snippet.py:118:15
     |
 118 | type Foo[T = (DoesNotExist1, DoesNotExist2)] = T
     |               ^^^^^^^^^^^^^
-
 
 error[F821]: Undefined name `DoesNotExist2`
    --> src/mdtest_snippet.py:118:30
@@ -277,13 +272,11 @@ error[F821]: Undefined name `t`
 143 |         def cannot_access_parent_variable(self, x: t) -> t:
     |                                                    ^
 
-
 error[F821]: Undefined name `t`
    --> src/mdtest_snippet.py:143:58
     |
 143 |         def cannot_access_parent_variable(self, x: t) -> t:
     |                                                          ^
-
 
 error[F821]: Undefined name `t`
    --> src/mdtest_snippet.py:145:13

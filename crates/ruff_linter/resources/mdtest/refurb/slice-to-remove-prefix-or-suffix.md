@@ -138,7 +138,6 @@ help: Use removeprefix instead of ternary expression conditional upon startswith
 def remove_prefix_via_len(filename: str, prefix: str) -> str:
     # snapshot: slice-to-remove-prefix-or-suffix
     return filename[len(prefix):] if filename.startswith(prefix) else filename
-
 ```
 
 <!-- fmt:on -->
@@ -537,7 +536,6 @@ help: Use removeprefix instead of assignment conditional upon startswith.
 5 +     text = text.removeprefix("\ud800\udc00")
 6 |     text = "\U00010000heythere"
   |
-
 
 error[FURB188]: Prefer `str.removeprefix()` over conditionally replacing with slice.
   --> src/mdtest_snippet.py:9:5

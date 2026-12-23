@@ -40,7 +40,6 @@ error[N818]: Exception name `C` should be named with an Error suffix
 10 | class C(Exception):
    |       ^
 
-
 error[N818]: Exception name `E` should be named with an Error suffix
   --> src/mdtest_snippet.py:19:7
    |

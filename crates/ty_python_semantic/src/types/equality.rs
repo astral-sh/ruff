@@ -26,10 +26,9 @@ use super::{
 
 mod enums;
 
+pub(crate) use self::enums::enum_has_distinct_member_equality;
 use self::enums::evaluate_enum_comparison;
-pub(super) use self::enums::{
-    complement_member_truthiness, enum_has_distinct_member_equality, enum_value_comparison_pairs,
-};
+pub(super) use self::enums::{complement_member_truthiness, enum_value_comparison_pairs};
 
 /// The result of evaluating a runtime comparison between two types.
 ///
@@ -1486,7 +1485,7 @@ fn evaluate_against_results<'db>(
 fn evaluate_intersection_left<'db>(
     evaluator: &mut ComparisonEvaluator<'db>,
     original: Type<'db>,
-    positive: &crate::FxOrderSet<Type<'db>>,
+    positive: &super::IntersectionElements<'db>,
     other: Type<'db>,
     branch: ComparisonBranch,
     operator: ComparisonOperator,
@@ -1604,7 +1603,7 @@ fn finite_alternatives<'db>(
         Type::NominalInstance(instance)
             if KnownComparisonSemantics::of_type(db, env, ty, operator).is_some() =>
         {
-            enum_member_literals(db, instance.class_literal(db, env), None).map(Iterator::collect)
+            enum_member_literals(db, instance.class_literal(db, env)).map(Iterator::collect)
         }
         _ => None,
     }

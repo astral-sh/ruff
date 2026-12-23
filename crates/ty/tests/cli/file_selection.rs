@@ -91,6 +91,52 @@ fn exclude_scripts_only_applies_to_implicitly_discovered_files() -> anyhow::Resu
 }
 
 #[test]
+fn force_exclude_scripts() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        ("main.py", "missing_main"),
+        (
+            "script.py",
+            r"
+            # /// script
+            # dependencies = []
+            # ///
+            missing_script
+            ",
+        ),
+    ])?;
+
+    let mut command = case.command();
+    command
+        .env("TY_OUTPUT_FORMAT", "concise")
+        .args(["--force-exclude", "main.py", "script.py"]);
+
+    assert_cmd_snapshot!(command, @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    main.py:1:1: error[unresolved-reference] Name `missing_main` used when not defined
+    script.py:5:1: error[unresolved-reference] Name `missing_script` used when not defined
+    Found 2 diagnostics
+
+    ----- stderr -----
+    ");
+
+    case.write_file("ty.toml", "[src]\nexclude-scripts = true\n")?;
+
+    assert_cmd_snapshot!(command, @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    main.py:1:1: error[unresolved-reference] Name `missing_main` used when not defined
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+#[test]
 fn exclude_scripts_ignores_scripts_with_invalid_toml() -> anyhow::Result<()> {
     let case = CliTest::with_files([
         ("main.py", "value: int = 1"),
@@ -1157,12 +1203,8 @@ fn invalid_include_pattern() -> anyhow::Result<()> {
       Cause: error[invalid-glob]: Invalid pattern
      --> ty.toml:4:5
       |
-    2 | [src]
-    3 | include = [
     4 |     "src/**test/"
       |     ^^^^^^^^^^^^^ Too many stars at position 5
-    5 | ]
-      |
     "#);
 
     Ok(())
@@ -1233,12 +1275,8 @@ fn invalid_exclude_pattern() -> anyhow::Result<()> {
       Cause: error[invalid-glob]: Invalid pattern
      --> ty.toml:4:5
       |
-    2 | [src]
-    3 | exclude = [
     4 |     "../src"
       |     ^^^^^^^^ The parent directory operator (`..`) at position 1 is not allowed
-    5 | ]
-      |
     "#);
 
     Ok(())

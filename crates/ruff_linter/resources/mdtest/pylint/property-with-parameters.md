@@ -84,7 +84,6 @@ error[PLR0206]: Cannot have defined parameters for properties
 34 |     def attribute_var_args(self, *args):
    |         ^^^^^^^^^^^^^^^^^^
 
-
 error[PLR0206]: Cannot have defined parameters for properties
   --> src/mdtest_snippet.py:39:9
    |

@@ -34,7 +34,7 @@ pub fn goto_definition(
 #[cfg(test)]
 pub(super) mod test {
 
-    use crate::tests::{CursorTest, IntoDiagnostic, SitePackagesCursorTestBuilder, cursor_test};
+    use crate::tests::{CursorTest, IntoDiagnostic, cursor_test, pytest_cursor_test_builder};
     use crate::{NavigationTargets, RangedValue, goto_definition};
     use insta::assert_snapshot;
     use ruff_db::diagnostic::{
@@ -42,6 +42,18 @@ pub(super) mod test {
         SubDiagnosticSeverity,
     };
     use ruff_text_size::Ranged;
+
+    #[test]
+    fn mapping_capture_recovered_as_expression_has_no_definition() {
+        let test = cursor_test(
+            "
+            last = 1
+            match subject:
+                case 1 + {**first, **la<CURSOR>st}: pass
+            ",
+        );
+        assert_eq!(test.goto_definition(), "No goto target found");
+    }
 
     #[test]
     fn goto_definition_does_not_mix_global_and_nonlocal_comprehension_walruses() {
@@ -131,35 +143,6 @@ def f(items):
         3 |     [[(last := item) for item in items] for _ in [1]]
           |        ----
         ");
-    }
-
-    fn pytest_cursor_test_builder() -> SitePackagesCursorTestBuilder {
-        let mut builder = CursorTest::builder().with_site_packages();
-        builder
-            .site_packages(
-                "_pytest/__init__.pyi",
-                r#"
-                "#,
-            )
-            .site_packages(
-                "_pytest/fixtures.pyi",
-                r#"
-                from typing import Any, Callable
-
-                def fixture(
-                    function: Callable[..., Any] | None = ...,
-                    *,
-                    name: str | None = ...,
-                ) -> Any: ...
-                "#,
-            )
-            .site_packages(
-                "pytest/__init__.pyi",
-                r#"
-                from _pytest.fixtures import fixture as fixture
-                "#,
-            );
-        builder
     }
 
     #[test]
@@ -409,6 +392,142 @@ def outer(items):
         1 | class Test: ...
           | -
         ");
+    }
+
+    /// A submodule accessed as an attribute of its package, where the package's `__init__.py`
+    /// doesn't bind the submodule's name, resolves to the submodule.
+    #[test]
+    fn goto_definition_submodule_attribute() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "
+                import mypackage.module_a
+                x = mypackage.module_a<CURSOR>
+                ",
+            )
+            .source("mypackage/__init__.py", "")
+            .source("mypackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:3:15
+          |
+        3 | x = mypackage.module_a
+          |               ^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/module_a.py:1:1
+          |
+        1 | class Test: ...
+          | -
+        ");
+    }
+
+    /// An imported submodule takes priority over a same-named symbol in the package's
+    /// `__init__.py`, matching the type ty infers for the attribute.
+    #[test]
+    fn goto_definition_submodule_attribute_shadows_package_symbol() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "
+                import mypackage.module_a
+                x = mypackage.module_a<CURSOR>
+                ",
+            )
+            .source("mypackage/__init__.py", "module_a = 1")
+            .source("mypackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:3:15
+          |
+        3 | x = mypackage.module_a
+          |               ^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/module_a.py:1:1
+          |
+        1 | class Test: ...
+          | -
+        ");
+    }
+
+    /// Same as [`goto_definition_submodule_attribute`], with an intermediate package in the chain.
+    #[test]
+    fn goto_definition_nested_submodule_attribute() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "
+                import mypackage.subpackage.module_a
+                x = mypackage.subpackage.module_a<CURSOR>
+                ",
+            )
+            .source("mypackage/__init__.py", "")
+            .source("mypackage/subpackage/__init__.py", "")
+            .source("mypackage/subpackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:3:26
+          |
+        3 | x = mypackage.subpackage.module_a
+          |                          ^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/subpackage/module_a.py:1:1
+          |
+        1 | class Test: ...
+          | -
+        ");
+    }
+
+    #[test]
+    fn goto_definition_on_a_regular_subpackage_opens_its_init_file() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "
+                import mypackage.subpackage.module_a
+                x = mypackage.subpackage<CURSOR>.module_a
+                ",
+            )
+            .source("mypackage/__init__.py", "")
+            .source("mypackage/subpackage/__init__.py", "")
+            .source("mypackage/subpackage/module_a.py", "class Test: ...")
+            .build();
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:3:15
+          |
+        3 | x = mypackage.subpackage.module_a
+          |               ^^^^^^^^^^ Clicking here
+        info: Found 1 definition
+         --> mypackage/subpackage/__init__.py:1:1
+          |
+        1 |
+          | -
+        ");
+    }
+
+    #[test]
+    fn namespace_package_shadows_the_parent_symbol_without_a_goto_target() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                "
+                import pkg.sub.leaf
+                value = pkg.su<CURSOR>b
+                ",
+            )
+            .source("pkg/__init__.py", "sub = 1")
+            .source("pkg/sub/leaf.py", "")
+            .build();
+
+        assert_eq!(test.goto_definition(), "No goto target found");
     }
 
     /// goto-definition on a module should go to the .py not the .pyi

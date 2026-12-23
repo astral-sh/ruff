@@ -1,6 +1,6 @@
 [package]
 name = "ruff_python_formatter"
-version = "0.0.23"
+version = "0.0.25"
 description = "This is an internal component crate of Ruff"
 authors = { workspace = true }
 edition = { workspace = true }
@@ -45,7 +45,10 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+mdtest = { workspace = true }
+
 datatest-stable = { workspace = true }
+indexmap = { workspace = true }
 insta = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -65,6 +68,11 @@ schemars = ["dep:schemars", "dep:serde_json", "ruff_formatter/schemars"]
 name = "fixtures"
 harness = false
 test = true
+required-features = ["serde"]
+
+[[test]]
+name = "mdtest"
+harness = false
 required-features = ["serde"]
 
 [lints]

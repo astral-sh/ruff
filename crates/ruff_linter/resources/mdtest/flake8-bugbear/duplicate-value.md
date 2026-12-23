@@ -44,7 +44,6 @@ help: Remove duplicate item
 3 | # snapshot: duplicate-value
   |
 
-
 error[B033]: Sets should not contain duplicate item `1`
  --> src/mdtest_snippet.py:4:21
   |
@@ -59,7 +58,6 @@ help: Remove duplicate item
 4 + incorrect_set = {1, 2}
 5 | # snapshot: duplicate-value
   |
-
 
 error[B033]: Sets should not contain duplicate item `1`
  --> src/mdtest_snippet.py:6:21
@@ -76,7 +74,6 @@ help: Remove duplicate item
 7 | # snapshot: duplicate-value
   |
 
-
 error[B033]: Sets should not contain duplicate item `1`
  --> src/mdtest_snippet.py:8:21
   |
@@ -92,7 +89,6 @@ help: Remove duplicate item
 9 | # snapshot: duplicate-value
   |
 
-
 error[B033]: Sets should not contain duplicate item `1`
   --> src/mdtest_snippet.py:10:24
    |
@@ -107,7 +103,6 @@ help: Remove duplicate item
 10 + incorrect_set = {0, 1,}
 11 | # snapshot: duplicate-value
    |
-
 
 error[B033]: Sets should not contain duplicate item `1`
   --> src/mdtest_snippet.py:12:24
@@ -179,7 +174,6 @@ help: Remove duplicate item
 17 + incorrect_set = {1}
 18 | # snapshot: duplicate-value
    |
-
 
 error[B033]: Sets should not contain duplicate item `1`
   --> src/mdtest_snippet.py:19:23

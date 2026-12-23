@@ -34,13 +34,11 @@ error[invalid-syntax]: Starred expression cannot be used here
 4 |     *args
   |     ^^^^^
 
-
 error[invalid-syntax]: Type parameter list cannot be empty
  --> src/mdtest_snippet.py:9:9
   |
 9 | def foo[(param1='test', param2='test',):
   |         ^
-
 
 error[COM819]: Trailing comma prohibited
  --> src/mdtest_snippet.py:9:38

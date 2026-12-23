@@ -37,13 +37,11 @@ error[F402]: Import `os` from line 1 shadowed by loop variable
 5 | for os in range(3):  # snapshot: import-shadowed-by-loop-var
   |     ^^
 
-
 error[F402]: Import `path` from line 2 shadowed by loop variable
  --> src/mdtest_snippet.py:8:5
   |
 8 | for path in range(3):  # snapshot: import-shadowed-by-loop-var
   |     ^^^^
-
 
 error[F402]: Import `sep` from line 11 shadowed by loop variable
   --> src/mdtest_snippet.py:16:13
@@ -320,7 +318,6 @@ error[F402]: Import `os` from cell 1, line 1 shadowed by loop variable
   |
 1 | for os in range(3):  # snapshot: import-shadowed-by-loop-var
   |     ^^
-
 
 error[F402]: Import `path` from cell 1, line 2 shadowed by loop variable
  --> src/F402.ipynb:cell 3:1:5

@@ -27,18 +27,18 @@ Module(
                             range: 6..13,
                             node_index: NodeIndex(None),
                             type_params: [
-                                ParamSpec(
-                                    TypeParamParamSpec {
+                                TypeParam {
+                                    range: 7..12,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 9..10,
                                         node_index: NodeIndex(None),
-                                        range: 7..12,
-                                        name: Identifier {
-                                            id: Name("P"),
-                                            range: 9..10,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: None,
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
@@ -69,31 +69,30 @@ Module(
                             range: 26..37,
                             node_index: NodeIndex(None),
                             type_params: [
-                                ParamSpec(
-                                    TypeParamParamSpec {
+                                TypeParam {
+                                    range: 27..32,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 29..30,
                                         node_index: NodeIndex(None),
-                                        range: 27..32,
-                                        name: Identifier {
-                                            id: Name("P"),
-                                            range: 29..30,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: None,
                                     },
-                                ),
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                    bound: None,
+                                    default: None,
+                                },
+                                TypeParam {
+                                    range: 34..36,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T2"),
                                         range: 34..36,
-                                        name: Identifier {
-                                            id: Name("T2"),
-                                            range: 34..36,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
+                                        node_index: NodeIndex(None),
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),

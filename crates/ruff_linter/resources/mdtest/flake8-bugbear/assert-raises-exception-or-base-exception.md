@@ -62,7 +62,6 @@ error[B017]: Do not assert blind exception: `Exception`
 20 |         with self.assertRaises(Exception):
    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B017]: Do not assert blind exception: `BaseException`
   --> src/mdtest_snippet.py:25:14
    |
@@ -101,13 +100,11 @@ error[B017]: Do not assert blind exception: `Exception`
 42 |     with pytest.raises(Exception):
    |          ^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B017]: Do not assert blind exception: `Exception`
   --> src/mdtest_snippet.py:46:10
    |
 46 |     with pytest.raises(Exception), pytest.raises(ValueError):
    |          ^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B017]: Do not assert blind exception: `Exception`
   --> src/mdtest_snippet.py:56:36
@@ -144,13 +141,11 @@ error[B017]: Do not assert blind exception: `Exception`
 60 |     with pytest.raises(expected_exception=Exception):
    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B017]: Do not assert blind exception: `Exception`
   --> src/mdtest_snippet.py:68:18
    |
 68 |             with self.assertRaises(exception=Exception):
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B017]: Do not assert blind exception: `BaseException`
   --> src/mdtest_snippet.py:72:18
@@ -193,7 +188,6 @@ error[B017]: Do not assert blind exception: `Exception`
 17 |         self.assertRaises(Exception, something_else)
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B017]: Do not assert blind exception: `BaseException`
   --> src/mdtest_snippet.py:19:9
    |
@@ -217,7 +211,6 @@ error[B017]: Do not assert blind exception: `Exception`
    |
 22 |     pytest.raises(Exception, something_else)
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B017]: Do not assert blind exception: `BaseException`
   --> src/mdtest_snippet.py:24:5

@@ -11,9 +11,10 @@ This rule reports redundant conditions that meet any of these criteria:
 
 - The boolean test is inferred as evaluating to `True` itself, `False` itself, or an exact integer
     such as `1` or `0`.
-- Short-circuit evaluation means the condition can be guaranteed to be always truthy or always falsy
-    despite fixed truthiness not being guaranteed by the inferred type of the expression's value
-    (see "Short-circuiting boolean conditions" below for an example).
+- Short-circuit evaluation or the values of numeric literals in a compound condition mean the
+    condition can be guaranteed to be always truthy or always falsy despite fixed truthiness not
+    being guaranteed by the inferred type of the expression's value (see "Short-circuiting boolean
+    conditions" below for an example).
 - The condition uses a walrus operator (`:=`). The assignment's side effect may be intentional, even
     when its result has fixed truthiness.
 
@@ -139,7 +140,7 @@ that end users of the library will run a type checker on code calling into the l
 it's entirely possible at runtime for an object passed into the `x`a parameter above to be a `str`
 (for example) even though the parameter annotation states that only `int`s can ever be passed in.
 This rule therefore also exempts all assertion tests or subexpressions that evaluate to a subtype of
-`int` or `bool`:
+`int` or `bool`, or whose fixed truthiness cannot be inferred from their type alone.
 
 `redundant-condition-strict` can still trigger on `assert` statements in some contexts, however. For
 example, `redundant-condition-strict` will be emitted on the below example, where the left-hand side
@@ -265,8 +266,8 @@ system might very well be always false on another operating system (for example)
 conditions as being always true or always false would only add noise: the aim of the rule is to flag
 conditions that are *unintentionally* always true or always false.
 
-Lastly, some conditions involving literal integers and booleans in the AST are also exempted:
-there's no reason why you'd use a condition like this unless it was intentional.
+Lastly, conditions that are literal numbers or booleans in the AST are also exempted: there's no
+reason why you'd use a condition like this unless it was intentional.
 
 ```py
 if True:  # inferred as always true (obviously), but no diagnostic

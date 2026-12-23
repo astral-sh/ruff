@@ -37,6 +37,7 @@ mod search;
 use std::borrow::Cow;
 use std::fmt;
 use std::iter::FusedIterator;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use compact_str::format_compact;
@@ -1289,6 +1290,15 @@ enum ResolvedModule {
     Module(File),
 }
 
+/// The position of a component in the module name being resolved.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum ComponentPosition {
+    /// More components follow, as for `pkg` in `import pkg.child`.
+    Prefix,
+    /// The component names the requested module, as for `pkg` in `import pkg`.
+    Final,
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum ComponentFileFilter {
     /// Prefer `.pyi` over `.py` in typing mode, or only accept `.py` in runtime mode.
@@ -1468,76 +1478,108 @@ fn resolve_stub_package_in_search_path<'db>(
 
 /// Orders candidates for the same module name by precedence and removes shadowed namespace packages.
 ///
-/// Regular packages and file modules shadow namespace packages, including legacy namespaces.
-/// While resolving descendants, stub packages retain ordinary namespace candidates as fallbacks,
-/// and partial namespace stubs remain available alongside ordinary concrete candidates. Within
-/// each precedence tier, concrete candidates still shadow namespace packages. At the final
-/// component, any concrete candidate shadows namespaces. Candidates within the same precedence
-/// tier retain their search-path order.
+/// Stub packages take precedence over ordinary search paths. For a legacy namespace, the
+/// first initializer supplies the package and its directory comes first on the package's
+/// search path. The remaining directories retain their relative order.
 fn normalize_candidates<'db>(
     context: &ResolverContext,
     mut candidates: ResolvedNames<'db>,
-    for_module_name_prefix: bool,
+    position: ComponentPosition,
 ) -> ResolvedNames<'db> {
     // Namespace classification cannot affect precedence without competing candidates.
     if candidates.len() < 2 {
         return candidates;
     }
 
-    let mut has_concrete_stub_package = false;
-    let mut has_concrete_search_path_candidate = false;
-    for candidate in candidates
-        .iter()
-        .filter(|candidate| !candidate.is_any_namespace_package(context))
-    {
-        match candidate.origin {
-            CandidateOrigin::StubPackage => has_concrete_stub_package = true,
-            CandidateOrigin::SearchPath => has_concrete_search_path_candidate = true,
+    candidates.sort_by_key(|candidate| candidate.origin.sort_key());
+
+    match position {
+        ComponentPosition::Final => {
+            let all = 0..candidates.len();
+            select_module_candidates(context, &mut candidates, all);
+        }
+        ComponentPosition::Prefix => select_submodule_search_candidates(context, &mut candidates),
+    }
+
+    candidates
+}
+
+/// Resolves the ordinary package and its stubs separately when searching for children.
+/// Even a complete stub package can have a partial subpackage that needs the ordinary
+/// package as a fallback.
+fn select_submodule_search_candidates(
+    context: &ResolverContext,
+    candidates: &mut ResolvedNames<'_>,
+) {
+    let mut stub_count = candidates.partition_point(|c| c.origin == CandidateOrigin::StubPackage);
+    let ordinary = stub_count..candidates.len();
+    let has_concrete_candidate = select_module_candidates(context, candidates, ordinary);
+
+    // Only partial namespace stubs can supply children of a regular package or module.
+    if has_concrete_candidate {
+        for stub in candidates.extract_if(..stub_count, |stub| {
+            stub.py_typed != PyTyped::Partial && stub.is_any_namespace_package(context)
+        }) {
+            // TODO: It might be useful to warn when a concrete package or module shadows a legacy
+            // namespace package. If we only find legacy and non-legacy namespace packages, this
+            // logic retains both.
+
+            tracing::trace!(
+                "Discarding namespace package `{}` because a non-namespace entry of the same name \
+                 was found",
+                stub.to_str(context.db),
+            );
+            stub_count -= 1;
         }
     }
 
-    candidates.sort_by_key(|candidate| candidate.origin.sort_key());
+    select_module_candidates(context, candidates, 0..stub_count);
+}
 
-    // Note that we intentionally do *not* filter out ordinary search-path candidates when a stub
-    // package is found. Even when a non-namespace, non-partial stub package exists, we keep the
-    // other candidates as fallbacks because sub-packages within the stubs may override py.typed to
-    // partial. The stub-package candidate is ordered first so it takes priority. Other candidates
-    // are only used when the stub package fails to find a submodule in a partial sub-package.
-    candidates.retain(|candidate| {
-        if !candidate.is_any_namespace_package(context) {
-            return true;
+/// Removes namespace packages shadowed by a regular package or file module in this group.
+/// If only namespace portions remain, the first initializer takes precedence.
+///
+/// Returns whether the group contains a regular package or file module.
+fn select_module_candidates(
+    context: &ResolverContext,
+    candidates: &mut ResolvedNames<'_>,
+    group: Range<usize>,
+) -> bool {
+    let has_concrete = candidates[group.clone()]
+        .iter()
+        .any(|candidate| !candidate.is_any_namespace_package(context));
+
+    if has_concrete {
+        for candidate in candidates.extract_if(group, |c| c.is_any_namespace_package(context)) {
+            // TODO: It might be useful to warn when a concrete package or module shadows a legacy
+            // namespace package. If we only find legacy and non-legacy namespace packages, this
+            // logic retains both.
+
+            tracing::trace!(
+                "Discarding namespace package `{}` because a non-namespace entry of the same name \
+                 was found",
+                candidate.to_str(context.db),
+            );
         }
+    } else {
+        prefer_first_initializer(&mut candidates[group]);
+    }
 
-        let shadowed = if for_module_name_prefix {
-            match candidate.origin {
-                CandidateOrigin::StubPackage => {
-                    has_concrete_stub_package
-                        || (has_concrete_search_path_candidate
-                            && candidate.py_typed != PyTyped::Partial)
-                }
-                CandidateOrigin::SearchPath => has_concrete_search_path_candidate,
-            }
-        } else {
-            has_concrete_stub_package || has_concrete_search_path_candidate
-        };
+    has_concrete
+}
 
-        if !shadowed {
-            return true;
-        }
-
-        // TODO: It might be useful to warn when a concrete package or module shadows a legacy
-        // namespace package. If we only find legacy and non-legacy namespace packages, this logic
-        // retains both.
-
-        tracing::trace!(
-            "Discarding namespace package `{}` because a non-namespace entry of the same name \
-             was found",
-            candidate.to_str(context.db),
-        );
-        false
-    });
-
-    candidates
+/// Moves the first legacy namespace initializer ahead of any implicit namespace directories.
+///
+/// Python starts `__path__` with the directory containing `__init__.py`. `pkgutil.extend_path`
+/// appends all other directories in their original search-path order.
+fn prefer_first_initializer(candidates: &mut [ModuleResolutionCandidate<'_>]) {
+    if let Some(index) = candidates
+        .iter()
+        .position(|candidate| matches!(candidate.module, ResolvedModule::Package(_)))
+        && index > 0
+    {
+        candidates[..=index].rotate_right(1);
+    }
 }
 
 /// Resolves one component relative to the candidate's current package.
@@ -1687,7 +1729,8 @@ fn is_legacy_namespace_package(
     )
 }
 
-/// Recognizes these top-level legacy namespace declarations.
+/// Recognizes legacy namespace declarations at the top level or nested in `if` and `try` blocks.
+///
 /// ```python
 /// __path__ = pkgutil.extend_path(__path__, __name__)
 /// ```
@@ -1725,12 +1768,51 @@ fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     // but hey, this is better than nothing!
     let parsed = ruff_db::parsed::parsed_module(db, init);
     let module = parsed.load(db);
-    let suite = module.suite();
+    suite_declares_namespace(module.suite())
+}
+
+/// Checks for a namespace declaration in any branch without evaluating conditions or
+/// determining which imports will succeed.
+fn suite_declares_namespace(suite: &[ast::Stmt]) -> bool {
     suite.iter().enumerate().any(|(index, stmt)| match stmt {
         ast::Stmt::Assign(assign) => is_pkgutil_extend_path(assign, &suite[..index]),
         ast::Stmt::Expr(stmt) => is_pkg_resources_declare_namespace(&stmt.value),
+        ast::Stmt::If(stmt) => {
+            suite_declares_namespace(&stmt.body)
+                || stmt
+                    .elif_else_clauses
+                    .iter()
+                    .any(|clause| suite_declares_namespace(&clause.body))
+        }
+        ast::Stmt::Try(stmt) => {
+            suite_declares_namespace(&stmt.body)
+                || stmt
+                    .handlers
+                    .iter()
+                    .any(|handler| suite_declares_namespace(&handler.body))
+                || suite_declares_namespace(&stmt.orelse)
+                || suite_declares_namespace(&stmt.finalbody)
+        }
         _ => false,
     })
+}
+
+/// Match `__import__("module")` with a literal module name.
+fn is_import_of(expr: &ast::Expr, module: &str) -> bool {
+    let ast::Expr::Call(call) = expr else {
+        return false;
+    };
+    let ast::Expr::Name(func) = call.func.as_ref() else {
+        return false;
+    };
+    if func.id() != "__import__" {
+        return false;
+    }
+    let Some(ast::Expr::StringLiteral(name)) = call.arguments.find_argument_value("name", 0) else {
+        return false;
+    };
+
+    name.value.to_str() == module
 }
 
 /// Checks for `__path__ = pkgutil.extend_path(__path__, __name__)` or
@@ -1762,28 +1844,7 @@ fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
                 || pkgutil_import(name.id(), preceding) == Some(PkgutilImport::Module)
         }
         // __import__("pkgutil").extend_path(__path__, __name__)
-        ast::Expr::Call(ruff_python_ast::ExprCall {
-            func: maybe_import,
-            arguments: import_arguments,
-            ..
-        }) => {
-            let ast::Expr::Name(maybe_import) = &**maybe_import else {
-                return false;
-            };
-
-            if maybe_import.id() != "__import__" {
-                return false;
-            }
-
-            let Some(ast::Expr::StringLiteral(name)) =
-                import_arguments.find_argument_value("name", 0)
-            else {
-                return false;
-            };
-
-            name.value.to_str() == "pkgutil"
-        }
-        _ => false,
+        _ => is_import_of(expr, "pkgutil"),
     }
 }
 
@@ -1814,7 +1875,7 @@ enum PkgutilImport {
 
 /// Checks whether the most recent import of `local` binds it to `pkgutil` or `pkgutil.extend_path`.
 ///
-/// Scans the preceding top-level statements backwards, matching imports by their local name.
+/// Scans preceding statements in the same suite backwards, matching imports by their local name.
 /// Returns `None` if a compound statement, a wildcard import, or a statement that assigns to
 /// or deletes `local` intervenes.
 fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
@@ -1861,61 +1922,22 @@ fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport>
 
 /// Check for `__import__('pkg_resources').declare_namespace(__name__)`
 fn is_pkg_resources_declare_namespace(value: &ast::Expr) -> bool {
-    let ast::Expr::Call(ast::ExprCall {
-        func,
-        arguments: declare_arguments,
-        ..
-    }) = value
-    else {
+    let ast::Expr::Call(call) = value else {
+        return false;
+    };
+    let ast::Expr::Attribute(method) = call.func.as_ref() else {
         return false;
     };
 
-    let ast::Expr::Attribute(ast::ExprAttribute {
-        value: maybe_pkg_resources,
-        attr: maybe_declare_namespace,
-        ..
-    }) = &**func
-    else {
-        return false;
-    };
-
-    if maybe_declare_namespace != "declare_namespace" {
+    if method.attr.id() != "declare_namespace" || !is_import_of(&method.value, "pkg_resources") {
         return false;
     }
 
-    // Match `__import__("pkg_resources")`
-    let ast::Expr::Call(ast::ExprCall {
-        func: maybe_import,
-        arguments: import_arguments,
-        ..
-    }) = &**maybe_pkg_resources
-    else {
+    let Some(ast::Expr::Name(name)) = call.arguments.find_argument_value("name", 0) else {
         return false;
     };
 
-    let ast::Expr::Name(maybe_import) = &**maybe_import else {
-        return false;
-    };
-
-    if maybe_import.id() != "__import__" {
-        return false;
-    }
-
-    let Some(ast::Expr::StringLiteral(name)) = import_arguments.find_argument_value("name", 0)
-    else {
-        return false;
-    };
-
-    if name.value.to_str() != "pkg_resources" {
-        return false;
-    }
-
-    // Check that the argument is `__name__`
-    let Some(ast::Expr::Name(name_arg)) = declare_arguments.find_argument_value("name", 0) else {
-        return false;
-    };
-
-    name_arg.id() == "__name__"
+    name.id() == "__name__"
 }
 
 /// Info about the `py.typed` file for this package
@@ -2015,6 +2037,40 @@ mod tests {
         db.assert_package_directories("regular", Runtime, Some(&["/site-packages/regular"]));
     }
 
+    #[test]
+    fn legacy_namespace_directory_order() {
+        let init = r#"__path__ = __import__("pkgutil").extend_path(__path__, __name__)"#;
+        let TestCase { db, .. } = TestCaseBuilder::new()
+            .with_extra_path("/first", &[("pkg/first.py", "")])
+            .with_extra_path("/second", &[("pkg/second.py", "")])
+            .with_src_files(&[("pkg/__init__.py", init)])
+            .with_site_packages_files(&[("pkg/__init__.py", init)])
+            .build();
+
+        db.assert_package_directories(
+            "pkg",
+            Runtime,
+            Some(&[
+                "/src/pkg",
+                "/first/pkg",
+                "/second/pkg",
+                "/site-packages/pkg",
+            ]),
+        );
+    }
+
+    #[test]
+    fn namespace_stubs_do_not_hide_a_legacy_initializer() {
+        let init = r#"__path__ = __import__("pkgutil").extend_path(__path__, __name__)"#;
+        let TestCase { db, .. } = TestCaseBuilder::new()
+            .with_src_files(&[("pkg/__init__.py", init), ("pkg/shared.py", "")])
+            .with_site_packages_files(&[("pkg-stubs/shared.pyi", "")])
+            .build();
+
+        db.assert_module_file("pkg", Typing, "/src/pkg/__init__.py");
+        db.assert_module_file("pkg.shared", Typing, "/site-packages/pkg-stubs/shared.pyi");
+    }
+
     fn package_with_child_in_site_packages(init: &str) -> TestDb {
         let TestCase { mut db, .. } = TestCaseBuilder::new()
             .with_site_packages_files(&[("package/child.py", "")])
@@ -2030,6 +2086,25 @@ mod tests {
         );
 
         db.assert_module_file("package", Runtime, "/src/package/__init__.py");
+        db.assert_package_directories(
+            "package",
+            Runtime,
+            Some(&["/src/package", "/site-packages/package"]),
+        );
+    }
+
+    #[test]
+    fn nested_namespace_declaration_extends_package_path() {
+        let db = package_with_child_in_site_packages(
+            r#"
+            if enable_plugins:
+                try:
+                    __import__("pkg_resources").declare_namespace(__name__)
+                except ImportError:
+                    pass
+            "#,
+        );
+
         db.assert_package_directories(
             "package",
             Runtime,
@@ -2077,6 +2152,22 @@ mod tests {
                 print(__path__)
 
             __path__ = extend_path(__path__, __name__)
+            ",
+        );
+
+        db.assert_package_directories("package", Runtime, Some(&["/src/package"]));
+    }
+
+    #[test]
+    fn extend_path_lookup_does_not_cross_branches() {
+        let db = package_with_child_in_site_packages(
+            "
+            from other_pkg import extend_path
+
+            if use_pkgutil:
+                from pkgutil import extend_path
+            else:
+                __path__ = extend_path(__path__, __name__)
             ",
         );
 

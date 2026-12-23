@@ -36,13 +36,11 @@ error[DJ001]: Avoid using `null=True` on string-based fields such as `CharField`
 7 |     charfield = models.CharField(max_length=255, null=True)
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[DJ001]: Avoid using `null=True` on string-based fields such as `TextField`
  --> src/mdtest_snippet.py:9:17
   |
 9 |     textfield = models.TextField(max_length=255, null=True)
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[DJ001]: Avoid using `null=True` on string-based fields such as `SlugField`
   --> src/mdtest_snippet.py:11:17
@@ -50,20 +48,17 @@ error[DJ001]: Avoid using `null=True` on string-based fields such as `SlugField`
 11 |     slugfield = models.SlugField(max_length=255, null=True)
    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[DJ001]: Avoid using `null=True` on string-based fields such as `EmailField`
   --> src/mdtest_snippet.py:13:18
    |
 13 |     emailfield = models.EmailField(max_length=255, null=True)
    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[DJ001]: Avoid using `null=True` on string-based fields such as `FilePathField`
   --> src/mdtest_snippet.py:15:21
    |
 15 |     filepathfield = models.FilePathField(max_length=255, null=True)
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[DJ001]: Avoid using `null=True` on string-based fields such as `URLField`
   --> src/mdtest_snippet.py:17:16
@@ -96,7 +91,6 @@ error[DJ001]: Avoid using `null=True` on string-based fields such as `CharField`
    |
 20 |     charfield = DjangoModel.CharField(max_length=255, null=True)
    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[DJ001]: Avoid using `null=True` on string-based fields such as `CharField`
   --> src/mdtest_snippet.py:22:17

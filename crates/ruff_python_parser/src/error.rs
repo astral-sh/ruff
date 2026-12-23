@@ -82,8 +82,8 @@ impl std::fmt::Display for InterpolatedStringErrorType {
             Self::UnclosedLbrace => write!(f, "expecting `}}`"),
             Self::InvalidConversionFlag => write!(f, "invalid conversion character"),
             Self::SingleRbrace => write!(f, "single `}}` is not allowed"),
-            Self::UnterminatedString => write!(f, "unterminated string"),
-            Self::UnterminatedTripleQuotedString => write!(f, "unterminated triple-quoted string"),
+            Self::UnterminatedString => write!(f, "missing closing quote"),
+            Self::UnterminatedTripleQuotedString => write!(f, "missing closing triple quotes"),
             Self::LambdaWithoutParentheses => {
                 write!(f, "lambda expressions are not allowed without parentheses")
             }
@@ -122,6 +122,8 @@ pub enum ParseErrorType {
     EmptyImportNames,
     /// An empty type parameter list was found during parsing.
     EmptyTypeParams,
+    /// A bound was specified for a type variable tuple or parameter specification.
+    VariadicTypeParamWithBound,
 
     /// An unparenthesized named expression was found where it is not allowed.
     UnparenthesizedNamedExpression,
@@ -177,9 +179,9 @@ pub enum ParseErrorType {
 
     /// Expected one or more keyword parameter after `*` separator.
     ExpectedKeywordParam,
-    /// Expected a real number for a complex literal pattern.
+    /// Expected an unparenthesized real number in a complex literal pattern.
     ExpectedRealNumber,
-    /// Expected an imaginary number for a complex literal pattern.
+    /// Expected an unparenthesized imaginary number in a complex literal pattern.
     ExpectedImaginaryNumber,
     /// Expected an expression at the current parser location.
     ExpectedExpression,
@@ -287,6 +289,9 @@ impl std::fmt::Display for ParseErrorType {
             ParseErrorType::EmptyImportNames => {
                 f.write_str("Expected one or more symbol names after import")
             }
+            ParseErrorType::VariadicTypeParamWithBound => {
+                f.write_str("A variadic type parameter cannot have a bound")
+            }
             ParseErrorType::EmptyTypeParams => f.write_str("Type parameter list cannot be empty"),
             ParseErrorType::ParamAfterVarKeywordParam => {
                 f.write_str("Parameter cannot follow var-keyword parameter")
@@ -305,11 +310,11 @@ impl std::fmt::Display for ParseErrorType {
             }
             ParseErrorType::InvalidMatchPatternTarget => f.write_str("cannot use '_' as a target"),
             ParseErrorType::ExpectedRealNumber => {
-                f.write_str("Expected a real number in complex literal pattern")
+                f.write_str("Expected an unparenthesized real number in a complex literal pattern")
             }
-            ParseErrorType::ExpectedImaginaryNumber => {
-                f.write_str("Expected an imaginary number in complex literal pattern")
-            }
+            ParseErrorType::ExpectedImaginaryNumber => f.write_str(
+                "Expected an unparenthesized imaginary number in a complex literal pattern",
+            ),
             ParseErrorType::ExpectedExpression => f.write_str("Expected an expression"),
             ParseErrorType::UnexpectedIndentation => f.write_str("Unexpected indentation"),
             ParseErrorType::InvalidAssignmentTarget => f.write_str("Invalid assignment target"),

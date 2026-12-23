@@ -1,0 +1,84 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_keep_long_single_imports.py
+---
+## Input
+
+```python
+from company.product.department.project.handlers import register
+from .product.department.project.handlers import (register as register_handler)
+from company.product.department.project.handlers import register, unregister
+from company.product.department.project.handlers import (register,)
+from company.product.department.project.handlers import (
+    # Keep the comment inside the import.
+    register
+)
+from company.product.department.project.handlers import register  # noqa: F401
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,7 +1,11 @@
+-from company.product.department.project.handlers import register
+-from .product.department.project.handlers import register as register_handler
+ from company.product.department.project.handlers import (
+     register,
++)
++from .product.department.project.handlers import (
++    register as register_handler,
++)
++from company.product.department.project.handlers import (
++    register,
+     unregister,
+ )
+ from company.product.department.project.handlers import (
+```
+
+## Ruff Output
+
+```python
+from company.product.department.project.handlers import (
+    register,
+)
+from .product.department.project.handlers import (
+    register as register_handler,
+)
+from company.product.department.project.handlers import (
+    register,
+    unregister,
+)
+from company.product.department.project.handlers import (
+    register,
+)
+from company.product.department.project.handlers import (
+    # Keep the comment inside the import.
+    register,
+)
+from company.product.department.project.handlers import (
+    register,
+)  # noqa: F401
+```
+
+## Black Output
+
+```python
+from company.product.department.project.handlers import register
+from .product.department.project.handlers import register as register_handler
+from company.product.department.project.handlers import (
+    register,
+    unregister,
+)
+from company.product.department.project.handlers import (
+    register,
+)
+from company.product.department.project.handlers import (
+    # Keep the comment inside the import.
+    register,
+)
+from company.product.department.project.handlers import (
+    register,
+)  # noqa: F401
+```

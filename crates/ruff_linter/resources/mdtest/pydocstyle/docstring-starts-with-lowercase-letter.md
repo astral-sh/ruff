@@ -101,7 +101,6 @@ help: Capitalize `singleword` to `Singleword`
 35 |
    |
 
-
 error[D403]: First word of the docstring should be capitalized: `singleword` -> `Singleword`
   --> src/mdtest_snippet.py:39:5
    |

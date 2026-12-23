@@ -26,13 +26,11 @@ error[B016]: Cannot raise a literal. Did you intend to return it or raise an Exc
 2 | raise False
   |       ^^^^^
 
-
 error[B016]: Cannot raise a literal. Did you intend to return it or raise an Exception?
  --> src/mdtest_snippet.py:4:7
   |
 4 | raise 1
   |       ^
-
 
 error[B016]: Cannot raise a literal. Did you intend to return it or raise an Exception?
  --> src/mdtest_snippet.py:6:7

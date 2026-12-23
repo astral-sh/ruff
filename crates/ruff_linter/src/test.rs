@@ -10,7 +10,7 @@ use itertools::Itertools;
 use rustc_hash::FxHashMap;
 
 use ruff_db::diagnostic::render::{FullRenderer, Renderer};
-use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig, DummyFileResolver, Span};
+use ruff_db::diagnostic::{Diagnostic, DummyFileResolver, Span};
 use ruff_notebook::Notebook;
 #[cfg(test)]
 use ruff_notebook::NotebookError;
@@ -24,10 +24,10 @@ use ruff_source_file::SourceFileBuilder;
 use crate::codes::Rule;
 use crate::fix::{FixResult, fix_file};
 use crate::linter::check_path;
-use crate::message::RenderContext;
+use crate::message::{RenderContext, diagnostic_display_config};
 use crate::package::PackageRoot;
 use crate::packaging::detect_package_root;
-use crate::settings::types::UnsafeFixes;
+use crate::settings::types::{PreviewMode, UnsafeFixes};
 use crate::settings::{LinterSettings, flags};
 use crate::source_kind::SourceKind;
 use crate::suppression::Suppressions;
@@ -469,8 +469,7 @@ pub(crate) fn print_jupyter_messages(
     path: &Path,
     notebook: &Notebook,
 ) -> String {
-    let config = DisplayDiagnosticConfig::new("ruff")
-        .hide_severity(true)
+    let config = diagnostic_display_config(PreviewMode::Disabled)
         .with_show_fix_status(true)
         .with_fix_applicability(Applicability::DisplayOnly);
 
@@ -486,8 +485,7 @@ pub(crate) fn print_jupyter_messages(
 }
 
 pub(crate) fn print_messages(diagnostics: &[Diagnostic]) -> String {
-    let config = DisplayDiagnosticConfig::new("ruff")
-        .hide_severity(true)
+    let config = diagnostic_display_config(PreviewMode::Disabled)
         .with_show_fix_status(true)
         .with_fix_applicability(Applicability::DisplayOnly);
 

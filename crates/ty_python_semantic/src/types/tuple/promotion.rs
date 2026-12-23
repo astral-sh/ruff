@@ -120,6 +120,10 @@ pub(crate) struct TupleSizePromotionConstraints<'db> {
 }
 
 impl<'db> TupleSizePromotionConstraints<'db> {
+    pub(crate) fn all_allowed(&self) -> bool {
+        self.blocked_typevars.is_empty()
+    }
+
     /// Records that a typevar has a declared type. This makes it ineligible for tuple size promotion.
     pub(crate) fn record_declared_type(&mut self, typevar_identity: BoundTypeVarIdentity<'db>) {
         self.blocked_typevars.insert(typevar_identity);
@@ -187,8 +191,30 @@ impl<'db> TupleSizePromotionConstraints<'db> {
         expression: &ast::Expr,
         ty: Type<'db>,
     ) -> bool {
-        matches!(expression, ast::Expr::Tuple(tuple) if !tuple.iter().any(ast::Expr::is_starred_expr))
+        Self::is_plain_tuple(expression)
             && TupleSizePromotionCandidate::from_type(db, env, ty).is_some()
+    }
+
+    /// Record another expression that contributes the same bound to this type variable.
+    /// Only exact tuples depend on the expression. If promotion is still allowed, the
+    /// earlier expression was an eligible tuple literal, so the type itself is eligible.
+    /// We only need to check that the new expression is also a plain tuple literal.
+    pub(crate) fn record_repeated_bound(
+        &mut self,
+        typevar_identity: BoundTypeVarIdentity<'db>,
+        expression: &ast::Expr,
+        ty: Type<'db>,
+    ) {
+        if matches!(ty, Type::NominalInstance(instance) if instance.is_exact_tuple())
+            && self.allow(typevar_identity)
+            && !Self::is_plain_tuple(expression)
+        {
+            self.blocked_typevars.insert(typevar_identity);
+        }
+    }
+
+    fn is_plain_tuple(expression: &ast::Expr) -> bool {
+        matches!(expression, ast::Expr::Tuple(tuple) if !tuple.iter().any(ast::Expr::is_starred_expr))
     }
 }
 

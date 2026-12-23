@@ -97,6 +97,7 @@ pub(crate) use format::{
 };
 use ruff_formatter::{SourceCode, SourceCodeSlice};
 use ruff_python_ast::AnyNodeRef;
+use ruff_python_ast::token::Tokens;
 use ruff_python_trivia::{CommentLinePosition, SuppressionKind, TriviaRanges};
 use ruff_text_size::{Ranged, TextRange};
 pub(crate) use visitor::collect_comments;
@@ -239,16 +240,18 @@ impl<'a> Comments<'a> {
         root: impl Into<AnyNodeRef<'a>>,
         source_code: SourceCode<'a>,
         trivia: &'a TriviaRanges,
+        tokens: &'a Tokens,
     ) -> Self {
         fn collect_comments<'a>(
             root: AnyNodeRef<'a>,
             source_code: SourceCode<'a>,
             trivia: &'a TriviaRanges,
+            tokens: &'a Tokens,
         ) -> Comments<'a> {
             let map = if trivia.comments().is_empty() {
                 CommentsMap::new()
             } else {
-                let mut builder = CommentsMapBuilder::new(source_code.as_str(), trivia);
+                let mut builder = CommentsMapBuilder::new(source_code.as_str(), trivia, tokens);
                 CommentsVisitor::new(source_code, trivia.comments(), &mut builder).visit(root);
                 builder.finish()
             };
@@ -256,7 +259,7 @@ impl<'a> Comments<'a> {
             Comments::new(map)
         }
 
-        collect_comments(root.into(), source_code, trivia)
+        collect_comments(root.into(), source_code, trivia, tokens)
     }
 
     /// Returns whether this node might have leading, dangling, or trailing comments.
@@ -576,7 +579,12 @@ mod tests {
         }
 
         fn to_comments(&self) -> Comments<'_> {
-            Comments::from_ast(self.parsed.syntax(), self.source_code, &self.trivia)
+            Comments::from_ast(
+                self.parsed.syntax(),
+                self.source_code,
+                &self.trivia,
+                self.parsed.tokens(),
+            )
         }
     }
 
@@ -729,6 +737,54 @@ test(10, 20)
 "#;
         let test_case = CommentsTestCase::from_code(source);
 
+        let comments = test_case.to_comments();
+
+        assert_debug_snapshot!(comments.debug(test_case.source_code));
+    }
+
+    #[test]
+    fn comments_between_statements_with_empty_line() {
+        let source = r"
+a()
+# first
+# still trailing
+
+# leading
+b()
+";
+        let test_case = CommentsTestCase::from_code(source);
+        let comments = test_case.to_comments();
+
+        assert_debug_snapshot!(comments.debug(test_case.source_code));
+    }
+
+    #[test]
+    fn empty_line_after_continuation() {
+        let source = r"
+a()
+# before continuation
+\
+
+# after continuation
+b()
+";
+        let test_case = CommentsTestCase::from_code(source);
+        let comments = test_case.to_comments();
+
+        assert_debug_snapshot!(comments.debug(test_case.source_code));
+    }
+
+    #[test]
+    fn indented_comment_after_dedent() {
+        let source = r"
+if a:
+    b()  # inline
+    # inside
+# outside
+    # still outside
+c()
+";
+        let test_case = CommentsTestCase::from_code(source);
         let comments = test_case.to_comments();
 
         assert_debug_snapshot!(comments.debug(test_case.source_code));

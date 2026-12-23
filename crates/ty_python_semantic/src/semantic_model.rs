@@ -21,7 +21,9 @@ use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
 use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
-use crate::types::list_members::{MemberNames, all_members, reachable_members};
+use crate::types::list_members::{
+    MemberNames, NameFilter, all_members, members_matching, reachable_members,
+};
 use crate::types::{
     CycleDetector, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, binding_type,
     infer_complete_scope_types, infer_definition_types, inferred_declaration,
@@ -276,14 +278,34 @@ impl<'db> SemanticModel<'db> {
         completions
     }
 
-    /// Returns completions for symbols available in a `object.<CURSOR>` context.
+    /// Returns all attribute completions for `object.<CURSOR>`.
     pub fn attribute_completions(&self, node: &ast::ExprAttribute) -> Vec<Completion<'db>> {
+        self.attribute_completions_with_filter(node, NameFilter::All)
+    }
+
+    /// Returns attribute completions whose names match `predicate`.
+    ///
+    /// Where possible, we check names before resolving members. The predicate
+    /// should give the same answer for every occurrence of a name.
+    pub fn attribute_completions_matching(
+        &self,
+        node: &ast::ExprAttribute,
+        predicate: impl Fn(&str) -> bool,
+    ) -> Vec<Completion<'db>> {
+        self.attribute_completions_with_filter(node, NameFilter::Matching(&predicate))
+    }
+
+    fn attribute_completions_with_filter(
+        &self,
+        node: &ast::ExprAttribute,
+        filter: NameFilter<'_>,
+    ) -> Vec<Completion<'db>> {
         let db = self.db;
         let Some(ty) = node.value.inferred_type(self) else {
             return Vec::new();
         };
 
-        all_members(db, &self.program_environment(), ty)
+        members_matching(db, &self.program_environment(), ty, filter)
             .into_iter()
             .map(|member| Completion {
                 name: CompactString::new(member.name),
@@ -401,12 +423,12 @@ impl<'db> SemanticModel<'db> {
                     .scope(self.db)
                     .file_scope_id(self.db),
             ),
-            ast::AnyNodeRef::ExceptHandlerExceptHandler(handler) => handler
+            ast::AnyNodeRef::ExceptHandler(handler) => handler
                 .optional_definition(self)
                 .map(|definition| definition.scope(self.db).file_scope_id(self.db))
                 .or_else(|| index.try_expression_scope_id(handler.type_.as_deref()?))
                 .or(Some(FileScopeId::global())),
-            ast::AnyNodeRef::TypeParamTypeVar(var) => {
+            ast::AnyNodeRef::TypeParam(var) => {
                 Some(var.definition(self).scope(self.db).file_scope_id(self.db))
             }
 
@@ -1022,6 +1044,7 @@ macro_rules! impl_expression_has_type {
     };
 }
 
+impl_expression_has_type!(ast::Expr);
 impl_expression_has_type!(ast::ExprBoolOp);
 impl_expression_has_type!(ast::ExprNamed);
 impl_expression_has_type!(ast::ExprBinOp);
@@ -1056,46 +1079,6 @@ impl_expression_has_type!(ast::ExprTuple);
 impl_expression_has_type!(ast::ExprSlice);
 impl_expression_has_type!(ast::ExprIpyEscapeCommand);
 
-impl HasType for ast::Expr {
-    fn inferred_type<'db>(&self, model: &SemanticModel<'db>) -> Option<Type<'db>> {
-        match self {
-            Expr::BoolOp(inner) => inner.inferred_type(model),
-            Expr::Named(inner) => inner.inferred_type(model),
-            Expr::BinOp(inner) => inner.inferred_type(model),
-            Expr::UnaryOp(inner) => inner.inferred_type(model),
-            Expr::Lambda(inner) => inner.inferred_type(model),
-            Expr::If(inner) => inner.inferred_type(model),
-            Expr::Dict(inner) => inner.inferred_type(model),
-            Expr::Set(inner) => inner.inferred_type(model),
-            Expr::ListComp(inner) => inner.inferred_type(model),
-            Expr::SetComp(inner) => inner.inferred_type(model),
-            Expr::DictComp(inner) => inner.inferred_type(model),
-            Expr::Generator(inner) => inner.inferred_type(model),
-            Expr::Await(inner) => inner.inferred_type(model),
-            Expr::Yield(inner) => inner.inferred_type(model),
-            Expr::YieldFrom(inner) => inner.inferred_type(model),
-            Expr::Compare(inner) => inner.inferred_type(model),
-            Expr::Call(inner) => inner.inferred_type(model),
-            Expr::FString(inner) => inner.inferred_type(model),
-            Expr::TString(inner) => inner.inferred_type(model),
-            Expr::StringLiteral(inner) => inner.inferred_type(model),
-            Expr::BytesLiteral(inner) => inner.inferred_type(model),
-            Expr::NumberLiteral(inner) => inner.inferred_type(model),
-            Expr::BooleanLiteral(inner) => inner.inferred_type(model),
-            Expr::NoneLiteral(inner) => inner.inferred_type(model),
-            Expr::EllipsisLiteral(inner) => inner.inferred_type(model),
-            Expr::Attribute(inner) => inner.inferred_type(model),
-            Expr::Subscript(inner) => inner.inferred_type(model),
-            Expr::Starred(inner) => inner.inferred_type(model),
-            Expr::Name(inner) => inner.inferred_type(model),
-            Expr::List(inner) => inner.inferred_type(model),
-            Expr::Tuple(inner) => inner.inferred_type(model),
-            Expr::Slice(inner) => inner.inferred_type(model),
-            Expr::IpyEscapeCommand(inner) => inner.inferred_type(model),
-        }
-    }
-}
-
 macro_rules! impl_binding_has_ty_def {
     ($ty: ty) => {
         impl HasDefinition for $ty {
@@ -1120,9 +1103,7 @@ impl_binding_has_ty_def!(ast::StmtFunctionDef);
 impl_binding_has_ty_def!(ast::StmtClassDef);
 impl_binding_has_ty_def!(ast::Parameter);
 impl_binding_has_ty_def!(ast::ParameterWithDefault);
-impl_binding_has_ty_def!(ast::TypeParamTypeVar);
-impl_binding_has_ty_def!(ast::TypeParamParamSpec);
-impl_binding_has_ty_def!(ast::TypeParamTypeVarTuple);
+impl_binding_has_ty_def!(ast::TypeParam);
 impl_binding_has_ty_def!(ast::StmtTypeAlias);
 
 impl HasType for ast::Alias {
@@ -1138,7 +1119,7 @@ impl HasType for ast::Alias {
     }
 }
 
-impl HasOptionalDefinition for ast::ExceptHandlerExceptHandler {
+impl HasOptionalDefinition for ast::ExceptHandler {
     fn optional_definition<'db>(&self, model: &SemanticModel<'db>) -> Option<Definition<'db>> {
         self.name.as_ref()?;
 
@@ -1147,7 +1128,7 @@ impl HasOptionalDefinition for ast::ExceptHandlerExceptHandler {
     }
 }
 
-impl HasType for ast::ExceptHandlerExceptHandler {
+impl HasType for ast::ExceptHandler {
     fn inferred_type<'db>(&self, model: &SemanticModel<'db>) -> Option<Type<'db>> {
         let definition = self.optional_definition(model)?;
         Some(binding_type(model.db(), definition))

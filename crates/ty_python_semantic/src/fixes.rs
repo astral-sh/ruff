@@ -905,7 +905,6 @@ mod tests {
         warning[unused-ignore-comment]: Unused `ty: ignore` directive
          --> test.py:2:13
           |
-        1 | import sys
         2 | a = 5 + 10  # ty: ignore[unresolved-reference]
           |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
         help: Remove the unused suppression comment
@@ -940,14 +939,12 @@ mod tests {
         error[unresolved-reference]: Name `x` used when not defined
          --> test.py:2:5
           |
-        1 | import sys
         2 | a = x +
           |     ^
 
         error[invalid-syntax]: Expected an expression
          --> test.py:2:8
           |
-        1 | import sys
         2 | a = x +
           |        ^
         ");
@@ -1151,12 +1148,8 @@ class B(A):
         warning[unused-ignore-comment]: Unused `ty: ignore` directive: 'unresolved-reference'
          --> test.py:7:28
           |
-        6 | class B(A):
         7 |     def test(  # ty:ignore[unresolved-reference, incompatible-method-override]
           |                            ^^^^^^^^^^^^^^^^^^^^
-        8 |         self,
-        9 |         b: str
-          |
         help: Remove the unused suppression code
           |
         6 | class B(A):
@@ -1246,13 +1239,8 @@ class B(A):
         warning[unused-ignore-comment]: Unused `ty: ignore` without a code
          --> test.py:4:5
           |
-        2 | # ty: ignore[unresolved-reference]
-        3 | values = [
         4 |     # ty: ignore[] tracked by [123]
           |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        5 |     missing,
-        6 | ]
-          |
         help: Remove the unused suppression comment
           |
         3 | values = [
@@ -1289,11 +1277,8 @@ class B(A):
         warning[unused-ignore-comment]: Unused `ty: ignore` directive
          --> test.py:2:71
           |
-        1 | seen_code = True
         2 | # ty: ignore[unknown-rule-in-ignore-comment] # ty: ignore[not-a-rule] # ty: ignore[division-by-zero]
           |                                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        3 | value = 1 / 0
-          |
         help: Remove the unused suppression comment
           |
         1 | seen_code = True
@@ -1349,8 +1334,6 @@ class B(A):
         warning[unused-ignore-comment]: Unused `ty: ignore` directive: 'division-by-zero'
          --> test.py:3:40
           |
-        1 | def f() -> str: return ""
-        2 |
         3 | result: int = f(missing)  # ty: ignore[division-by-zero, invalid-assignment, too-many-positional-arguments, unresolved-reference]
           |                                        ^^^^^^^^^^^^^^^^
         help: Remove the unused suppression code
@@ -1577,12 +1560,8 @@ class B(A):
         warning[unused-ignore-comment]: Unused `ty: ignore` directive: 'too-many-positional-arguments'
          --> test.py:2:14
           |
-        1 | seen_code = True
         2 | # ty: ignore[too-many-positional-arguments, unresolved-reference]
           |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        3 | values = [
-        4 |     # ty: ignore[invalid-argument-type, unresolved-reference]
-          |
         help: Remove the unused suppression code
           |
         1 | seen_code = True
@@ -1594,13 +1573,8 @@ class B(A):
         warning[unused-ignore-comment]: Unused `ty: ignore` directive: 'invalid-argument-type'
          --> test.py:4:18
           |
-        2 | # ty: ignore[too-many-positional-arguments, unresolved-reference]
-        3 | values = [
         4 |     # ty: ignore[invalid-argument-type, unresolved-reference]
           |                  ^^^^^^^^^^^^^^^^^^^^^
-        5 |     missing,
-        6 |     absent,
-          |
         help: Remove the unused suppression code
           |
         3 | values = [

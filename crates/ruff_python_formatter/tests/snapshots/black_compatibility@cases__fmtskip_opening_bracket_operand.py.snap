@@ -1,0 +1,244 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_opening_bracket_operand.py
+---
+## Input
+
+```python
+# `# fmt: skip` on an opening bracket that starts an operand of a longer expression
+# hides the whole line, including the code before the bracket.
+
+with (  # fmt: skip
+    a
+) == 1 and b:
+    x  =  1
+
+with not (  # fmt: skip
+    a
+) or b as c:
+    pass
+
+with -(  # fmt: skip
+    a
+).real and b:
+    pass
+
+x = (  # fmt: skip
+    a
+) + 1 or b
+
+y = not [  # fmt: skip
+    1, 2] and c
+
+assert (  # fmt: skip
+    a
+) * 2 + 1 == b
+
+
+async def f():
+    async with (  # fmt: skip
+        a
+    ) in b and c:
+        pass
+
+
+def g():
+    yield (  # fmt: skip
+        a
+    ) == 1 and b
+    yield not (  # fmt: skip
+        a
+    ) or b
+    return -{  # fmt: skip
+        "a": 1}.keys or b
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -6,22 +6,33 @@
+ ) == 1 and b:
+     x = 1
+ 
+-with not (  # fmt: skip
+-    a
+-) or b as c:
++with (
++    not (  # fmt: skip
++        a
++    )
++    or b as c
++):
+     pass
+ 
+-with -(  # fmt: skip
+-    a
+-).real and b:
++with (
++    -(  # fmt: skip
++        a
++    ).real
++    and b
++):
+     pass
+ 
+ x = (  # fmt: skip
+     a
+ ) + 1 or b
+ 
+-y = not [  # fmt: skip
+-    1, 2] and c
++y = (
++    not [  # fmt: skip
++        1,
++        2,
++    ]
++    and c
++)
+ 
+ assert (  # fmt: skip
+     a
+@@ -39,8 +50,15 @@
+     yield (  # fmt: skip
+         a
+     ) == 1 and b
+-    yield not (  # fmt: skip
+-        a
+-    ) or b
+-    return -{  # fmt: skip
+-        "a": 1}.keys or b
++    yield (
++        not (  # fmt: skip
++            a
++        )
++        or b
++    )
++    return (
++        -{  # fmt: skip
++            "a": 1
++        }.keys
++        or b
++    )
+```
+
+## Ruff Output
+
+```python
+# `# fmt: skip` on an opening bracket that starts an operand of a longer expression
+# hides the whole line, including the code before the bracket.
+
+with (  # fmt: skip
+    a
+) == 1 and b:
+    x = 1
+
+with (
+    not (  # fmt: skip
+        a
+    )
+    or b as c
+):
+    pass
+
+with (
+    -(  # fmt: skip
+        a
+    ).real
+    and b
+):
+    pass
+
+x = (  # fmt: skip
+    a
+) + 1 or b
+
+y = (
+    not [  # fmt: skip
+        1,
+        2,
+    ]
+    and c
+)
+
+assert (  # fmt: skip
+    a
+) * 2 + 1 == b
+
+
+async def f():
+    async with (  # fmt: skip
+        a
+    ) in b and c:
+        pass
+
+
+def g():
+    yield (  # fmt: skip
+        a
+    ) == 1 and b
+    yield (
+        not (  # fmt: skip
+            a
+        )
+        or b
+    )
+    return (
+        -{  # fmt: skip
+            "a": 1
+        }.keys
+        or b
+    )
+```
+
+## Black Output
+
+```python
+# `# fmt: skip` on an opening bracket that starts an operand of a longer expression
+# hides the whole line, including the code before the bracket.
+
+with (  # fmt: skip
+    a
+) == 1 and b:
+    x = 1
+
+with not (  # fmt: skip
+    a
+) or b as c:
+    pass
+
+with -(  # fmt: skip
+    a
+).real and b:
+    pass
+
+x = (  # fmt: skip
+    a
+) + 1 or b
+
+y = not [  # fmt: skip
+    1, 2] and c
+
+assert (  # fmt: skip
+    a
+) * 2 + 1 == b
+
+
+async def f():
+    async with (  # fmt: skip
+        a
+    ) in b and c:
+        pass
+
+
+def g():
+    yield (  # fmt: skip
+        a
+    ) == 1 and b
+    yield not (  # fmt: skip
+        a
+    ) or b
+    return -{  # fmt: skip
+        "a": 1}.keys or b
+```

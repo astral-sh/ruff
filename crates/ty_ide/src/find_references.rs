@@ -657,6 +657,40 @@ test("test")
     }
 
     #[test]
+    fn references_follow_overloads_past_a_decorated_declaration() {
+        let test = cursor_test(
+            "
+from typing import Callable, overload
+
+def wrap(f: Callable[[str], str]) -> Callable[[str], str]:
+    return f
+
+@overload
+def parse<CURSOR>(x: int) -> int: ...
+@overload
+@wrap
+def parse(x: str) -> str: ...
+def parse(x): return x
+",
+        );
+
+        // The decorated declaration resolves to a plain callable and doesn't match on
+        // its own. The implementation still reaches the first overload through it.
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 2 references
+          --> main.py:8:5
+           |
+         8 | def parse(x: int) -> int: ...
+           |     -----
+         9 | @overload
+        10 | @wrap
+        11 | def parse(x: str) -> str: ...
+        12 | def parse(x): return x
+           |     -----
+        ");
+    }
+
+    #[test]
     fn class_definition_references() {
         let test = cursor_test(
             "

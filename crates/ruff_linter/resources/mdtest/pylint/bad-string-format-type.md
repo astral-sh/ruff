@@ -26,7 +26,6 @@ error[PLE1307]: Format type does not match argument type
 2 | print("foo %(foo)d bar %(bar)d" % {"foo": "1", "bar": "2"})
   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PLE1307]: Format type does not match argument type
  --> src/mdtest_snippet.py:5:1
   |
@@ -51,7 +50,6 @@ error[PLE1307]: Format type does not match argument type
   |
 7 | "%d" % "1"
   | ^^^^^^^^^^
-
 
 error[PLE1307]: Format type does not match argument type
   --> src/mdtest_snippet.py:11:1
@@ -95,7 +93,6 @@ error[PLE1307]: Format type does not match argument type
 17 | "%d" % []
    | ^^^^^^^^^
 
-
 error[PLE1307]: Format type does not match argument type
   --> src/mdtest_snippet.py:19:1
    |
@@ -122,13 +119,11 @@ error[PLE1307]: Format type does not match argument type
 23 | print("%d" % ("%s" % ("nested",),))
    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PLE1307]: Format type does not match argument type
   --> src/mdtest_snippet.py:25:1
    |
 25 | "%d" % ((1, 2, 3),)
    | ^^^^^^^^^^^^^^^^^^^
-
 
 error[PLE1307]: Format type does not match argument type
   --> src/mdtest_snippet.py:27:1

@@ -8,12 +8,12 @@ input_file: crates/ruff_python_parser/resources/inline/err/type_param_type_var_t
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..147,
+        range: 0..122,
         body: [
             TypeAlias(
                 StmtTypeAlias {
                     node_index: NodeIndex(None),
-                    range: 0..24,
+                    range: 0..31,
                     name: Name(
                         ExprName {
                             node_index: NodeIndex(None),
@@ -24,235 +24,120 @@ Module(
                     ),
                     type_params: Some(
                         TypeParams {
-                            range: 6..18,
+                            range: 6..25,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
+                                TypeParam {
+                                    range: 7..24,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 8..10,
                                         node_index: NodeIndex(None),
-                                        range: 7..17,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 8..10,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Starred(
-                                                ExprStarred {
-                                                    node_index: NodeIndex(None),
-                                                    range: 13..17,
-                                                    value: Name(
+                                    },
+                                    bound: None,
+                                    default: Some(
+                                        Starred(
+                                            ExprStarred {
+                                                node_index: NodeIndex(None),
+                                                range: 13..24,
+                                                value: BoolOp(
+                                                    ExprBoolOp {
+                                                        node_index: NodeIndex(None),
+                                                        range: 14..24,
+                                                        op: Or,
+                                                        values: [
+                                                            Name(
+                                                                ExprName {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 14..17,
+                                                                    id: Name("int"),
+                                                                    ctx: Load,
+                                                                },
+                                                            ),
+                                                            Name(
+                                                                ExprName {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 21..24,
+                                                                    id: Name("str"),
+                                                                    ctx: Load,
+                                                                },
+                                                            ),
+                                                        ],
+                                                    },
+                                                ),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    ),
+                                },
+                            ],
+                        },
+                    ),
+                    value: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 28..31,
+                            id: Name("int"),
+                            ctx: Load,
+                        },
+                    ),
+                },
+            ),
+            TypeAlias(
+                StmtTypeAlias {
+                    node_index: NodeIndex(None),
+                    range: 32..59,
+                    name: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 37..38,
+                            id: Name("X"),
+                            ctx: Store,
+                        },
+                    ),
+                    type_params: Some(
+                        TypeParams {
+                            range: 38..53,
+                            node_index: NodeIndex(None),
+                            type_params: [
+                                TypeParam {
+                                    range: 39..52,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 40..42,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: Some(
+                                        Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 45..52,
+                                                value: Some(
+                                                    Name(
                                                         ExprName {
                                                             node_index: NodeIndex(None),
-                                                            range: 14..17,
-                                                            id: Name("int"),
-                                                            ctx: Load,
-                                                        },
-                                                    ),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        ),
-                                    },
-                                ),
-                            ],
-                        },
-                    ),
-                    value: Name(
-                        ExprName {
-                            node_index: NodeIndex(None),
-                            range: 21..24,
-                            id: Name("int"),
-                            ctx: Load,
-                        },
-                    ),
-                },
-            ),
-            TypeAlias(
-                StmtTypeAlias {
-                    node_index: NodeIndex(None),
-                    range: 25..56,
-                    name: Name(
-                        ExprName {
-                            node_index: NodeIndex(None),
-                            range: 30..31,
-                            id: Name("X"),
-                            ctx: Store,
-                        },
-                    ),
-                    type_params: Some(
-                        TypeParams {
-                            range: 31..50,
-                            node_index: NodeIndex(None),
-                            type_params: [
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
-                                        node_index: NodeIndex(None),
-                                        range: 32..49,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 33..35,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Starred(
-                                                ExprStarred {
-                                                    node_index: NodeIndex(None),
-                                                    range: 38..49,
-                                                    value: BoolOp(
-                                                        ExprBoolOp {
-                                                            node_index: NodeIndex(None),
-                                                            range: 39..49,
-                                                            op: Or,
-                                                            values: [
-                                                                Name(
-                                                                    ExprName {
-                                                                        node_index: NodeIndex(None),
-                                                                        range: 39..42,
-                                                                        id: Name("int"),
-                                                                        ctx: Load,
-                                                                    },
-                                                                ),
-                                                                Name(
-                                                                    ExprName {
-                                                                        node_index: NodeIndex(None),
-                                                                        range: 46..49,
-                                                                        id: Name("str"),
-                                                                        ctx: Load,
-                                                                    },
-                                                                ),
-                                                            ],
-                                                        },
-                                                    ),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        ),
-                                    },
-                                ),
-                            ],
-                        },
-                    ),
-                    value: Name(
-                        ExprName {
-                            node_index: NodeIndex(None),
-                            range: 53..56,
-                            id: Name("int"),
-                            ctx: Load,
-                        },
-                    ),
-                },
-            ),
-            TypeAlias(
-                StmtTypeAlias {
-                    node_index: NodeIndex(None),
-                    range: 57..84,
-                    name: Name(
-                        ExprName {
-                            node_index: NodeIndex(None),
-                            range: 62..63,
-                            id: Name("X"),
-                            ctx: Store,
-                        },
-                    ),
-                    type_params: Some(
-                        TypeParams {
-                            range: 63..78,
-                            node_index: NodeIndex(None),
-                            type_params: [
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
-                                        node_index: NodeIndex(None),
-                                        range: 64..77,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 65..67,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Yield(
-                                                ExprYield {
-                                                    node_index: NodeIndex(None),
-                                                    range: 70..77,
-                                                    value: Some(
-                                                        Name(
-                                                            ExprName {
-                                                                node_index: NodeIndex(None),
-                                                                range: 76..77,
-                                                                id: Name("x"),
-                                                                ctx: Load,
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                            ),
-                                        ),
-                                    },
-                                ),
-                            ],
-                        },
-                    ),
-                    value: Name(
-                        ExprName {
-                            node_index: NodeIndex(None),
-                            range: 81..84,
-                            id: Name("int"),
-                            ctx: Load,
-                        },
-                    ),
-                },
-            ),
-            TypeAlias(
-                StmtTypeAlias {
-                    node_index: NodeIndex(None),
-                    range: 85..117,
-                    name: Name(
-                        ExprName {
-                            node_index: NodeIndex(None),
-                            range: 90..91,
-                            id: Name("X"),
-                            ctx: Store,
-                        },
-                    ),
-                    type_params: Some(
-                        TypeParams {
-                            range: 91..111,
-                            node_index: NodeIndex(None),
-                            type_params: [
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
-                                        node_index: NodeIndex(None),
-                                        range: 92..110,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 93..95,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            YieldFrom(
-                                                ExprYieldFrom {
-                                                    node_index: NodeIndex(None),
-                                                    range: 98..110,
-                                                    value: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 109..110,
+                                                            range: 51..52,
                                                             id: Name("x"),
                                                             ctx: Load,
                                                         },
                                                     ),
-                                                },
-                                            ),
+                                                ),
+                                            },
                                         ),
-                                    },
-                                ),
+                                    ),
+                                },
                             ],
                         },
                     ),
                     value: Name(
                         ExprName {
                             node_index: NodeIndex(None),
-                            range: 114..117,
+                            range: 56..59,
                             id: Name("int"),
                             ctx: Load,
                         },
@@ -262,61 +147,117 @@ Module(
             TypeAlias(
                 StmtTypeAlias {
                     node_index: NodeIndex(None),
-                    range: 118..146,
+                    range: 60..92,
                     name: Name(
                         ExprName {
                             node_index: NodeIndex(None),
-                            range: 123..124,
+                            range: 65..66,
                             id: Name("X"),
                             ctx: Store,
                         },
                     ),
                     type_params: Some(
                         TypeParams {
-                            range: 124..140,
+                            range: 66..86,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVarTuple(
-                                    TypeParamTypeVarTuple {
+                                TypeParam {
+                                    range: 67..85,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 68..70,
                                         node_index: NodeIndex(None),
-                                        range: 125..132,
-                                        name: Identifier {
-                                            id: Name("Ts"),
-                                            range: 126..128,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 131..132,
-                                                    id: Name("x"),
-                                                    ctx: Load,
-                                                },
-                                            ),
+                                    },
+                                    bound: None,
+                                    default: Some(
+                                        YieldFrom(
+                                            ExprYieldFrom {
+                                                node_index: NodeIndex(None),
+                                                range: 73..85,
+                                                value: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 84..85,
+                                                        id: Name("x"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                            },
                                         ),
-                                    },
-                                ),
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
-                                        range: 136..139,
-                                        name: Identifier {
-                                            id: Name("int"),
-                                            range: 136..139,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
-                                    },
-                                ),
+                                    ),
+                                },
                             ],
                         },
                     ),
                     value: Name(
                         ExprName {
                             node_index: NodeIndex(None),
-                            range: 143..146,
+                            range: 89..92,
+                            id: Name("int"),
+                            ctx: Load,
+                        },
+                    ),
+                },
+            ),
+            TypeAlias(
+                StmtTypeAlias {
+                    node_index: NodeIndex(None),
+                    range: 93..121,
+                    name: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 98..99,
+                            id: Name("X"),
+                            ctx: Store,
+                        },
+                    ),
+                    type_params: Some(
+                        TypeParams {
+                            range: 99..115,
+                            node_index: NodeIndex(None),
+                            type_params: [
+                                TypeParam {
+                                    range: 100..107,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVarTuple,
+                                    name: Identifier {
+                                        id: Name("Ts"),
+                                        range: 101..103,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: Some(
+                                        Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 106..107,
+                                                id: Name("x"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    ),
+                                },
+                                TypeParam {
+                                    range: 111..114,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("int"),
+                                        range: 111..114,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: None,
+                                },
+                            ],
+                        },
+                    ),
+                    value: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 118..121,
                             id: Name("int"),
                             ctx: Load,
                         },
@@ -330,63 +271,60 @@ Module(
 ## Errors
 
   |
-1 | type X[*Ts = *int] = int
-2 | type X[*Ts = *int or str] = int
+1 | type X[*Ts = *int or str] = int
   |               ^^^^^^^^^^ Syntax Error: Boolean expression cannot be used here
-3 | type X[*Ts = yield x] = int
-4 | type X[*Ts = yield from x] = int
+2 | type X[*Ts = yield x] = int
+3 | type X[*Ts = yield from x] = int
   |
 
 
   |
-1 | type X[*Ts = *int] = int
-2 | type X[*Ts = *int or str] = int
-3 | type X[*Ts = yield x] = int
+1 | type X[*Ts = *int or str] = int
+2 | type X[*Ts = yield x] = int
   |              ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-4 | type X[*Ts = yield from x] = int
-5 | type X[*Ts = x := int] = int
+3 | type X[*Ts = yield from x] = int
+4 | type X[*Ts = x := int] = int
   |
 
 
   |
-2 | type X[*Ts = *int or str] = int
-3 | type X[*Ts = yield x] = int
-4 | type X[*Ts = yield from x] = int
+1 | type X[*Ts = *int or str] = int
+2 | type X[*Ts = yield x] = int
+3 | type X[*Ts = yield from x] = int
   |              ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-5 | type X[*Ts = x := int] = int
+4 | type X[*Ts = x := int] = int
   |
 
 
   |
-3 | type X[*Ts = yield x] = int
-4 | type X[*Ts = yield from x] = int
-5 | type X[*Ts = x := int] = int
+2 | type X[*Ts = yield x] = int
+3 | type X[*Ts = yield from x] = int
+4 | type X[*Ts = x := int] = int
   |                ^^ Syntax Error: Expected `,`, found `:=`
 
 
 ## Semantic Syntax Errors
 
   |
-1 | type X[*Ts = *int] = int
-2 | type X[*Ts = *int or str] = int
-3 | type X[*Ts = yield x] = int
+1 | type X[*Ts = *int or str] = int
+2 | type X[*Ts = yield x] = int
   |              ^^^^^^^ Syntax Error: yield expression cannot be used within a TypeVarTuple default
-4 | type X[*Ts = yield from x] = int
-5 | type X[*Ts = x := int] = int
+3 | type X[*Ts = yield from x] = int
+4 | type X[*Ts = x := int] = int
   |
 
 
   |
-2 | type X[*Ts = *int or str] = int
-3 | type X[*Ts = yield x] = int
-4 | type X[*Ts = yield from x] = int
+1 | type X[*Ts = *int or str] = int
+2 | type X[*Ts = yield x] = int
+3 | type X[*Ts = yield from x] = int
   |              ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a TypeVarTuple default
-5 | type X[*Ts = x := int] = int
+4 | type X[*Ts = x := int] = int
   |
 
 
   |
-3 | type X[*Ts = yield x] = int
-4 | type X[*Ts = yield from x] = int
-5 | type X[*Ts = x := int] = int
+2 | type X[*Ts = yield x] = int
+3 | type X[*Ts = yield from x] = int
+4 | type X[*Ts = x := int] = int
   |                   ^^^ Syntax Error: non default type parameter `int` follows default type parameter

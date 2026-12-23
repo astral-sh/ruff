@@ -7,26 +7,10 @@ mod tests {
     use std::path::Path;
 
     use anyhow::Result;
-    use test_case::test_case;
 
     use crate::registry::Rule;
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
-
-    #[test_case(Rule::UnusedFunctionParameter, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedMethodParameter, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedClassMethodParameter, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedStaticMethodParameter, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedLambdaParameter, Path::new("ARG.py"))]
-    fn rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_unused_arguments").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
 
     #[test]
     fn ignore_variadic_names() -> Result<()> {

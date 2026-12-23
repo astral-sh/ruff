@@ -48,7 +48,6 @@ error[W505]: Doc line too long (56 > 50)
 6 |     """Here's a docstring that's also over the limit."""
   |                                                   ^^^^^^
 
-
 error[W505]: Doc line too long (94 > 50)
   --> src/mdtest_snippet.py:15:51
    |
@@ -153,7 +152,6 @@ error[W505]: Doc line too long (82 > 50)
 5 |     It's over the limit on this line, which isn't the first line in the docstring.
   |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[W505]: Doc line too long (85 > 50)
   --> src/mdtest_snippet.py:13:51
    |
@@ -188,7 +186,6 @@ error[W505]: Doc line too long (82 > 50)
   |
 5 |     It's over theß9💣2ℝ on this line, which isn't the first line in the ß9💣2ℝing.
   |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[W505]: Doc line too long (85 > 50)
   --> src/mdtest_snippet.py:13:50

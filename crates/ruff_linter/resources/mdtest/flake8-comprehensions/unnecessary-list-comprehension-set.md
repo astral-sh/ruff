@@ -373,7 +373,6 @@ help: Rewrite as a set comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C403]: Unnecessary list comprehension (rewrite as a set comprehension)
   --> src/mdtest_snippet.py:11:34
    |
@@ -410,7 +409,6 @@ help: Rewrite as a set comprehension
 14 + s = f"{ {x for x in 'ab'} | set([x for x in 'ab'])}"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C403]: Unnecessary list comprehension (rewrite as a set comprehension)
   --> src/mdtest_snippet.py:14:33
@@ -525,7 +523,6 @@ help: Rewrite as a set comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C403]: Unnecessary list comprehension (rewrite as a set comprehension)
   --> src/mdtest_snippet.py:11:34
    |
@@ -562,7 +559,6 @@ help: Rewrite as a set comprehension
 14 + s = t"{ {x for x in 'ab'} | set([x for x in 'ab'])}"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C403]: Unnecessary list comprehension (rewrite as a set comprehension)
   --> src/mdtest_snippet.py:14:33

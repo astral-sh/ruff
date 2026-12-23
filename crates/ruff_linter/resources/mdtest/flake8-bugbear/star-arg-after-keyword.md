@@ -38,7 +38,6 @@ error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
 11 | foo(bam="bam", *["bar", "baz"])
    |                ^^^^^^^^^^^^^^^
 
-
 error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
   --> src/mdtest_snippet.py:13:16
    |
@@ -61,7 +60,6 @@ error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
    |
 15 | foo(baz="baz", bam="bam", *["bar"])
    |                           ^^^^^^^^
-
 
 error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
   --> src/mdtest_snippet.py:17:38
@@ -88,13 +86,11 @@ error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
 20 | foo(bam="bam", *["bar"], *["baz"])
    |                ^^^^^^^^
 
-
 error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
   --> src/mdtest_snippet.py:20:26
    |
 20 | foo(bam="bam", *["bar"], *["baz"])
    |                          ^^^^^^^^
-
 
 error[B026]: Star-arg unpacking after a keyword argument is strongly discouraged
   --> src/mdtest_snippet.py:22:26

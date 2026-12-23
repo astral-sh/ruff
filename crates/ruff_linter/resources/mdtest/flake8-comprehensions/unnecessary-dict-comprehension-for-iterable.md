@@ -44,7 +44,6 @@ help: Replace with `dict.fromkeys(iterable, value)`)
 4 |
   |
 
-
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
  --> src/mdtest_snippet.py:8:23
   |
@@ -57,7 +56,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 8 +     for key, value in dict.fromkeys([1, 2, 3], 1).items():
 9 |         pass
   |
-
 
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:13:5
@@ -118,7 +116,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 24 |
    |
 
-
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:28:5
    |
@@ -131,7 +128,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 28 +     dict.fromkeys([1, 2, 2], True)
 29 |
    |
-
 
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:33:5
@@ -146,7 +142,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 34 |
    |
 
-
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:37:5
    |
@@ -159,7 +154,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 37 +     dict.fromkeys([1, 2, 3], ...)  # snapshot: unnecessary-dict-comprehension-for-iterable
 38 |
    |
-
 
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:42:5
@@ -211,7 +205,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 46 |
    |
 
-
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:53:5
    |
@@ -224,7 +217,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 53 +     dict.fromkeys([1, 2, 3], a)  # snapshot: unnecessary-dict-comprehension-for-iterable
 54 |
    |
-
 
 error[C420]: Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead
   --> src/mdtest_snippet.py:59:6

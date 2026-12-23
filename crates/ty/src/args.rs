@@ -214,7 +214,8 @@ pub(crate) struct CheckCommand {
     #[clap(long, overrides_with("force_exclude"), hide = true)]
     no_force_exclude: bool,
 
-    /// Exclude files containing PEP 723 inline script metadata unless passed explicitly.
+    /// Exclude files containing PEP 723 inline script metadata.
+    /// ty checks scripts passed explicitly on the command line unless you use `--force-exclude`.
     /// Use `--include-scripts` to disable.
     #[arg(
         long,
@@ -227,10 +228,11 @@ pub(crate) struct CheckCommand {
     #[clap(long, overrides_with("exclude_scripts"), hide = true)]
     include_scripts: bool,
 
-    /// Glob patterns for files to exclude from type checking.
+    /// Glob patterns for files and directories to exclude from type checking.
     ///
-    /// Uses gitignore-style syntax to exclude files and directories from type checking.
-    /// Supports patterns like `tests/`, `*.tmp`, `**/__pycache__/**`.
+    /// The syntax is inspired by `.gitignore`. Relative patterns start at the current working
+    /// directory, so `tests/` matches `./tests/` and `**/tests/` matches at any depth.
+    /// A leading `/`, as in `/tests/`, denotes an absolute path.
     #[arg(long, help_heading = "File selection")]
     exclude: Option<Vec<String>>,
 

@@ -63,7 +63,6 @@ error[TRY401]: Redundant exception object included in `logging.exception` call
 22 |         logger.exception(f"Found an error: {bad} {bad}")
    |                                             ^^^
 
-
 error[TRY401]: Redundant exception object included in `logging.exception` call
   --> src/mdtest_snippet.py:22:51
    |
@@ -106,7 +105,6 @@ error[TRY401]: Redundant exception object included in `logging.exception` call
    |
 48 |         logger.exception("Logging an error: " + str(ex))
    |                                                     ^^
-
 
 error[TRY401]: Redundant exception object included in `logging.exception` call
   --> src/mdtest_snippet.py:55:47
@@ -207,7 +205,6 @@ error[TRY401]: Redundant exception object included in `logging.exception` call
 110 |         exception("Logging an error: " + str(ex))
     |                                              ^^
 
-
 error[TRY401]: Redundant exception object included in `logging.exception` call
    --> src/mdtest_snippet.py:117:40
     |
@@ -261,7 +258,6 @@ error[TRY401]: Redundant exception object included in `logging.exception` call
     |
 135 |             logger.exception(f"Found an error: {ex}")
     |                                                 ^^
-
 
 error[TRY401]: Redundant exception object included in `logging.exception` call
    --> src/mdtest_snippet.py:146:49

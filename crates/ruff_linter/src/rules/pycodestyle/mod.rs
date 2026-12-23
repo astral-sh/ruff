@@ -28,7 +28,6 @@ mod tests {
     #[test_case(Rule::AmbiguousVariableName, Path::new("E741.pyi"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W293.py"))]
-    #[test_case(Rule::InvalidEscapeSequence, Path::new("W605_1.py"))]
     #[test_case(Rule::LineTooLong, Path::new("E501.py"))]
     #[test_case(Rule::LineTooLong, Path::new("E501_4.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E40.py"))]
@@ -58,7 +57,6 @@ mod tests {
     #[test_case(Rule::RedundantBackslash, Path::new("E502.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_0.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_2.py"))]
-    #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_3.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391.ipynb"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
@@ -340,6 +338,25 @@ mod tests {
                     ..pycodestyle::settings::Settings::default()
                 },
                 ..settings::LinterSettings::for_rule(Rule::LineTooLong)
+            },
+        )?;
+        assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    #[test_case(2)]
+    #[test_case(4)]
+    #[test_case(8)]
+    fn indent_width(indent_width: u8) -> Result<()> {
+        let snapshot = format!("indent_width_{indent_width}");
+        let diagnostics = test_path(
+            Path::new("pycodestyle/E11_indent_width.py"),
+            &settings::LinterSettings {
+                tab_size: NonZeroU8::new(indent_width).unwrap().into(),
+                ..settings::LinterSettings::for_rules([
+                    Rule::IndentationWithInvalidMultiple,
+                    Rule::IndentationWithInvalidMultipleComment,
+                ])
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);

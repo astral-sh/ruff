@@ -90,7 +90,6 @@ help: Remove unnecessary assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF070]: Unnecessary assignment to `x` before `yield` statement
   --> src/mdtest_snippet.py:16:15
    |
@@ -140,7 +139,6 @@ help: Remove unnecessary assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF070]: Unnecessary assignment to `x` before `yield` statement
   --> src/mdtest_snippet.py:26:15
    |
@@ -186,7 +184,6 @@ help: Remove unnecessary assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF070]: Unnecessary assignment to `x` before `yield from` statement
   --> src/mdtest_snippet.py:36:16
    |
@@ -231,7 +228,6 @@ help: Remove unnecessary assignment
 39 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF070]: Unnecessary assignment to `x` before `yield` statement
   --> src/mdtest_snippet.py:44:11

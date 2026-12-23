@@ -34,7 +34,6 @@ help: Replace with `base=0`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB166]: Use of `int` with explicit `base=8` after removing prefix
  --> src/mdtest_snippet.py:4:5
   |
@@ -48,7 +47,6 @@ help: Replace with `base=0`
 5 | # snapshot: int-on-sliced-str
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB166]: Use of `int` with explicit `base=16` after removing prefix
  --> src/mdtest_snippet.py:6:5
@@ -94,7 +92,6 @@ help: Replace with `base=0`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB166]: Use of `int` with explicit `base=16` after removing prefix
   --> src/mdtest_snippet.py:12:5
    |
@@ -108,7 +105,6 @@ help: Replace with `base=0`
 13 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[FURB166]: Use of `int` with explicit `base=16` after removing prefix
   --> src/mdtest_snippet.py:15:5

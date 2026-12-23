@@ -30,7 +30,6 @@ error[PD101]: Using `series.nunique()` for checking that a series is constant is
 7 | data.nunique() <= 1
   | ^^^^^^^^^^^^^^^^^^^
 
-
 error[PD101]: Using `series.nunique()` for checking that a series is constant is inefficient
  --> src/mdtest_snippet.py:9:1
   |
@@ -72,7 +71,6 @@ error[PD101]: Using `series.nunique()` for checking that a series is constant is
    |
 27 | data.dropna().nunique() == 1
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[PD101]: Using `series.nunique()` for checking that a series is constant is inefficient
   --> src/mdtest_snippet.py:29:1

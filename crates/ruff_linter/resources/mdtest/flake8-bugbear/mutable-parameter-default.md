@@ -141,7 +141,6 @@ help: Replace with `None`; initialize within function
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:11:61
    |
@@ -159,7 +158,6 @@ help: Replace with `None`; initialize within function
 16 |     return 2
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:18:50
@@ -219,7 +217,6 @@ help: Replace with `None`; initialize within function
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:28:55
    |
@@ -237,7 +234,6 @@ help: Replace with `None`; initialize within function
 33 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:34:66
@@ -347,7 +343,6 @@ help: Replace with `None`; initialize within function
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:48:49
    |
@@ -365,7 +360,6 @@ help: Replace with `None`; initialize within function
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:60:49
    |
@@ -382,7 +376,6 @@ help: Replace with `None`; initialize within function
 64 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:65:49
@@ -430,14 +423,12 @@ error[B006]: Do not use mutable data structures for parameter defaults
    |                                                 ^^
 help: Replace with `None`; initialize within function
 
-
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:77:49
    |
 77 | def import_module_wrong(value: dict[str, str] = {}): import os; import sys
    |                                                 ^^
 help: Replace with `None`; initialize within function
-
 
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:81:49
@@ -535,7 +526,6 @@ help: Replace with `None`; initialize within function
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:15:19
    |
@@ -549,7 +539,6 @@ help: Replace with `None`; initialize within function
 16 |     raise NotImplementedError
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B006]: Do not use mutable data structures for parameter defaults
   --> src/mdtest_snippet.py:20:20

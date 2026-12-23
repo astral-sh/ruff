@@ -1,5 +1,3 @@
-use ruff_text_size::Ranged;
-
 use crate::visitor::source_order::SourceOrderVisitor;
 use crate::{
     self as ast, Alias, AnyNodeRef, AnyParameterRef, ArgOrKeyword, MatchCase, PatternKeyword,
@@ -201,12 +199,13 @@ impl ast::ExprBytesLiteral {
     }
 }
 
-impl ast::ExceptHandlerExceptHandler {
+impl ast::ExceptHandler {
     pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
     where
         V: SourceOrderVisitor<'a> + ?Sized,
     {
-        let ast::ExceptHandlerExceptHandler {
+        let ast::ExceptHandler {
+            is_star: _,
             range: _,
             node_index: _,
             type_,
@@ -230,29 +229,14 @@ impl ast::PatternMatchMapping {
     where
         V: SourceOrderVisitor<'a> + ?Sized,
     {
-        let ast::PatternMatchMapping {
-            keys,
-            patterns,
-            rest,
-            range: _,
-            node_index: _,
-        } = self;
-
-        let mut rest = rest.as_ref();
-
-        for (key, pattern) in keys.iter().zip(patterns) {
-            if let Some(rest_identifier) = rest {
-                if rest_identifier.start() < key.start() {
-                    visitor.visit_identifier(rest_identifier);
-                    rest = None;
+        for item in &self.items {
+            match item {
+                ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                    visitor.visit_expr(key);
+                    visitor.visit_pattern(pattern);
                 }
+                ast::MappingPatternItem::Rest(identifier) => visitor.visit_identifier(identifier),
             }
-            visitor.visit_expr(key);
-            visitor.visit_pattern(pattern);
-        }
-
-        if let Some(rest) = rest {
-            visitor.visit_identifier(rest);
         }
     }
 }
@@ -262,7 +246,7 @@ impl ast::PatternArguments {
     where
         V: SourceOrderVisitor<'a> + ?Sized,
     {
-        for pattern_or_keyword in self.iter_source_order() {
+        for pattern_or_keyword in &self.items {
             match pattern_or_keyword {
                 crate::PatternOrKeyword::Pattern(pattern) => visitor.visit_pattern(pattern),
                 crate::PatternOrKeyword::Keyword(keyword) => {
@@ -490,6 +474,30 @@ impl ast::TypeParams {
     }
 }
 
+impl ast::TypeParam {
+    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
+    where
+        V: SourceOrderVisitor<'a> + ?Sized,
+    {
+        let ast::TypeParam {
+            range: _,
+            node_index: _,
+            kind: _,
+            name,
+            bound,
+            default,
+        } = self;
+
+        visitor.visit_identifier(name);
+        if let Some(bound) = bound {
+            visitor.visit_expr(bound);
+        }
+        if let Some(default) = default {
+            visitor.visit_expr(default);
+        }
+    }
+}
+
 impl ast::FString {
     pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
     where
@@ -582,7 +590,7 @@ impl<'a> AnyNodeRef<'a> {
     pub const fn is_alternative_branch_with_node(self) -> bool {
         matches!(
             self,
-            AnyNodeRef::ExceptHandlerExceptHandler(_) | AnyNodeRef::ElifElseClause(_)
+            AnyNodeRef::ExceptHandler(_) | AnyNodeRef::ElifElseClause(_)
         )
     }
 
@@ -594,10 +602,7 @@ impl<'a> AnyNodeRef<'a> {
                 | AnyNodeRef::StmtClassDef(ast::StmtClassDef { body, .. })
                 | AnyNodeRef::StmtWith(ast::StmtWith { body, .. })
                 | AnyNodeRef::MatchCase(MatchCase { body, .. })
-                | AnyNodeRef::ExceptHandlerExceptHandler(ast::ExceptHandlerExceptHandler {
-                    body,
-                    ..
-                })
+                | AnyNodeRef::ExceptHandler(ast::ExceptHandler { body, .. })
                 | AnyNodeRef::ElifElseClause(ast::ElifElseClause { body, .. }) => body,
                 AnyNodeRef::StmtIf(ast::StmtIf {
                     body,
@@ -667,7 +672,7 @@ impl<'a> AnyNodeRef<'a> {
     ///
     /// For nodes with multiple bodies, we check all bodies that don't have their own node. For
     /// try-except-else-finally, each except branch has it's own node, so for the `StmtTry`, we check
-    /// the `try:`, `else:` and `finally:`, bodies, while `ExceptHandlerExceptHandler` has it's own
+    /// the `try:`, `else:` and `finally:`, bodies, while `ExceptHandler` has it's own
     /// check. For for-else and while-else, we check both branches for the whole statement.
     ///
     /// ```python
@@ -705,10 +710,7 @@ impl<'a> AnyNodeRef<'a> {
             AnyNodeRef::StmtIf(ast::StmtIf { body, .. })
             | AnyNodeRef::ElifElseClause(ast::ElifElseClause { body, .. })
             | AnyNodeRef::StmtWith(ast::StmtWith { body, .. })
-            | AnyNodeRef::ExceptHandlerExceptHandler(ast::ExceptHandlerExceptHandler {
-                body,
-                ..
-            })
+            | AnyNodeRef::ExceptHandler(ast::ExceptHandler { body, .. })
             | AnyNodeRef::MatchCase(MatchCase { body, .. })
             | AnyNodeRef::StmtFunctionDef(ast::StmtFunctionDef { body, .. })
             | AnyNodeRef::StmtClassDef(ast::StmtClassDef { body, .. }) => {

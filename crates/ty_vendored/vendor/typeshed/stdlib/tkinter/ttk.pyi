@@ -826,13 +826,13 @@ class Frame(Widget):
         borderwidth: FloatInt | str = ...,
         class_: str = "",
         cursor: tkinter._Cursor = "",
-        height: FloatInt | str = 0,
+        height: float | int | str = 0,
         name: str = ...,
         padding: _Padding = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        width: FloatInt | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a Ttk Frame with parent master.
 
@@ -977,7 +977,7 @@ class Labelframe(Widget):
         borderwidth: FloatInt | str = ...,  # undocumented
         class_: str = "",
         cursor: tkinter._Cursor = "",
-        height: FloatInt | str = 0,
+        height: float | int | str = 0,
         labelanchor: Literal["nw", "n", "ne", "en", "e", "es", "se", "s", "sw", "ws", "w", "wn"] = ...,
         labelwidget: tkinter.Misc = ...,
         name: str = ...,
@@ -987,7 +987,7 @@ class Labelframe(Widget):
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
         text: FloatInt | str = "",
         underline: int = -1,
-        width: FloatInt | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a Ttk Labelframe with parent master.
 
@@ -1425,8 +1425,8 @@ class Progressbar(Widget):
         font: _FontDescription = ...,  # new in Tcl/Tk 9.0
         foreground: str = ...,  # new in Tcl/Tk 9.0
         justify: Literal["left", "center", "right"] = ...,  # new in Tcl/Tk 9.0
-        length: FloatInt | str = 100,
-        maximum: FloatInt = 100,
+        length: float | int | str = 100,
+        maximum: float | int = 100,
         mode: Literal["determinate", "indeterminate"] = "determinate",
         name: str = ...,
         orient: Literal["horizontal", "vertical"] = "horizontal",
@@ -1602,15 +1602,15 @@ class Scale(Widget, tkinter.Scale):  # type: ignore[misc]
         class_: str = "",
         command: str | Callable[[str], object] = "",
         cursor: tkinter._Cursor = "",
-        from_: FloatInt = 0,
-        length: FloatInt | str = 100,
+        from_: float | int = 0,
+        length: float | int | str = 100,
         name: str = ...,
         orient: Literal["horizontal", "vertical"] = "horizontal",
         state: str = ...,  # undocumented
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
         to: FloatInt = 1.0,
-        value: FloatInt = 0,
+        value: float | int = 0,
         variable: tkinter.IntVar | tkinter.DoubleVar = ...,
     ) -> None:
         """Construct a Ttk Scale with parent master.
@@ -1891,8 +1891,8 @@ class Spinbox(Entry):
         font: _FontDescription = ...,  # undocumented
         foreground: str = ...,  # undocumented
         format: str = "",
-        from_: FloatInt = 0,
-        increment: FloatInt = 1,
+        from_: float | int = 0,
+        increment: float | int = 1,
         invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,  # undocumented
         justify: Literal["left", "center", "right"] = ...,  # undocumented
         name: str = ...,
@@ -1901,7 +1901,7 @@ class Spinbox(Entry):
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
         textvariable: tkinter.Variable = ...,  # undocumented
-        to: FloatInt = 0,
+        to: float | int = 0,
         validate: Literal["none", "focus", "focusin", "focusout", "key", "all"] = "none",
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = "",
         values: list[str] | tuple[str, ...] = ...,
@@ -2454,21 +2454,21 @@ class LabeledScale(Frame):
         self,
         master: tkinter.Misc | None = None,
         variable: tkinter.IntVar | tkinter.DoubleVar | None = None,
-        from_: FloatInt = 0,
-        to: FloatInt = 10,
+        from_: float | int = 0,
+        to: float | int = 10,
         *,
         border: FloatInt | str = ...,
         borderwidth: FloatInt | str = ...,
         class_: str = "",
         compound: Literal["top", "bottom"] = "top",
         cursor: tkinter._Cursor = "",
-        height: FloatInt | str = 0,
+        height: float | int | str = 0,
         name: str = ...,
         padding: _Padding = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        width: FloatInt | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a horizontal LabeledScale with parent master, a
         variable to be associated with the Ttk Scale widget and its range.

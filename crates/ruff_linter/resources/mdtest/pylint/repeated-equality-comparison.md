@@ -40,7 +40,6 @@ help: Merge multiple comparisons
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo not in {"a", "b"}`.
  --> src/mdtest_snippet.py:5:1
   |
@@ -55,7 +54,6 @@ help: Merge multiple comparisons
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {"a", "b", "c"}`.
  --> src/mdtest_snippet.py:8:1
   |
@@ -69,7 +67,6 @@ help: Merge multiple comparisons
 9 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `foo not in {"a", "b", "c"}`.
   --> src/mdtest_snippet.py:11:1
@@ -121,7 +118,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {"a", "b", "c"}`.
   --> src/mdtest_snippet.py:16:1
    |
@@ -135,7 +131,6 @@ help: Merge multiple comparisons
 17 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `foo not in {"a", "b", "c"}`.
   --> src/mdtest_snippet.py:19:1
@@ -151,7 +146,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {"a", "b", "c"}`.
   --> src/mdtest_snippet.py:22:1
    |
@@ -165,7 +159,6 @@ help: Merge multiple comparisons
 23 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `foo in (bar, baz, qux)`. Use a `set` if the elements are hashable.
   --> src/mdtest_snippet.py:25:1
@@ -215,7 +208,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo not in {"a", "b", "c"}`.
   --> src/mdtest_snippet.py:30:1
    |
@@ -229,7 +221,6 @@ help: Merge multiple comparisons
 31 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `bar in {"c", "d"}`.
   --> src/mdtest_snippet.py:34:1
@@ -245,7 +236,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {"a", "b"}`.
   --> src/mdtest_snippet.py:34:1
    |
@@ -259,7 +249,6 @@ help: Merge multiple comparisons
 35 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `foo.bar in {"a", "b"}`.
   --> src/mdtest_snippet.py:37:1
@@ -345,7 +334,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {"a", "b"}`.
   --> src/mdtest_snippet.py:74:1
    |
@@ -360,7 +348,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `bar not in {"c", "d"}`.
   --> src/mdtest_snippet.py:74:29
    |
@@ -374,7 +361,6 @@ help: Merge multiple comparisons
 75 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `bar not in {"c", "d"}`.
   --> src/mdtest_snippet.py:77:16
@@ -429,7 +415,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {1, 1.0}`.
   --> src/mdtest_snippet.py:84:1
    |
@@ -443,7 +428,6 @@ help: Merge multiple comparisons
 85 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `foo in {False, 0}`.
   --> src/mdtest_snippet.py:87:1
@@ -459,7 +443,6 @@ help: Merge multiple comparisons
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLR1714]: Consider merging multiple comparisons: `foo in {0.0, 0j}`.
   --> src/mdtest_snippet.py:90:1
    |
@@ -473,7 +456,6 @@ help: Merge multiple comparisons
 91 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLR1714]: Consider merging multiple comparisons: `foo in {"bar", "bar", "buzz"}`.
   --> src/mdtest_snippet.py:95:1

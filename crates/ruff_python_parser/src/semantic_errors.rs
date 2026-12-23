@@ -672,10 +672,7 @@ impl SemanticSyntaxChecker {
                 // test_err debug_shadow_try
                 // try: ...
                 // except Exception as __debug__: ...
-                for handler in handlers
-                    .iter()
-                    .filter_map(ast::ExceptHandler::as_except_handler)
-                {
+                for handler in handlers {
                     if let Some(name) = &handler.name {
                         Self::check_identifier(name, ctx);
                     }
@@ -743,13 +740,7 @@ impl SemanticSyntaxChecker {
     ) {
         let mut seen_default = false;
         for type_param in type_params {
-            let has_default = match type_param {
-                ast::TypeParam::TypeVar(ast::TypeParamTypeVar { default, .. })
-                | ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple { default, .. })
-                | ast::TypeParam::ParamSpec(ast::TypeParamParamSpec { default, .. }) => {
-                    default.is_some()
-                }
-            };
+            let has_default = type_param.default.is_some();
 
             if seen_default && !has_default {
                 // test_err type_parameter_default_order
@@ -2326,29 +2317,22 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                     self.visit_pattern(pattern);
                 }
             }
-            Pattern::MatchMapping(ast::PatternMatchMapping {
-                keys,
-                patterns,
-                rest,
-                ..
-            }) => {
-                for pattern in patterns {
-                    self.visit_pattern(pattern);
-                }
-                if let Some(rest) = rest {
-                    self.insert(rest);
-                }
-
+            Pattern::MatchMapping(mapping) => {
                 let mut seen = FxHashSet::default();
-                for key in keys
-                    .iter()
+                let mut rest = None;
+                for item in &mapping.items {
+                    let (key, pattern) = match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => (key, pattern),
+                        ast::MappingPatternItem::Rest(name) => {
+                            rest = Some(name);
+                            continue;
+                        }
+                    };
                     // Signed and complex numbers are allowed as keys but are represented as unary
                     // or binary expressions rather than literals.
-                    .filter(|key| {
-                        key.is_literal_expr() || key.is_unary_op_expr() || key.is_bin_op_expr()
-                    })
-                {
-                    if !seen.insert(HashableExpr::from(key)) {
+                    if (key.is_literal_expr() || key.is_unary_op_expr() || key.is_bin_op_expr())
+                        && !seen.insert(HashableExpr::from(key))
+                    {
                         let key_range = key.range();
                         let duplicate_key = self.ctx.source()[key_range].to_string();
                         // test_ok duplicate_match_key_attr
@@ -2390,15 +2374,18 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                             key_range,
                         );
                     }
+                    self.visit_pattern(pattern);
+                }
+                if let Some(rest) = rest {
+                    self.insert(rest);
                 }
             }
             Pattern::MatchClass(ast::PatternMatchClass { arguments, .. }) => {
-                for pattern in &arguments.patterns {
-                    self.visit_pattern(pattern);
-                }
                 let mut seen = FxHashSet::default();
-                for keyword in &arguments.keywords {
-                    if !seen.insert(&keyword.attr.id) {
+                for item in &arguments.items {
+                    if let ast::PatternOrKeyword::Keyword(keyword) = item
+                        && !seen.insert(&keyword.attr.id)
+                    {
                         // test_err duplicate_match_class_attr
                         // match x:
                         //     case Class(x=1, x=2): ...
@@ -2414,7 +2401,7 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                             keyword.attr.range,
                         );
                     }
-                    self.visit_pattern(&keyword.pattern);
+                    self.visit_pattern(item.pattern());
                 }
             }
             Pattern::MatchAs(ast::PatternMatchAs { pattern, name, .. }) => {
@@ -2561,29 +2548,17 @@ where
     }
 
     fn visit_type_param(&mut self, type_param: &ast::TypeParam) {
-        match type_param {
-            ast::TypeParam::TypeVar(ast::TypeParamTypeVar { bound, default, .. }) => {
-                if let Some(expr) = bound {
-                    self.position = InvalidExpressionPosition::TypeVarBound;
-                    self.visit_expr(expr);
-                }
-                if let Some(expr) = default {
-                    self.position = InvalidExpressionPosition::TypeVarDefault;
-                    self.visit_expr(expr);
-                }
-            }
-            ast::TypeParam::TypeVarTuple(ast::TypeParamTypeVarTuple { default, .. }) => {
-                if let Some(expr) = default {
-                    self.position = InvalidExpressionPosition::TypeVarTupleDefault;
-                    self.visit_expr(expr);
-                }
-            }
-            ast::TypeParam::ParamSpec(ast::TypeParamParamSpec { default, .. }) => {
-                if let Some(expr) = default {
-                    self.position = InvalidExpressionPosition::ParamSpecDefault;
-                    self.visit_expr(expr);
-                }
-            }
+        if let Some(bound) = type_param.bound() {
+            self.position = InvalidExpressionPosition::TypeVarBound;
+            self.visit_expr(bound);
+        }
+        if let Some(default) = type_param.default() {
+            self.position = match type_param.kind {
+                ast::TypeParamKind::TypeVar => InvalidExpressionPosition::TypeVarDefault,
+                ast::TypeParamKind::TypeVarTuple => InvalidExpressionPosition::TypeVarTupleDefault,
+                ast::TypeParamKind::ParamSpec => InvalidExpressionPosition::ParamSpecDefault,
+            };
+            self.visit_expr(default);
         }
     }
 }

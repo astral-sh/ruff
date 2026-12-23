@@ -525,6 +525,8 @@ fn adding_string_literals_and_literal_string() -> anyhow::Result<()> {
     Ok(())
 }
 
+// Check that ty resolves each PEP 695 type parameter in `f` to a `TypeVar` object with
+// the declared bound, constraints, and default.
 #[test]
 fn pep695_type_params() {
     let mut db = setup_db();
@@ -544,12 +546,14 @@ fn pep695_type_params() {
 
     let env = db.program_environment();
     let check_typevar = |var: &'static str,
-                         display: &'static str,
                          upper_bound: Option<&'static str>,
                          constraints: Option<&[&'static str]>,
                          default: Option<&'static str>| {
         let var_ty = get_symbol(&db, "src/a.py", &["f"], var).expect_type();
-        assert_eq!(var_ty.display(&db, &env).to_string(), display);
+        assert_eq!(
+            var_ty.display(&db, &env).to_string(),
+            format!("<TypeVar instance '{var}'>")
+        );
 
         let expected_name_ty = format!(r#"Literal["{var}"]"#);
         let name_ty = var_ty.member(&db, &env, "__name__").place.expect_type();
@@ -583,14 +587,14 @@ fn pep695_type_params() {
         );
     };
 
-    check_typevar("T", "TypeVar", None, None, None);
-    check_typevar("U", "TypeVar", Some("A"), None, None);
-    check_typevar("V", "TypeVar", None, Some(&["A", "B"]), None);
-    check_typevar("W", "TypeVar", None, None, Some("A"));
-    check_typevar("X", "TypeVar", Some("A"), None, Some("A1"));
+    check_typevar("T", None, None, None);
+    check_typevar("U", Some("A"), None, None);
+    check_typevar("V", None, Some(&["A", "B"]), None);
+    check_typevar("W", None, None, Some("A"));
+    check_typevar("X", Some("A"), None, Some("A1"));
 
     // a typevar with less than two constraints is treated as unconstrained
-    check_typevar("Y", "TypeVar", None, None, None);
+    check_typevar("Y", None, None, None);
 }
 
 #[test]
@@ -1449,6 +1453,54 @@ value.bit_count()
 }
 
 #[test]
+fn variadic_and_literal_overload_filters_skip_generic_inference() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/api.pyi",
+        r#"
+from typing import Literal, overload
+
+@overload
+def f(mode: Literal[0, 1], x: int) -> int: ...
+@overload
+def f[T](mode: Literal[2], x: T) -> T: ...
+@overload
+def f(mode: Literal[0, 2], *xs: str) -> str: ...
+"#,
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+from api import f
+
+def test(xs: list[int], ys: list[str]) -> tuple[int, int, str]:
+    return f(0, *xs), f(1, *xs), f(2, *ys)
+"#,
+    )?;
+
+    // The variadic overload fails on the element type for mode 0 and on the literal
+    // for mode 1. The literal rules out the generic overload in both cases.
+    // For mode 2, the variadic match itself rules out the generic overload.
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, "infer_generic_arguments", None, &events);
+
+    // If the variadic overload rejects the element type for mode 2, we need generic inference.
+    db.write_dedented(
+        "/src/fallback.py",
+        r#"
+from typing_extensions import reveal_type
+from api import f
+
+def test(xs: list[bytes]):
+    reveal_type(f(2, *xs))
+"#,
+    )?;
+    assert_revealed_type(&db, "/src/fallback.py", "bytes");
+    Ok(())
+}
+
+#[test]
 fn suppressed_call_error_skips_callable_description() -> anyhow::Result<()> {
     let mut db = setup_db();
     let path = "/src/main.py";
@@ -1497,6 +1549,77 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
         .end_of_scope_symbol_bindings(place_table(db, scope).symbol_id(name).unwrap())
         .find_map(|b| b.binding.definition())
         .expect("no binding found")
+}
+
+#[test]
+fn importing_a_function_skips_unconditional_calls() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    // Include enough calls to trigger eager inference of a block of call predicates.
+    let updates = "registry[0].update(y=2)\n".repeat(32);
+    let source = format!("registry = {{0: dict(x=1)}}\n{updates}\ndef answer() -> int: ...");
+    db.write_files([
+        ("/src/main.py", "from dependency import answer"),
+        ("/src/dependency.py", &source),
+    ])?;
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    let dependency = system_path_to_file(&db, "/src/dependency.py")?;
+
+    db.clear_salsa_events();
+    let answer = global_symbol(&db, main, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+    let import_events = db.take_salsa_events();
+
+    // Only reading the registry itself should force inference of its entries.
+    let _ = global_symbol(&db, dependency, "registry");
+    let lookup_events = db.take_salsa_events();
+    let registry = first_public_binding(&db, dependency, "registry");
+    assert_function_query_was_not_run(&db, infer_definition_types, registry, &import_events);
+    assert_function_query_was_run(&db, infer_definition_types, registry, &lookup_events);
+
+    // Making the function unreachable locally doesn't change its imported type.
+    db.write_file(
+        "/src/dependency.py",
+        format!("import sys\nsys.exit()\n{source}"),
+    )?;
+    let answer = global_symbol(&db, main, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+    assert_eq!(
+        get_symbol(&db, "/src/dependency.py", &[], "answer").expect_type(),
+        Type::Never
+    );
+    Ok(())
+}
+
+#[test]
+fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file(
+        "/src/main.py",
+        "from typing import reveal_type\nfrom dependency import value\nreveal_type(value)",
+    )?;
+    db.write_dedented(
+        "/src/dependency.py",
+        r#"
+        from callbacks import callback
+
+        value = 1
+        if input():
+            value = 2
+            callback()
+        "#,
+    )?;
+    for (return_type, expected) in [
+        ("None", "Literal[1, 2]"),
+        ("Never", "Literal[1]"),
+        ("None", "Literal[1, 2]"),
+    ] {
+        db.write_file(
+            "/src/callbacks.pyi",
+            format!("from typing import Never\ndef callback() -> {return_type}: ..."),
+        )?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
 }
 
 #[test]
@@ -2792,7 +2915,7 @@ fn dependency_implicit_instance_attribute() -> anyhow::Result<()> {
     };
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -2820,7 +2943,7 @@ fn dependency_implicit_instance_attribute() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -2894,7 +3017,7 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
     };
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -2924,7 +3047,7 @@ fn dependency_own_instance_member() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3001,7 +3124,7 @@ fn dependency_implicit_class_member() -> anyhow::Result<()> {
     };
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3033,7 +3156,7 @@ fn dependency_implicit_class_member() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(x_rhs_expression(&db)),
         &events,
     );
@@ -3079,7 +3202,7 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     assert_function_query_was_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(foo_call),
         &events,
     );
@@ -3110,7 +3233,7 @@ fn call_type_doesnt_rerun_when_only_callee_changed() -> anyhow::Result<()> {
 
     assert_function_query_was_not_run(
         &db,
-        infer_expression_types_impl,
+        infer_expression_types_for_key,
         InferExpression::Bare(foo_call),
         &events,
     );

@@ -22,7 +22,9 @@ use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::SignatureRelationVisitor;
 use crate::types::tuple::TupleType;
 use crate::types::typed_dict::TypedDictType;
-use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain};
+use crate::types::typevar::{
+    BindingContext, BoundTypeVarInstance, SelfTypeVarOrigin, TypeVarDomain,
+};
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, ClassBase, ClassLiteral, ClassType, CycleDetector,
@@ -2212,15 +2214,14 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
 
         let env = self.env;
         let upper_elements = || std::iter::once(target).chain(intersection.iter_negative(db));
-        // Match inferable variables and structural types in place when they can supply additional
-        // evidence. A solver implication can use caller-fixed variables as opaque types in the
-        // rewritten bound.
+        // The rewrite holds for each specialization of the typevars in the target and the
+        // exclusions. When deriving an implication, splitting a union target into separate
+        // checks would lose specializations where several arms together cover the source.
+        // Keep matching structural types in place so their members can supply inference evidence.
         if upper_elements().any(|ty| {
             any_over_type_expanding_aliases(db, env, ty, |nested| match nested {
                 Type::TypeVar(variable) => {
-                    !preserve_exclusions
-                        || variable.domain(db) != TypeVarDomain::Type
-                        || variable.is_inferable(db, self.inferable)
+                    !preserve_exclusions || variable.domain(db) != TypeVarDomain::Type
                 }
                 Type::ProtocolInstance(_) | Type::TypedDict(_) => true,
                 _ => false,
@@ -3182,17 +3183,26 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NominalInstance(_) | Type::SubclassOf(_) | Type::Callable(_),
             ) if source.is_object() => self.never(),
 
-            // `object` and `NewType`s based on it can hold instances of any class, so they
-            // aren't subtypes of non-universal protocols. For assignability, still inspect
-            // the actual members because `object()` is commonly used as a `Hashable` sentinel.
-            (Type::NominalInstance(source), Type::ProtocolInstance(_))
-                if source.is_object() && !self.relation.is_assignability() =>
-            {
-                self.never()
-            }
-            (Type::NewTypeInstance(newtype), Type::ProtocolInstance(_))
-                if !self.relation.is_assignability()
-                    && newtype.concrete_base_type(db).is_object() =>
+            // `object` can represent instances of any class, so it isn't a subtype of any
+            // non-universal protocol. For assignability, still inspect the actual members
+            // because `object()` is commonly used as a `Hashable` sentinel.
+            //
+            // Any non-final class can have an unhashable subclass. For now, the only other
+            // classes we special-case for `Hashable` are `Sequence` and `MutableSequence`.
+            // Both inherit `object.__hash__` but share a very common unhashable subtype:
+            // `list`. We can extend this exception as we encounter similar cases.
+            (
+                Type::NominalInstance(_) | Type::NewTypeInstance(_),
+                Type::ProtocolInstance(target),
+            ) if !self.relation.is_assignability()
+                && let Some(class) = source.nominal_class(db, env)
+                && match class.known(db) {
+                    Some(KnownClass::Object) => true,
+                    Some(KnownClass::Sequence | KnownClass::MutableSequence) => {
+                        target.is_hashable(db)
+                    }
+                    _ => false,
+                } =>
             {
                 self.never()
             }
@@ -4478,6 +4488,15 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                 }
             }),
 
+            // Like `Any`, instances of explicit `Any` subclasses can overlap even final classes
+            // and literals. Handle intersections first: for `class Proxy(Any)`, we still know
+            // that `Proxy` is disjoint from `~Proxy`.
+            (Type::NominalInstance(instance), _) | (_, Type::NominalInstance(instance))
+                if instance.inherits_from_explicit_any() =>
+            {
+                self.never()
+            }
+
             // A NewType's concrete base can be a metaclass: `N = NewType("N", Meta)`, where `Meta`
             // subclasses `type`. Unwrapping it here lets the earlier `to_instance_approximation`
             // arm reduce `type[T]` versus `Meta` to `T` versus `object`.
@@ -4756,6 +4775,23 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             (Type::ProtocolInstance(protocol), other)
             | (other, Type::ProtocolInstance(protocol)) => nontrivial_check(self, || {
                 self.with_recursion_guard(db, left, right, || {
+                    // A subclass can supply missing protocol members. Keep `Self` free to
+                    // specialize to that subclass in fields and method returns like `list[Self]`.
+                    // Use the same receiver for overload selection so that an explicit
+                    // `self: Self` annotation still accepts it.
+                    // TODO: We check members independently, so we can miss cases where the only
+                    // specialization that matches one member cannot satisfy another.
+                    let receiver = match other {
+                        Type::NominalInstance(instance) => {
+                            Type::TypeVar(BoundTypeVarInstance::synthetic_self(
+                                db,
+                                SelfTypeVarOrigin::Class(instance.class(db, env).class_literal(db)),
+                                other,
+                                BindingContext::Synthetic(env.program(db)),
+                            ))
+                        }
+                        _ => other,
+                    };
                     protocol
                         .interface(db)
                         .members(db)
@@ -4763,7 +4799,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                             if let Some(context) = self.report_context() {
                                 context.take();
                             }
-                            let result = match other.member(db, env, member.name()).place {
+                            let result = match receiver.member(db, env, member.name()).place {
                                 Place::Defined(DefinedPlace {
                                     ty: attribute_type, ..
                                 }) => self.protocol_member_has_disjoint_type_from_ty(

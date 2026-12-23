@@ -12,6 +12,7 @@ use crate::types::{
         original_class_type,
     },
     special_form::TypeQualifier,
+    typed_dict::typed_dict_params_from_class_def,
 };
 use ruff_python_ast::{self as ast, helpers::any_over_expr};
 use ty_module_resolver::{KnownModule, file_to_module};
@@ -158,6 +159,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .arguments
             .as_deref()
             .is_some_and(|arguments| arguments.find_keyword("metaclass").is_some());
+        let typed_dict_params = typed_dict_params_from_class_def(class_node);
         let infer_original_class_ty = |deprecated,
                                        type_check_only,
                                        dataclass_params,
@@ -178,6 +180,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     StaticClassHeader {
                         known: maybe_known_class,
                         dataclass_params,
+                        typed_dict_params,
                         has_explicit_bases,
                         has_explicit_metaclass,
                     },

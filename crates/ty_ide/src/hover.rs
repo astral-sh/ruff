@@ -13,7 +13,9 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::fmt::{self, Display};
 use ty_python_core::ProgramFile;
 use ty_python_semantic::ProgramEnvironment;
-use ty_python_semantic::types::ide_support::{resolved_call_signature, typed_dict_key_hover};
+use ty_python_semantic::types::ide_support::{
+    resolved_call_definition, resolved_call_signature, typed_dict_key_hover,
+};
 use ty_python_semantic::types::{KnownInstanceType, SpecialFormType, Type, TypeVarVariance};
 
 use ty_python_semantic::{SemanticModel, TypeQualifiers};
@@ -79,8 +81,8 @@ pub fn hover<'db>(
     let docs = if keyword_argument.is_some() || typed_dict_key.is_some() {
         None
     } else if let GotoTarget::Call { call, .. } = goto_target {
-        resolved_call_signature(&model, call)
-            .and_then(|details| docstring_for_call_definition(db, details.definition?))
+        resolved_call_definition(&model, call)
+            .and_then(|definition| docstring_for_call_definition(db, definition))
             .or_else(|| {
                 // Fall back to the goto-definition targets. This is what
                 // surfaces the class docstring for a constructor call like
@@ -504,7 +506,7 @@ impl fmt::Display for DisplayHoverContent<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{CursorTest, cursor_test};
+    use crate::tests::{CursorTest, cursor_test, pytest_cursor_test_builder};
     use crate::{MarkupKind, hover};
     use std::fmt::Write as _;
 
@@ -2730,6 +2732,36 @@ mod tests {
     }
 
     #[test]
+    fn hover_shows_injected_pytest_fixture_type() {
+        let test = pytest_cursor_test_builder()
+            .source(
+                "test_user.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def username() -> str:
+                    return "Ada"
+
+                def test_username(user<CURSOR>name):
+                    assert username
+                "#,
+            )
+            .build();
+
+        let hover = hover(
+            &test.db,
+            test.program_file(test.cursor.file),
+            test.cursor.offset,
+        )
+        .expect("expected hover for fixture parameter");
+        assert_eq!(
+            hover.display(&test.db, MarkupKind::PlainText).to_string(),
+            "str"
+        );
+    }
+
+    #[test]
     fn hover_keyword_parameter_def() {
         let test = hover_test(
             r#"
@@ -4350,7 +4382,22 @@ def function():
             "#,
         );
 
-        assert_snapshot!(test.hover(), @"Hover provided no content");
+        assert_snapshot!(test.hover(), @"
+        <TypeVarTuple instance 'AB'>
+        ---------------------------------------------
+        ```xml
+        <TypeVarTuple instance 'AB'>
+        ```
+        ---------------------------------------------
+        info[hover]: Hovered content is
+         --> main.py:2:14
+          |
+        2 | type Alias3[*AB = ()] = tuple[tuple[*AB], tuple[*AB]]
+          |              ^-
+          |              ||
+          |              |Cursor offset
+          |              source
+        ");
     }
 
     #[test]
@@ -6258,6 +6305,8 @@ def function():
         ");
     }
 
+    // Hovering over the declaration shows the TypeVar object. Hovering over an annotation
+    // shows the bound type variable and its variance.
     #[test]
     fn hover_legacy_typevar_variance() {
         let test = hover_test(
@@ -6272,10 +6321,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVar
+        <TypeVar instance 'T'>
         ---------------------------------------------
-        ```python
-        TypeVar
+        ```xml
+        <TypeVar instance 'T'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is
@@ -6326,10 +6375,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVar
+        <TypeVar instance 'T'>
         ---------------------------------------------
-        ```python
-        TypeVar
+        ```xml
+        <TypeVar instance 'T'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is
@@ -7631,7 +7680,7 @@ type U<CURSOR> = MyType
             )
             .unwrap();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
 
             let mut diagnostic = Diagnostic::new(
                 DiagnosticId::Lint(LintName::of("hover")),

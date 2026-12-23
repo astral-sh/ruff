@@ -44,13 +44,11 @@ error[B023]: Function definition does not bind loop variable `x`
 8 |     functions.append(lambda: x)
   |                              ^
 
-
 error[B023]: Function definition does not bind loop variable `y`
   --> src/mdtest_snippet.py:10:30
    |
 10 |     functions.append(lambda: y)  # not just the loop var
    |                              ^
-
 
 error[B023]: Function definition does not bind loop variable `x`
   --> src/mdtest_snippet.py:14:16
@@ -93,20 +91,17 @@ error[B023]: Function definition does not bind loop variable `x`
 25 |     ls = [lambda: x for x in range(2)]
    |                   ^
 
-
 error[B023]: Function definition does not bind loop variable `x`
   --> src/mdtest_snippet.py:31:22
    |
 31 |     dt = {x: lambda: x for x in range(2)}
    |                      ^
 
-
 error[B023]: Function definition does not bind loop variable `x`
   --> src/mdtest_snippet.py:41:34
    |
 41 |         functions.append(lambda: x)
    |                                  ^
-
 
 error[B023]: Function definition does not bind loop variable `x`
   --> src/mdtest_snippet.py:44:14
@@ -144,20 +139,17 @@ error[B023]: Function definition does not bind loop variable `a`
 51 |     functions.append(lambda: a)
    |                              ^
 
-
 error[B023]: Function definition does not bind loop variable `a_`
   --> src/mdtest_snippet.py:53:30
    |
 53 |     functions.append(lambda: a_)
    |                              ^^
 
-
 error[B023]: Function definition does not bind loop variable `b`
   --> src/mdtest_snippet.py:55:30
    |
 55 |     functions.append(lambda: b)
    |                              ^
-
 
 error[B023]: Function definition does not bind loop variable `c`
   --> src/mdtest_snippet.py:57:30
@@ -198,13 +190,11 @@ error[B023]: Function definition does not bind loop variable `j`
 66 |         lambda: j * k
    |                 ^
 
-
 error[B023]: Function definition does not bind loop variable `k`
   --> src/mdtest_snippet.py:66:21
    |
 66 |         lambda: j * k
    |                     ^
-
 
 error[B023]: Function definition does not bind loop variable `l`
   --> src/mdtest_snippet.py:74:10
@@ -336,7 +326,6 @@ error[B023]: Function definition does not bind loop variable `x`
 120 |     min([None, lambda: x], key=repr)
     |                        ^
 
-
 error[B023]: Function definition does not bind loop variable `x`
    --> src/mdtest_snippet.py:124:37
     |
@@ -371,7 +360,6 @@ error[B023]: Function definition does not bind loop variable `name`
     |
 178 |             return [lambda: name]  # known false alarm
     |                             ^^^^
-
 
 error[B023]: Function definition does not bind loop variable `i`
    --> src/mdtest_snippet.py:182:29

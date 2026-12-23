@@ -35,7 +35,6 @@ help: Replace with `bool(...)
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[SIM210]: Remove unnecessary `True if ... else False`
  --> src/mdtest_snippet.py:3:5
   |
@@ -49,7 +48,6 @@ help: Remove unnecessary `True if ... else False`
 4 |
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[SIM210]: Use `bool(...)` instead of `True if ... else False`
  --> src/mdtest_snippet.py:5:5
@@ -100,7 +98,6 @@ removed ([#7076](https://github.com/astral-sh/ruff/issues/7076)).
 # snapshot: if-expr-with-true-false
 samesld = True if (psl.privatesuffix(urlparse(response.url).netloc) ==
                                    psl.privatesuffix(src.netloc)) else False
-
 ```
 
 <!-- fmt:on -->

@@ -28,7 +28,6 @@ help: Replace with `or` operator
 2 | z = x() if x() else y()  # snapshot: if-expr-with-body-as-condition
   |
 
-
 error[FURB110]: Replace ternary `if` expression with `or` operator
  --> src/mdtest_snippet.py:2:5
   |
@@ -295,7 +294,6 @@ help: Replace with `or` operator
 z = x if x \
     else  \
         y  # FURB110
-
 ```
 
 <!-- fmt:on -->

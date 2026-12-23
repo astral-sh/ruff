@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::token::{self, Tokens, parenthesized_range};
-use ruff_python_ast::{self as ast, Arguments, ExceptHandler, Expr, ExprList, Parameters, Stmt};
+use ruff_python_ast::{self as ast, Arguments, Expr, ExprList, Parameters, Stmt};
 use ruff_python_codegen::Stylist;
 use ruff_python_index::Indexer;
 use ruff_python_semantic::SemanticModel;
@@ -529,11 +529,7 @@ fn is_lone_child(child: &Stmt, parent: &Stmt) -> bool {
         }) if (is_only(body, child)
             || is_only(orelse, child)
             || is_only(finalbody, child)
-            || handlers.iter().any(|handler| match handler {
-                ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { body, .. }) => {
-                    is_only(body, child)
-                }
-            })) =>
+            || handlers.iter().any(|handler| is_only(&handler.body, child))) =>
         {
             return true;
         }

@@ -162,8 +162,7 @@ fn tuple_diagnostic(checker: &Checker, tuple: &ast::ExprTuple, aliases: &[&Expr]
 /// UP024
 pub(crate) fn os_error_alias_handlers(checker: &Checker, handlers: &[ExceptHandler]) {
     for handler in handlers {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, .. }) = handler;
-        let Some(expr) = type_.as_ref() else {
+        let Some(expr) = handler.type_.as_ref() else {
             continue;
         };
         match expr.as_ref() {

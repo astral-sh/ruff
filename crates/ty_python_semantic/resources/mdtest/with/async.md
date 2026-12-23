@@ -337,8 +337,6 @@ async def main():
 
 ## Context expression with possibly-unbound union variants
 
-<!-- snapshot-diagnostics -->
-
 A union can contain a valid context manager and an object with no context-manager methods. The valid
 manager still determines the type of the value bound by `async with`.
 
@@ -352,9 +350,18 @@ class Manager1:
 class NotAContextManager: ...
 
 async def _(context_expr: Manager1 | NotAContextManager):
-    # error: [invalid-context-manager] "Object of type `Manager1 | NotAContextManager` cannot be used with `async with` because the methods `__aenter__` and `__aexit__` are possibly missing"
+    # snapshot: invalid-context-manager
     async with context_expr as f:
         reveal_type(f)  # revealed: str
+```
+
+```snapshot
+error[invalid-context-manager]: Object of type `Manager1 | NotAContextManager` cannot be used with `async with` because the methods `__aenter__` and `__aexit__` are possibly missing
+  --> src/mdtest_snippet.py:11:16
+   |
+11 |     async with context_expr as f:
+   |                ^^^^^^^^^^^^
+info: `NotAContextManager` does not implement `__aenter__` or `__aexit__`
 ```
 
 ## Missing and non-awaitable methods in a union

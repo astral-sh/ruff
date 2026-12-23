@@ -31,7 +31,6 @@ help: Replace with `lambda` with `list`
 4 |     bar: Dict[str, int] = field(default_factory=lambda: {})  # snapshot: reimplemented-container-builtin
   |
 
-
 error[PIE807]: Prefer `dict` over useless lambda
  --> src/mdtest_snippet.py:4:49
   |

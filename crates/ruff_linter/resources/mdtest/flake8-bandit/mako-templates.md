@@ -44,7 +44,6 @@ error[S702]: Mako templates allow HTML and JavaScript rendering by default and a
 9 | mako.template.Template("hern")
   | ^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[S702]: Mako templates allow HTML and JavaScript rendering by default and are inherently open to XSS attacks
   --> src/mdtest_snippet.py:11:1
    |

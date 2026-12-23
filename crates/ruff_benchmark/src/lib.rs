@@ -8,7 +8,7 @@ use codspeed_criterion_compat as _;
 use divan as _;
 #[cfg(feature = "ruff")]
 use ruff as _;
-#[cfg(feature = "ty_ide")]
+#[cfg(any(feature = "ty_ide", feature = "ty_instrumented"))]
 use ty_ide as _;
 
 #[cfg(any(

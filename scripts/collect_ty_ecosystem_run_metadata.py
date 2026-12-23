@@ -8,7 +8,6 @@
 # no-build = true
 # exclude-newer = "P7D"
 # require-build-hashes = true
-# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 """Collect exact ecosystem-run inputs and preserve evidence for runtime inspection."""

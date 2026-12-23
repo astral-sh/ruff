@@ -406,12 +406,12 @@ pub const DEFAULT_SELECTORS: &[RuleSelector] = &[
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinTupleCall), // C409
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinListCall), // C410
     RuleSelector::rule(Rule::UnnecessaryListCall), // C411
-    RuleSelector::rule(Rule::UnnecessaryCallAroundSorted), // C413
+    RuleSelector::rule(Rule::UnnecessaryListCallAroundSorted), // C413
     RuleSelector::rule(Rule::UnnecessaryDoubleCastOrProcess), // C414
     RuleSelector::rule(Rule::UnnecessarySubscriptReversal), // C415
     RuleSelector::rule(Rule::UnnecessaryMap), // C417
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinDictCall), // C418
-    RuleSelector::rule(Rule::UnnecessaryComprehensionInCall), // C419
+    RuleSelector::rule(Rule::UnnecessaryComprehensionInAnyOrAll), // C419
     RuleSelector::rule(Rule::EmptyDocstring), // D419
     RuleSelector::rule(Rule::CallDatetimeToday), // DTZ002
     RuleSelector::rule(Rule::CallDatetimeUtcnow), // DTZ003
@@ -985,6 +985,18 @@ mod tests {
         	blocking-http-call-httpx-in-async-function (ASYNC212),
         	blocking-path-call-in-async-function (ASYNC240),
         	blocking-input-in-async-function (ASYNC250),
+        	suspicious-mktemp-usage (S306),
+        	suspicious-unverified-context-usage (S323),
+        	suspicious-telnetlib-import (S401),
+        	request-with-no-cert-validation (S501),
+        	ssl-insecure-version (S502),
+        	ssl-with-bad-defaults (S503),
+        	ssl-with-no-version (S504),
+        	weak-cryptographic-key (S505),
+        	unsafe-yaml-load (S506),
+        	ssh-no-host-key-verification (S507),
+        	snmp-insecure-version (S508),
+        	snmp-weak-cryptography (S509),
         	abstract-base-class-without-abstract-method (B024),
         	empty-method-without-abstract-decorator (B027),
         	delattr-with-constant (B043),
@@ -992,28 +1004,30 @@ mod tests {
         	loop-iterator-mutation (B909),
         	trailing-comma-on-bare-tuple (COM818),
         	unnecessary-dict-comprehension-for-iterable (C420),
-        	django-model-without-dunder-str (DJ008),
         	django-unordered-body-content-in-model (DJ012),
         	django-non-leading-receiver-decorator (DJ013),
+        	pytest-extraneous-scope-function (PT003),
         	pytest-patch-with-lambda (PT008),
         	pytest-raises-with-multiple-statements (PT012),
         	pytest-unnecessary-asyncio-mark-on-fixture (PT024),
-        	pytest-parameter-with-default-value (PT028),
         	reimplemented-builtin (SIM110),
+        	dict-get-with-none-default (SIM910),
         	lazy-import-immediately-resolved (TID255),
+        	path-constructor-current-directory (PTH201),
         	numpy-deprecated-type-alias (NPY001),
         	numpy-legacy-random (NPY002),
         	numpy-deprecated-function (NPY003),
         	numpy2-deprecation (NPY201),
-        	pandas-use-of-dot-is-null (PD003),
-        	pandas-use-of-dot-not-null (PD004),
         	pandas-use-of-dot-read-table (PD012),
         	pandas-use-of-pd-merge (PD015),
+        	not-in-test (E713),
+        	not-is-test (E714),
         	escape-sequence-in-docstring (D301),
         	missing-maxsplit-arg (PLC0207),
         	unnecessary-dunder-call (PLC2801),
         	method-without-parameters (PLE0211),
         	duplicate-bases (PLE0241),
+        	unexpected-special-method-signature (PLE0302),
         	dict-iter-missing-items (PLE1141),
         	modified-iterating-set (PLE4703),
         	non-decorator-classmethod (PLR0202),
@@ -1021,6 +1035,9 @@ mod tests {
         	swap-with-temporary-variable (PLR1712),
         	unnecessary-lambda (PLW0108),
         	redefined-slots-in-subclass (PLW0244),
+        	unspecified-encoding (PLW1514),
+        	functional-typed-dict (UP013),
+        	redundant-open-modes (UP015),
         	manual-str-enum (UP042),
         	while-one (UP048),
         	deprecated-abc-decorator (UP051),
@@ -1036,6 +1053,7 @@ mod tests {
         	single-item-membership-test (FURB171),
         	meta-class-abc-meta (FURB180),
         	subclass-builtin (FURB189),
+        	unclear-boolean-precedence (RUF021),
         	possibly-missing-f-string-prefix (RUF027),
         	none-not-at-end-of-union (RUF036),
         	unnecessary-empty-iterable-within-deque-call (RUF037),
@@ -1052,7 +1070,6 @@ mod tests {
         	non-octal-permissions (RUF064),
         	logging-eager-conversion (RUF065),
         	property-without-return (RUF066),
-        	float-equality-comparison (RUF069),
         	os-path-commonprefix (RUF071),
         	useless-finally (RUF072),
         	f-string-percent-format (RUF073),
@@ -1062,15 +1079,21 @@ mod tests {
         	unknown-rule-in-suppression-comment (RUF102),
         	invalid-suppression-comment (RUF103),
         	unmatched-suppression-comment (RUF104),
+        	noqa-comments (RUF105),
         	rule-codes-in-suppression-comments (RUF106),
+        	rule-codes-in-selectors (RUF201),
         	renamed-rule (RUF202),
         	shared-clock-mock,
         	unnecessary-regular-expression-compile,
+        	unnecessary-reversed-call-around-sorted,
         ]
 
         Removed in preview:
         [
         	exec (S102),
+        	in-dict-keys (SIM118),
+        	useless-import-alias (PLC0414),
+        	unnecessary-class-parentheses (UP039),
         ]
         ");
     }

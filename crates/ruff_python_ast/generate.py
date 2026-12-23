@@ -6,7 +6,6 @@
 # [tool.uv]
 # exclude-newer = "P7D"
 # require-build-hashes = true
-# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 from __future__ import annotations
@@ -34,6 +33,7 @@ types_requiring_crate_prefix = {
     "CmpOp",
     "Comprehension",
     "DictItem",
+    "MappingPatternItem",
     "UnaryOp",
     "BoolOp",
     "Operator",
@@ -41,6 +41,7 @@ types_requiring_crate_prefix = {
     "TypeParams",
     "Parameters",
     "ElifElseClause",
+    "ExceptHandler",
     "WithItem",
     "MatchCase",
     "Alias",
@@ -313,24 +314,24 @@ def write_owned_enum(out: list[str], ast: Ast) -> None:
     Create an enum for each group that contains an owned copy of a syntax node.
 
     ```rust
-    pub enum TypeParam {
-        TypeVar(TypeParamTypeVar),
-        TypeVarTuple(TypeParamTypeVarTuple),
+    pub enum Expr {
+        Name(ExprName),
+        Call(ExprCall),
         ...
     }
     ```
 
     Also creates:
-    - `impl Ranged for TypeParam`
-    - `impl HasNodeIndex for TypeParam`
-    - `TypeParam::visit_source_order`
-    - `impl From<TypeParamTypeVar> for TypeParam`
-    - `impl Ranged for TypeParamTypeVar`
-    - `impl HasNodeIndex for TypeParamTypeVar`
-    - `fn TypeParam::is_type_var() -> bool`
+    - `impl Ranged for Expr`
+    - `impl HasNodeIndex for Expr`
+    - `Expr::visit_source_order`
+    - `impl From<ExprName> for Expr`
+    - `impl Ranged for ExprName`
+    - `impl HasNodeIndex for ExprName`
+    - `fn Expr::is_name_expr() -> bool`
 
-    If the `add_suffix_to_is_methods` group option is true, then the
-    `is_type_var` method will be named `is_type_var_type_param`.
+    The `Expr` group sets `add_suffix_to_is_methods`, so the predicate for
+    `Name` is called `is_name_expr`.
     """
 
     for group in ast.groups:
@@ -516,23 +517,23 @@ def write_ref_enum(out: list[str], ast: Ast) -> None:
     Create an enum for each group that contains a reference to a syntax node.
 
     ```rust
-    pub enum TypeParamRef<'a> {
-        TypeVar(&'a TypeParamTypeVar),
-        TypeVarTuple(&'a TypeParamTypeVarTuple),
+    pub enum ExprRef<'a> {
+        Name(&'a ExprName),
+        Call(&'a ExprCall),
         ...
     }
     ```
 
     Also creates:
-    - `impl<'a> From<&'a TypeParam> for TypeParamRef<'a>`
-    - `impl<'a> From<&'a TypeParamTypeVar> for TypeParamRef<'a>`
-    - `impl Ranged for TypeParamRef<'_>`
-    - `impl HasNodeIndex for TypeParamRef<'_>`
-    - `fn TypeParamRef::is_type_var() -> bool`
+    - `impl<'a> From<&'a Expr> for ExprRef<'a>`
+    - `impl<'a> From<&'a ExprName> for ExprRef<'a>`
+    - `impl Ranged for ExprRef<'_>`
+    - `impl HasNodeIndex for ExprRef<'_>`
+    - `fn ExprRef::is_name_expr() -> bool`
 
-    The name of each variant can be customized via the `variant` node option. If
-    the `add_suffix_to_is_methods` group option is true, then the `is_type_var`
-    method will be named `is_type_var_type_param`.
+    The name of each variant can be customized via the `variant` node option.
+    The `Expr` group sets `add_suffix_to_is_methods`, so the predicate for
+    `Name` is called `is_name_expr`.
     """
 
     for group in ast.groups:
@@ -611,16 +612,16 @@ def write_anynoderef(out: list[str], ast: Ast) -> None:
     ```rust
     pub enum AnyNodeRef<'a> {
         ...
-        TypeParamTypeVar(&'a TypeParamTypeVar),
-        TypeParamTypeVarTuple(&'a TypeParamTypeVarTuple),
+        ExprName(&'a ExprName),
+        ExprCall(&'a ExprCall),
         ...
     }
     ```
 
     Also creates:
-    - `impl<'a> From<&'a TypeParam> for AnyNodeRef<'a>`
-    - `impl<'a> From<TypeParamRef<'a>> for AnyNodeRef<'a>`
-    - `impl<'a> From<&'a TypeParamTypeVarTuple> for AnyNodeRef<'a>`
+    - `impl<'a> From<&'a Expr> for AnyNodeRef<'a>`
+    - `impl<'a> From<ExprRef<'a>> for AnyNodeRef<'a>`
+    - `impl<'a> From<&'a ExprCall> for AnyNodeRef<'a>`
     - `impl Ranged for AnyNodeRef<'_>`
     - `impl HasNodeIndex for AnyNodeRef<'_>`
     - `fn AnyNodeRef::as_ptr(&self) -> std::ptr::NonNull<()>`
@@ -784,15 +785,15 @@ def write_root_anynoderef(out: list[str], ast: Ast) -> None:
     ```rust
     pub enum AnyRootNodeRef<'a> {
         ...
-        TypeParam(&'a TypeParam),
+        Expr(&'a Expr),
         ...
     }
     ```
 
     Also creates:
-    - `impl<'a> From<&'a TypeParam> for AnyRootNodeRef<'a>`
-    - `impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a TypeParam`
-    - `impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a TypeParamVarTuple`
+    - `impl<'a> From<&'a Expr> for AnyRootNodeRef<'a>`
+    - `impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a Expr`
+    - `impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a ExprCall`
     - `impl Ranged for AnyRootNodeRef<'_>`
     - `impl HasNodeIndex for AnyRootNodeRef<'_>`
     - `fn AnyRootNodeRef::visit_source_order(self, visitor &mut impl SourceOrderVisitor)`
@@ -945,6 +946,10 @@ def write_root_anynoderef(out: list[str], ast: Ast) -> None:
     out.append("""
         impl<'a> AnyRootNodeRef<'a> {
             /// Decomposes this reference into its root node kind and a type-erased pointer.
+            ///
+            /// The kind identifies the exact type of the borrowed node. The pointer retains
+            /// the node's address and the provenance of the shared reference. It does not
+            /// extend the lifetime of the borrow.
             #[inline]
             pub fn into_raw_parts(self) -> (RootNodeKind, std::ptr::NonNull<()>) {
                 match self {
@@ -965,13 +970,15 @@ def write_root_anynoderef(out: list[str], ast: Ast) -> None:
             ///   represented by `kind`.
             /// - The pointer's provenance must permit reads of a complete, initialized, and valid
             ///   value of that type.
-            /// - The pointed-to value must not be moved, dropped, or accessed mutably for `'a`.
+            /// - The caller must be able to hold a shared reference to that node for all of
+            ///   `'a`. The node must stay live at the same address. Interior mutation through
+            ///   a shared reference, such as updating its atomic node index, is permitted.
             #[inline]
             #[expect(unsafe_code, reason = "reconstructs a type-erased AST reference")]
             pub unsafe fn from_raw_parts(kind: RootNodeKind, pointer: std::ptr::NonNull<()>) -> Self {
                 let pointer = pointer.as_ptr();
-                // SAFETY: The caller guarantees that `pointer` is readable as the exact root node
-                // type selected by `kind` and remains valid and immutable for `'a`.
+                // SAFETY: The caller guarantees that `pointer` is valid for a shared reference
+                // to the exact type selected by `kind` for the lifetime `'a`.
                 unsafe { match kind {
     """)
     for name, ty in root_nodes:
@@ -1011,8 +1018,8 @@ def write_nodekind(out: list[str], ast: Ast) -> None:
     ```rust
     pub enum NodeKind {
         ...
-        TypeParamTypeVar,
-        TypeParamTypeVarTuple,
+        ExprName,
+        ExprCall,
         ...
     }
 

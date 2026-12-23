@@ -43,7 +43,6 @@ help: Replace with flattened `Literal`
 8 | # snapshot: unnecessary-nested-literal
   |
 
-
 error[RUF041]: Unnecessary nested `Literal`
  --> src/mdtest_snippet.py:9:1
   |
@@ -57,7 +56,6 @@ help: Replace with flattened `Literal`
 10 | # snapshot: unnecessary-nested-literal
    |
 
-
 error[RUF041]: Unnecessary nested `Literal`
   --> src/mdtest_snippet.py:11:1
    |
@@ -70,7 +68,6 @@ help: Replace with flattened `Literal`
 11 + Literal[1, 2, 1, 2]
 12 | # error: [unnecessary-nested-literal]
    |
-
 
 error[RUF041]: Unnecessary nested `Literal`
   --> src/mdtest_snippet.py:17:1
@@ -158,7 +155,6 @@ help: Replace with flattened `Literal`
 28 |
    |
 
-
 error[RUF041]: Unnecessary nested `Literal`
   --> src/mdtest_snippet.py:31:1
    |
@@ -171,7 +167,6 @@ help: Replace with flattened `Literal`
 31 + Literal[1]
 32 | # snapshot: unnecessary-nested-literal
    |
-
 
 error[RUF041]: Unnecessary nested `Literal`
   --> src/mdtest_snippet.py:33:1

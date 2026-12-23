@@ -1,0 +1,225 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_fmtonoff_without_fmt_on_in_brackets.py
+---
+## Input
+
+```python
+# A `# fmt: off` without `# fmt: on` inside brackets lasts until the closing bracket,
+# also when the brackets hold a single name, number or string. The cases that still
+# crash without --preview are in test_fmt_off_without_fmt_on_before_single_item.
+
+print(
+    # fmt: off
+    a
+)
+# fmt: on
+y  =  1
+
+f(
+    # fmt: off
+    'a'
+      # comment
+)
+
+
+class A(
+    # fmt: off
+    B
+):
+    x  =  1
+
+
+def f(
+    # fmt: off
+    a
+):
+    return  None
+
+
+# With `# fmt: skip` on the closing bracket
+
+x = [
+    # fmt: off
+    a  # comment
+]  # fmt: skip
+
+
+class C(
+    # fmt: off
+    B  # comment
+):  # fmt: skip
+    pass
+
+
+class D(
+    # fmt: off
+    B
+):  # fmt: skip
+    pass
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -11,8 +11,8 @@
+ 
+ f(
+     # fmt: off
+-    'a'
+-      # comment
++    "a"
++    # comment
+ )
+ 
+ 
+@@ -25,7 +25,7 @@
+ 
+ def f(
+     # fmt: off
+-    a
++    a,
+ ):
+     return None
+ 
+@@ -33,20 +33,20 @@
+ # With `# fmt: skip` on the closing bracket
+ 
+ x = [
+-# fmt: off
++    # fmt: off
+     a  # comment
+ ]  # fmt: skip
+ 
+ 
+ class C(
+-# fmt: off
++    # fmt: off
+     B  # comment
+ ):  # fmt: skip
+     pass
+ 
+ 
+ class D(
+-# fmt: off
++    # fmt: off
+     B
+ ):  # fmt: skip
+     pass
+```
+
+## Ruff Output
+
+```python
+# A `# fmt: off` without `# fmt: on` inside brackets lasts until the closing bracket,
+# also when the brackets hold a single name, number or string. The cases that still
+# crash without --preview are in test_fmt_off_without_fmt_on_before_single_item.
+
+print(
+    # fmt: off
+    a
+)
+# fmt: on
+y = 1
+
+f(
+    # fmt: off
+    "a"
+    # comment
+)
+
+
+class A(
+    # fmt: off
+    B
+):
+    x = 1
+
+
+def f(
+    # fmt: off
+    a,
+):
+    return None
+
+
+# With `# fmt: skip` on the closing bracket
+
+x = [
+    # fmt: off
+    a  # comment
+]  # fmt: skip
+
+
+class C(
+    # fmt: off
+    B  # comment
+):  # fmt: skip
+    pass
+
+
+class D(
+    # fmt: off
+    B
+):  # fmt: skip
+    pass
+```
+
+## Black Output
+
+```python
+# A `# fmt: off` without `# fmt: on` inside brackets lasts until the closing bracket,
+# also when the brackets hold a single name, number or string. The cases that still
+# crash without --preview are in test_fmt_off_without_fmt_on_before_single_item.
+
+print(
+    # fmt: off
+    a
+)
+# fmt: on
+y = 1
+
+f(
+    # fmt: off
+    'a'
+      # comment
+)
+
+
+class A(
+    # fmt: off
+    B
+):
+    x = 1
+
+
+def f(
+    # fmt: off
+    a
+):
+    return None
+
+
+# With `# fmt: skip` on the closing bracket
+
+x = [
+# fmt: off
+    a  # comment
+]  # fmt: skip
+
+
+class C(
+# fmt: off
+    B  # comment
+):  # fmt: skip
+    pass
+
+
+class D(
+# fmt: off
+    B
+):  # fmt: skip
+    pass
+```

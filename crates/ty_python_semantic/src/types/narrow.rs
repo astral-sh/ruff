@@ -113,11 +113,11 @@ pub(crate) fn infer_narrowing_constraints<'db>(
             .and_then(|constraints| constraints.get(&place).cloned());
             (positive, None)
         }
-        PredicateNode::ContextManagerSuppresses { .. }
-        | PredicateNode::FinallyNormalPathImpossible { .. }
+        PredicateNode::WhileConditionOnEntry(_)
+        | PredicateNode::ContextManagerSuppresses { .. }
         | PredicateNode::IsNonTerminalCall(_)
         | PredicateNode::IsNonEmptyIterable(_)
-        | PredicateNode::OrPatternAlternative(_)
+        | PredicateNode::FlowAlternative(_)
         | PredicateNode::StarImportPlaceholder(_) => (None, None),
     };
 
@@ -172,6 +172,17 @@ fn all_narrowing_constraints_for_expression<'db>(
             negative: negative_constraints,
         }
     }
+}
+
+/// Return the constraint a failed guard places on the saved match subject, if any.
+pub(crate) fn failed_match_guard_constraint<'db>(
+    db: &'db dyn Db,
+    guard: Expression<'db>,
+) -> Option<NarrowingConstraint<'db>> {
+    let index = semantic_index(db, guard.program_file(db));
+    let subject = index.match_guard_subject(guard.node_ref(db))?;
+    let is_positive = false;
+    all_narrowing_constraints_for_expression(db, guard).get(subject, is_positive)
 }
 
 #[salsa::tracked(
@@ -461,9 +472,8 @@ struct PatternSuccessAnalyzer<'db, 'pattern> {
 
 /// Infer the types of all names bound when `pattern` succeeds.
 ///
-/// The subject starts with its inferred type after removing values definitely matched by earlier
-/// cases with no guard or an always-true guard. The analysis then checks the complete pattern
-/// before recording any bindings:
+/// The subject starts with its inferred type after narrowing by earlier patterns and guards.
+/// Here, `case int()` handles all integers, so `item` can only be a string.
 ///
 /// ```python
 /// def f(value: int | str) -> None:
@@ -473,6 +483,8 @@ struct PatternSuccessAnalyzer<'db, 'pattern> {
 ///         case item:
 ///             reveal_type(item)  # str
 /// ```
+///
+/// Only values that match the entire pattern contribute to the inferred binding types.
 #[salsa::tracked(
     returns(ref),
     cycle_initial=|_, id, _, _| PatternSuccessTypes::cycle_initial(Type::divergent(id)),
@@ -1601,7 +1613,7 @@ fn refine_exact_tuple_for_sequence_pattern<'db>(
         TupleSpecBuilder::from(tuple.as_ref())
             .intersect(db, env, &pattern_tuple)
             .map_or(Type::Never, |refined| {
-                Type::tuple(TupleType::new(db, env, &refined.build()))
+                Type::tuple(TupleType::new(db, env.program(db), refined.build()))
             }),
     )
 }
@@ -1773,11 +1785,11 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
             PredicateNode::SubjectElementPattern(subject_element) => {
                 self.evaluate_subject_element_pattern(subject_element)
             }
-            PredicateNode::ContextManagerSuppresses { .. }
-            | PredicateNode::FinallyNormalPathImpossible { .. }
+            PredicateNode::WhileConditionOnEntry(_)
+            | PredicateNode::ContextManagerSuppresses { .. }
             | PredicateNode::IsNonTerminalCall(_) => return None,
             PredicateNode::IsNonEmptyIterable(_) => return None,
-            PredicateNode::OrPatternAlternative(_) => return None,
+            PredicateNode::FlowAlternative(_) => return None,
             PredicateNode::StarImportPlaceholder(_) => return None,
         };
 
@@ -3570,20 +3582,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
     }
 
     fn scope(&self) -> ScopeId<'db> {
-        let db = self.db;
-        match self.predicate {
-            PredicateNode::Expression(expression)
-            | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
-            PredicateNode::Pattern(pattern) => pattern.scope(db),
-            PredicateNode::FinallyNormalPathImpossible { scope, .. } => scope,
-            PredicateNode::OrPatternAlternative(scope) => scope,
-            PredicateNode::SubjectElementPattern(subject_element) => {
-                subject_element.pattern.scope(db)
-            }
-            PredicateNode::IsNonTerminalCall(call) => call.callable(db).scope(db),
-            PredicateNode::IsNonEmptyIterable(expression) => expression.scope(db),
-            PredicateNode::StarImportPlaceholder(predicate) => predicate.import.scope(db),
-        }
+        self.predicate.scope(self.db)
     }
 
     fn comparison_soundness_policy(&self) -> ComparisonSoundnessPolicy {
@@ -3768,7 +3767,8 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 {
                     match tuple.resize(db, env, TupleLength::Fixed(length)) {
                         Ok(resized) => {
-                            let narrowed = Type::tuple(TupleType::new(db, env, &resized));
+                            let narrowed =
+                                Type::tuple(TupleType::new(db, env.program(db), resized));
                             if let TupleSpec::Variable(variable) = tuple.as_ref()
                                 && variable.variable().typevartuple().is_some()
                             {

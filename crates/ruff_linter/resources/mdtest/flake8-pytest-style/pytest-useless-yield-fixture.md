@@ -98,7 +98,6 @@ help: Replace `yield` with `return`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PT022]: No teardown in fixture `error`, use `return` instead of `yield`
   --> src/mdtest_snippet.py:44:5
    |

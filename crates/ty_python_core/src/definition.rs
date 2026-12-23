@@ -354,10 +354,8 @@ pub(crate) enum DefinitionNodeRef<'ast, 'db> {
     LambdaParameter(LambdaParameterDefinitionNodeRef<'ast>),
     WithItem(WithItemDefinitionNodeRef<'ast, 'db>),
     MatchPattern(MatchPatternDefinitionNodeRef<'ast, 'db>),
-    ExceptHandler(ExceptHandlerDefinitionNodeRef<'ast>),
-    TypeVar(&'ast ast::TypeParamTypeVar),
-    ParamSpec(&'ast ast::TypeParamParamSpec),
-    TypeVarTuple(&'ast ast::TypeParamTypeVarTuple),
+    ExceptHandler(&'ast ast::ExceptHandler),
+    TypeParam(&'ast ast::TypeParam),
     LoopHeader(LoopHeaderDefinitionNodeRef<'ast>),
 }
 
@@ -391,21 +389,9 @@ impl<'ast> From<&'ast ast::StmtAugAssign> for DefinitionNodeRef<'ast, '_> {
     }
 }
 
-impl<'ast> From<&'ast ast::TypeParamTypeVar> for DefinitionNodeRef<'ast, '_> {
-    fn from(value: &'ast ast::TypeParamTypeVar) -> Self {
-        Self::TypeVar(value)
-    }
-}
-
-impl<'ast> From<&'ast ast::TypeParamParamSpec> for DefinitionNodeRef<'ast, '_> {
-    fn from(value: &'ast ast::TypeParamParamSpec) -> Self {
-        Self::ParamSpec(value)
-    }
-}
-
-impl<'ast> From<&'ast ast::TypeParamTypeVarTuple> for DefinitionNodeRef<'ast, '_> {
-    fn from(value: &'ast ast::TypeParamTypeVarTuple) -> Self {
-        Self::TypeVarTuple(value)
+impl<'ast> From<&'ast ast::TypeParam> for DefinitionNodeRef<'ast, '_> {
+    fn from(node: &'ast ast::TypeParam) -> Self {
+        Self::TypeParam(node)
     }
 }
 
@@ -552,12 +538,6 @@ pub(crate) struct ForStmtDefinitionNodeRef<'ast, 'db> {
     pub(crate) unpack: Option<(UnpackPosition, Unpack<'db>)>,
     pub(crate) node: &'ast ast::StmtFor,
     pub(crate) target: &'ast ast::Expr,
-}
-
-#[derive(Copy, Clone, Debug)]
-pub(crate) struct ExceptHandlerDefinitionNodeRef<'ast> {
-    pub(crate) handler: &'ast ast::ExceptHandlerExceptHandler,
-    pub(crate) is_star: bool,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -780,21 +760,11 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 identifier: AstNodeRef::new(parsed, identifier),
                 predicate,
             }),
-            DefinitionNodeRef::ExceptHandler(ExceptHandlerDefinitionNodeRef {
-                handler,
-                is_star,
-            }) => DefinitionKind::ExceptHandler(ExceptHandlerDefinitionKind {
-                handler: AstNodeRef::new(parsed, handler),
-                is_star,
-            }),
-            DefinitionNodeRef::TypeVar(node) => {
-                DefinitionKind::TypeVar(AstNodeRef::new(parsed, node))
+            DefinitionNodeRef::ExceptHandler(handler) => {
+                DefinitionKind::ExceptHandler(AstNodeRef::new(parsed, handler))
             }
-            DefinitionNodeRef::ParamSpec(node) => {
-                DefinitionKind::ParamSpec(AstNodeRef::new(parsed, node))
-            }
-            DefinitionNodeRef::TypeVarTuple(node) => {
-                DefinitionKind::TypeVarTuple(AstNodeRef::new(parsed, node))
+            DefinitionNodeRef::TypeParam(param) => {
+                DefinitionKind::TypeParam(AstNodeRef::new(parsed, param))
             }
             DefinitionNodeRef::LoopHeader(LoopHeaderDefinitionNodeRef {
                 loop_stmt,
@@ -872,10 +842,8 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
             Self::MatchPattern(MatchPatternDefinitionNodeRef { identifier, .. }) => {
                 identifier.into()
             }
-            Self::ExceptHandler(ExceptHandlerDefinitionNodeRef { handler, .. }) => handler.into(),
-            Self::TypeVar(node) => node.into(),
-            Self::ParamSpec(node) => node.into(),
-            Self::TypeVarTuple(node) => node.into(),
+            Self::ExceptHandler(handler) => handler.into(),
+            Self::TypeParam(node) => node.into(),
             Self::LoopHeader(LoopHeaderDefinitionNodeRef { loop_stmt, .. }) => match loop_stmt {
                 LoopStmtRef::While(stmt) => stmt.into(),
                 LoopStmtRef::For(stmt) => stmt.into(),
@@ -946,10 +914,8 @@ pub enum DefinitionKind<'db> {
     LambdaParameter(LambdaParameterDefinitionNodeKind),
     WithItem(WithItemDefinitionKind<'db>),
     MatchPattern(MatchPatternDefinitionKind<'db>),
-    ExceptHandler(ExceptHandlerDefinitionKind),
-    TypeVar(AstNodeRef<ast::TypeParamTypeVar>),
-    ParamSpec(AstNodeRef<ast::TypeParamParamSpec>),
-    TypeVarTuple(AstNodeRef<ast::TypeParamTypeVarTuple>),
+    ExceptHandler(AstNodeRef<ast::ExceptHandler>),
+    TypeParam(AstNodeRef<ast::TypeParam>),
     LoopHeader(LoopHeaderDefinitionKind),
     // Boxing here helps avoid growing the memory footprint of this enum.
     NestedBindings(Box<NestedBindingsDefinitionKind>),
@@ -1059,11 +1025,7 @@ impl<'db> DefinitionKind<'db> {
                 .name
                 .as_ref()
                 .map_or_else(|| handler.node(module).range(), Ranged::range),
-            DefinitionKind::TypeVar(type_var) => type_var.node(module).name.range(),
-            DefinitionKind::ParamSpec(param_spec) => param_spec.node(module).name.range(),
-            DefinitionKind::TypeVarTuple(type_var_tuple) => {
-                type_var_tuple.node(module).name.range()
-            }
+            DefinitionKind::TypeParam(param) => param.node(module).name.range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
                 // TODO: We only return the `TextRange` of one of the `nonlocal` or `global`
@@ -1116,9 +1078,7 @@ impl<'db> DefinitionKind<'db> {
                 match_pattern.identifier.node(module).range()
             }
             DefinitionKind::ExceptHandler(handler) => handler.node(module).range(),
-            DefinitionKind::TypeVar(type_var) => type_var.node(module).range(),
-            DefinitionKind::ParamSpec(param_spec) => param_spec.node(module).range(),
-            DefinitionKind::TypeVarTuple(type_var_tuple) => type_var_tuple.node(module).range(),
+            DefinitionKind::TypeParam(param) => param.node(module).range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
                 // TODO: We only return the `TextRange` of one of the `nonlocal` or `global`
@@ -1135,9 +1095,7 @@ impl<'db> DefinitionKind<'db> {
             DefinitionKind::Function(_)
             | DefinitionKind::Class(_)
             | DefinitionKind::TypeAlias(_)
-            | DefinitionKind::TypeVar(_)
-            | DefinitionKind::ParamSpec(_)
-            | DefinitionKind::TypeVarTuple(_) => DefinitionCategory::DeclarationAndBinding,
+            | DefinitionKind::TypeParam(_) => DefinitionCategory::DeclarationAndBinding,
             DefinitionKind::Parameter(parameter) => parameter.category(module),
             DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
@@ -1602,32 +1560,6 @@ impl<'db> ForStmtDefinitionKind<'db> {
     }
 }
 
-#[derive(Clone, Debug, get_size2::GetSize)]
-pub struct ExceptHandlerDefinitionKind {
-    handler: AstNodeRef<ast::ExceptHandlerExceptHandler>,
-    is_star: bool,
-}
-
-impl ExceptHandlerDefinitionKind {
-    pub fn node<'ast>(
-        &self,
-        module: &'ast ParsedModuleRef,
-    ) -> &'ast ast::ExceptHandlerExceptHandler {
-        self.handler.node(module)
-    }
-
-    pub fn handled_exceptions<'ast>(
-        &self,
-        module: &'ast ParsedModuleRef,
-    ) -> Option<&'ast ast::Expr> {
-        self.node(module).type_.as_deref()
-    }
-
-    pub fn is_star(&self) -> bool {
-        self.is_star
-    }
-}
-
 /// Definition kind for a loop header entry.
 #[derive(Clone, Debug, get_size2::GetSize)]
 pub struct LoopHeaderDefinitionKind {
@@ -1884,27 +1816,15 @@ impl From<&ast::Identifier> for DefinitionNodeKey {
     }
 }
 
-impl From<&ast::ExceptHandlerExceptHandler> for DefinitionNodeKey {
-    fn from(handler: &ast::ExceptHandlerExceptHandler) -> Self {
+impl From<&ast::ExceptHandler> for DefinitionNodeKey {
+    fn from(handler: &ast::ExceptHandler) -> Self {
         Self(NodeKey::from_node(handler))
     }
 }
 
-impl From<&ast::TypeParamTypeVar> for DefinitionNodeKey {
-    fn from(value: &ast::TypeParamTypeVar) -> Self {
-        Self(NodeKey::from_node(value))
-    }
-}
-
-impl From<&ast::TypeParamParamSpec> for DefinitionNodeKey {
-    fn from(value: &ast::TypeParamParamSpec) -> Self {
-        Self(NodeKey::from_node(value))
-    }
-}
-
-impl From<&ast::TypeParamTypeVarTuple> for DefinitionNodeKey {
-    fn from(value: &ast::TypeParamTypeVarTuple) -> Self {
-        Self(NodeKey::from_node(value))
+impl From<&ast::TypeParam> for DefinitionNodeKey {
+    fn from(node: &ast::TypeParam) -> Self {
+        Self(NodeKey::from_node(node))
     }
 }
 

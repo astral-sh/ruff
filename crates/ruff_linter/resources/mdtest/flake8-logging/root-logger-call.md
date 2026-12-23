@@ -30,7 +30,6 @@ error[LOG015]: `debug()` call on root logger
   | ^^^^^^^^^^^^^^^^^^^^^^
 help: Use own logger instead
 
-
 error[LOG015]: `info()` call on root logger
  --> src/mdtest_snippet.py:6:1
   |
@@ -38,14 +37,12 @@ error[LOG015]: `info()` call on root logger
   | ^^^^^^^^^^^^^^^^^^^^^
 help: Use own logger instead
 
-
 error[LOG015]: `warn()` call on root logger
  --> src/mdtest_snippet.py:8:1
   |
 8 | logging.warn("dolor")
   | ^^^^^^^^^^^^^^^^^^^^^
 help: Use own logger instead
-
 
 error[LOG015]: `warning()` call on root logger
   --> src/mdtest_snippet.py:10:1
@@ -76,7 +73,6 @@ error[LOG015]: `error()` call on root logger
    | ^^^^^^^^^^^^^^^^^^^^^
 help: Use own logger instead
 
-
 error[LOG015]: `critical()` call on root logger
   --> src/mdtest_snippet.py:14:1
    |
@@ -84,14 +80,12 @@ error[LOG015]: `critical()` call on root logger
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Use own logger instead
 
-
 error[LOG015]: `log()` call on root logger
   --> src/mdtest_snippet.py:16:1
    |
 16 | logging.log("adipiscing")
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Use own logger instead
-
 
 error[LOG015]: `exception()` call on root logger
   --> src/mdtest_snippet.py:18:1

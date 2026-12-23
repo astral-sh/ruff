@@ -893,7 +893,6 @@ info:     └── unexpected extra parameter `oh_no`
 help: Parameter `oh_no` must have a default value
 info: Expected signature `def __iter__(self): ...`
 
-
 error[unsound-yield]: Unsound `yield from`
   --> src/mdtest_snippet.py:14:16
    |

@@ -60,7 +60,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `FSHook` from `
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.hooks.package_index.PackageIndexHook` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:15:1
    |
@@ -78,7 +77,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `PackageIndexHo
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.hooks.subprocess.SubprocessHook` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:17:1
    |
@@ -95,7 +93,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `SubprocessHook
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.operators.bash.BashOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:20:1
@@ -115,7 +112,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `BashOperator` 
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.operators.datetime.BranchDateTimeOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:22:1
    |
@@ -133,7 +129,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `BranchDateTime
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.operators.trigger_dagrun.TriggerDagRunOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:24:1
    |
@@ -147,7 +142,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `TriggerDagRunO
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.operators.empty.EmptyOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:26:1
@@ -164,7 +158,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `EmptyOperator`
 11 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.operators.latest_only.LatestOnlyOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:29:1
@@ -227,7 +220,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `BranchPythonOp
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.operators.python.PythonOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:43:1
    |
@@ -244,7 +236,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `PythonOperator
 39 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.operators.python.PythonVirtualenvOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:45:1
@@ -264,7 +255,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `PythonVirtuale
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.operators.python.ShortCircuitOperator` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:47:1
    |
@@ -282,7 +272,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `ShortCircuitOp
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.sensors.bash.BashSensor` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:50:1
    |
@@ -297,7 +286,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `BashSensor` fr
 39 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.sensors.date_time.DateTimeSensor` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:52:1
@@ -364,7 +352,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `DateTimeSensor
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.sensors.external_task.ExternalTaskMarker` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:72:1
    |
@@ -383,7 +370,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `ExternalTaskMa
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.sensors.external_task.ExternalTaskSensor` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:74:1
    |
@@ -401,7 +387,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `ExternalTaskSe
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.sensors.filesystem.FileSensor` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:76:1
    |
@@ -416,7 +401,6 @@ help: Install `apache-airflow-providers-standard>=0.0.2` and use `FileSensor` fr
 60 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.sensors.python.PythonSensor` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:78:1
@@ -464,7 +448,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `TimeSensor` fr
 84 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.sensors.time_sensor.TimeSensorAsync` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
   --> src/mdtest_snippet.py:88:1
@@ -537,7 +520,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `TimeDeltaSenso
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.sensors.time_delta.TimeDeltaSensorAsync` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:108:1
     |
@@ -554,7 +536,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `TimeDeltaSenso
 104 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.sensors.weekday.DayOfWeekSensor` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:110:1
@@ -573,7 +554,6 @@ help: Install `apache-airflow-providers-standard>=0.0.1` and use `DayOfWeekSenso
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.triggers.external_task.DagStateTrigger` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:112:1
     |
@@ -591,7 +571,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `DagStateTrigge
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.triggers.external_task.WorkflowTrigger` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:114:1
     |
@@ -608,7 +587,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `WorkflowTrigge
 104 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.triggers.file.FileTrigger` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:116:1
@@ -628,7 +606,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `FileTrigger` f
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[AIR312]: `airflow.triggers.temporal.DateTimeTrigger` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:118:1
     |
@@ -644,7 +621,6 @@ help: Install `apache-airflow-providers-standard>=0.0.3` and use `DateTimeTrigge
 104 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[AIR312]: `airflow.triggers.temporal.TimeDeltaTrigger` is deprecated and moved into `standard` provider in Airflow 3.0; It still works in Airflow 3.0 but is expected to be removed in a future version.
    --> src/mdtest_snippet.py:120:1

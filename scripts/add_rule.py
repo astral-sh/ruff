@@ -8,7 +8,6 @@
 # no-build = true
 # exclude-newer = "P7D"
 # require-build-hashes = true
-# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 """Generate boilerplate for a new rule.
@@ -237,7 +236,6 @@ if __name__ == "__main__":
             "complexity",
             "performance",
             "style",
-            "security",
             "formatting",
             "pedantic",
             "restriction",

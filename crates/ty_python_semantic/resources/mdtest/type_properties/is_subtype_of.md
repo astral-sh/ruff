@@ -157,6 +157,7 @@ static_assert(is_subtype_of(NonEmptyRange, range))
 ## Heterogeneous tuple types
 
 ```py
+from typing import Any, Sized
 from ty_extensions import static_assert
 from ty_extensions._internal import is_subtype_of
 
@@ -171,16 +172,19 @@ static_assert(is_subtype_of(B2, A2))
 
 # Zero-element tuples
 static_assert(is_subtype_of(tuple[()], tuple[()]))
+static_assert(is_subtype_of(tuple[()], Sized))
 static_assert(not is_subtype_of(tuple[()], tuple[Unrelated]))
 
 # One-element tuples
 static_assert(is_subtype_of(tuple[B1], tuple[A1]))
+static_assert(is_subtype_of(tuple[Any], Sized))
 static_assert(not is_subtype_of(tuple[B1], tuple[Unrelated]))
 static_assert(not is_subtype_of(tuple[B1], tuple[()]))
 static_assert(not is_subtype_of(tuple[B1], tuple[A1, Unrelated]))
 
 # Two-element tuples
 static_assert(is_subtype_of(tuple[B1, B2], tuple[A1, A2]))
+static_assert(is_subtype_of(tuple[Any, Any], Sized))
 static_assert(not is_subtype_of(tuple[B1, B2], tuple[Unrelated, A2]))
 static_assert(not is_subtype_of(tuple[B1, B2], tuple[A1, Unrelated]))
 static_assert(not is_subtype_of(tuple[B1, B2], tuple[Unrelated, Unrelated]))
@@ -377,7 +381,9 @@ static_assert(not is_subtype_of(tuple[Any, ...], tuple[int, ...]))
 static_assert(not is_subtype_of(tuple[Any, ...], tuple[int]))
 static_assert(not is_subtype_of(tuple[Any, ...], tuple[int, int]))
 static_assert(is_subtype_of(tuple[Any, ...], tuple[object, ...]))
-static_assert(is_subtype_of(tuple[Never, ...], tuple[Any, ...]))
+static_assert(not is_subtype_of(tuple[Never, ...], tuple[Any, ...]))
+static_assert(not is_subtype_of(tuple[()], tuple[Any, ...]))
+static_assert(not is_subtype_of(tuple[Never], tuple[Any, ...]))
 ```
 
 Same applies when `tuple[Any, ...]` is unpacked into a mixed tuple.

@@ -932,7 +932,7 @@ pub struct ProjectManagerOptions {
     /// - With `"uv"`, ty uses [uv](https://docs.astral.sh/uv/) to discover the workspace root,
     ///   Python environment, and dependency metadata. The environment must already be synchronized;
     ///   ty does not install project dependencies. uv may update the lockfile. This requires
-    ///   uv 0.12.3 or newer.
+    ///   uv 0.13.2 or newer.
     ///
     /// An explicit `TY_UV` takes precedence over this setting. If your editor marks the workspace
     /// as untrusted, ty discovers the project without running uv.
@@ -952,7 +952,7 @@ pub struct ProjectManagerOptions {
     ///   Install any third-party packages the script needs in that environment.
     /// - With `"uv"`, each script gets its own Python environment. ty uses
     ///   [uv](https://docs.astral.sh/uv/) to install the script's declared dependencies there
-    ///   and resolves imports from that environment. This requires uv 0.12.3 or newer.
+    ///   and resolves imports from that environment. This requires uv 0.13.2 or newer.
     ///
     /// If a script has an inline `[tool.ty]` table, its `project-manager.script` setting
     /// takes precedence. Otherwise, the script inherits the project's value.
@@ -1191,8 +1191,9 @@ pub struct SrcOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub respect_ignore_files: Option<bool>,
 
-    /// Whether to exclude files containing PEP 723 inline script metadata unless they are
-    /// explicitly passed on the command line.
+    /// Whether to exclude files containing PEP 723 inline script metadata.
+    ///
+    /// ty checks scripts passed explicitly on the command line unless you use `--force-exclude`.
     #[option(
         default = r#"false"#,
         value_type = r#"bool"#,
@@ -1221,8 +1222,8 @@ pub struct SrcOptions {
     /// - A bracket expression matches one byte from a set or range. For example, `[abc]` matches
     ///   `a`, `b`, or `c`, and `[0-9]` matches an ASCII digit. An unclosed bracket is invalid.
     ///
-    /// All paths are anchored relative to the project root (`src` only
-    /// matches `<project_root>/src` and not `<project_root>/test/src`).
+    /// Relative patterns start at the project root. `src` matches only `<project_root>/src`,
+    /// while `**/src` matches at any depth. A leading `/`, as in `/src`, denotes an absolute path.
     ///
     /// `exclude` takes precedence over `include`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1256,9 +1257,8 @@ pub struct SrcOptions {
     ///   `a`, `b`, or `c`, and `[0-9]` matches an ASCII digit. An unclosed bracket is invalid.
     /// - `!pattern` negates a pattern (undoes the exclusion of files that would otherwise be excluded)
     ///
-    /// All paths are anchored relative to the project root (`src` only
-    /// matches `<project_root>/src` and not `<project_root>/test/src`).
-    /// To exclude any directory or file named `src`, use `**/src` instead.
+    /// Relative patterns start at the project root. `src` matches only `<project_root>/src`,
+    /// while `**/src` matches at any depth. A leading `/`, as in `/src`, denotes an absolute path.
     ///
     /// By default, ty excludes commonly ignored directories:
     ///
@@ -1467,7 +1467,10 @@ fn build_include_filter(
     use crate::glob::{IncludeFilterBuilder, PortableGlobPattern};
 
     let system = db.system();
-    let mut includes = IncludeFilterBuilder::new();
+    let mut includes = match context {
+        GlobFilterContext::SrcRoot => IncludeFilterBuilder::new(),
+        GlobFilterContext::Overrides => IncludeFilterBuilder::files_only(),
+    };
 
     if let Some(include_patterns) = include_patterns {
         if include_patterns.is_empty() {
@@ -1785,9 +1788,6 @@ pub struct AnalysisOptions {
     /// Enabling return type inference will never override explicit return type annotations.
     /// Lambda functions are not affected by this setting and their return type will always
     /// be inferred.
-    ///
-    /// Return types for generator functions and asynchronous functions are currently not
-    /// inferred, but we plan to change this soon.
     ///
     /// Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
     /// inference.

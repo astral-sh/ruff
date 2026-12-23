@@ -65,7 +65,6 @@ error[PLR0917]: Too many positional parameters (6 > 5)
 21 | def f(x, y, z, /, u, v, w):  # Too many positional arguments (6 > 5)
    |     ^
 
-
 error[PLR0917]: Too many positional parameters (6 > 5)
   --> src/mdtest_snippet.py:30:5
    |

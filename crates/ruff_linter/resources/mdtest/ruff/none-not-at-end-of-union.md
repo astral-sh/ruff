@@ -79,7 +79,6 @@ help: Move `None` to the end of the type union
 3 |     ...
   |
 
-
 error[RUF036]: `None` not at the end of the type union.
  --> src/mdtest_snippet.py:7:21
   |
@@ -186,14 +185,12 @@ help: Move `None` to the end of the type union
 6 |     ...
   |
 
-
 error[RUF036]: `None` not at the end of the type union.
   --> src/mdtest_snippet.py:15:16
    |
 15 | def func3(arg: None | None | int):
    |                ^^^^^^^^^^^^^^^^^
 help: Move `None` to the end of the type union
-
 
 error[RUF036]: `None` not at the end of the type union.
   --> src/mdtest_snippet.py:20:16
@@ -207,7 +204,6 @@ help: Move `None` to the end of the type union
 20 + def func4(arg: U[int, None]):
 21 |     ...
    |
-
 
 error[RUF036]: `None` not at the end of the type union.
   --> src/mdtest_snippet.py:30:16
@@ -275,14 +271,12 @@ help: Move `None` to the end of the type union
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF036]: `None` not at the end of the type union.
   --> src/mdtest_snippet.py:44:14
    |
 44 | def func8(x: None | U[None, int]):
    |              ^^^^^^^^^^^^^^^^^^^
 help: Move `None` to the end of the type union
-
 
 error[RUF036]: `None` not at the end of the type union.
   --> src/mdtest_snippet.py:49:15

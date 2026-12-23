@@ -645,7 +645,6 @@ def f():
     try: return 1
         # snapshot: useless-finally
     finally: pass
-
 ```
 
 <!-- fmt:on -->

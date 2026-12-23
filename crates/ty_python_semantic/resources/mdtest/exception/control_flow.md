@@ -1285,7 +1285,7 @@ async def async_comprehension_assignment(values: AsyncIterable[int], awaitable: 
 
 ## Exceptions passing through a `finally` clause
 
-An outer handler includes assignments from an intervening `finally` clause:
+An exception reaches an outer handler only after the intervening `finally` clause has run:
 
 ```py
 state = 0
@@ -1296,7 +1296,7 @@ try:
     finally:
         state = 2
 except ValueError:
-    reveal_type(state)  # revealed: Literal[1, 2]
+    reveal_type(state)  # revealed: Literal[2]
 ```
 
 Cleanup also runs before an exception escapes an inner handler for a different exception type:
@@ -1312,10 +1312,11 @@ try:
     finally:
         state = 2
 except ValueError:
-    reveal_type(state)  # revealed: Literal[1, 2]
+    reveal_type(state)  # revealed: Literal[2]
 ```
 
-An exception path must not contaminate the normal continuation after cleanup:
+If the call raises, the outer handler sees the old value. The `else` suite runs only if the call
+returned and the assignment succeeded:
 
 ```py
 def may_raise() -> None: ...
@@ -1327,10 +1328,28 @@ try:
         state = 1
     finally:
         pass
-
-    reveal_type(state)  # revealed: Literal[1]
 except:
-    pass
+    reveal_type(state)  # revealed: Literal[0]
+else:
+    reveal_type(state)  # revealed: Literal[1]
+```
+
+A conditional assignment in `finally` can replace the value on either path:
+
+```py
+def conditional_cleanup(replace: bool) -> None:
+    state = "before"
+    try:
+        try:
+            may_raise()
+            state = "after"
+        finally:
+            if replace is True:
+                state = "cleaned"
+    except:
+        reveal_type(state)  # revealed: Literal["before", "cleaned"]
+    else:
+        reveal_type(state)  # revealed: Literal["after", "cleaned"]
 ```
 
 Cleanup remains visible when earlier and later calls share the same exception checkpoint:
@@ -1639,9 +1658,6 @@ we reach the final `reveal_type` call, unlike the state when we're visiting the 
 know that the `try`-block suite ran to completion. This means that there are fewer possible states
 at this point than there were when we were inside the `finally` block.
 
-(Our current model does *not* correctly infer the types *inside* `finally` suites, however; this is
-still a TODO item for us.)
-
 ```py
 x = 1
 
@@ -1650,17 +1666,54 @@ try:
     x = could_raise_returns_str()
     reveal_type(x)  # revealed: str
 finally:
-    # TODO: should be Literal[1] | str
-    reveal_type(x)  # revealed: str
+    copy = x
+    reveal_type(x)  # revealed: Literal[1] | str
 
 reveal_type(x)  # revealed: str
+# TODO: `copy` should also be `str` here. If we copied `1`, the exception propagates.
+reveal_type(copy)  # revealed: Literal[1] | str
+```
+
+The same distinction applies to narrowing. The assertion can fail, so `x` might be `None` inside
+`finally`, but not afterward:
+
+```py
+def check(x: int | None) -> None:
+    try:
+        assert x is not None
+    finally:
+        reveal_type(x)  # revealed: int | None
+
+    reveal_type(x)  # revealed: int
+```
+
+## Checking the result of a potentially failing assignment
+
+If `compute` raises, the guard in `finally` is necessary. Calling a method on the result without
+checking it first is only safe after the `try` statement.
+
+```toml
+[rules]
+redundant-condition-strict = "error"
+```
+
+```py
+from collections.abc import Callable
+
+def use_result(compute: Callable[[], int]) -> None:
+    value = None
+    try:
+        value = compute()
+    finally:
+        if value is None:  # ok
+            print("failed")
+        value.bit_length()  # error: [missing-union-attribute]
+    value.bit_length()  # ok
 ```
 
 ## Combining an `except` branch with a `finally` branch
 
-As previously stated, we do not yet have accurate inference for types *inside* `finally` suites.
-When we do, however, we will have to take account of the following possibilities inside `finally`
-suites:
+We take account of the following possibilities inside `finally` suites:
 
 - The `try` suite could have run to completion
 - Or we could have jumped from halfway through the `try` suite to an `except` suite, and the
@@ -1698,8 +1751,7 @@ except TypeError:
     x = could_raise_returns_C()
     reveal_type(x)  # revealed: C
 finally:
-    # TODO: should be `Literal[1] | A | B | C`
-    reveal_type(x)  # revealed: A | C
+    reveal_type(x)  # revealed: Literal[1] | A | B | C
     x = 2
     reveal_type(x)  # revealed: Literal[2]
 
@@ -1726,10 +1778,40 @@ except TypeError:
     x = could_raise_returns_C()
     reveal_type(x)  # revealed: C
 finally:
-    # TODO: should be `Literal[1] | A | B | C`
-    reveal_type(x)  # revealed: A | C
+    reveal_type(x)  # revealed: Literal[1] | A | B | C
 
 reveal_type(x)  # revealed: A | C
+```
+
+A bare handler catches every exception from the `try` suite, so `x` cannot still be `1` when
+`finally` runs:
+
+```py
+x = 1
+try:
+    x = could_raise_returns_A()
+except:
+    x = 2
+finally:
+    reveal_type(x)  # revealed: A | Literal[2]
+```
+
+If the handler re-raises, `finally` sees its assignment to `failure`, but the exception name `exc`
+has already been cleared. Only the normal path reaches the last `reveal_type`:
+
+```py
+failure = None
+try:
+    could_raise_returns_A()
+except Exception as exc:
+    failure = exc
+    raise
+finally:
+    reveal_type(failure)  # revealed: None | Exception
+    if failure is not None:
+        print(exc)  # error: [unresolved-reference]
+
+reveal_type(failure)  # revealed: None
 ```
 
 An example with multiple `except` branches and a `finally` branch:
@@ -1763,8 +1845,7 @@ except ValueError:
     x = could_raise_returns_E()
     reveal_type(x)  # revealed: E
 finally:
-    # TODO: should be `Literal[1] | A | B | C | D | E`
-    reveal_type(x)  # revealed: A | C | E
+    reveal_type(x)  # revealed: Literal[1] | A | B | C | D | E
 
 reveal_type(x)  # revealed: A | C | E
 ```
@@ -1816,8 +1897,7 @@ else:
     x = could_raise_returns_E()
     reveal_type(x)  # revealed: E
 finally:
-    # TODO: should be `Literal[1] | A | B | C | D | E`
-    reveal_type(x)  # revealed: C | E
+    reveal_type(x)  # revealed: Literal[1] | A | B | C | D | E
 
 reveal_type(x)  # revealed: C | E
 ```
@@ -1859,18 +1939,16 @@ else:
     x = could_raise_returns_G()
     reveal_type(x)  # revealed: G
 finally:
-    # TODO: should be `Literal[1] | A | B | C | D | E | F | G`
-    reveal_type(x)  # revealed: C | E | G
+    reveal_type(x)  # revealed: Literal[1] | A | B | C | D | E | F | G
 
 reveal_type(x)  # revealed: C | E | G
 ```
 
 ## Nested `try`/`except` blocks
 
-A checkpoint in a nested `try` suite propagates to both the nested and enclosing handlers unless the
-nested statement has a bare handler. Checkpoints in its `except`, `else`, and `finally` suites
-propagate only to the enclosing handler, because exceptions raised there are not handled by the same
-`try` statement.
+An exception escaping the inner `try`, `except`, or `else` suite passes through the inner `finally`
+before reaching the outer handler. The outer handler can also catch exceptions raised in `finally`
+itself, including by the first `reveal_type` call before `x` is reassigned:
 
 ```py
 class A: ...
@@ -1944,8 +2022,7 @@ try:
         x = could_raise_returns_G()
         reveal_type(x)  # revealed: G
     finally:
-        # TODO: should be `Literal[1] | A | B | C | D | E | F | G`
-        reveal_type(x)  # revealed: C | E | G
+        reveal_type(x)  # revealed: Literal[1] | A | B | C | D | E | F | G
         x = 2
         reveal_type(x)  # revealed: Literal[2]
     reveal_type(x)  # revealed: Literal[2]
@@ -1962,8 +2039,7 @@ else:
     x = could_raise_returns_K()
     reveal_type(x)  # revealed: K
 finally:
-    # TODO: should be `Literal[1, 2] | A | B | C | D | E | F | G | H | I | J | K`
-    reveal_type(x)  # revealed: I | K
+    reveal_type(x)  # revealed: Literal[1, 2] | A | B | C | D | E | F | G | H | I | J | K
 
 # Either one `except` branch or the `else`
 # must have been taken and completed to get here:
@@ -2014,8 +2090,7 @@ try:
             x = could_raise_returns_D()
             reveal_type(x)  # revealed: D
         finally:
-            # TODO: should be `A | B | C | D`
-            reveal_type(x)  # revealed: B | D
+            reveal_type(x)  # revealed: A | B | C | D
         reveal_type(x)  # revealed: B | D
     x = foo
     reveal_type(x)  # revealed: def foo(param=...) -> Unknown
@@ -2029,8 +2104,7 @@ except:
     x = Bar
     reveal_type(x)  # revealed: <class 'Bar'>
 finally:
-    # TODO: should be `Literal[1] | <class 'foo'> | <class 'Bar'>`
-    reveal_type(x)  # revealed: (def foo(param=...) -> Unknown) | <class 'Bar'>
+    reveal_type(x)  # revealed: Literal[1] | (def foo(param=...) -> Unknown) | <class 'Bar'>
 
 reveal_type(x)  # revealed: (def foo(param=...) -> Unknown) | <class 'Bar'>
 ```

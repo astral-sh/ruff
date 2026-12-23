@@ -11,7 +11,9 @@ use ty_project::metadata::python_version::SupportedPythonVersion;
 
 mod ty_shared;
 
-use ty_shared::{Case, setup_micro_case, setup_micro_case_inner, setup_rayon};
+use ty_shared::{
+    Case, MicroCaseOptions, setup_micro_case, setup_micro_case_with_options, setup_rayon,
+};
 
 fn setup_micro_case_venv(name: &str, dependencies: &[&str]) -> PathBuf {
     let cache_dir = get_project_cache_dir(name).expect("Failed to get cache directory");
@@ -264,6 +266,62 @@ fn benchmark_overlapping_upper_bounds(criterion: &mut Criterion) {
     );
 }
 
+/// Comparing the two bounds on `X` requires `Letters ≤ A | B`. Projecting out the
+/// callback's local type variables can enumerate every partition of the literals.
+fn benchmark_project_callback_union(criterion: &mut Criterion) {
+    setup_rayon();
+
+    let common = r#"
+        from typing import Callable, Literal, Protocol, assert_type
+
+        type Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k",
+                               "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v"]
+
+        def identity[T](x: T) -> T:
+            return x
+    "#;
+
+    // Both A and B survive projection, so the conclusion can be kept intact.
+    let independent = r#"
+        def apply[X, A, B](
+            callback: Callable[[X], Callable[[Letters], A | B]], f: X, a: list[A], b: list[B]
+        ) -> tuple[A, B]:
+            raise NotImplementedError
+
+        def check(ints: list[int], strs: list[str]):
+            assert_type(apply(identity, identity, ints, strs), tuple[int, str])
+    "#;
+
+    // Here A belongs to the callback and must also be projected out.
+    let mixed = r#"
+        class Callback[B](Protocol):
+            def __call__[A](self, x: Letters, y: A, z: B, /) -> A | B: ...
+
+        def first[T](x: T, y: object, z: object) -> T:
+            return x
+
+        def apply[X, B](callback: Callable[[X], Callback[B]], f: X, b: list[B]) -> B:
+            raise NotImplementedError
+
+        def check(strs: list[str]):
+            assert_type(apply(identity, first, strs), str)
+    "#;
+
+    for (name, case) in [
+        ("project_callback_union", independent),
+        ("project_callback_union_mixed", mixed),
+    ] {
+        let code = format!("{common}{case}");
+        criterion.bench_function(&format!("ty_micro[{name}]"), |b| {
+            b.iter_batched_ref(
+                || setup_micro_case(&code),
+                |Case { db }| assert_eq!(db.check().len(), 0),
+                BatchSize::SmallInput,
+            );
+        });
+    }
+}
+
 /// Bokeh's constructor combines a large literal alias with `str` in its receiver (ty#5046).
 fn benchmark_constructor_literal_alias(criterion: &mut Criterion) {
     setup_rayon();
@@ -302,6 +360,40 @@ fn benchmark_constructor_literal_alias(criterion: &mut Criterion) {
             },
         );
     }
+}
+
+/// Bokeh's getter and setter infer overlapping bounds for the same marker literals.
+/// Reordering one sequent conclusion to match another can separate the two alternatives
+/// for each literal, growing a linear diagram exponentially.
+fn benchmark_overlapping_constructor_bounds(criterion: &mut Criterion) {
+    setup_rayon();
+
+    let markers = (0..28).map(|i| format!("'marker{i}'")).join(", ");
+    let code = format!(
+        r#"
+        from typing import Literal, assert_type
+
+        type Marker = Literal[{markers}]
+
+        class Either[G, S]:
+            get: G
+            set: S
+
+            def __init__[G1, S1, G2, S2](
+                self: "Either[G1 | G2, S1 | S2]", x: "type[Either[G1, S1]]", y: "Either[G2, S2]"
+            ) -> None: ...
+
+        def check(markers: type[Either[Marker, Marker]], strings: Either[str, str]):
+            assert_type(Either(markers, strings), Either[Marker | str, str])
+        "#
+    );
+    criterion.bench_function("ty_micro[constructor_literal_alias/overlapping_28]", |b| {
+        b.iter_batched_ref(
+            || setup_micro_case(&code),
+            |Case { db }| assert_eq!(db.check().len(), 0),
+            BatchSize::SmallInput,
+        );
+    });
 }
 
 /// Bokeh calls `super().__init__()` on a receiver with a large union of literals (ty#5063).
@@ -470,6 +562,47 @@ fn benchmark_many_upper_bound_callbacks(criterion: &mut Criterion) {
     });
 }
 
+/// Each identity callback relates its input to its output, but the callbacks are independent
+/// of one another and of `W`. Taking the Cartesian product of their declared choices gives
+/// 64, 256, and 1,024 combinations for three, four, and five callbacks respectively.
+fn benchmark_independent_constrained_callbacks(criterion: &mut Criterion) {
+    setup_rayon();
+
+    for callbacks in 3..=5 {
+        let typevars = (0..callbacks)
+            .map(|i| format!("T{i}: (int, str, bytes, tuple[()]), R{i}"))
+            .join(", ");
+        let parameters = (0..callbacks)
+            .map(|i| format!("cb{i}: Callable[[T{i}], R{i}]"))
+            .join(", ");
+        let arguments = std::iter::repeat_n("identity", callbacks).join(", ");
+        let code = format!(
+            "
+            from collections.abc import Callable
+
+            def identity[T](x: T) -> T:
+                return x
+
+            def wrap[W, {typevars}](x: W, {parameters}) -> W:
+                return x
+
+            wrap(42, {arguments})
+            "
+        );
+
+        criterion.bench_function(
+            &format!("ty_micro[independent_constrained_callbacks/{callbacks}]"),
+            |b| {
+                b.iter_batched_ref(
+                    || setup_micro_case(&code),
+                    |Case { db }| assert_eq!(db.check().len(), 0),
+                    BatchSize::SmallInput,
+                );
+            },
+        );
+    }
+}
+
 /// Matching a tuple against `T | tuple[T]` makes either the tuple or its element a lower bound
 /// for `T`. Both violate the declared bound, and each union member doubles the number of paths.
 fn benchmark_incompatible_lower_bound_alternatives(criterion: &mut Criterion) {
@@ -628,6 +761,10 @@ def check[T: tuple[Any]]() -> None:
 fn benchmark_pandas_tdd(criterion: &mut Criterion) {
     setup_rayon();
     let venv_path = setup_micro_case_venv("pandas_tdd", &["pandas-stubs"]);
+    let options = MicroCaseOptions {
+        venv_path: Some(&venv_path),
+        ..MicroCaseOptions::default()
+    };
     let code = r#"
         import pandas as pd
 
@@ -643,7 +780,7 @@ fn benchmark_pandas_tdd(criterion: &mut Criterion) {
     // This example was reported in https://github.com/astral-sh/ty/issues/3039.
     criterion.bench_function("ty_micro[pandas_tdd]", |b| {
         b.iter_batched_ref(
-            || setup_micro_case_inner(code, Some(&venv_path)),
+            || setup_micro_case_with_options(code, &options),
             |case| {
                 let Case { db } = case;
                 let result = db.check();
@@ -1250,11 +1387,14 @@ criterion_group!(
     benchmark_bottom_and_top_signature_comparisons,
     benchmark_factored_upper_bounds,
     benchmark_overlapping_upper_bounds,
+    benchmark_project_callback_union,
     benchmark_constructor_literal_alias,
+    benchmark_overlapping_constructor_bounds,
     benchmark_overloaded_constructor_receiver,
     benchmark_constructor_union_specialization,
     benchmark_counterexample_behind_implied_bound,
     benchmark_many_upper_bound_callbacks,
+    benchmark_independent_constrained_callbacks,
     benchmark_incompatible_lower_bound_alternatives,
     benchmark_string_or_sequence_inference,
     benchmark_long_valid_bound_prefix,

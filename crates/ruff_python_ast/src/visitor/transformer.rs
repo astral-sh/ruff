@@ -2,8 +2,7 @@ use crate::{
     self as ast, Alias, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
     ElifElseClause, ExceptHandler, Expr, ExprContext, FString, InterpolatedStringElement, Keyword,
     MatchCase, Operator, Parameter, Parameters, Pattern, PatternArguments, PatternKeyword, Stmt,
-    StringLiteral, TString, TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple,
-    TypeParams, UnaryOp, WithItem,
+    StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
 };
 
 /// A trait for transforming ASTs. Visits all nodes in the AST recursively in evaluation-order.
@@ -290,7 +289,6 @@ pub fn walk_stmt<V: Transformer + ?Sized>(visitor: &V, stmt: &mut Stmt) {
             handlers,
             orelse,
             finalbody,
-            is_star: _,
             range: _,
             node_index: _,
         }) => {
@@ -638,14 +636,10 @@ pub fn walk_except_handler<V: Transformer + ?Sized>(
     visitor: &V,
     except_handler: &mut ExceptHandler,
 ) {
-    match except_handler {
-        ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { type_, body, .. }) => {
-            if let Some(expr) = type_ {
-                visitor.visit_expr(expr);
-            }
-            visitor.visit_body(body);
-        }
+    if let Some(expr) = &mut except_handler.type_ {
+        visitor.visit_expr(expr);
     }
+    visitor.visit_body(&mut except_handler.body);
 }
 
 pub fn walk_arguments<V: Transformer + ?Sized>(visitor: &V, arguments: &mut Arguments) {
@@ -719,41 +713,19 @@ pub fn walk_type_params<V: Transformer + ?Sized>(visitor: &V, type_params: &mut 
 }
 
 pub fn walk_type_param<V: Transformer + ?Sized>(visitor: &V, type_param: &mut TypeParam) {
-    match type_param {
-        TypeParam::TypeVar(TypeParamTypeVar {
-            bound,
-            default,
-            name: _,
-            range: _,
-            node_index: _,
-        }) => {
-            if let Some(expr) = bound {
-                visitor.visit_expr(expr);
-            }
-            if let Some(expr) = default {
-                visitor.visit_expr(expr);
-            }
-        }
-        TypeParam::TypeVarTuple(TypeParamTypeVarTuple {
-            default,
-            name: _,
-            range: _,
-            node_index: _,
-        }) => {
-            if let Some(expr) = default {
-                visitor.visit_expr(expr);
-            }
-        }
-        TypeParam::ParamSpec(TypeParamParamSpec {
-            default,
-            name: _,
-            range: _,
-            node_index: _,
-        }) => {
-            if let Some(expr) = default {
-                visitor.visit_expr(expr);
-            }
-        }
+    let TypeParam {
+        range: _,
+        node_index: _,
+        kind: _,
+        name: _,
+        bound,
+        default,
+    } = type_param;
+    if let Some(expr) = bound {
+        visitor.visit_expr(expr);
+    }
+    if let Some(expr) = default {
+        visitor.visit_expr(expr);
     }
 }
 
@@ -776,12 +748,17 @@ pub fn walk_pattern<V: Transformer + ?Sized>(visitor: &V, pattern: &mut Pattern)
                 visitor.visit_pattern(pattern);
             }
         }
-        Pattern::MatchMapping(ast::PatternMatchMapping { keys, patterns, .. }) => {
-            for expr in keys {
-                visitor.visit_expr(expr);
+        Pattern::MatchMapping(ast::PatternMatchMapping { items, .. }) => {
+            // CPython evaluates all keys in a mapping pattern before matching any of its values.
+            for item in items.iter_mut() {
+                if let ast::MappingPatternItem::KeyPatternPair { key, .. } = item {
+                    visitor.visit_expr(key);
+                }
             }
-            for pattern in patterns {
-                visitor.visit_pattern(pattern);
+            for item in items {
+                if let ast::MappingPatternItem::KeyPatternPair { pattern, .. } = item {
+                    visitor.visit_pattern(pattern);
+                }
             }
         }
         Pattern::MatchClass(ast::PatternMatchClass { cls, arguments, .. }) => {
@@ -806,11 +783,11 @@ pub fn walk_pattern_arguments<V: Transformer + ?Sized>(
     visitor: &V,
     pattern_arguments: &mut PatternArguments,
 ) {
-    for pattern in &mut pattern_arguments.patterns {
-        visitor.visit_pattern(pattern);
-    }
-    for keyword in &mut pattern_arguments.keywords {
-        visitor.visit_pattern_keyword(keyword);
+    for item in &mut pattern_arguments.items {
+        match item {
+            ast::PatternOrKeyword::Pattern(pattern) => visitor.visit_pattern(pattern),
+            ast::PatternOrKeyword::Keyword(keyword) => visitor.visit_pattern_keyword(keyword),
+        }
     }
 }
 

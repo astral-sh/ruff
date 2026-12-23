@@ -7,19 +7,17 @@
 //! - [_Reachability constraints_][crate::reachability_constraints] determine the
 //!   static reachability of a binding, and the reachability of a statement or expression.
 
-use crate::Program;
 use ruff_db::PythonFile;
 use ruff_db::files::File;
 use ruff_index::{FrozenIndexVec, Idx, IndexVec};
 use ruff_python_ast::{self as ast, Singleton, name::Name};
 
-use crate::ProgramFile;
 use crate::ast_ids::ExpressionNodeKey;
 use crate::db::Db;
 use crate::expression::Expression;
-use crate::reachability_constraints::ScopedReachabilityConstraintId;
 use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
+use crate::{LoopHeaderId, Program, ProgramFile};
 
 // A scoped identifier for each `Predicate` in a scope.
 #[derive(Clone, Debug, Copy, PartialOrd, Ord, PartialEq, Eq, Hash, get_size2::GetSize)]
@@ -101,6 +99,23 @@ impl PredicateOrLiteral<'_> {
     }
 }
 
+/// The inference key for the first evaluation of a `while` condition.
+///
+/// On the first test, assignments from previous iterations of this loop can't reach the
+/// condition. The header identifies which loop's bindings to exclude in a nested loop.
+/// Pairing the [`Expression`] with its header lets us cache the first test separately from
+/// inference across all iterations without storing a header ID on every expression.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+pub struct WhileConditionOnEntry<'db> {
+    #[returns(copy)]
+    pub expression: Expression<'db>,
+    #[returns(copy)]
+    pub header: LoopHeaderId,
+}
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for WhileConditionOnEntry<'_> {}
+
 /// A call-completion query key owned by the semantic index that creates its expressions.
 ///
 /// Creating it while building predicates lets cached queries use its ID directly, without looking
@@ -165,6 +180,9 @@ impl<'ast> StatementCall<'ast> {
 pub enum PredicateNode<'db> {
     /// The truthiness of an expression in its evaluation context.
     Expression(Expression<'db>),
+    /// Whether the loop body is reachable on the first test. Narrowing uses the ordinary
+    /// predicate because the body can see different values on later iterations.
+    WhileConditionOnEntry(WhileConditionOnEntry<'db>),
     /// Whether a context manager's exit return type allows an exception to be suppressed.
     ///
     /// Resolved during type inference because the context manager's type is unavailable during
@@ -172,15 +190,6 @@ pub enum PredicateNode<'db> {
     ContextManagerSuppresses {
         expression: Expression<'db>,
         is_async: bool,
-    },
-    /// Whether semantic evaluation rules out every normal entry into a `finally` suite.
-    ///
-    /// The continuation is captured before constructing this predicate, so its constraint cannot
-    /// depend on the predicate itself. Deferring evaluation preserves terminal cleanup paths when
-    /// a context manager's suppression behavior is unavailable during semantic indexing.
-    FinallyNormalPathImpossible {
-        scope: ScopeId<'db>,
-        continuation: ScopedReachabilityConstraintId,
     },
     /// These predicates are recorded for statements with call expressions. As part of
     /// reachability constraints, they are used to determine whether control flow can
@@ -206,12 +215,28 @@ pub enum PredicateNode<'db> {
     /// semantically during type checking, so calls to a shadowed `range` remain ambiguous.
     IsNonEmptyIterable(Expression<'db>),
     Pattern(PatternPredicate<'db>),
-    /// Whether control flow takes one branch of an OR pattern instead of its remaining
-    /// alternatives. The selected branch is unknown, but recording a predicate and its negation
-    /// preserves the fact that exactly one branch is taken.
-    OrPatternAlternative(ScopeId<'db>),
+    /// An unknown choice between mutually exclusive paths, such as alternatives of an OR
+    /// pattern or different entries into a `finally` suite. A fresh predicate and its negation
+    /// distinguish the paths without requiring a Python expression to test.
+    FlowAlternative(ScopeId<'db>),
     SubjectElementPattern(SubjectElementPatternPredicate<'db>),
     StarImportPlaceholder(StarImportPlaceholderPredicate<'db>),
+}
+
+impl<'db> PredicateNode<'db> {
+    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+        match self {
+            Self::Expression(expression)
+            | Self::ContextManagerSuppresses { expression, .. }
+            | Self::IsNonEmptyIterable(expression) => expression.scope(db),
+            Self::WhileConditionOnEntry(entry) => entry.expression(db).scope(db),
+            Self::IsNonTerminalCall(call) => call.callable(db).scope(db),
+            Self::Pattern(pattern) => pattern.scope(db),
+            Self::FlowAlternative(scope) => scope,
+            Self::SubjectElementPattern(element) => element.pattern.scope(db),
+            Self::StarImportPlaceholder(predicate) => predicate.import.scope(db),
+        }
+    }
 }
 
 /// A pattern predicate applied to one expression in a sequence-display subject.
@@ -303,7 +328,9 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
-#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+// Print only the Salsa handle. Following all the links would print the same cases over and over.
+#[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
+#[derive(Debug)]
 pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub program_file: ProgramFile<'db>,
@@ -320,9 +347,17 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub guard: Option<Expression<'db>>,
 
-    /// A reference to the pattern of the previous match case
-    #[returns(as_deref)]
-    pub previous_predicate: Option<Box<PatternPredicate<'db>>>,
+    /// The preceding case in the same match.
+    #[returns(copy)]
+    pub previous_predicate: Option<PatternPredicate<'db>>,
+
+    /// The checkpoint for binding inference never skips the input to a capture.
+    #[returns(copy)]
+    pub binding_checkpoint: Option<PatternPredicate<'db>>,
+
+    /// Reachability uses the expanded subject and can cache across captures.
+    #[returns(copy)]
+    pub reachability_checkpoint: Option<PatternPredicate<'db>>,
 }
 
 // The Salsa heap is tracked separately.

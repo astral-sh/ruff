@@ -10,7 +10,7 @@ python-version = "3.12"
 Many items that are callable can also be generic. Generic functions are the most obvious example:
 
 ```py
-from typing import Callable
+from typing import Callable, Never
 from ty_extensions._internal import generic_context
 
 def identity[T](t: T) -> T:
@@ -28,6 +28,12 @@ def identity2[**P, T](c: Callable[P, T]) -> Callable[P, T]:
 reveal_type(generic_context(identity2))
 # revealed: [T](t: T) -> T
 reveal_type(identity2(identity))
+
+def empty[U: Never]() -> list[U]:
+    return []
+
+reveal_type([identity, empty])  # revealed: list[([T](t: T) -> T) | ([U]() -> list[U])]
+reveal_type(identity2(empty)())  # revealed: list[Never]
 
 class CallableInstance:
     def __call__(self, value: int, /) -> str:
@@ -644,7 +650,7 @@ def consume_explicit(value: E | F) -> None: ...
 reveal_type(infer_from_consumers(consume_first, consume_second, consume_explicit))  # revealed: Unknown
 ```
 
-## Independent bounds after inference exhausts its budget
+## Argument diagnostics and the construction budget
 
 Matching each string against both `T` and `Sequence[T]` can exhaust the construction budget. The
 callback still violates the upper bound on `U` in either argument order.
@@ -661,6 +667,20 @@ def consume[T, U: int](value: T | Sequence[T], other: Callable[[], U]) -> None: 
 def check(value: Words, other: Callable[[], str]) -> None:
     consume(value=value, other=other)  # error: [invalid-argument-type] "does not satisfy upper bound `int`"
     consume(other=other, value=value)  # error: [invalid-argument-type] "does not satisfy upper bound `int`"
+```
+
+The same comparison arises when we infer the return type of `make`. Since `0` already rules out the
+call, we skip that comparison and recover `T` from `fallback`. The resulting callable doesn't accept
+strings.
+
+```py
+def make[T](values: list[T] | None, fallback: T) -> Callable[[T | Sequence[T]], T]:
+    return lambda _: fallback
+
+def check_callable(fallback: int):
+    # error: [invalid-argument-type] "Expected `list[int] | None`, found `Literal[0]`"
+    # error: [invalid-assignment] "`(int | Sequence[int], /) -> int`"
+    fn: Callable[[Words], object] = make(0, fallback)
 ```
 
 ## Narrowing negated intersection aliases
@@ -984,8 +1004,8 @@ def identity[T](value: T) -> T:
     return value
 
 identity("x")  # error: [invalid-argument-type]
-# TODO: Solve for the decorator's bounded variables and accept this call.
-identity(1)  # error: [invalid-argument-type]
+# revealed: int
+reveal_type(identity(1))
 ```
 
 ## Gradual class parameters
@@ -1661,6 +1681,96 @@ def infer_result_with_value[T, R](callback: Callable[[T], R], consumer: Callable
 def _(a: A, b: B) -> None:
     reveal_type(infer_result_with_value(identity, consume, a))  # revealed: A
     reveal_type(infer_result_with_value(identity, consume, b))  # revealed: B
+```
+
+## Inferring from a union in a callback's return type
+
+The `callback` parameter takes in a callable that can return a key and a value in either order.
+Because `list` is invariant, the argument provided for `keys` fixes a particular `K` and determines
+which order is possible.
+
+```py
+from typing import Callable
+
+def infer[K, V](callback: Callable[[tuple[int, str]], tuple[K, V] | tuple[V, K]], keys: list[K]) -> V:
+    raise NotImplementedError
+
+def keep_pair(pair: tuple[int, str]) -> tuple[int, str]:
+    return pair
+
+def check(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(keep_pair, ints))
+    # revealed: int
+    reveal_type(infer(keep_pair, strs))
+    infer(keep_pair, other)  # error: [invalid-argument-type]
+```
+
+The `identity` function returns its argument unchanged. When we use it as a callback for `infer`,
+that allows solutions that satisfy either `int ≤ K ∧ str ≤ V` or `str ≤ K ∧ int ≤ V`. We choose a
+specific solution based on the `keys` argument.
+
+```py
+def identity[T](value: T) -> T:
+    return value
+
+def check_generic(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(identity, ints))
+    # revealed: int
+    reveal_type(infer(identity, strs))
+    infer(identity, other)  # error: [invalid-argument-type]
+```
+
+The `Letters` type is a union with a large number of elements. The callback that `partition` takes
+has both a union parameter type and a union return type. Passing in `identity` as the callback links
+those two unions, producing a separate `P ≤ R` constraint for each combination of a parameter type
+element `P` and a return type element `R`. For each `P`, we need either `P ≤ K` or `P ≤ V`.
+Enumerating all combinations of those choices can exhaust our inference budget before we can infer
+specializations of `K` and `V` from the `keys` and `values` arguments.
+
+When we eliminate `identity`'s type variable `T`, we don't need to decide yet which of `K` or `V`
+each literal belongs to. We can preserve that choice for each literal independently. Once the other
+arguments fix `K` to `int` and `V` to `str`, the choice is straightforward for every literal.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]
+
+def partition[K, V](callback: Callable[[Letters], K | V], keys: list[K], values: list[V]) -> tuple[K, V]:
+    raise NotImplementedError
+
+def check_partition(ints: list[int], strs: list[str]):
+    # revealed: tuple[int, str]
+    reveal_type(partition(identity, ints, strs))
+    wrong: tuple[str, int] = partition(identity, ints, strs)  # error: [invalid-assignment]
+```
+
+## Projecting a callback's local type variable out of a union
+
+Passing `first` as the callback requires that `list[str]` be assignable to `list[A] | list[B]`.
+Because `list` is invariant, this gives us the constraint `A = str ∨ B = str`. The declared upper
+bound of `A` rules out the first alternative, so we should infer `B = str`.
+
+Unfortunately, `A` is local to the callback signature. When we eliminate it, we currently discard
+the entire disjunction, losing the information we need to infer `B`.
+
+```py
+from typing import Protocol
+
+class Callback[B](Protocol):
+    def __call__[A: int](self, x: list[str], y: A, /) -> list[A] | list[B]: ...
+
+def first[T](x: T, y: int) -> T:
+    return x
+
+def infer[B](f: Callback[B]) -> B:
+    raise NotImplementedError
+
+# TODO: revealed: str
+# revealed: Unknown
+reveal_type(infer(first))
 ```
 
 ## Type variables captured by a generic callback

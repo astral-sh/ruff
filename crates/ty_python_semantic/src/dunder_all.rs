@@ -14,8 +14,8 @@ use ty_python_core::{ProgramFile, Truthiness, semantic_index};
 /// if it contains invalid elements.
 #[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn dunder_all_names(db: &dyn Db, file: ProgramFile<'_>) -> Option<FxHashSet<Name>> {
-    if let Some(names) = static_dunder_all(db, file) {
-        return Some(names.iter().cloned().collect());
+    if let Some(exports) = static_dunder_all(db, file) {
+        return Some(exports.names.iter().cloned().collect());
     }
 
     let source_file = file.file(db);

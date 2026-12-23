@@ -1,6 +1,6 @@
 [package]
 name = "ty_python_semantic"
-version = "0.0.23"
+version = "0.0.25"
 description = "This is an internal component crate of Ruff"
 authors = { workspace = true }
 edition = { workspace = true }
@@ -56,13 +56,10 @@ tracing = { workspace = true }
 [dev-dependencies]
 ruff_db = { workspace = true, features = ["testing"] }
 test-case = { workspace = true }
-ty_test = { workspace = true }
+ty_python_core = { workspace = true, features = ["testing"] }
 ty_vendored = { workspace = true }
 
 anyhow = { workspace = true }
-camino = { workspace = true }
-datatest-stable = { workspace = true }
-glob = { workspace = true }
 indoc = { workspace = true }
 insta = { workspace = true }
 pretty_assertions = { workspace = true }
@@ -77,11 +74,6 @@ serde = [
     "ruff_python_ast/serde",
     "ty_python_core/serde",
 ]
-testing = ["ty_python_core/testing"]
-
-[[test]]
-name = "mdtest"
-harness = false
 
 [lints]
 workspace = true

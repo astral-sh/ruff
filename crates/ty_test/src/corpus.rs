@@ -1,15 +1,13 @@
-use std::fmt::Write;
-
 use anyhow::Context;
 use camino::Utf8Path;
 use mdtest::parser::MarkdownTest;
-use mdtest::{Failures, FileFailures, MarkdownEdits, TestFile, TestOutcome, attempt_test};
+use mdtest::{Fixture, TestContext, TestFile, attempt_test};
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::{DbWithWritableSystem, SystemPath};
 use ty_python_semantic::Db as _;
-use ty_python_semantic::pull_types::pull_types;
 
 use crate::db::Db;
+use crate::pull_types;
 
 /// Pull types from Ruff's embedded Python examples before checking the file, including as stubs.
 pub fn run_ruff_pull_types(
@@ -27,30 +25,21 @@ pub fn run_ruff_pull_types(
     let mut db = Db::setup();
     db.create_directory_all(root)?;
 
-    mdtest::run(
-        absolute_path,
+    let fixture = Fixture {
+        path: absolute_path,
         relative_path,
-        content,
         test_name,
-        "ty_python_semantic",
-        &suite,
-        |test, assertion, _| match run_test(&mut db, root, test) {
-            Ok(failures) if !failures.is_empty() => Err(Failures::Files(failures)),
-            Ok(_) => Ok((TestOutcome::Success, MarkdownEdits::default())),
-            Err(error) => {
-                let _ = writeln!(assertion, "{error:#}");
-                Err(Failures::Files(vec![]))
-            }
-        },
-    )
+        crate_name: "ty_python_semantic",
+    };
+    suite.run(&fixture, |test, cx| run_test(&mut db, root, test, cx))
 }
 
 fn run_test(
     db: &mut Db,
     root: &SystemPath,
     test: &MarkdownTest<'_, '_, toml::Table>,
-) -> anyhow::Result<Vec<FileFailures>> {
-    let mut failures = vec![];
+    cx: &mut TestContext<'_>,
+) -> anyhow::Result<()> {
     for embedded in test
         .files()
         .filter(|e| matches!(e.lang, "py" | "python" | "pyi"))
@@ -67,20 +56,21 @@ fn run_test(
             db.write_file(&path, &embedded.code)?;
             let test_file = TestFile {
                 file: system_path_to_file(db, &path)?,
-                code_blocks: embedded.code_blocks.clone(),
+                source: embedded,
             };
             if let Err(error) =
                 attempt_test(|file| pull_types(db, db.program_file(file)), &test_file)
             {
-                failures.push(error.into_file_failures(
+                error.report(
                     db,
+                    cx,
                     "\"pull types\"",
                     Some(&format!("Note: pulling types as {path}")),
                     None,
-                ));
+                );
             }
             db.remove_file(&path)?;
         }
     }
-    Ok(failures)
+    Ok(())
 }

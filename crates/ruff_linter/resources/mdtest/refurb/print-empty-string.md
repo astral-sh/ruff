@@ -37,7 +37,6 @@ help: Remove empty string
 3 | # snapshot: print-empty-string
   |
 
-
 error[FURB105]: Unnecessary empty string and separator passed to `print`
  --> src/mdtest_snippet.py:4:1
   |
@@ -50,7 +49,6 @@ help: Remove empty string and separator
 4 + print()
 5 | # snapshot: print-empty-string
   |
-
 
 error[FURB105]: Unnecessary empty string passed to `print`
  --> src/mdtest_snippet.py:6:1
@@ -65,7 +63,6 @@ help: Remove empty string
 7 | # snapshot: print-empty-string
   |
 
-
 error[FURB105]: Unnecessary empty string and separator passed to `print`
  --> src/mdtest_snippet.py:8:1
   |
@@ -78,7 +75,6 @@ help: Remove empty string and separator
 8 + print(end="bar")
 9 | # snapshot: print-empty-string
   |
-
 
 error[FURB105]: Unnecessary separator passed to `print`
   --> src/mdtest_snippet.py:10:1
@@ -126,7 +122,6 @@ help: Remove empty string and separator
 15 | # snapshot: print-empty-string
    |
 
-
 error[FURB105]: Unnecessary empty string and separator passed to `print`
   --> src/mdtest_snippet.py:16:1
    |
@@ -139,7 +134,6 @@ help: Remove empty string and separator
 16 + print(end="")
 17 | # error: [print-empty-string] "Unnecessary empty string and separator passed to `print`"
    |
-
 
 error[FURB105]: Unnecessary separator passed to `print`
   --> src/mdtest_snippet.py:22:1
@@ -186,7 +180,6 @@ help: Remove empty string and separator
 25 | # snapshot: print-empty-string
    |
 
-
 error[FURB105]: Unnecessary empty string and separator passed to `print`
   --> src/mdtest_snippet.py:26:1
    |
@@ -199,7 +192,6 @@ help: Remove empty string and separator
 26 + print("foo")
 27 | # snapshot: print-empty-string
    |
-
 
 error[FURB105]: Unnecessary empty string passed to `print`
   --> src/mdtest_snippet.py:28:1
@@ -214,7 +206,6 @@ help: Remove empty string
 29 | print("", *args)
    |
 
-
 error[FURB105]: Unnecessary empty string passed to `print`
   --> src/mdtest_snippet.py:31:1
    |
@@ -227,7 +218,6 @@ help: Remove empty string
 31 + print(*args, sep="")
 32 | # snapshot: print-empty-string
    |
-
 
 error[FURB105]: Unnecessary empty string passed to `print`
   --> src/mdtest_snippet.py:33:1
@@ -302,7 +292,6 @@ help: Remove separator
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[FURB105]: Unnecessary separator passed to `print`
  --> src/mdtest_snippet.py:4:1
   |
@@ -315,7 +304,6 @@ help: Remove separator
 4 + print(1)
 5 |
   |
-
 
 error[FURB105]: Unnecessary separator passed to `print`
  --> src/mdtest_snippet.py:9:5

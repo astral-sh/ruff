@@ -25,7 +25,6 @@ error[PLC3002]: Lambda expression called directly. Execute the expression inline
 1 | y = (lambda x: x**2 + 2*x + 1)(a)  # snapshot: unnecessary-direct-lambda-call
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[PLC3002]: Lambda expression called directly. Execute the expression inline instead.
  --> src/mdtest_snippet.py:4:9
   |

@@ -656,6 +656,89 @@ def foo():
         reveal_type(x)  # revealed: Literal[3, 2]
 ```
 
+## Eager nested scopes after a conditional `nonlocal` assignment
+
+A class body or comprehension runs immediately, so it sees the value of a `nonlocal` name at that
+point. If the assignment in the enclosing function might not have run, the value from the function
+that owns the name is still visible:
+
+```py
+def outer(flag: bool):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal[1, "outer"]
+
+        [reveal_type(value) for _ in range(1)]  # revealed: Literal[1, "outer"]
+```
+
+If the assignment never runs, only the owning function's value is visible. If it always runs, it
+hides that value:
+
+```py
+from typing import Literal
+
+def never_assigned(flag: Literal[False]):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal["outer"]
+
+def always_assigned():
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal[1]
+```
+
+The walrus in the outer comprehension also assigns to the `nonlocal` name. When `keep` is true, the
+filter skips that assignment, so the inner comprehension sees either `None` or `"outer"`, depending
+on whether `inner` reset the value:
+
+```py
+def chained(reset: bool, keep: bool, items: list[int]):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if reset:
+            value = None
+
+        return [
+            [reveal_type(value) for _ in [0]]  # revealed: int | None | Literal["outer"]
+            for item in items
+            if keep or (value := item)
+        ]
+```
+
+Narrowing in the declaring function applies to the owning function's value:
+
+```py
+def narrowed(value: int | None, flag: bool):
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        if value is not None:
+            class C:
+                reveal_type(value)  # revealed: int
+```
+
 ## Parameter defaults are evaluated before a function's body
 
 We don't need to think about this ordering in normal execution, since the body of a function doesn't

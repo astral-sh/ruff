@@ -23,16 +23,9 @@ mod tests {
     #[test_case(Rule::DuplicateValue, Path::new("B033.py"))]
     #[test_case(Rule::EmptyMethodWithoutAbstractDecorator, Path::new("B027.pyi"))]
     #[test_case(Rule::FunctionCallInParameterDefault, Path::new("B006_B008.py"))]
-    #[test_case(Rule::GetattrWithConstant, Path::new("B009_B010.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_1.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_2.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_3.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_4.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_6.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_7.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_9.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_B008.py"))]
-    #[test_case(Rule::SetattrWithConstant, Path::new("B009_B010.py"))]
     #[test_case(Rule::StripWithDuplicateCharacters, Path::new("B005.py"))]
     #[test_case(Rule::MapWithoutExplicitStrict, Path::new("B912.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
@@ -45,12 +38,7 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_1.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_2.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_3.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_4.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_6.py"))]
-    #[test_case(Rule::MutableParameterDefault, Path::new("B006_7.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_9.py"))]
     #[test_case(Rule::MutableParameterDefault, Path::new("B006_B008.py"))]
     #[test_case(Rule::StripWithDuplicateCharacters, Path::new("B005.py"))]

@@ -85,7 +85,6 @@ error[B007]: Loop control variable `i` not used within loop body
    |     ^
 help: Rename unused `i` to `_i`
 
-
 error[B007]: Loop control variable `k` not used within loop body
   --> src/mdtest_snippet.py:28:13
    |

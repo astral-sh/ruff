@@ -5,11 +5,42 @@ use rayon::iter::ParallelIterator;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::File;
 use ruff_db::source::source_text;
+use ty_module_resolver::{KnownModule, resolve_module_confident};
 use ty_python_core::{FileScopeId, ProgramFile, SemanticIndex, semantic_index};
 use ty_python_semantic::types::infer_complete_scope_types;
 
 use crate::parallel::{self, ParallelIteratorExt};
 use crate::{Db, catch, should_check_semantics};
+
+/// These stubs define built-in types and the types used in signatures
+/// and platform guards throughout typeshed.
+pub(super) const SHARED_STUBS: [KnownModule; 6] = [
+    KnownModule::Builtins,
+    KnownModule::Types,
+    KnownModule::Typing,
+    KnownModule::TypingExtensions,
+    KnownModule::Sys,
+    KnownModule::Typeshed,
+];
+
+/// Indexes a shared stub from the bundled or custom typeshed, leaving type inference
+/// to the regular check.
+pub(super) fn prefetch_shared_stub(db: &dyn Db, module: KnownModule) {
+    // The regular check will retry any query that failed here.
+    if let Err(error) = ruff_db::panic::catch_unwind(AssertUnwindSafe(|| {
+        let program = db.project().program(db);
+        if let Some(resolved) =
+            resolve_module_confident(db, program.resolver_environment(db), &module.name())
+            && resolved.is_known(db, module)
+            && let Some(file) = resolved.file(db)
+        {
+            semantic_index(db, program.program_file(db, file));
+        }
+    })) {
+        db.unwind_if_revision_cancelled();
+        tracing::debug!("Skipping prefetch of {module:?}: {error}");
+    }
+}
 
 /// The minimum number of independent scopes within the top-level module needed
 /// for a file to be eligible for prefetching.

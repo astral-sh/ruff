@@ -78,14 +78,12 @@ error[PYI024]: Use `typing.NamedTuple` instead of `collections.namedtuple`
   |         ^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `typing.NamedTuple`
 
-
 error[PYI024]: Use `typing.NamedTuple` instead of `collections.namedtuple`
  --> src/mdtest_snippet.py:9:9
   |
 9 | person: namedtuple
   |         ^^^^^^^^^^
 help: Replace with `typing.NamedTuple`
-
 
 error[PYI024]: Use `typing.NamedTuple` instead of `collections.namedtuple`
   --> src/mdtest_snippet.py:12:10

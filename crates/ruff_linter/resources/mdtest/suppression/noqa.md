@@ -109,7 +109,6 @@ help: Remove unused import: `os`
 2 |
   |
 
-
 error[F841]: Local variable `x` is assigned to but never used
  --> src/mdtest_snippet.py:7:5
   |

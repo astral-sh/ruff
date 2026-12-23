@@ -35,7 +35,6 @@ help: Replace with `object`
 7 |     # snapshot: any-eq-ne-annotation
   |
 
-
 error[PYI032]: Prefer `object` to `Any` for the second parameter to `__ne__`
  --> src/mdtest_snippet.pyi:8:29
   |
@@ -89,7 +88,6 @@ help: Replace with `object`
 22 +     def __eq__(self, other: object) -> bool: ...  # PYI032
 23 |     # snapshot: any-eq-ne-annotation
    |
-
 
 error[PYI032]: Prefer `object` to `Any` for the second parameter to `__ne__`
   --> src/mdtest_snippet.pyi:24:29
@@ -158,7 +156,6 @@ help: Replace with `object`
 8 |     # snapshot: any-eq-ne-annotation
   |
 
-
 error[PYI032]: Prefer `object` to `Any` for the second parameter to `__ne__`
  --> src/mdtest_snippet.py:9:29
   |
@@ -172,7 +169,6 @@ help: Replace with `object`
 10 |
    |
 
-
 error[PYI032]: Prefer `object` to `Any` for the second parameter to `__eq__`
   --> src/mdtest_snippet.py:30:29
    |
@@ -185,7 +181,6 @@ help: Replace with `object`
 30 +     def __eq__(self, other: object) -> bool: ...  # PYI032
 31 |     # snapshot: any-eq-ne-annotation
    |
-
 
 error[PYI032]: Prefer `object` to `Any` for the second parameter to `__ne__`
   --> src/mdtest_snippet.py:32:29

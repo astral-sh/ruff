@@ -84,7 +84,6 @@ fn is_empty(body: &[Stmt]) -> bool {
 pub(crate) fn suppressible_exception(
     checker: &Checker,
     stmt: &Stmt,
-    is_star: bool,
     try_body: &[Stmt],
     handlers: &[ExceptHandler],
     orelse: &[Stmt],
@@ -103,21 +102,24 @@ pub(crate) fn suppressible_exception(
             | Stmt::Pass(_)]
     ) || !orelse.is_empty()
         || !finalbody.is_empty()
-        || (is_star && checker.target_version() <= PythonVersion::PY311)
     {
         return;
     }
 
     let [
-        ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-            body, range, type_, ..
-        }),
+        ExceptHandler {
+            body,
+            range,
+            type_,
+            is_star,
+            ..
+        },
     ] = handlers
     else {
         return;
     };
 
-    if !is_empty(body) {
+    if !is_empty(body) || (*is_star && checker.target_version() <= PythonVersion::PY311) {
         return;
     }
 

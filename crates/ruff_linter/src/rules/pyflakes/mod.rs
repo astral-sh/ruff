@@ -36,17 +36,8 @@ mod tests {
 
     #[test_case(Rule::UnusedImport, Path::new("F401_0.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_15.py"))]
-    #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatExpectedSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnusedNamedArguments, Path::new("F504.py"))]
-    #[test_case(Rule::PercentFormatUnusedNamedArguments, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatMissingArgument, Path::new("F504.py"))]
-    #[test_case(Rule::PercentFormatMissingArgument, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatMixedPositionalAndNamed, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatPositionalCountMismatch, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatStarRequiresSequence, Path::new("F50x.py"))]
-    #[test_case(Rule::PercentFormatUnsupportedFormatCharacter, Path::new("F50x.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_26.pyi"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_0.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {

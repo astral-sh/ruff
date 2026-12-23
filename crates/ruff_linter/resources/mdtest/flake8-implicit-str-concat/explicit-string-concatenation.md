@@ -132,7 +132,6 @@ help: Remove redundant '+' operator to implicitly concatenate
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[ISC003]: Explicitly concatenated string should be implicitly concatenated
   --> src/mdtest_snippet.py:19:13
    |

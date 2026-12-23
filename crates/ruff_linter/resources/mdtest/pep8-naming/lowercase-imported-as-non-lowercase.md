@@ -28,7 +28,6 @@ error[N812]: Lowercase `lowercase` imported as non-lowercase `Lower`
 2 | import modl.lowercase as Lower
   |        ^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[N812]: Lowercase `lowercase` imported as non-lowercase `Lowercase`
  --> src/mdtest_snippet.py:5:17
   |

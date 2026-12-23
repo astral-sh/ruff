@@ -168,7 +168,6 @@ info: Function defined here
 1 | def foo(x: int, y: int, z: int) -> int:
   |     ^^^ ------ Parameter declared here
 
-
 error[invalid-argument-type]: Argument to function `foo` is incorrect
  --> src/mdtest_snippet.py:7:10
   |
@@ -179,7 +178,6 @@ info: Function defined here
   |
 1 | def foo(x: int, y: int, z: int) -> int:
   |     ^^^         ------ Parameter declared here
-
 
 error[invalid-argument-type]: Argument to function `foo` is incorrect
  --> src/mdtest_snippet.py:7:15
@@ -467,7 +465,6 @@ info: Function defined here
 1 | def pair(first: int, second: int) -> None: ...
   |     ^^^^ ---------- Parameter declared here
 
-
 error[invalid-argument-type]: Argument to function `pair` is incorrect
  --> src/mdtest_snippet.py:5:10
   |
@@ -687,7 +684,6 @@ info: Function defined here
   |     ^ --------- Parameter declared here
 info: Types from the `numbers` module aren't supported for static type checking
 help: Consider using a protocol instead, such as `typing.SupportsFloat`
-
 
 error[invalid-argument-type]: Argument to function `f` is incorrect
  --> src/mdtest_snippet.py:8:7

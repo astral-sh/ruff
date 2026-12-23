@@ -202,7 +202,6 @@ help: Remove unused import: `models.Nut`
 8 | )
   |
 
-
 error[F821]: Undefined name `Bar`
   --> src/mdtest_snippet.py:28:19
    |

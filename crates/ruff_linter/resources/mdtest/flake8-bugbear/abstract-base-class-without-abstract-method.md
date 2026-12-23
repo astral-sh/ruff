@@ -143,7 +143,6 @@ error[B024]: `abc_Base_1` is an abstract base class, but it has no abstract meth
 72 | class abc_Base_1(abc.ABC):
    |       ^^^^^^^^^^
 
-
 error[B024]: `abc_Base_2` is an abstract base class, but it has no abstract methods or properties
   --> src/mdtest_snippet.py:78:7
    |

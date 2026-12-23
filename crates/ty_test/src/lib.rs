@@ -2,9 +2,8 @@ use crate::config::{Log, MarkdownTestConfig, SystemKind};
 use anyhow::{anyhow, bail};
 use camino::Utf8Path;
 pub use mdtest::RunOptions;
-use mdtest::matcher::{self, Failure};
-use mdtest::parser::{self};
-use mdtest::{Failures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
+use mdtest::parser;
+use mdtest::{DiagnosticAssertions, Failure, Fixture, TestContext, TestFile, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -22,8 +21,6 @@ use ty_module_resolver::{
 use ty_python_core::TestProgramDb as _;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
-use ty_python_semantic::pull_types::pull_types;
-use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
     Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
     SysPrefixPathOrigin, fix_all_diagnostics,
@@ -34,73 +31,43 @@ mod corpus;
 pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
+mod pull_types;
+pub use pull_types::pull_types;
 
-/// If set to a value other than "0", runs tests that include external dependencies.
+/// Set to "1" to run tests that include external dependencies.
 const MDTEST_EXTERNAL: &str = "MDTEST_EXTERNAL";
 
-/// Run `path` as a markdown test suite with given `title`.
-///
-/// Panic on test failure, and print failure details.
+/// Runs the selected Markdown sections and returns a report of any failures.
 pub fn run(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
     source: &str,
-    snapshot_path: &Utf8Path,
     short_title: &str,
     test_name: &str,
     options: RunOptions,
 ) -> anyhow::Result<()> {
     let mut db = db::Db::setup();
-    let fixture_paths = FixturePaths {
-        absolute: absolute_fixture_path,
-        relative: relative_fixture_path,
-        snapshots: snapshot_path,
+    let fixture = Fixture {
+        path: absolute_fixture_path,
+        relative_path: relative_fixture_path,
+        test_name,
+        crate_name: "ty_python_semantic",
     };
-
     let suite =
         parse(short_title, source).map_err(|err| anyhow!("Failed to parse fixture: {err}"))?;
 
-    mdtest::run(
-        absolute_fixture_path,
-        relative_fixture_path,
-        source,
-        test_name,
-        "ty_python_semantic",
-        &suite,
-        |test, assertion, output_format| {
-            run_test(
-                &mut db,
-                fixture_paths,
-                test,
-                assertion,
-                output_format,
-                options,
-            )
-        },
-    )
-}
-
-#[derive(Clone, Copy)]
-struct FixturePaths<'a> {
-    absolute: &'a Utf8Path,
-    relative: &'a Utf8Path,
-    snapshots: &'a Utf8Path,
+    suite.run(&fixture, |test, cx| {
+        run_test(&mut db, absolute_fixture_path, test, cx, options)
+    })
 }
 
 fn run_test(
     db: &mut db::Db,
-    fixture_paths: FixturePaths<'_>,
+    absolute_fixture_path: &Utf8Path,
     test: &parser::MarkdownTest<'_, '_, MarkdownTestConfig>,
-    assertion: &mut String,
-    output_format: OutputFormat,
+    cx: &mut TestContext<'_>,
     options: RunOptions,
-) -> Result<(TestOutcome, MarkdownEdits), Failures> {
-    let FixturePaths {
-        absolute: absolute_fixture_path,
-        relative: relative_fixture_path,
-        snapshots: snapshot_path,
-    } = fixture_paths;
-
+) -> anyhow::Result<()> {
     let _tracing = test.configuration().log.as_ref().and_then(|log| match log {
         Log::Bool(enabled) => enabled.then(setup_logging),
         Log::Filter(filter) => setup_logging_with_filter(filter),
@@ -140,7 +107,7 @@ fn run_test(
     let venv_for_external_dependencies = SystemPathBuf::from("/.venv");
     if let Some(dependencies) = test.configuration().dependencies() {
         if !std::env::var(MDTEST_EXTERNAL).is_ok_and(|v| v == "1") {
-            return Ok((TestOutcome::Skipped, MarkdownEdits::default()));
+            return cx.skip("External dependencies require MDTEST_EXTERNAL=1");
         }
 
         let python_platform = test.configuration().python_platform().expect(
@@ -217,7 +184,7 @@ fn run_test(
 
             Some(TestFile {
                 file,
-                code_blocks: embedded.code_blocks.clone(),
+                source: embedded,
             })
         })
         .collect();
@@ -311,111 +278,60 @@ fn run_test(
 
     let mut all_diagnostics = vec![];
 
-    // Edits for updating changed inline snapshots.
-    let mut markdown_edits = MarkdownEdits::default();
-
+    let assertions = DiagnosticAssertions::new(db, "ty", options)
+        .with_snapshot_filter(normalize_site_packages_paths);
     let mut any_pull_types_failures = false;
     let mut panic_info = None;
 
-    let mut failures: Vec<_> = test_files
-        .iter()
-        .filter_map(|test_file| {
-            let mdtest_result = attempt_test(
-                |file| ty_python_semantic::Db::check_file(db, file),
-                test_file,
-            );
-            let diagnostics = match mdtest_result {
-                Ok(diagnostics) => diagnostics,
-                Err(failures) => {
-                    if test.should_expect_panic().is_ok() {
-                        panic_info = Some(failures.info);
-                        return None;
-                    }
-
-                    return Some(failures.into_file_failures(
-                        db,
-                        "run mdtest",
-                        None,
-                        options.qualifier,
-                    ));
+    for test_file in &test_files {
+        let diagnostics = match attempt_test(
+            |file| ty_python_semantic::Db::check_file(db, file),
+            test_file,
+        ) {
+            Ok(diagnostics) => diagnostics,
+            Err(error) => {
+                if test.should_expect_panic().is_ok() {
+                    panic_info = Some(error.info);
+                } else {
+                    error.report(db, cx, "run mdtest", None, options.qualifier);
                 }
-            };
-
-            let failure = match matcher::match_file(
-                db,
-                test_file.file,
-                python_version,
-                &diagnostics,
-                options,
-            )
-            .and_then(|inline_diagnostics| {
-                mdtest::validate_inline_snapshot(
-                    db,
-                    "ty",
-                    test_file,
-                    &inline_diagnostics,
-                    &mut markdown_edits,
-                    |rendered| normalize_site_packages_paths(rendered, python_version),
-                )
-            }) {
-                Ok(()) => None,
-                Err(by_line) => Some(test_file.failures(by_line, options.qualifier)),
-            };
-
-            all_diagnostics.extend(diagnostics);
-
-            let pull_types_result =
-                attempt_test(|file| pull_types(db, db.program_file(file)), test_file);
-            match pull_types_result {
-                Ok(()) => {}
-                Err(failures) => {
-                    any_pull_types_failures = true;
-                    if !test.should_skip_pulling_types() {
-                        return Some(failures.into_file_failures(
-                            db,
-                            "\"pull types\"",
-                            Some(
-                                "Note: either fix the panic or add the `<!-- pull-types:skip -->` \
-                    directive to this test",
-                            ),
-                            options.qualifier,
-                        ));
-                    }
-                }
+                continue;
             }
+        };
 
-            failure
-        })
-        .collect();
+        assertions.check_file(cx, test_file, python_version, &diagnostics);
+        all_diagnostics.extend(diagnostics);
+
+        if let Err(error) = attempt_test(|file| pull_types(db, db.program_file(file)), test_file) {
+            any_pull_types_failures = true;
+            if !test.should_skip_pulling_types() {
+                error.report(
+                    db,
+                    cx,
+                    "\"pull types\"",
+                    Some(
+                        "Note: either fix the panic or add the `<!-- pull-types:skip -->` \
+                        directive to this test",
+                    ),
+                    options.qualifier,
+                );
+            }
+        }
+    }
 
     mdtest::check_panic(test, panic_info);
 
     if test.should_skip_pulling_types() && !any_pull_types_failures {
-        let mut by_line = matcher::FailuresByLine::default();
-        by_line.push(
-            OneIndexed::from_zero_indexed(0),
-            vec![Failure::new(
+        cx.fail_at(
+            test_files[0].source,
+            OneIndexed::MIN,
+            options.qualifier,
+            &Failure::new(
                 "Remove the `<!-- pull-types:skip -->` directive from this test: pulling types \
                  succeeded for all files in the test.",
-            )],
+            ),
         );
-        failures.push(test_files[0].failures(by_line, options.qualifier));
     }
-
-    // Filter out `revealed-type` and `undefined-reveal` diagnostics from snapshots,
-    // since they make snapshots very noisy!
-    mdtest::snapshot_diagnostics(
-        test,
-        db,
-        "ty",
-        relative_fixture_path,
-        snapshot_path,
-        &all_diagnostics,
-        |diagnostic| {
-            diagnostic.id() != DiagnosticId::RevealedType
-                && !diagnostic.id().is_lint_named(&UNDEFINED_REVEAL.name())
-        },
-    );
 
     // Test to fix all fixable diagnostics and verify that they don't introduce any syntax errors.
     // But don't try to run fixes for tests that are expected to panic.
@@ -448,31 +364,25 @@ fn run_test(
                 .find(|test_file| test_file.file == ty_file)
                 .unwrap_or(&test_files[0]);
 
-            let mut by_line = matcher::FailuresByLine::default();
-            by_line.push(
-                OneIndexed::from_zero_indexed(0),
-                vec![Failure::new(format_args!(
+            cx.fail_at(
+                test_file.source,
+                OneIndexed::MIN,
+                options.qualifier,
+                &Failure::new(format_args!(
                     "Fixing the diagnostics caused a fatal error:\n{}",
                     mdtest::render_diagnostic(db, "ty", &diagnostic)
-                ))],
+                )),
             );
-            failures.push(test_file.failures(by_line, options.qualifier));
         }
     }
 
-    let inconsistencies = run_module_resolution_consistency_test(db);
-
-    if let Err(inconsistencies) = &inconsistencies {
+    if let Err(inconsistencies) = run_module_resolution_consistency_test(db) {
         for inconsistency in inconsistencies {
-            output_format.write_inconsistency(assertion, relative_fixture_path, &inconsistency);
+            cx.fail(inconsistency);
         }
     }
 
-    if failures.is_empty() && inconsistencies.is_ok() {
-        Ok((TestOutcome::Success, markdown_edits))
-    } else {
-        Err(Failures::Files(failures))
-    }
+    Ok(())
 }
 
 /// Reports an inconsistency between "list modules" and "resolve module."

@@ -1,6 +1,7 @@
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, Expr, ExprContext, Pattern};
 use ruff_text_size::{Ranged, TextLen, TextRange};
+use thin_vec::ThinVec;
 
 /// Convert the given [`Pattern`] to an [`Expr`].
 ///
@@ -59,33 +60,34 @@ pub(super) fn pattern_to_expr(pattern: Pattern) -> Expr {
         Pattern::MatchMapping(ast::PatternMatchMapping {
             range,
             node_index,
-            keys,
-            patterns,
-            rest,
+            items,
         }) => {
-            let mut items: Vec<ast::DictItem> = keys
-                .into_iter()
-                .zip(patterns)
-                .map(|(key, pattern)| ast::DictItem {
-                    key: Some(key),
-                    value: pattern_to_expr(pattern),
-                })
-                .collect();
-            if let Some(rest) = rest {
-                let value = Expr::Name(ast::ExprName {
-                    range: rest.range,
-                    node_index: node_index.clone(),
-                    id: rest.id,
-                    ctx: ExprContext::Store,
+            // Each pattern item becomes exactly one dictionary item.
+            let mut dict_items = Vec::with_capacity(items.len());
+            for item in items {
+                dict_items.push(match item {
+                    ast::MappingPatternItem::KeyPatternPair { key, pattern } => ast::DictItem {
+                        key: Some(key),
+                        value: pattern_to_expr(pattern),
+                    },
+                    ast::MappingPatternItem::Rest(rest) => ast::DictItem {
+                        key: None,
+                        value: Expr::Name(ast::ExprName {
+                            range: rest.range,
+                            node_index: node_index.clone(),
+                            id: rest.id,
+                            // A capture recovered inside a dict expression neither binds nor
+                            // reads a name. Keep its spelling and range for diagnostics.
+                            ctx: ExprContext::Invalid,
+                        }),
+                    },
                 });
-                items.push(ast::DictItem { key: None, value });
             }
-            items.shrink_to_fit();
 
             Expr::Dict(ast::ExprDict {
                 range,
                 node_index,
-                items,
+                items: dict_items,
             })
         }
         Pattern::MatchClass(ast::PatternMatchClass {
@@ -96,28 +98,30 @@ pub(super) fn pattern_to_expr(pattern: Pattern) -> Expr {
         }) => {
             debug_assert_eq!(range.end(), arguments.end());
 
+            let mut args = ThinVec::new();
+            let mut keywords = ThinVec::new();
+            for item in arguments.items {
+                match item {
+                    ast::PatternOrKeyword::Pattern(pattern) => {
+                        args.push(pattern_to_expr(pattern));
+                    }
+                    ast::PatternOrKeyword::Keyword(keyword) => keywords.push(ast::Keyword {
+                        range: keyword.range,
+                        node_index: node_index.clone(),
+                        arg: Some(keyword.attr),
+                        value: pattern_to_expr(keyword.pattern),
+                    }),
+                }
+            }
             Expr::Call(ast::ExprCall {
                 range_start: range.start(),
                 node_index: node_index.clone(),
                 func: cls,
                 arguments: ast::Arguments {
                     range: arguments.range,
-                    node_index: node_index.clone(),
-                    args: arguments
-                        .patterns
-                        .into_iter()
-                        .map(pattern_to_expr)
-                        .collect(),
-                    keywords: arguments
-                        .keywords
-                        .into_iter()
-                        .map(|keyword_pattern| ast::Keyword {
-                            range: keyword_pattern.range,
-                            node_index: node_index.clone(),
-                            arg: Some(keyword_pattern.attr),
-                            value: pattern_to_expr(keyword_pattern.pattern),
-                        })
-                        .collect(),
+                    node_index,
+                    args,
+                    keywords,
                 },
             })
         }

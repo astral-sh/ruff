@@ -105,12 +105,11 @@ impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
             ast::Stmt::Try(node) => {
                 self.visit_body(&node.body);
                 for handler in &node.handlers {
-                    let ast::ExceptHandler::ExceptHandler(h) = handler;
-                    if let Some(name) = &h.name {
+                    if let Some(name) = &handler.name {
                         self.bound_places
                             .push(PlaceExpr::Symbol(Symbol::new(name.id.clone())));
                     }
-                    self.visit_body(&h.body);
+                    self.visit_body(&handler.body);
                 }
                 self.visit_body(&node.orelse);
                 self.visit_body(&node.finalbody);
@@ -181,26 +180,9 @@ impl<'ast> Visitor<'ast> for LoopBindingsVisitor {
     }
 
     fn visit_pattern(&mut self, pattern: &'ast ast::Pattern) {
-        match pattern {
-            ast::Pattern::MatchAs(p) => {
-                if let Some(name) = &p.name {
-                    self.bound_places
-                        .push(PlaceExpr::Symbol(Symbol::new(name.id.clone())));
-                }
-            }
-            ast::Pattern::MatchStar(p) => {
-                if let Some(name) = &p.name {
-                    self.bound_places
-                        .push(PlaceExpr::Symbol(Symbol::new(name.id.clone())));
-                }
-            }
-            ast::Pattern::MatchMapping(p) => {
-                if let Some(rest) = &p.rest {
-                    self.bound_places
-                        .push(PlaceExpr::Symbol(Symbol::new(rest.id.clone())));
-                }
-            }
-            _ => {}
+        if let Some(name) = pattern.capture_name() {
+            self.bound_places
+                .push(PlaceExpr::Symbol(Symbol::new(name.id.clone())));
         }
         walk_pattern(self, pattern);
     }

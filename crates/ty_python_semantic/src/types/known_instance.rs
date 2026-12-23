@@ -2,7 +2,7 @@ use crate::{Program, ProgramEnvironment};
 use ruff_python_ast::name::Name;
 
 use crate::{
-    Db, DisplaySettings,
+    Db,
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarInstance, CallableType, ClassType, GenericContext,
         KnownClass, PromotionKind, PromotionMode, StringLiteralType, Type, TypeAliasType,
@@ -234,7 +234,7 @@ pub enum KnownInstanceType<'db> {
     /// unsubscripted `Generic`.
     SubscriptedGeneric(Option<GenericContext<'db>>),
 
-    /// A single instance of `typing.TypeVar`
+    /// A runtime `TypeVar`, `TypeVarTuple`, or `ParamSpec` object.
     TypeVar(TypeVarInstance<'db>),
 
     /// A single instance of `typing.TypeAliasType` (PEP 695 type alias)
@@ -571,15 +571,6 @@ impl<'db> KnownInstanceType<'db> {
         self.class(db).is_subclass_of(db, env, class)
     }
 
-    /// Return the repr of the symbol at runtime
-    pub(super) fn repr<'env>(
-        self,
-        db: &'db dyn Db,
-        env: &'env ProgramEnvironment<'db>,
-    ) -> impl std::fmt::Display + 'env {
-        self.display_with(db, env, DisplaySettings::default())
-    }
-
     pub(super) fn apply_type_mapping_impl(
         self,
         db: &'db dyn Db,
@@ -588,6 +579,19 @@ impl<'db> KnownInstanceType<'db> {
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
         match self {
+            KnownInstanceType::TypeVar(_)
+                if matches!(
+                    type_mapping,
+                    TypeMapping::Promote(
+                        PromotionMode::On,
+                        PromotionKind::Regular {
+                            promote_typevars: true
+                        }
+                    )
+                ) =>
+            {
+                self.instance_fallback(db, visitor.env)
+            }
             KnownInstanceType::TypeVar(typevar) => match type_mapping {
                 TypeMapping::BindLegacyTypevars(binding_context) => {
                     Type::TypeVar(BoundTypeVarInstance::new(
@@ -643,7 +647,7 @@ impl<'db> KnownInstanceType<'db> {
                 ))
             }
             KnownInstanceType::Range { .. } => match type_mapping {
-                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular) => {
+                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. }) => {
                     self.instance_fallback(db, visitor.env)
                 }
                 _ => Type::KnownInstance(self),

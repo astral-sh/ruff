@@ -76,7 +76,6 @@ help: Add quotes
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC007]: Add quotes to type alias
   --> src/mdtest_snippet.py:25:16
    |
@@ -90,7 +89,6 @@ help: Add quotes
 26 | # snapshot: unquoted-type-alias
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[TC007]: Add quotes to type alias
   --> src/mdtest_snippet.py:25:22

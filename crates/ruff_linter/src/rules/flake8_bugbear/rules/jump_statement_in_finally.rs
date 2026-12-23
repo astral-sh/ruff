@@ -98,7 +98,6 @@ fn walk_stmt(checker: &Checker, body: &[Stmt], f: fn(&Stmt) -> bool) {
                 walk_stmt(checker, body, f);
 
                 for handler in handlers {
-                    let ast::ExceptHandler::ExceptHandler(handler) = handler;
                     walk_stmt(checker, &handler.body, f);
                 }
 

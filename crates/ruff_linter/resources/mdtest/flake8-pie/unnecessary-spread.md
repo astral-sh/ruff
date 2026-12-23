@@ -28,7 +28,6 @@ help: Remove unnecessary dict
 2 | {**{"bar": 10}, "a": "b"}  # snapshot: unnecessary-spread
   |
 
-
 error[PIE800]: Unnecessary spread `**`
  --> src/mdtest_snippet.py:2:4
   |
@@ -64,7 +63,6 @@ help: Remove unnecessary dict
 4 | {**foo, **{"bar": 10}}  # snapshot: unnecessary-spread
   |
 
-
 error[PIE800]: Unnecessary spread `**`
  --> src/mdtest_snippet.py:4:11
   |
@@ -83,7 +81,6 @@ A literal dictionary with an expression key can be merged after multiple other s
 
 ```py
 {**foo, **buzz, **{bar: 10}}  # snapshot: unnecessary-spread
-
 ```
 
 ```snapshot

@@ -41,3 +41,22 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     assert True  # OK
 ```
+
+An `elif TYPE_CHECKING:` clause is also a type-checking block, while the
+surrounding branches are still checked.
+
+```py
+from typing import TYPE_CHECKING
+
+if False:
+    # error: [assert] "Use of `assert` detected"
+    assert True
+elif TYPE_CHECKING:
+    assert True  # OK
+elif True:
+    # error: [assert] "Use of `assert` detected"
+    assert True
+else:
+    # error: [assert] "Use of `assert` detected"
+    assert True
+```

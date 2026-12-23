@@ -67,7 +67,6 @@ help: Remove leading underscores
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF052]: Local dummy variable `_index` is accessed
   --> src/mdtest_snippet.py:12:9
    |
@@ -126,7 +125,6 @@ help: Remove leading underscores
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF052]: Local dummy variable `_item` is accessed
   --> src/mdtest_snippet.py:18:34
    |
@@ -183,7 +181,6 @@ help: Remove leading underscores
 7 |     # RUF052: Local dummy variable `_item` is accessed
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF052]: Local dummy variable `_outer` is accessed
   --> src/mdtest_snippet.py:20:19
@@ -289,7 +286,6 @@ help: Remove leading underscores
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF052]: Local dummy variable `_y` is accessed
   --> src/mdtest_snippet.py:17:46
    |
@@ -304,7 +300,6 @@ help: Remove leading underscores
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF052]: Local dummy variable `_inner` is accessed
   --> src/mdtest_snippet.py:24:41
    |
@@ -318,7 +313,6 @@ help: Remove leading underscores
 25 |     # fmt: on
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF052]: Local dummy variable `_sublist` is accessed
   --> src/mdtest_snippet.py:24:64
@@ -372,7 +366,6 @@ help: Remove leading underscores
 9 |         # snapshot: used-dummy-variable
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF052]: Local dummy variable `_record` is accessed
   --> src/mdtest_snippet.py:10:13

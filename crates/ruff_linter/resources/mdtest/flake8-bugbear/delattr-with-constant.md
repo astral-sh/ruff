@@ -35,7 +35,6 @@ help: Replace `delattr` with `del` statement
 3 | # error: 1 [delattr-with-constant] "Do not call `delattr` with a constant attribute value. It is not any safer than normal property deletion."
   |
 
-
 error[B043]: Do not call `delattr` with a constant attribute value. It is not any safer than normal property deletion.
  --> src/mdtest_snippet.py:6:1
   |

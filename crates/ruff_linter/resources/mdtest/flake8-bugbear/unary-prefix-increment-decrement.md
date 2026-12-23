@@ -47,20 +47,17 @@ error[B002]: Python does not support the unary prefix increment operator (`++`)
 3 |     x = ++n
   |         ^^^
 
-
 error[B002]: Python does not support the unary prefix decrement operator (`--`)
  --> src/mdtest_snippet.py:5:9
   |
 5 |     y = --n
   |         ^^^
 
-
 error[B002]: Python does not support the unary prefix increment operator (`++`)
   --> src/mdtest_snippet.py:12:12
    |
 12 |     return ++n, --n
    |            ^^^
-
 
 error[B002]: Python does not support the unary prefix decrement operator (`--`)
   --> src/mdtest_snippet.py:12:17

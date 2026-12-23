@@ -29,7 +29,6 @@ error[DTZ901]: Use of `datetime.datetime.max` without timezone information
   | ^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `datetime.datetime.max.replace(tzinfo=...)`
 
-
 error[DTZ901]: Use of `datetime.datetime.min` without timezone information
  --> src/mdtest_snippet.py:4:1
   |
@@ -80,7 +79,6 @@ error[DTZ901]: Use of `datetime.datetime.max` without timezone information
 15 | datetime.max  # snapshot: datetime-min-max
    | ^^^^^^^^^^^^
 help: Replace with `datetime.datetime.max.replace(tzinfo=...)`
-
 
 error[DTZ901]: Use of `datetime.datetime.min` without timezone information
   --> src/mdtest_snippet.py:16:1

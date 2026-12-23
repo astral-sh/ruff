@@ -12,8 +12,9 @@ pub struct VendoredPath(Utf8Path);
 impl VendoredPath {
     pub fn new(path: &(impl AsRef<Utf8Path> + ?Sized)) -> &Self {
         let path = path.as_ref();
-        // SAFETY: VendoredPath is marked as #[repr(transparent)] so the conversion from a
-        // *const Utf8Path to a *const VendoredPath is valid.
+        // SAFETY: `VendoredPath` is transparent over `Utf8Path` and accepts every
+        // `Utf8Path`. The cast preserves the address and length, and the returned
+        // reference borrows the path for the original lifetime.
         unsafe { &*(path as *const Utf8Path as *const VendoredPath) }
     }
 
@@ -127,8 +128,10 @@ impl From<&VendoredPath> for Box<VendoredPath> {
 impl From<VendoredPathBuf> for Box<VendoredPath> {
     fn from(path: VendoredPathBuf) -> Self {
         let path = Box::into_raw(path.0.into_boxed_path()) as *mut VendoredPath;
-        // SAFETY: VendoredPath is marked as #[repr(transparent)] so the conversion from a
-        // *mut Utf8Path to a *mut VendoredPath is valid.
+        // SAFETY: `VendoredPath` is transparent over `Utf8Path`, so the cast
+        // preserves the allocation layout and length, even for an empty path.
+        // `Box::from_raw` takes back sole ownership from `Box::into_raw` with
+        // the same allocator.
         unsafe { Box::from_raw(path) }
     }
 }

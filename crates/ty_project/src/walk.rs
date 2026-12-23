@@ -51,26 +51,46 @@ impl<'a> ProjectFilesFilter<'a> {
     ) -> Option<CheckPathMatch> {
         match mode {
             GlobFilterCheckMode::TopDown | GlobFilterCheckMode::WalkRoot => {
-                Some(CheckPathMatch::Partial)
+                return Some(CheckPathMatch::Partial);
             }
-            GlobFilterCheckMode::Adhoc => {
-                self.included_paths
-                    .iter()
-                    .filter_map(|included_path| {
-                        if let Ok(relative_path) = path.strip_prefix(included_path) {
-                            // Exact matches are always included, unless forced to exclude
-                            if relative_path.as_str().is_empty() && !self.force_exclude {
-                                Some(CheckPathMatch::Full)
-                            } else {
-                                Some(CheckPathMatch::Partial)
-                            }
-                        } else {
-                            None
-                        }
-                    })
-                    .max()
+            GlobFilterCheckMode::Adhoc => {}
+        }
+
+        let roots = self.included_paths;
+        if let [root] = roots {
+            let relative = path.strip_prefix(root).ok()?;
+            return Some(if relative.as_str().is_empty() && !self.force_exclude {
+                CheckPathMatch::Full
+            } else {
+                CheckPathMatch::Partial
+            });
+        }
+
+        // An exact match takes precedence over an included parent directory.
+        let earlier = match roots.binary_search_by(|root| root.as_path().cmp(path)) {
+            Ok(_) if !self.force_exclude => return Some(CheckPathMatch::Full),
+            Ok(_) => return Some(CheckPathMatch::Partial),
+            Err(i) => &roots[..i],
+        };
+
+        // A directory sorts before all its descendants. For non-overlapping roots,
+        // only the root immediately before `path` can contain it.
+        let (previous, mut candidates) = earlier.split_last()?;
+        if path.starts_with(previous) {
+            return Some(CheckPathMatch::Partial);
+        }
+
+        // With roots `a` and `a/b`, the predecessor of `a/c` is `a/b`, but `a` covers both.
+        // Each successive ancestor sorts before the last, so we can narrow the search
+        // to the roots before the last insertion point.
+        for ancestor in path.ancestors().skip(1) {
+            match candidates.binary_search_by(|root| root.as_path().cmp(ancestor)) {
+                Ok(_) => return Some(CheckPathMatch::Partial),
+                Err(0) => break,
+                Err(i) => candidates = &candidates[..i],
             }
         }
+        None
     }
 
     /// Returns `true` if a file is part of the project and included in the paths to check.
@@ -117,7 +137,7 @@ impl<'a> ProjectFilesFilter<'a> {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum CheckPathMatch {
     /// The path is under a check path or is a check path subject to `--force-exclude`.
     Partial,
@@ -215,9 +235,10 @@ impl ProjectFilesWalker {
                                 GlobFilterCheckMode::TopDown
                             };
 
-                            // Skip excluded directories, including explicitly passed ones with `--force-exclude`.
+                            // Paths passed on the command line bypass the filters unless `--force-exclude` is set.
+                            let apply_filters = entry.depth() > 0 || force_exclude;
                             if entry.file_type().is_directory() {
-                                if entry.depth() > 0 || force_exclude {
+                                if apply_filters {
                                     let directory_included =
                                         filter.is_directory_included(entry.path(), match_mode);
                                     return match directory_included {
@@ -241,9 +262,7 @@ impl ProjectFilesWalker {
                                     };
                                 }
                             } else {
-                                // For all files, except the ones that were explicitly passed to the walker (CLI),
-                                // check if they're included in the project.
-                                if entry.depth() > 0 || force_exclude {
+                                if apply_filters {
                                     match filter.is_file_included(entry.path(), match_mode) {
                                         include_result @ IncludeResult::Included { .. } => {
                                             // Ignore any non python files to avoid creating too many entries in `Files`.
@@ -278,9 +297,9 @@ impl ProjectFilesWalker {
                                 // We can ignore this.
                                 if let Ok(file) = system_path_to_file(&*db, entry.path()) {
                                     let is_script = script_tag(&*db, file).is_some();
-                                    if entry.depth() > 0 && exclude_scripts && is_script {
+                                    if apply_filters && exclude_scripts && is_script {
                                         tracing::debug!(
-                                            "Ignoring implicitly discovered PEP 723 script `{path}` \
+                                            "Ignoring PEP 723 script `{path}` \
                                             because `exclude-scripts` is enabled.",
                                             path = entry.path()
                                         );

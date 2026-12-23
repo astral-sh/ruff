@@ -1,0 +1,13 @@
+plain = r"first second"
+slashes = r"C:\first\second"
+bytes_value = rb"first\nsecond"
+quoted = r"a\"bc"
+backslashes = r"a\\b"
+newlines = r"a\
+bc"
+unicode_value = r"你好 世界"
+# A raw string cannot gain escapes to accommodate the other delimiter.
+mixed_quotes = r'contains "double"' r"contains 'single'"
+# Mixed prefixes and raw f-strings remain outside the merge contract.
+mixed_prefix = r"first\n" "second"
+raw_fstring = rf"{value}" rf"second"

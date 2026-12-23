@@ -15,10 +15,18 @@ PEP 695 introduces a new syntax for defining type variables. The resulting type 
 instances of `typing.TypeVar`, just like legacy type variables.
 
 ```py
+from typing import Annotated
+
 def f[T]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
+    reveal_type([T])  # revealed: list[TypeVar]
     reveal_type(T.__name__)  # revealed: Literal["T"]
+
+    # For types containing `T`, ty's display can differ from Python's `repr()`. The spelling of
+    # a union varies by Python version, and `repr(Annotated[T, "hi"])` includes the metadata.
+    reveal_type(repr(T | None))  # revealed: str
+    reveal_type(repr(Annotated[T, "hi"]))  # revealed: str
 ```
 
 ### Type variables with a default
@@ -33,7 +41,7 @@ python-version = "3.13"
 ```py
 def f[T = int]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__default__)  # revealed: int
     reveal_type(T.__bound__)  # revealed: None
     reveal_type(T.__constraints__)  # revealed: tuple[()]
@@ -289,7 +297,7 @@ def g[T2, U: (str, bytes) = T2](): ...
 ```py
 def f[T: int]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__bound__)  # revealed: int
     reveal_type(T.__constraints__)  # revealed: tuple[()]
 
@@ -302,7 +310,7 @@ def g[S]():
 ```py
 def f[T: (int, str)]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
-    reveal_type(T)  # revealed: TypeVar
+    reveal_type(T)  # revealed: <TypeVar instance 'T'>
     reveal_type(T.__constraints__)  # revealed: tuple[int, str]
     reveal_type(T.__bound__)  # revealed: None
 
@@ -319,6 +327,14 @@ def g[S]():
 # error: [invalid-type-variable-constraints] "TypeVar must have at least two constrained types"
 def f[T: (int,)]():
     pass
+```
+
+We still check the constraint itself, even when the type variable has no default.
+
+```py
+# error: [invalid-type-variable-constraints]
+# error: [unresolved-reference]
+def g[T: (Missing,)](): ...
 ```
 
 ### No explicit specialization

@@ -29,10 +29,10 @@ use crate::module_name::ModuleName;
 use crate::path::{ModuleDirectory, ModuleDirectoryEntry, ModulePath, SearchPath};
 
 use super::{
-    CandidateOrigin, ComponentFileFilter, ModuleNameIngredient, ModuleResolutionCandidate,
-    ModuleResolveMode, PyTyped, ResolvedModule, ResolvedNames, ResolverContext, StubPackageIndex,
-    StubPackagePaths, normalize_candidates, resolve_component, resolve_stub_package_in_search_path,
-    search_paths, stub_package_index,
+    CandidateOrigin, ComponentFileFilter, ComponentPosition, ModuleNameIngredient,
+    ModuleResolutionCandidate, ModuleResolveMode, PyTyped, ResolvedModule, ResolvedNames,
+    ResolverContext, StubPackageIndex, StubPackagePaths, normalize_candidates, resolve_component,
+    resolve_stub_package_in_search_path, search_paths, stub_package_index,
 };
 
 /// Recursively lists all available modules and submodules.
@@ -269,7 +269,7 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
         match &self.position {
             Position::Root(paths) => {
                 let name = ModuleName::new(component_name)?;
-                let candidates = paths.resolve_root(self.context, &name, false);
+                let candidates = paths.resolve_root(self.context, &name, ComponentPosition::Final);
                 (!candidates.is_empty()).then_some(candidates)
             }
             Position::Prefix(resolver) => resolver.resolve_child(self.context, component_name),
@@ -333,6 +333,21 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
     ) -> Option<&'entry str> {
         let name = entry.file_name()?;
         let at_search_root = self.prefix().is_none();
+
+        // Python normally caches the bytecode for imported modules in a `__pycache__` directory
+        // next to their source files. For example, importing the `trio` package can create a
+        // `.pyc` file for `trio/__init__.py` in `trio/__pycache__`.
+        //
+        // `import trio.__pycache__` can then succeed at runtime because Python treats the directory
+        // as a namespace package even without an `__init__.py` file. The directory usually contains
+        // only generated `.pyc` files, which is why Python projects commonly add `__pycache__/` to
+        // `.gitignore`. It's vanishingly unlikely that a user *actually* wants to import the cache
+        // itself, so we skip the directory here to avoid suggesting that import.
+        //
+        // See https://docs.python.org/3/tutorial/modules.html#compiled-python-files
+        if name == "__pycache__" {
+            return None;
+        }
 
         // Below search roots, initializers define the parent package.
         if !at_search_root && matches!(name, "__init__.py" | "__init__.pyi") {
@@ -705,8 +720,11 @@ impl<'db> TypingModeResolver<'db> {
                         .take_while(|path| path.is_extra()),
                     extra_stub_package_paths,
                 );
-                let stub_override_candidates =
-                    normalize_candidates(context, root_candidates.clone(), true);
+                let stub_override_candidates = normalize_candidates(
+                    context,
+                    root_candidates.clone(),
+                    ComponentPosition::Prefix,
+                );
                 Self {
                     prefix,
                     root_candidates_from_extra_paths: (!root_candidates.is_empty())
@@ -716,7 +734,11 @@ impl<'db> TypingModeResolver<'db> {
                 }
             }
             RootSearchPaths::Supplied(_) => Self {
-                full_search_candidates: OnceCell::from(paths.resolve_root(context, &prefix, true)),
+                full_search_candidates: OnceCell::from(paths.resolve_root(
+                    context,
+                    &prefix,
+                    ComponentPosition::Prefix,
+                )),
                 prefix,
                 root_candidates_from_extra_paths: None,
                 stub_override_candidates: Vec::new(),
@@ -779,7 +801,7 @@ impl<'db> TypingModeResolver<'db> {
             self.stub_override_candidates.clone(),
             component_name,
             ComponentFileFilter::ByMode,
-            true,
+            ComponentPosition::Prefix,
         );
 
         // Advance the second-phase candidates if already computed.
@@ -790,7 +812,7 @@ impl<'db> TypingModeResolver<'db> {
                 candidates.clone(),
                 component_name,
                 ComponentFileFilter::ByMode,
-                true,
+                ComponentPosition::Prefix,
             )
         });
         let resolver = Self {
@@ -829,7 +851,7 @@ impl<'db> TypingModeResolver<'db> {
             // through an ordinary package's `acme/__init__.py`. The requested child must now
             // come from `tools.pyi` or `tools/__init__.pyi`, not a source (`.py`) file.
             ComponentFileFilter::StubOnly,
-            false,
+            ComponentPosition::Final,
         );
         if !stub_override.is_empty() {
             return Some(stub_override);
@@ -841,7 +863,7 @@ impl<'db> TypingModeResolver<'db> {
             self.full_search_candidates(context).clone(),
             name.last_component(),
             ComponentFileFilter::ByMode,
-            false,
+            ComponentPosition::Final,
         );
         (!candidates.is_empty()).then_some(candidates)
     }
@@ -878,7 +900,7 @@ impl<'db> TypingModeResolver<'db> {
                     .skip_while(|path| path.is_extra()),
                 remaining_stub_package_paths,
             ));
-            candidates = normalize_candidates(context, candidates, true);
+            candidates = normalize_candidates(context, candidates, ComponentPosition::Prefix);
 
             for component_name in self.prefix.components().skip(1) {
                 candidates = advance_candidates(
@@ -886,7 +908,7 @@ impl<'db> TypingModeResolver<'db> {
                     candidates,
                     component_name,
                     ComponentFileFilter::ByMode,
-                    true,
+                    ComponentPosition::Prefix,
                 );
             }
 
@@ -911,7 +933,7 @@ impl<'db> RuntimeModeResolver<'db> {
         paths: &RootSearchPaths<'db>,
         prefix: ModuleName,
     ) -> Option<Self> {
-        let candidates = paths.resolve_root(context, &prefix, true);
+        let candidates = paths.resolve_root(context, &prefix, ComponentPosition::Prefix);
         (!candidates.is_empty()).then_some(Self { prefix, candidates })
     }
 
@@ -947,7 +969,7 @@ impl<'db> RuntimeModeResolver<'db> {
             self.candidates.clone(),
             component_name,
             ComponentFileFilter::ByMode,
-            true,
+            ComponentPosition::Prefix,
         );
         (!candidates.is_empty()).then_some(Self { prefix, candidates })
     }
@@ -963,7 +985,7 @@ impl<'db> RuntimeModeResolver<'db> {
             self.candidates.clone(),
             name.last_component(),
             ComponentFileFilter::ByMode,
-            false,
+            ComponentPosition::Final,
         );
         (!candidates.is_empty()).then_some(candidates)
     }
@@ -1007,9 +1029,9 @@ impl<'db> RootSearchPaths<'db> {
         &self,
         context: &ResolverContext<'db>,
         name: &ModuleName,
-        for_module_name_prefix: bool,
+        position: ComponentPosition,
     ) -> ResolvedNames<'db> {
-        let is_non_shadowable = !for_module_name_prefix
+        let is_non_shadowable = position == ComponentPosition::Final
             && context.mode.is_non_shadowable(
                 context
                     .resolver_environment
@@ -1043,7 +1065,7 @@ impl<'db> RootSearchPaths<'db> {
             stub_paths,
         );
 
-        normalize_candidates(context, candidates, for_module_name_prefix)
+        normalize_candidates(context, candidates, position)
     }
 
     fn iter(&self, context: &ResolverContext<'db>) -> impl Iterator<Item = &'db SearchPath> {
@@ -1074,7 +1096,7 @@ impl<'db> RootSearchPaths<'db> {
 /// Before the resulting candidates can be advanced for subsequent components
 /// of a module name (see [`advance_candidates`]), they should
 /// be combined with candidates discovered from other search paths and normalized
-/// with [`normalize_candidates`] (with `for_module_name_prefix` set to `true`).
+/// with [`normalize_candidates`] using [`ComponentPosition::Prefix`].
 fn discover_roots<'db, 'a>(
     context: &ResolverContext<'db>,
     root_component: &str,
@@ -1149,19 +1171,15 @@ fn discover_roots<'db, 'a>(
 /// Input candidates must already be ordered by priority, with shadowed
 /// namespace portions removed.
 ///
-/// Callers should pass `true` for `component_name_is_prefix` when more
-/// module name components will be resolved. This preserves partial namespace
-/// portions from stub-only packages so they can supply later components, even
-/// when an ordinary package or module exists for the same prefix.
-///
-/// Otherwise, callers should pass `false` to resolve the complete module
-/// name. An ordinary package or plain module then shadows namespace portions.
+/// [`ComponentPosition::Prefix`] preserves partial namespace stubs that can supply
+/// later components, even when a regular package or module exists for the same prefix.
+/// At [`ComponentPosition::Final`], a regular package or module shadows all namespaces.
 fn advance_candidates<'db>(
     context: &ResolverContext<'db>,
     mut candidates: ResolvedNames<'db>,
     component_name: &str,
     filter: ComponentFileFilter,
-    component_name_is_prefix: bool,
+    position: ComponentPosition,
 ) -> ResolvedNames<'db> {
     let mut remaining_are_shadowed = false;
     let mut remaining = candidates.len();
@@ -1179,7 +1197,7 @@ fn advance_candidates<'db>(
 
         resolved
     });
-    normalize_candidates(context, candidates, component_name_is_prefix)
+    normalize_candidates(context, candidates, position)
 }
 
 fn full_module_name(prefix: Option<&ModuleName>, component_name: &str) -> Option<ModuleName> {

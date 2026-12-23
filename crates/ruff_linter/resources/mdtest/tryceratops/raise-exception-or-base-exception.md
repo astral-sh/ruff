@@ -31,7 +31,6 @@ error[TRY002]: Create your own exception
 7 |         raise Exception("Custom message")
   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[TRY002]: Create your own exception
   --> src/mdtest_snippet.py:12:15
    |
@@ -76,7 +75,6 @@ error[TRY002]: Create your own exception
    |
 27 |         raise BaseException("Custom message")
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[TRY002]: Create your own exception
   --> src/mdtest_snippet.py:32:15

@@ -408,6 +408,7 @@ impl Combine for ConfigurationMap {
 #[serde(rename_all = "camelCase")]
 pub struct InlayHintOptions {
     variable_types: Option<bool>,
+    parameter_types: Option<bool>,
     call_argument_names: Option<bool>,
     return_types: Option<bool>,
 }
@@ -416,6 +417,7 @@ impl InlayHintOptions {
     fn into_settings(self) -> InlayHintSettings {
         InlayHintSettings {
             variable_types: self.variable_types.unwrap_or(true),
+            parameter_types: self.parameter_types.unwrap_or(true),
             call_argument_names: self.call_argument_names.unwrap_or(true),
             return_types: self.return_types.unwrap_or(true),
         }

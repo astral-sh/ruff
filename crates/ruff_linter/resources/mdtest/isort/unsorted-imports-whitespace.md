@@ -26,7 +26,6 @@ import foo
 ```py
 ﻿import foo  # snapshot: unsorted-imports
 import bar
-
 ```
 
 ```snapshot

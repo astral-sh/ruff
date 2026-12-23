@@ -28,20 +28,17 @@ error[PLE0643]: Expression is likely to raise `IndexError`
 2 | print([1, 2, 3][3])  # PLE0643
   |                 ^
 
-
 error[PLE0643]: Expression is likely to raise `IndexError`
  --> src/mdtest_snippet.py:4:17
   |
 4 | print([1, 2, 3][-4])  # PLE0643
   |                 ^^
 
-
 error[PLE0643]: Expression is likely to raise `IndexError`
  --> src/mdtest_snippet.py:6:17
   |
 6 | print([1, 2, 3][999999999999999999999999999999999999999999])  # PLE0643
   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[PLE0643]: Expression is likely to raise `IndexError`
  --> src/mdtest_snippet.py:8:17

@@ -27,7 +27,7 @@ def _count() -> int:
 
 @final
 class RLock:
-    def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+    def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
         """Lock the lock.
 
         `blocking` indicates whether we should wait
@@ -106,7 +106,7 @@ if sys.version_info >= (3, 13):
         will block until another thread unlocks it.  Deadlocks may ensue.
         """
 
-        def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+        def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
             """Lock the lock.
 
             Without argument, this blocks if the lock is already locked
@@ -129,7 +129,7 @@ if sys.version_info >= (3, 13):
             """Return whether the lock is in the locked state."""
 
         @deprecated("Obsolete synonym. Use `acquire()` instead.")
-        def acquire_lock(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:  # undocumented
+        def acquire_lock(self, blocking: bool = True, timeout: float | int = -1) -> bool:  # undocumented
             """An obsolete synonym of acquire()."""
 
         @deprecated("Obsolete synonym. Use `release()` instead.")
@@ -164,7 +164,7 @@ else:
         will block until another thread unlocks it.  Deadlocks may ensue.
         """
 
-        def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+        def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
             """acquire(blocking=True, timeout=-1) -> bool
             (acquire_lock() is an obsolete synonym)
 
@@ -193,7 +193,7 @@ else:
             """
 
         @deprecated("Obsolete synonym. Use `acquire()` instead.")
-        def acquire_lock(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:  # undocumented
+        def acquire_lock(self, blocking: bool = True, timeout: float | int = -1) -> bool:  # undocumented
             """acquire(blocking=True, timeout=-1) -> bool
             (acquire_lock() is an obsolete synonym)
 

@@ -159,7 +159,6 @@ help: Replace with string literal
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF032]: `Decimal()` called with float literal argument
   --> src/mdtest_snippet.py:25:15
    |
@@ -201,7 +200,6 @@ help: Replace with string literal
 37 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF032]: `Decimal()` called with float literal argument
   --> src/mdtest_snippet.py:39:15

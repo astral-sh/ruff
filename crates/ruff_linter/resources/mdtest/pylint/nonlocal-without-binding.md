@@ -32,7 +32,6 @@ error[PLE0117]: Nonlocal name `x` found without binding
 6 |     nonlocal x
   |              ^
 
-
 error[PLE0117]: Nonlocal name `y` found without binding
   --> src/mdtest_snippet.py:11:14
    |

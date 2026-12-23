@@ -71,13 +71,11 @@ help: Replace with `numpy.lib.add_newdoc`
 12 |
    |
 
-
 error[NPY201]: `np.add_newdoc_ufunc` will be removed in NumPy 2.0. `add_newdoc_ufunc` is an internal function.
   --> src/mdtest_snippet.py:13:5
    |
 13 |     np.add_newdoc_ufunc
    |     ^^^^^^^^^^^^^^^^^^^
-
 
 error[NPY201]: `np.asfarray` will be removed in NumPy 2.0. Use `np.asarray` with a `float` dtype instead.
   --> src/mdtest_snippet.py:16:5
@@ -121,7 +119,6 @@ help: Replace with `numpy.lib.array_utils.byte_bounds` (requires NumPy 2.0 or gr
 23 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[NPY201]: `np.cast` will be removed in NumPy 2.0. Use `np.asarray(arr, dtype=dtype)` instead.
   --> src/mdtest_snippet.py:24:5
@@ -168,7 +165,6 @@ help: Replace with `numpy.complex128`
 30 |
    |
 
-
 error[NPY201]: `np.clongfloat` will be removed in NumPy 2.0. Use `numpy.clongdouble` instead.
   --> src/mdtest_snippet.py:32:5
    |
@@ -182,13 +178,11 @@ help: Replace with `numpy.clongdouble`
 33 |
    |
 
-
 error[NPY201]: `np.compat` will be removed in NumPy 2.0. Python 2 is no longer supported.
   --> src/mdtest_snippet.py:35:5
    |
 35 |     np.compat
    |     ^^^^^^^^^
-
 
 error[NPY201]: `np.complex_` will be removed in NumPy 2.0. Use `numpy.complex128` instead.
   --> src/mdtest_snippet.py:38:5
@@ -238,13 +232,11 @@ help: Replace with `numpy.lib.npyio.DataSource`
 45 |
    |
 
-
 error[NPY201]: `np.deprecate` will be removed in NumPy 2.0. Emit `DeprecationWarning` with `warnings.warn` directly, or use `typing.deprecated`.
   --> src/mdtest_snippet.py:46:5
    |
 46 |     np.deprecate
    |     ^^^^^^^^^^^^
-
 
 error[NPY201]: `np.deprecate_with_doc` will be removed in NumPy 2.0. Emit `DeprecationWarning` with `warnings.warn` directly, or use `typing.deprecated`.
   --> src/mdtest_snippet.py:49:5
@@ -280,20 +272,17 @@ error[NPY201]: `np.disp` will be removed in NumPy 2.0. Use a dedicated print fun
 54 |     np.disp(10)
    |     ^^^^^^^
 
-
 error[NPY201]: `np.fastCopyAndTranspose` will be removed in NumPy 2.0. Use `arr.T.copy()` instead.
   --> src/mdtest_snippet.py:57:5
    |
 57 |     np.fastCopyAndTranspose
    |     ^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[NPY201]: `np.find_common_type` will be removed in NumPy 2.0. Use `numpy.promote_types` or `numpy.result_type` instead. To achieve semantics for the `scalar_types` argument, use `numpy.result_type` and pass the Python values `0`, `0.0`, or `0j`.
   --> src/mdtest_snippet.py:60:5
    |
 60 |     np.find_common_type
    |     ^^^^^^^^^^^^^^^^^^^
-
 
 error[NPY201]: `np.get_array_wrap` will be removed without replacement in NumPy 2.0
   --> src/mdtest_snippet.py:63:5
@@ -339,13 +328,11 @@ help: Replace with `numpy.float64`
 69 |
    |
 
-
 error[NPY201]: `np.geterrobj` will be removed in NumPy 2.0. Use the `np.errstate` context manager instead.
   --> src/mdtest_snippet.py:71:5
    |
 71 |     np.geterrobj
    |     ^^^^^^^^^^^^
-
 
 error[NPY201]: `np.Inf` will be removed in NumPy 2.0. Use `numpy.inf` instead.
   --> src/mdtest_snippet.py:74:5
@@ -360,7 +347,6 @@ help: Replace with `numpy.inf`
 75 |
    |
 
-
 error[NPY201]: `np.Infinity` will be removed in NumPy 2.0. Use `numpy.inf` instead.
   --> src/mdtest_snippet.py:77:5
    |
@@ -373,7 +359,6 @@ help: Replace with `numpy.inf`
 77 +     np.inf
 78 |
    |
-
 
 error[NPY201]: `np.infty` will be removed in NumPy 2.0. Use `numpy.inf` instead.
   --> src/mdtest_snippet.py:80:5
@@ -419,7 +404,6 @@ error[NPY201]: `np.issctype` will be removed without replacement in NumPy 2.0
 85 |     np.issctype
    |     ^^^^^^^^^^^
 
-
 error[NPY201]: `np.issubclass_` will be removed in NumPy 2.0. Use `issubclass` instead.
   --> src/mdtest_snippet.py:88:5
    |
@@ -432,7 +416,6 @@ help: Replace with `issubclass`
 88 +     issubclass(np.int32, np.integer)
 89 |
    |
-
 
 error[NPY201]: `np.issubsctype` will be removed in NumPy 2.0. Use `numpy.issubdtype` instead.
   --> src/mdtest_snippet.py:91:5
@@ -447,7 +430,6 @@ help: Replace with `numpy.issubdtype`
 92 |
    |
 
-
 error[NPY201]: `np.mat` will be removed in NumPy 2.0. Use `numpy.asmatrix` instead.
   --> src/mdtest_snippet.py:94:5
    |
@@ -460,7 +442,6 @@ help: Replace with `numpy.asmatrix`
 94 +     np.asmatrix
 95 |
    |
-
 
 error[NPY201]: `np.maximum_sctype` will be removed without replacement in NumPy 2.0
   --> src/mdtest_snippet.py:97:5
@@ -503,13 +484,11 @@ help: Replace with `numpy.nan`
 103 |
     |
 
-
 error[NPY201]: `np.nbytes` will be removed in NumPy 2.0. Use `np.dtype(<dtype>).itemsize` instead.
    --> src/mdtest_snippet.py:105:5
     |
 105 |     np.nbytes[np.int64]
     |     ^^^^^^^^^
-
 
 error[NPY201]: `np.NINF` will be removed in NumPy 2.0. Use `-np.inf` instead.
    --> src/mdtest_snippet.py:108:5
@@ -523,7 +502,6 @@ help: Replace with `-np.inf`
 108 +     -np.inf
 109 |
     |
-
 
 error[NPY201]: `np.NZERO` will be removed in NumPy 2.0. Use `-0.0` instead.
    --> src/mdtest_snippet.py:111:5
@@ -573,7 +551,6 @@ help: Replace with `numpy.clongdouble`
 117 |
     |
 
-
 error[NPY201]: `np.longfloat` will be removed in NumPy 2.0. Use `numpy.longdouble` instead.
    --> src/mdtest_snippet.py:119:5
     |
@@ -587,13 +564,11 @@ help: Replace with `numpy.longdouble`
 120 |
     |
 
-
 error[NPY201]: `np.lookfor` will be removed in NumPy 2.0. Search NumPy’s documentation directly.
    --> src/mdtest_snippet.py:122:5
     |
 122 |     np.lookfor
     |     ^^^^^^^^^^
-
 
 error[NPY201]: `np.NAN` will be removed in NumPy 2.0. Use `numpy.nan` instead.
    --> src/mdtest_snippet.py:125:5
@@ -688,7 +663,6 @@ help: Replace with `numpy.inf`
 11 |
    |
 
-
 error[NPY201]: `np.PZERO` will be removed in NumPy 2.0. Use `0.0` instead.
   --> src/mdtest_snippet.py:13:5
    |
@@ -702,13 +676,11 @@ help: Replace with `0.0`
 14 |
    |
 
-
 error[NPY201]: `np.recfromcsv` will be removed in NumPy 2.0. Use `np.genfromtxt` with comma delimiter instead.
   --> src/mdtest_snippet.py:16:5
    |
 16 |     np.recfromcsv
    |     ^^^^^^^^^^^^^
-
 
 error[NPY201]: `np.recfromtxt` will be removed in NumPy 2.0. Use `np.genfromtxt` instead.
   --> src/mdtest_snippet.py:19:5
@@ -744,7 +716,6 @@ help: Replace with `numpy.round`
 24 +     np.round(12.34)
 25 |
    |
-
 
 error[NPY201]: `np.safe_eval` will be removed in NumPy 2.0. Use `ast.literal_eval` instead.
   --> src/mdtest_snippet.py:27:5
@@ -792,20 +763,17 @@ error[NPY201]: `np.sctype2char` will be removed without replacement in NumPy 2.0
 32 |     np.sctype2char
    |     ^^^^^^^^^^^^^^
 
-
 error[NPY201]: `np.sctypes` will be removed without replacement in NumPy 2.0
   --> src/mdtest_snippet.py:35:5
    |
 35 |     np.sctypes
    |     ^^^^^^^^^^
 
-
 error[NPY201]: `np.seterrobj` will be removed in NumPy 2.0. Use the `np.errstate` context manager instead.
   --> src/mdtest_snippet.py:38:5
    |
 38 |     np.seterrobj
    |     ^^^^^^^^^^^^
-
 
 error[NPY201]: `np.set_string_function` will be removed in NumPy 2.0. Use `np.set_printoptions` for custom printing of NumPy objects.
   --> src/mdtest_snippet.py:43:5
@@ -851,7 +819,6 @@ help: Replace with `numpy.complex64`
 49 |
    |
 
-
 error[NPY201]: `np.string_` will be removed in NumPy 2.0. Use `numpy.bytes_` instead.
   --> src/mdtest_snippet.py:51:5
    |
@@ -864,7 +831,6 @@ help: Replace with `numpy.bytes_`
 51 +     np.bytes_("asdf")
 52 |
    |
-
 
 error[NPY201]: `np.source` will be removed in NumPy 2.0. Use `inspect.getsource` instead.
   --> src/mdtest_snippet.py:54:5
@@ -882,7 +848,6 @@ help: Replace with `inspect.getsource`
 56 |
    |
 
-
 error[NPY201]: `np.tracemalloc_domain` will be removed in NumPy 2.0. Use `numpy.lib.tracemalloc_domain` instead.
   --> src/mdtest_snippet.py:57:5
    |
@@ -898,7 +863,6 @@ help: Replace with `numpy.lib.tracemalloc_domain`
 58 +     tracemalloc_domain
 59 |
    |
-
 
 error[NPY201]: `np.unicode_` will be removed in NumPy 2.0. Use `numpy.str_` instead.
   --> src/mdtest_snippet.py:60:5
@@ -947,7 +911,6 @@ error[NPY201]: `np.who` will be removed in NumPy 2.0. Use an IDE variable explor
 65 |     np.who()
    |     ^^^^^^
 
-
 error[NPY201]: `np.row_stack` will be removed in NumPy 2.0. Use `numpy.vstack` instead.
   --> src/mdtest_snippet.py:68:5
    |
@@ -960,7 +923,6 @@ help: Replace with `numpy.vstack`
 68 +     np.vstack(([1, 2], [3, 4]))
 69 |
    |
-
 
 error[NPY201]: `np.alltrue` will be removed in NumPy 2.0. Use `numpy.all` instead.
   --> src/mdtest_snippet.py:71:5
@@ -975,7 +937,6 @@ help: Replace with `numpy.all`
 72 |
    |
 
-
 error[NPY201]: `np.sometrue` will be removed in NumPy 2.0. Use `numpy.any` instead.
   --> src/mdtest_snippet.py:74:5
    |
@@ -989,7 +950,6 @@ help: Replace with `numpy.any`
 75 |
    |
 
-
 error[NPY201]: `np.cumproduct` will be removed in NumPy 2.0. Use `numpy.cumprod` instead.
   --> src/mdtest_snippet.py:77:5
    |
@@ -1002,7 +962,6 @@ help: Replace with `numpy.cumprod`
 77 +     np.cumprod([1, 2, 3])
 78 |
    |
-
 
 error[NPY201]: `np.product` will be removed in NumPy 2.0. Use `numpy.prod` instead.
   --> src/mdtest_snippet.py:80:5
@@ -1047,7 +1006,6 @@ help: Replace with `numpy.trapezoid` (requires NumPy 2.0 or greater)
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[NPY201]: `np.in1d` will be removed in NumPy 2.0. Use `np.isin` instead. Unlike `np.in1d`, `np.isin` preserves the shape of its input, so `np.in1d(ar1, ar2)` is equivalent to `np.isin(ar1, ar2).ravel()`.
   --> src/mdtest_snippet.py:88:5
    |
@@ -1089,7 +1047,6 @@ help: Replace with `numpy.exceptions.AxisError`
 95 |
    |
 
-
 error[NPY201]: `np.ComplexWarning` will be removed in NumPy 2.0. Use `numpy.exceptions.ComplexWarning` instead.
   --> src/mdtest_snippet.py:96:5
    |
@@ -1105,7 +1062,6 @@ help: Replace with `numpy.exceptions.ComplexWarning`
 97 +     ComplexWarning
 98 |
    |
-
 
 error[NPY201]: `np.compare_chararrays` will be removed in NumPy 2.0. Use `numpy.char.compare_chararrays` instead.
   --> src/mdtest_snippet.py:99:5
@@ -1157,7 +1113,6 @@ help: Replace with `numpy.all`
 107 +         np.all(
 108 |             [True, True]
     |
-
 
 error[NPY201]: `np.sometrue` will be removed in NumPy 2.0. Use `numpy.any` instead.
    --> src/mdtest_snippet.py:115:9

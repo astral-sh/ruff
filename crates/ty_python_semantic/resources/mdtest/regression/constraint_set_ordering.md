@@ -80,6 +80,40 @@ def bindings_absorbed[T, U, X]() -> None:
     reveal_type(constraints.solutions(inferable=tuple[T, U, X]))
 ```
 
+## Declared choices keep their order across alternatives
+
+Even if we try `str` first on one path, the path that admits both choices should still yield `int`
+before `str`.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def choices[V: (int, bytes), T: (bytes, int, str), U: (int, str, None)]() -> None:
+    both = ConstraintSet.upper_bound(T, int | str)
+    narrow = ConstraintSet.upper_bound(T, str)
+
+    # revealed: tuple[Solution[T=int], Solution[T=str], Solution[T=str]]
+    reveal_type((both | narrow).solutions(inferable=tuple[T]))
+    # revealed: tuple[Solution[T=str], Solution[T=int], Solution[T=str]]
+    reveal_type((narrow | both).solutions(inferable=tuple[T]))
+
+    # Checking why V fails on another path should preserve the order of the four (T, U) pairs.
+    pairs = ConstraintSet.upper_bound(V, int) & both & ConstraintSet.upper_bound(U, int | str)
+    rejected = ConstraintSet.upper_bound(V, str)
+    # revealed: tuple[Solution[T=int], Solution[T=int], Solution[T=str], Solution[T=str]]
+    reveal_type((pairs | rejected).solutions_for(T, inferable=tuple[T, U, V]))
+
+    # Including None in U's choices prevents a family solution, but U ≤ int | str rules it out.
+    # With T ≤ U, only the two matching pairs remain in either order of the alternatives.
+    linked = pairs & ConstraintSet.upper_bound(T, U)
+    # revealed: tuple[Solution[V=int, T=int, U=int], Solution[V=int, T=str, U=str]]
+    reveal_type(linked.solutions(inferable=tuple[T, U, V]))
+    # revealed: tuple[Solution[V=int, T=int, U=int], Solution[V=int, T=str, U=str]]
+    reveal_type((linked | rejected).solutions(inferable=tuple[T, U, V]))
+    # revealed: tuple[Solution[V=int, T=int, U=int], Solution[V=int, T=str, U=str]]
+    reveal_type((rejected | linked).solutions(inferable=tuple[T, U, V]))
+```
+
 ## Nested transitive constraints and an unrelated alternative
 
 In `((T ≤ list[U]) ∧ (U ≤ int) ∧ (list[int] ≤ T)) | (bytes ≤ V)`, the two sides of the union are
@@ -346,11 +380,11 @@ def convert[T](value: Concrete[T]) -> Array:
 invalid: Array = Concrete[int]()
 ```
 
-## High-fanout sequents and inferred-union truncation
+## High-fanout sequents
 
-The cross-product between the twelve lower- and twelve upper-bound relationships exhausts the shared
-sequent fuel budget. The remaining solution, its element order, and the elements retained by
-truncated diagnostic display must not depend on which implications were encountered first.
+The cross-product between the twelve lower and twelve upper bounds exhausts the shared sequent fuel
+budget. Both solutions should still contain all twelve literals. Their display order can depend on
+which implications the sequent map derived before running out of fuel.
 
 ```py
 from typing import Literal
@@ -442,28 +476,19 @@ def high_fanout[
     pivot = constraints.solutions_for(P, inferable=inferable)
     result = constraints.solutions_for(R11, inferable=inferable)
 
-    # TODO: inferred solutions should not retain the intermediate inferable typevars.
-    # TODO: sometimes: revealed tuple[Solution[P=L0@high_fanout | Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[P=L0@high_fanout | Literal[0, 3, 4, 5, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[P=L0@high_fanout | Literal[0, 1, 4, 5, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[P=L0@high_fanout | Literal[0, 1, 2, 5, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[P=L0@high_fanout | Literal[0, 1, 2, 3, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[P=L0@high_fanout | Literal[0, 1, 2, 3, 4, 5, 6, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
-    # revealed: tuple[Solution[P=L0@high_fanout | L1@high_fanout | Literal[2, 3, 4, 5, 6, 7, 8, 9, 10, 11] | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout]]
+    # revealed: tuple[Solution[P=Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]]
     reveal_type(pivot)
 
-    # TODO: sometimes: revealed tuple[Solution[R11=P@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[R11=L0@high_fanout | L2@high_fanout | Literal[2, 3, 4, 5, 6, 7, 8, 9, 10, 11] | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[R11=L0@high_fanout | Literal[0, 3, 4, 5, 6, 7, 8, 9, 10, 11] | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[R11=L0@high_fanout | Literal[0, 1, 4, 5, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[R11=L0@high_fanout | Literal[0, 1, 5, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[R11=L0@high_fanout | Literal[0, 1, 2, 3, 6, 7, 8, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
-    # TODO: sometimes: revealed tuple[Solution[R11=L0@high_fanout | Literal[0, 1, 2, 3, 4, 5, 6, 9, 10, 11] | L1@high_fanout | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
-    # revealed: tuple[Solution[R11=L1@high_fanout | Literal[2, 3, 4, 5, 6, 7, 8, 9, 10, 11] | L2@high_fanout | L3@high_fanout | L4@high_fanout | L5@high_fanout | L6@high_fanout | L7@high_fanout | L8@high_fanout | L9@high_fanout | L10@high_fanout | L11@high_fanout | P@high_fanout]]
+    # TODO: sometimes: revealed tuple[Solution[R11=Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]]]
+    # TODO: sometimes: revealed tuple[Solution[R11=Literal[0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 1]]]
+    # TODO: sometimes: revealed tuple[Solution[R11=Literal[0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2]]]
+    # TODO: sometimes: revealed tuple[Solution[R11=Literal[0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 3]]]
+    # TODO: sometimes: revealed tuple[Solution[R11=Literal[0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 4]]]
+    # TODO: sometimes: revealed tuple[Solution[R11=Literal[0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 7]]]
+    # revealed: tuple[Solution[R11=Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0]]]
     reveal_type(result)
 
     impossible = constraints & ConstraintSet.upper_bound(R11, Literal[0])
-    # TODO: sometimes: revealed tuple[Solution[R11=P@high_fanout]]
     # revealed: None
     reveal_type(impossible.solutions_for(R11, inferable=inferable))
 ```
@@ -513,4 +538,45 @@ def bounded[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]() -> None:
     # Finding one witness for the choices alone does not require exploring every combination.
     # revealed: Literal[False]
     reveal_type(choices.is_never_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R]))
+```
+
+## Inferring a callback return union from many literals
+
+Each letter must belong to `A` or `B`. Depending on the constraint order, inference can run out of
+budget exploring those choices before the lists fix `A` and `B`.
+
+```py
+from typing import Callable, Literal
+
+type Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]
+
+def identity[T](x: T) -> T:
+    return x
+
+def infer[A, B](callback: Callable[[Letters], A | B], a: list[A], b: list[B]) -> tuple[A, B]:
+    raise NotImplementedError
+
+def check(ints: list[int], strs: list[str]):
+    # TODO: sometimes: revealed tuple[Unknown, Unknown]
+    # revealed: tuple[int, str]
+    reveal_type(infer(identity, ints, strs))
+```
+
+## Union order in an inferred constructor result
+
+The arguments fix `A` to `int` and `B` to `str | None`. The constraint order can affect the order in
+which we display the elements of `A | B`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[int], right: Box[str | None]):
+    # TODO: sometimes: revealed Box[int | str | None]
+    # TODO: sometimes: revealed Box[int | None | str]
+    # TODO: sometimes: revealed Box[str | None | int]
+    # revealed: Box[None | str | int]
+    reveal_type(Box(left, right))
 ```

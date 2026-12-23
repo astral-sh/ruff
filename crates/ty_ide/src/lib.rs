@@ -462,7 +462,7 @@ mod tests {
 
             let mut buf = String::new();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
             for diagnostic in diagnostics {
                 let diag = diagnostic.into_diagnostic();
                 let config = config
@@ -644,7 +644,8 @@ mod tests {
     }
 
     impl SitePackagesCursorTestBuilder {
-        pub(super) fn build(&self) -> CursorTest {
+        /// Sets up import roots and site-packages for tests that supply their own source files.
+        pub(super) fn build_db_with_site_packages(&self) -> ty_project::TestDb {
             let project_root = SystemPathBuf::from("/src");
             let site_packages_path = SystemPathBuf::from("/site-packages");
 
@@ -656,6 +657,7 @@ mod tests {
                 .iter()
                 .map(|path| SystemPath::absolute(path, &project_root))
                 .collect();
+
             for import_root in &import_roots {
                 db.memory_file_system()
                     .create_directory_all(import_root)
@@ -688,14 +690,20 @@ mod tests {
             settings.search_paths = search_paths;
             project.update_program(&mut db, settings);
 
+            db
+        }
+
+        pub(super) fn build(&self) -> CursorTest {
+            let mut db = self.build_db_with_site_packages();
             let mut cursor: Option<Cursor> = None;
+
             for &Source {
                 ref path,
                 ref contents,
                 cursor_offset,
             } in &self.sources
             {
-                let path = project_root.join(path);
+                let path = db.project().root(&db).join(path);
 
                 db.write_file(&path, contents)
                     .expect("write to memory file system to be successful");
@@ -768,6 +776,32 @@ mod tests {
             });
             self
         }
+    }
+
+    /// Creates a cursor test with a stub for the pytest fixture decorator.
+    pub(super) fn pytest_cursor_test_builder() -> SitePackagesCursorTestBuilder {
+        let mut builder = CursorTest::builder().with_site_packages();
+        builder
+            .site_packages("_pytest/__init__.pyi", "")
+            .site_packages(
+                "_pytest/fixtures.pyi",
+                r#"
+                from typing import Any, Callable
+
+                def fixture(
+                    function: Callable[..., Any] | None = ...,
+                    *,
+                    name: str | None = ...,
+                ) -> Any: ...
+                "#,
+            )
+            .site_packages(
+                "pytest/__init__.pyi",
+                r#"
+                from _pytest.fixtures import fixture as fixture
+                "#,
+            );
+        builder
     }
 
     fn add_source(

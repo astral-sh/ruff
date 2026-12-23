@@ -30,9 +30,8 @@ pub fn can_rename(
 
     let current_file_in_project = is_file_in_project(db, source_file);
 
-    let declaration_targets = goto_target
-        .definitions(&model, ReferencesMode::Rename.to_import_alias_resolution())?
-        .goto_declaration(&model, &goto_target)?
+    let declaration_targets = ReferencesMode::Rename
+        .target_definitions(&model, &goto_target)?
         .into_navigation_targets(model.db());
 
     for target in &declaration_targets {
@@ -269,6 +268,87 @@ def f(items):
           |                 ----
         2 | print(last)
           |       ----
+        ");
+    }
+
+    #[test]
+    fn cannot_rename_earlier_mapping_capture() {
+        let first = cursor_test(
+            "
+            match x:
+                case {**re<CURSOR>st, **rest}: print(rest)
+            ",
+        );
+        assert_eq!(first.rename("tail"), "Cannot rename");
+    }
+
+    #[test]
+    fn recovered_mapping_capture_cannot_rename_global() {
+        let test = CursorTest::builder()
+            .source(
+                "lib.py",
+                "
+                first = 1
+
+                def f(subject):
+                    match subject:
+                        case 1 + {**fi<CURSOR>rst, **last}: pass
+                ",
+            )
+            .source(
+                "main.py",
+                "
+                from lib import first
+                print(first)
+                ",
+            )
+            .build();
+
+        assert_eq!(test.rename("other"), "Cannot rename");
+    }
+
+    #[test]
+    fn renaming_global_skips_recovered_mapping_capture() {
+        let test = cursor_test(
+            "
+            fi<CURSOR>rst = 1
+
+            def f(subject):
+                match subject:
+                    case 1 + {**first, **last}: pass
+                return first
+            ",
+        );
+
+        assert_snapshot!(test.rename("other"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:2:1
+          |
+        2 | first = 1
+          | ^^^^^
+        3 |
+        4 | def f(subject):
+        5 |     match subject:
+        6 |         case 1 + {**first, **last}: pass
+        7 |     return first
+          |            -----
+        ");
+    }
+
+    #[test]
+    fn rename_last_mapping_capture() {
+        let last = cursor_test(
+            "
+            match x:
+                case {**first, **la<CURSOR>st}: print(last)
+            ",
+        );
+        assert_snapshot!(last.rename("tail"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:3:22
+          |
+        3 |     case {**first, **last}: print(last)
+          |                      ^^^^         ----
         ");
     }
 
@@ -971,6 +1051,31 @@ instance = ExampleClass(old_name="test")
         2 | type Alias3[*AB = ()] = tuple[tuple[*AB], tuple[*AB]]
           |              ^^                      --          --
         ");
+    }
+
+    #[test]
+    fn cannot_rename_an_imported_submodule_through_an_attribute() {
+        for source in [
+            "
+            import pkg.sub
+            value = pkg.su<CURSOR>b
+            ",
+            r#"
+            import pkg.sub
+            value: "pkg.su<CURSOR>b.T"
+            "#,
+        ] {
+            let test = CursorTest::builder()
+                .source("main.py", source)
+                .source("pkg/__init__.py", "")
+                .source("pkg/sub.py", "class T: ...")
+                .build();
+            let file = test.program_file(test.cursor.file);
+            let offset = test.cursor.offset;
+
+            assert_eq!(can_rename(&test.db, file, offset), None, "{source}");
+            assert_eq!(rename(&test.db, file, offset, "other"), None, "{source}");
+        }
     }
 
     #[test]

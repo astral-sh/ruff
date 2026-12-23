@@ -141,7 +141,6 @@ help: Replace with string literal
 39 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `str` call (rewrite as a literal)
   --> src/mdtest_snippet.py:40:1
    |
@@ -206,7 +205,6 @@ help: Replace with bytes literal
 46 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `bytes` call (rewrite as a literal)
   --> src/mdtest_snippet.py:47:1
    |
@@ -219,7 +217,6 @@ help: Replace with bytes literal
 47 + b"foo"
 48 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `bytes` call (rewrite as a literal)
   --> src/mdtest_snippet.py:49:1
@@ -268,7 +265,6 @@ help: Replace with string literal
 53 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:54:1
    |
@@ -281,7 +277,6 @@ help: Replace with integer literal
 54 + 0
 55 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:56:1
@@ -296,7 +291,6 @@ help: Replace with integer literal
 57 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `float` call (rewrite as a literal)
   --> src/mdtest_snippet.py:58:1
    |
@@ -309,7 +303,6 @@ help: Replace with float literal
 58 + 0.0
 59 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `float` call (rewrite as a literal)
   --> src/mdtest_snippet.py:60:1
@@ -350,7 +343,6 @@ help: Replace with boolean literal
 63 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `bool` call (rewrite as a literal)
   --> src/mdtest_snippet.py:64:1
    |
@@ -363,7 +355,6 @@ help: Replace with boolean literal
 64 + True
 65 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `bool` call (rewrite as a literal)
   --> src/mdtest_snippet.py:66:1
@@ -428,7 +419,6 @@ help: Replace with integer literal
 71 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:72:1
    |
@@ -442,7 +432,6 @@ help: Replace with integer literal
 73 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `float` call (rewrite as a literal)
   --> src/mdtest_snippet.py:74:1
    |
@@ -455,7 +444,6 @@ help: Replace with float literal
 74 + +1.0
 75 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `float` call (rewrite as a literal)
   --> src/mdtest_snippet.py:76:1
@@ -495,7 +483,6 @@ help: Replace with integer literal
 79 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:80:6
    |
@@ -533,7 +520,6 @@ help: Replace with integer literal
 83 | # snapshot: unnecessary-literal-constructor
    |
 
-
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:84:3
    |
@@ -570,7 +556,6 @@ help: Replace with integer literal
 86 + (-1)(0)  # (-1)(0)
 87 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:88:3
@@ -610,7 +595,6 @@ help: Replace with float literal
 91 |
    |
 
-
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
   --> src/mdtest_snippet.py:93:7
    |
@@ -647,7 +631,6 @@ help: Replace with integer literal
 95 + (+1) ** 0
 96 | # snapshot: unnecessary-literal-constructor
    |
-
 
 error[UP018]: Unnecessary `float` call (rewrite as a literal)
   --> src/mdtest_snippet.py:97:1
@@ -733,7 +716,6 @@ help: Replace with boolean literal
 108 | # snapshot: unnecessary-literal-constructor
     |
 
-
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
    --> src/mdtest_snippet.py:109:1
     |
@@ -747,7 +729,6 @@ help: Replace with integer literal
 110 | # snapshot: unnecessary-literal-constructor
     |
 
-
 error[UP018]: Unnecessary `float` call (rewrite as a literal)
    --> src/mdtest_snippet.py:111:1
     |
@@ -760,7 +741,6 @@ help: Replace with float literal
 111 + 1. and None
 112 | # snapshot: unnecessary-literal-constructor
     |
-
 
 error[UP018]: Unnecessary `bool` call (rewrite as a literal)
    --> src/mdtest_snippet.py:113:1
@@ -809,7 +789,6 @@ help: Replace with string literal
 117 + "A" "B"
 118 | # snapshot: unnecessary-literal-constructor
     |
-
 
 error[UP018]: Unnecessary `str` call (rewrite as a literal)
    --> src/mdtest_snippet.py:119:1
@@ -862,7 +841,6 @@ help: Replace with string literal
 123 | # snapshot: unnecessary-literal-constructor
     |
 
-
 error[UP018]: Unnecessary `str` call (rewrite as a literal)
    --> src/mdtest_snippet.py:126:1
     |
@@ -908,7 +886,6 @@ help: Replace with complex literal
 129 | # snapshot: unnecessary-literal-constructor
     |
 
-
 error[UP018]: Unnecessary `complex` call (rewrite as a literal)
    --> src/mdtest_snippet.py:130:1
     |
@@ -921,7 +898,6 @@ help: Replace with complex literal
 130 + 1j
 131 | # snapshot: unnecessary-literal-constructor
     |
-
 
 error[UP018]: Unnecessary `complex` call (rewrite as a literal)
    --> src/mdtest_snippet.py:132:1
@@ -961,7 +937,6 @@ help: Replace with complex literal
 138 + (0j).real
 139 | # snapshot: unnecessary-literal-constructor
     |
-
 
 error[UP018]: Unnecessary `complex` call (rewrite as a literal)
    --> src/mdtest_snippet.py:140:1
@@ -1008,7 +983,6 @@ help: Replace with integer literal
 2 + (-
 3 |     1)
   |
-
 
 error[UP018]: Unnecessary `int` call (rewrite as a literal)
  --> src/mdtest_snippet.py:6:1

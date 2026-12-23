@@ -79,7 +79,6 @@ error[SIM116]: Use a dictionary instead of consecutive `if` statements
 24 | |         return (10, 11, 12)
    | |___________________________^
 
-
 error[SIM116]: Use a dictionary instead of consecutive `if` statements
   --> src/mdtest_snippet.py:27:5
    |
@@ -130,7 +129,6 @@ error[SIM116]: Use a dictionary instead of consecutive `if` statements
 43 | |     else:
 44 | |         return (10, 11, 12)
    | |___________________________^
-
 
 error[SIM116]: Use a dictionary instead of consecutive `if` statements
   --> src/mdtest_snippet.py:47:5

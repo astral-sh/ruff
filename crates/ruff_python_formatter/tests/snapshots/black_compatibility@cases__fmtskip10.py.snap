@@ -26,6 +26,12 @@ v = (
     .setdefault("d", {})
     .setdefault("e", {})
 )
+
+
+async def afn():
+    async with give_me_async_context(): print("a"); print("b")  # fmt: skip
+    async for i in some_async_iter(): print(i); print("done")  # fmt: skip
+    async def inner(): x = 1; return x  # fmt: skip
 ```
 
 ## Black Differences
@@ -33,7 +39,7 @@ v = (
 ```diff
 --- Black
 +++ Ruff
-@@ -1,15 +1,20 @@
+@@ -1,19 +1,23 @@
  def foo(): return "mock"  # fmt: skip
 +
 +
@@ -56,7 +62,18 @@ v = (
 +b = [c for c in "A very long string that would normally generate some kind of collapse, since it is this long"]  # fmt: skip
  
  v = (
-     foo_dict  # fmt: skip
+-    foo_dict  # fmt: skip
+-    .setdefault("a", {})
++    foo_dict.setdefault("a", {})  # fmt: skip
+     .setdefault("b", {})
+     .setdefault("c", {})
+     .setdefault("d", {})
+@@ -24,4 +28,5 @@
+ async def afn():
+     async with give_me_async_context(): print("a"); print("b")  # fmt: skip
+     async for i in some_async_iter(): print(i); print("done")  # fmt: skip
++
+     async def inner(): x = 1; return x  # fmt: skip
 ```
 
 ## Ruff Output
@@ -81,13 +98,19 @@ while j < 10: j += 1  # fmt: skip
 b = [c for c in "A very long string that would normally generate some kind of collapse, since it is this long"]  # fmt: skip
 
 v = (
-    foo_dict  # fmt: skip
-    .setdefault("a", {})
+    foo_dict.setdefault("a", {})  # fmt: skip
     .setdefault("b", {})
     .setdefault("c", {})
     .setdefault("d", {})
     .setdefault("e", {})
 )
+
+
+async def afn():
+    async with give_me_async_context(): print("a"); print("b")  # fmt: skip
+    async for i in some_async_iter(): print(i); print("done")  # fmt: skip
+
+    async def inner(): x = 1; return x  # fmt: skip
 ```
 
 ## Black Output
@@ -114,4 +137,10 @@ v = (
     .setdefault("d", {})
     .setdefault("e", {})
 )
+
+
+async def afn():
+    async with give_me_async_context(): print("a"); print("b")  # fmt: skip
+    async for i in some_async_iter(): print(i); print("done")  # fmt: skip
+    async def inner(): x = 1; return x  # fmt: skip
 ```

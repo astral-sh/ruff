@@ -561,7 +561,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         // writing invalid Python due to some oddity of the code snippet within
         // a docstring. As we fix corner cases over time, we can perhaps
         // remove this check. See the `doctest_invalid_skipped` tests in
-        // `docstring_code_examples.py` for when this check is relevant.
+        // `resources/mdtest/docstring/code_examples.md` for when this check is relevant.
         let wrapped = match self.quote_char {
             Quote::Single => std::format!("'''{}'''", printed.as_code()),
             Quote::Double => {
@@ -1580,7 +1580,8 @@ fn docstring_format_source(
     let parsed = ruff_python_parser::parse(source, ParseOptions::from(source_type))?;
     let trivia = TriviaRanges::from(parsed.tokens());
     let source_code = ruff_formatter::SourceCode::new(source);
-    let comments = crate::Comments::from_ast(parsed.syntax(), source_code, &trivia);
+    let comments =
+        crate::Comments::from_ast(parsed.syntax(), source_code, &trivia, parsed.tokens());
 
     let ctx = PyFormatContext::new(options, source, comments, &trivia, parsed.tokens())
         .in_docstring(docstring_quote_style);

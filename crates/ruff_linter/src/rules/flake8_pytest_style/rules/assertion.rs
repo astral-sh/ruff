@@ -71,7 +71,7 @@ use super::unittest_assert::UnittestAssert;
 ///
 /// [preview]: https://docs.astral.sh/ruff/preview/
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.208", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.208", category = Category::Restriction)]
 pub(crate) struct PytestCompositeAssertion;
 
 impl Violation for PytestCompositeAssertion {
@@ -322,8 +322,10 @@ pub(crate) fn unittest_assertion(
         && checker.semantic().current_expression_parent().is_none()
         && !checker.comment_ranges().intersects(expr.range())
     {
-        if let Ok(stmt) = unittest_assert.generate_assert(args, keywords) {
-            diagnostic.set_fix(Fix::unsafe_edit(Edit::range_replacement(
+        diagnostic.try_set_fix(|| {
+            let (stmt, import_edit) =
+                unittest_assert.generate_assert(args, keywords, checker, expr.start())?;
+            let replacement = Edit::range_replacement(
                 checker.generator().stmt(&stmt),
                 parenthesized_range(
                     expr.into(),
@@ -331,8 +333,10 @@ pub(crate) fn unittest_assertion(
                     checker.tokens(),
                 )
                 .unwrap_or(expr.range()),
-            )));
-        }
+            );
+
+            Ok(Fix::unsafe_edits(replacement, import_edit))
+        });
     }
 }
 
@@ -613,8 +617,7 @@ pub(crate) fn assert_falsy(checker: &Checker, stmt: &Stmt, test: &Expr) {
 /// PT017
 pub(crate) fn assert_in_exception_handler(checker: &Checker, handlers: &[ExceptHandler]) {
     for handler in handlers {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { name, body, .. }) =
-            handler;
+        let ExceptHandler { name, body, .. } = handler;
         if let Some(name) = name {
             check_assert_in_except(checker, name, body);
         }

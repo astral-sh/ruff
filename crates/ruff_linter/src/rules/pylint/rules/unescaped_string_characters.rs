@@ -136,7 +136,7 @@ impl Violation for UnescapedEscapeCharacter {
 /// x = "\0"
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.257", category = Category::Suspicious)]
+#[violation_metadata(stable_since = "v0.0.257", category = Category::Correctness)]
 pub(crate) struct UnescapedNullCharacter;
 
 impl Violation for UnescapedNullCharacter {

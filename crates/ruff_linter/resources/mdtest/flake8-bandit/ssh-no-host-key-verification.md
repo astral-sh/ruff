@@ -52,13 +52,11 @@ error[S507]: Paramiko call with policy set to automatically trust the unknown ho
 13 | ssh_client.set_missing_host_key_policy(client.AutoAddPolicy)
    |                                        ^^^^^^^^^^^^^^^^^^^^
 
-
 error[S507]: Paramiko call with policy set to automatically trust the unknown host key
   --> src/mdtest_snippet.py:17:40
    |
 17 | ssh_client.set_missing_host_key_policy(client.AutoAddPolicy())
    |                                        ^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[S507]: Paramiko call with policy set to automatically trust the unknown host key
   --> src/mdtest_snippet.py:19:40
@@ -66,13 +64,11 @@ error[S507]: Paramiko call with policy set to automatically trust the unknown ho
 19 | ssh_client.set_missing_host_key_policy(AutoAddPolicy)
    |                                        ^^^^^^^^^^^^^
 
-
 error[S507]: Paramiko call with policy set to automatically trust the unknown host key
   --> src/mdtest_snippet.py:21:47
    |
 21 | ssh_client.set_missing_host_key_policy(policy=client.AutoAddPolicy)
    |                                               ^^^^^^^^^^^^^^^^^^^^
-
 
 error[S507]: Paramiko call with policy set to automatically trust the unknown host key
   --> src/mdtest_snippet.py:27:54

@@ -402,7 +402,6 @@ help: Convert to an eager import
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TID255]: Lazy import `Component` is resolved immediately
   --> src/mdtest_snippet.py:31:17
    |
@@ -505,7 +504,6 @@ help: Convert to an eager import
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TID255]: Lazy import `Component` is resolved immediately
   --> src/mdtest_snippet.py:49:25
    |
@@ -607,7 +605,6 @@ help: Convert to an eager import
 2 | lazy  from library import Component
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[TID255]: Lazy import `Component` is resolved immediately
  --> src/mdtest_snippet.py:7:13

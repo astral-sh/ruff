@@ -505,7 +505,6 @@ def f():
     else:
         with c:
             d
-
 ```
 
 ```snapshot
@@ -728,9 +727,9 @@ def foo() -> int:
 ## Nested non-returning function
 
 Ruff currently reports an implicit return when the final call is to a nested function annotated
-with `NoReturn`: the nested declaration has not been visited when the enclosing function is checked.
+with `NoReturn`. The nested declaration has not been visited when the enclosing function is checked.
 
-```py
+```py {data-mdtest-trailing-newline="false"}
 from posix import abort
 from typing import NoReturn
 
@@ -872,7 +871,6 @@ help: Add explicit `return` statement
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:12:5
    |
@@ -887,7 +885,6 @@ help: Add explicit `return` statement
 16 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:17:5
@@ -904,7 +901,6 @@ help: Add explicit `return` statement
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:22:5
    |
@@ -919,7 +915,6 @@ help: Add explicit `return` statement
 27 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RET503]: Missing explicit `return` at the end of function able to return non-`None` value
   --> src/mdtest_snippet.py:28:1

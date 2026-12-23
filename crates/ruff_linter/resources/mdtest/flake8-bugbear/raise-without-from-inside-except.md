@@ -38,7 +38,6 @@ error[B904]: Within an `except` clause, raise exceptions with `raise ... from er
 5 |         raise TypeError  # snapshot: raise-without-from-inside-except
   |         ^^^^^^^^^^^^^^^
 
-
 error[B904]: Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
   --> src/mdtest_snippet.py:11:5
    |
@@ -117,7 +116,6 @@ error[B904]: Within an `except` clause, raise exceptions with `raise ... from er
 5 |         raise RuntimeError("boom!")  # snapshot: raise-without-from-inside-except
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B904]: Within an `except` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
   --> src/mdtest_snippet.py:16:13
    |
@@ -166,20 +164,17 @@ error[B904]: Within an `except*` clause, raise exceptions with `raise ... from e
 5 |         raise RuntimeError("boom!")  # snapshot: raise-without-from-inside-except
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
 error[B904]: Within an `except*` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
   --> src/mdtest_snippet.py:14:9
    |
 14 |         raise TypeError  # snapshot: raise-without-from-inside-except
    |         ^^^^^^^^^^^^^^^
 
-
 error[B904]: Within an `except*` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
   --> src/mdtest_snippet.py:20:5
    |
 20 |     raise Exception("No cause here...")  # snapshot: raise-without-from-inside-except
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
 
 error[B904]: Within an `except*` clause, raise exceptions with `raise ... from err` or `raise ... from None` to distinguish them from errors in exception handling
   --> src/mdtest_snippet.py:24:5

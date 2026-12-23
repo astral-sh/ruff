@@ -311,6 +311,15 @@ pub(super) struct SymbolTableBuilder {
 }
 
 impl SymbolTableBuilder {
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            table: SymbolTable {
+                symbols: IndexVec::with_capacity(capacity),
+                ..SymbolTable::default()
+            },
+        }
+    }
+
     /// Reuse an existing symbol without allocating or copying its name.
     pub(super) fn add_name(&mut self, name: &Name) -> (ScopedSymbolId, bool) {
         self.insert(Cow::Borrowed(name), SymbolFlags::empty())

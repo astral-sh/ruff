@@ -18,9 +18,8 @@ use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::types::Type;
 use ty_python_semantic::types::ide_support::{
-    call_signature_details, call_type_simplified_by_overloads, constructor_signature,
-    definitions_and_overloads_for_function, definitions_for_keyword_argument,
-    typed_dict_key_definition,
+    call_type_simplified_by_overloads, constructor_signature, definitions_for_callable,
+    definitions_for_keyword_argument, function_definitions_rev, typed_dict_key_definition,
 };
 use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
 use ty_python_semantic::{
@@ -111,7 +110,7 @@ pub(crate) enum GotoTarget<'a> {
     /// except Exception as e: ...
     ///                     ^
     /// ```
-    ExceptVariable(&'a ast::ExceptHandlerExceptHandler),
+    ExceptVariable(&'a ast::ExceptHandler),
 
     /// Go to on a keyword argument
     /// ```py
@@ -130,7 +129,7 @@ pub(crate) enum GotoTarget<'a> {
     ///     case {"a": a, "b": b, **rest}: ...
     ///                             ^^^^
     /// ```
-    PatternMatchRest(&'a ast::PatternMatchMapping),
+    PatternMatchRest(&'a ast::Identifier),
 
     /// Go to on a keyword argument of a class pattern
     ///
@@ -157,29 +156,17 @@ pub(crate) enum GotoTarget<'a> {
     ///                 ^
     PatternMatchAsName(&'a ast::PatternMatchAs),
 
-    /// Go to on the name of a type variable
+    /// Go to on the name of a type parameter
     ///
     /// ```py
     /// type Alias[T: int = bool] = list[T]
     ///            ^
-    /// ```
-    TypeParamTypeVarName(&'a ast::TypeParamTypeVar),
-
-    /// Go to on the name of a type param spec
-    ///
-    /// ```py
     /// type Alias[**P = [int, str]] = Callable[P, int]
     ///              ^
-    /// ```
-    TypeParamParamSpecName(&'a ast::TypeParamParamSpec),
-
-    /// Go to on the name of a type var tuple
-    ///
-    /// ```py
     /// type Alias[*Ts = ()] = tuple[*Ts]
     ///             ^^
     /// ```
-    TypeParamTypeVarTupleName(&'a ast::TypeParamTypeVarTuple),
+    TypeParamName(&'a ast::TypeParam),
 
     NonLocal {
         identifier: &'a ast::Identifier,
@@ -329,11 +316,7 @@ impl<'db> Definitions<'db> {
             }
         }
 
-        if definitions.is_empty() {
-            None
-        } else {
-            Some(Self::new(definitions))
-        }
+        (!definitions.is_empty()).then_some(Self(definitions))
     }
 
     /// Get the "goto-definition" interpretation of this definition
@@ -355,7 +338,7 @@ impl<'db> Definitions<'db> {
                 definitions = Self::new(
                     fixture_bindings
                         .iter()
-                        .map(|binding| ResolvedDefinition::Definition(binding.fixture()))
+                        .map(|binding| ResolvedDefinition::Definition(binding.fixture(model.db())))
                         .collect(),
                 );
             }
@@ -472,6 +455,11 @@ impl<'db> Definitions<'db> {
         self.iter().any(|definition| other.0.contains(definition))
     }
 
+    /// Retains the definitions that match the predicate, preserving their order.
+    pub(crate) fn retain(&mut self, predicate: impl FnMut(&ResolvedDefinition<'db>) -> bool) {
+        self.0.retain(predicate);
+    }
+
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, ResolvedDefinition<'db>> {
         self.0.iter()
     }
@@ -535,8 +523,7 @@ impl GotoTarget<'_> {
             // When asking the type of a callable, usually you want the callable itself?
             // (i.e. the type of `MyClass` in `MyClass()` is `<class MyClass>` and not `() -> MyClass`)
             GotoTarget::Call { callable, .. } => callable.inferred_type(model),
-            GotoTarget::TypeParamTypeVarName(typevar) => typevar.inferred_type(model),
-            GotoTarget::TypeParamParamSpecName(typevar) => typevar.inferred_type(model),
+            GotoTarget::TypeParamName(param) => param.inferred_type(model),
             GotoTarget::ImportModuleComponent {
                 module_name,
                 component_index,
@@ -598,7 +585,6 @@ impl GotoTarget<'_> {
             | GotoTarget::PatternKeywordArgument(_)
             | GotoTarget::PatternMatchStarName(_)
             | GotoTarget::PatternMatchAsName(_)
-            | GotoTarget::TypeParamTypeVarTupleName(_)
             | GotoTarget::NonLocal { .. }
             | GotoTarget::Globals { .. } => None,
         }
@@ -659,7 +645,10 @@ impl GotoTarget<'_> {
             // For property setters/deleters, the getter is a co-definition of
             // the same logical symbol.
             GotoTarget::FunctionDef(function) => {
-                let mut defs = definitions_and_overloads_for_function(model, function);
+                let mut defs: Vec<_> = function_definitions_rev(model, function)
+                    .map(ResolvedDefinition::Definition)
+                    .collect();
+                defs.reverse();
                 defs.extend(
                     property_getter_definitions(function, model, alias_resolution)
                         .into_iter()
@@ -737,16 +726,12 @@ impl GotoTarget<'_> {
 
             // Patterns are glorified assignments but we have to look them up by ident
             // because they're not expressions
-            GotoTarget::PatternMatchRest(pattern_mapping) => {
-                pattern_mapping.rest.as_ref().map(|name| {
-                    definitions_for_name(
-                        model,
-                        name.as_str(),
-                        AnyNodeRef::Identifier(name),
-                        alias_resolution,
-                    )
-                })
-            }
+            GotoTarget::PatternMatchRest(name) => Some(definitions_for_name(
+                model,
+                name.as_str(),
+                AnyNodeRef::Identifier(name),
+                alias_resolution,
+            )),
 
             GotoTarget::PatternMatchAsName(pattern_as) => pattern_as.name.as_ref().map(|name| {
                 definitions_for_name(
@@ -865,36 +850,13 @@ impl GotoTarget<'_> {
                 ))
             }
 
-            // These are declarations of sorts, but they're stmts and not exprs, so look up by ident.
-            GotoTarget::TypeParamTypeVarName(type_var) => {
-                let name = &type_var.name;
-                Some(definitions_for_name(
-                    model,
-                    name.as_str(),
-                    AnyNodeRef::Identifier(name),
-                    alias_resolution,
-                ))
-            }
-
-            GotoTarget::TypeParamParamSpecName(name) => {
-                let name = &name.name;
-                Some(definitions_for_name(
-                    model,
-                    name.as_str(),
-                    AnyNodeRef::Identifier(name),
-                    alias_resolution,
-                ))
-            }
-
-            GotoTarget::TypeParamTypeVarTupleName(name) => {
-                let name = &name.name;
-                Some(definitions_for_name(
-                    model,
-                    name.as_str(),
-                    AnyNodeRef::Identifier(name),
-                    alias_resolution,
-                ))
-            }
+            // Resolve the declaration in the scope recorded for its name.
+            GotoTarget::TypeParamName(param) => Some(definitions_for_name(
+                model,
+                param.name.as_str(),
+                AnyNodeRef::Identifier(&param.name),
+                alias_resolution,
+            )),
 
             GotoTarget::SubscriptStringLiteralKey {
                 subscript,
@@ -947,7 +909,7 @@ impl GotoTarget<'_> {
             GotoTarget::KeywordArgument { keyword, .. } => {
                 Some(Cow::Borrowed(keyword.arg.as_ref()?.as_str()))
             }
-            GotoTarget::PatternMatchRest(rest) => Some(Cow::Borrowed(rest.rest.as_ref()?.as_str())),
+            GotoTarget::PatternMatchRest(rest) => Some(Cow::Borrowed(rest.as_str())),
             GotoTarget::PatternKeywordArgument(keyword) => {
                 Some(Cow::Borrowed(keyword.attr.as_str()))
             }
@@ -957,13 +919,7 @@ impl GotoTarget<'_> {
             GotoTarget::PatternMatchAsName(as_name) => {
                 Some(Cow::Borrowed(as_name.name.as_ref()?.as_str()))
             }
-            GotoTarget::TypeParamTypeVarName(type_var) => {
-                Some(Cow::Borrowed(type_var.name.as_str()))
-            }
-            GotoTarget::TypeParamParamSpecName(spec) => Some(Cow::Borrowed(spec.name.as_str())),
-            GotoTarget::TypeParamTypeVarTupleName(tuple) => {
-                Some(Cow::Borrowed(tuple.name.as_str()))
-            }
+            GotoTarget::TypeParamName(param) => Some(Cow::Borrowed(param.name.as_str())),
             GotoTarget::NonLocal { identifier, .. } => Some(Cow::Borrowed(identifier.as_str())),
             GotoTarget::Globals { identifier, .. } => Some(Cow::Borrowed(identifier.as_str())),
             GotoTarget::BinOp { .. }
@@ -1167,7 +1123,7 @@ impl GotoTarget<'_> {
 
                     None
                 }
-                Some(AnyNodeRef::ExceptHandlerExceptHandler(handler)) => handler
+                Some(AnyNodeRef::ExceptHandler(handler)) => handler
                     .name
                     .is_some()
                     .then_some(GotoTarget::ExceptVariable(handler)),
@@ -1182,7 +1138,12 @@ impl GotoTarget<'_> {
                     })
                 }
                 Some(AnyNodeRef::PatternMatchMapping(mapping)) => {
-                    Some(GotoTarget::PatternMatchRest(mapping))
+                    // Recovery keeps every capture, but only the last one has a binding.
+                    // FIXME: Use `identifier` directly once ty binds every `**rest` capture.
+                    mapping
+                        .find_rest()
+                        .filter(|&rest| rest == identifier)
+                        .map(GotoTarget::PatternMatchRest)
                 }
                 Some(AnyNodeRef::PatternKeyword(keyword)) => {
                     Some(GotoTarget::PatternKeywordArgument(keyword))
@@ -1193,15 +1154,7 @@ impl GotoTarget<'_> {
                 Some(AnyNodeRef::PatternMatchAs(as_pattern)) => {
                     Some(GotoTarget::PatternMatchAsName(as_pattern))
                 }
-                Some(AnyNodeRef::TypeParamTypeVar(var)) => {
-                    Some(GotoTarget::TypeParamTypeVarName(var))
-                }
-                Some(AnyNodeRef::TypeParamParamSpec(bound)) => {
-                    Some(GotoTarget::TypeParamParamSpecName(bound))
-                }
-                Some(AnyNodeRef::TypeParamTypeVarTuple(var_tuple)) => {
-                    Some(GotoTarget::TypeParamTypeVarTupleName(var_tuple))
-                }
+                Some(AnyNodeRef::TypeParam(param)) => Some(GotoTarget::TypeParamName(param)),
                 Some(AnyNodeRef::ExprAttribute(attribute)) => {
                     // Check if this is seemingly a callable being invoked (the `y` in `x.y(...)`)
                     let grandparent_expr = covering_node.ancestors().nth(2);
@@ -1391,13 +1344,11 @@ impl Ranged for GotoTarget<'_> {
                 .as_ref()
                 .map_or(except.range(), |name| name.range),
             GotoTarget::KeywordArgument { keyword, .. } => keyword.arg.as_ref().unwrap().range,
-            GotoTarget::PatternMatchRest(rest) => rest.rest.as_ref().unwrap().range,
+            GotoTarget::PatternMatchRest(rest) => rest.range,
             GotoTarget::PatternKeywordArgument(keyword) => keyword.attr.range,
             GotoTarget::PatternMatchStarName(star) => star.name.as_ref().unwrap().range,
             GotoTarget::PatternMatchAsName(as_name) => as_name.name.as_ref().unwrap().range,
-            GotoTarget::TypeParamTypeVarName(type_var) => type_var.name.range,
-            GotoTarget::TypeParamParamSpecName(spec) => spec.name.range,
-            GotoTarget::TypeParamTypeVarTupleName(tuple) => tuple.name.range,
+            GotoTarget::TypeParamName(param) => param.name.range,
             GotoTarget::NonLocal { identifier, .. } => identifier.range,
             GotoTarget::Globals { identifier, .. } => identifier.range,
             GotoTarget::BinOp { operator_range, .. }
@@ -1411,7 +1362,7 @@ impl Ranged for GotoTarget<'_> {
 /// `@my_property.setter`), return the definitions for the property getter.
 /// This ensures that the setter/deleter function name is recognized as a
 /// co-definition of the same logical symbol as the getter.
-fn property_getter_definitions<'db>(
+pub(crate) fn property_getter_definitions<'db>(
     function: &ast::StmtFunctionDef,
     model: &SemanticModel<'db>,
     alias_resolution: ImportAliasResolution,
@@ -1448,18 +1399,6 @@ fn definitions_for_expression<'db>(
         )),
         _ => None,
     }
-}
-
-fn definitions_for_callable<'db>(
-    model: &SemanticModel<'db>,
-    call: &ast::ExprCall,
-) -> Vec<ResolvedDefinition<'db>> {
-    // Attempt to refine to a specific call
-    let signature_info = call_signature_details(model, call);
-    signature_info
-        .into_iter()
-        .filter_map(|signature| signature.definition.map(ResolvedDefinition::Definition))
-        .collect()
 }
 
 /// A call or type hierarchy item usually points at a declaration name. Resolve it

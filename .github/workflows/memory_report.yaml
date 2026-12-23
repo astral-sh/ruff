@@ -21,6 +21,8 @@ on:
       - "crates/ruff_python_edits/**"
       - "crates/ruff_python_parser/**"
       - "scripts/memory_report.py"
+      - "scripts/setup_primer_project.py"
+      - "scripts/setup_primer_project.py.lock"
       - ".github/workflows/memory_report.yaml"
       - ".github/actions/setup-ruff-workspace/action.yml"
       - "Cargo.lock"
@@ -95,7 +97,7 @@ jobs:
 
             echo "new commit"
             git rev-list --format=%s --max-count=1 "$GITHUB_SHA"
-            cargo build --bin ty --profile profiling
+            cargo build --package ty --profile profiling
             mv target/profiling/ty ty-new
 
             # The first parent contains any preceding layers in a stacked pull request.
@@ -103,7 +105,7 @@ jobs:
             git checkout -b old_commit "$MERGE_BASE"
             echo "old commit (merge base)"
             git rev-list --format=%s --max-count=1 old_commit
-            cargo build --bin ty --profile profiling
+            cargo build --package ty --profile profiling
             mv target/profiling/ty ty-old
           )
 

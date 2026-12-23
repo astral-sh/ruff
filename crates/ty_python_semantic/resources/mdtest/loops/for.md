@@ -1589,7 +1589,7 @@ from typing_extensions import Never
 
 def f(never: Never):
     for x in never:
-        reveal_type(x)  # revealed: Unknown
+        reveal_type(x)  # revealed: Never
 ```
 
 ## Iterating over literals
@@ -1956,6 +1956,22 @@ def f(n: int):
         else:
             x, y = 2, x
     reveal_type(x)  # revealed: Literal[1, 2]
+```
+
+The first test of an inner `while` loop can also depend on earlier iterations of the outer loop.
+Here `y` stays truthy, so the inner loop never assigns `None` to `x`.
+
+```py
+def nested(n: int) -> int:
+    x, y = 1, 2
+    for _ in range(n):
+        while not y:
+            x, y = None, x
+            break
+        else:
+            x, y = 2, x
+    reveal_type(x)  # revealed: Literal[1, 2]
+    return x
 ```
 
 ### Large reachability constraint graphs fall back to `Unknown`

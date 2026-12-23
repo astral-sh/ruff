@@ -285,6 +285,36 @@ fn optional_fields_serialize_as_null() {
 }
 
 #[wasm_bindgen_test]
+fn toml_config() -> Result<(), JsValue> {
+    ruff_wasm::before_main();
+
+    let workspace = Workspace::from_toml(
+        r#"
+        [lint]
+        ignore = ["F401"]
+
+        [format]
+        quote-style = "single"
+        "#,
+        PositionEncoding::Utf16,
+    )?;
+
+    let diagnostics = workspace.check("import os\n")?;
+    assert_eq!(js_sys::Array::from(&diagnostics).length(), 0);
+    assert_eq!(workspace.format("x = \"hello\"")?, "x = 'hello'\n");
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn invalid_toml_config() {
+    ruff_wasm::before_main();
+
+    assert!(Workspace::from_toml("line-length =", PositionEncoding::Utf16).is_err());
+    // TOML distinguishes a float like `20.0` from the integer `20`.
+    assert!(Workspace::from_toml("line-length = 20.0", PositionEncoding::Utf16).is_err());
+}
+
+#[wasm_bindgen_test]
 fn partial_config() {
     ruff_wasm::before_main();
 

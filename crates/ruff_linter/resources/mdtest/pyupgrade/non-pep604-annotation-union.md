@@ -53,7 +53,6 @@ help: Convert to `X | Y`
 8 |
   |
 
-
 error[UP007]: Use `X | Y` for type annotations
  --> src/mdtest_snippet.py:7:26
   |
@@ -66,7 +65,6 @@ help: Convert to `X | Y`
 7 + def f(x: Union[str, int, float | bytes]) -> None: ...
 8 |
   |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:11:10
@@ -81,7 +79,6 @@ help: Convert to `X | Y`
 12 |
    |
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:15:10
    |
@@ -94,7 +91,6 @@ help: Convert to `X | Y`
 15 + def f(x: str | int) -> None: ...
 16 |
    |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:19:10
@@ -109,7 +105,6 @@ help: Convert to `X | Y`
 20 |
    |
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:23:10
    |
@@ -122,7 +117,6 @@ help: Convert to `X | Y`
 23 + def f(x: int) -> None: ...
 24 |
    |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:27:10
@@ -182,7 +176,6 @@ help: Convert to `X | Y`
 31 |
    |
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:30:27
    |
@@ -195,7 +188,6 @@ help: Convert to `X | Y`
 30 + def f(x: "Union[str, int, float | bytes]") -> None: ...
 31 |
    |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:34:11
@@ -210,7 +202,6 @@ help: Convert to `X | Y`
 35 |
    |
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:38:10
    |
@@ -223,7 +214,6 @@ help: Convert to `X | Y`
 38 + def f(x: "str" | int) -> None: ...
 39 |
    |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:42:10
@@ -238,14 +228,12 @@ help: Convert to `X | Y`
 43 |
    |
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:47:9
    |
 47 |     x = Union[str, int]
    |         ^^^^^^^^^^^^^^^
 help: Convert to `X | Y`
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:50:8
@@ -259,7 +247,6 @@ help: Convert to `X | Y`
 50 +     x: str | int
 51 |     # snapshot: non-pep604-annotation-union
    |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:52:8
@@ -310,14 +297,12 @@ error[UP007]: Use `X | Y` for type annotations
    |          ^^^^^^^^^^^^^^^^
 help: Convert to `X | Y`
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:58:10
    |
 58 | def f(x: Union[str, int:float]) -> None: ...
    |          ^^^^^^^^^^^^^^^^^^^^^
 help: Convert to `X | Y`
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:62:10
@@ -326,7 +311,6 @@ error[UP007]: Use `X | Y` for type annotations
    |          ^^^^^^^^^^^^^^^
 help: Convert to `X | Y`
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:66:10
    |
@@ -334,14 +318,12 @@ error[UP007]: Use `X | Y` for type annotations
    |          ^^^^^^^^^^^^^^^^^^^^
 help: Convert to `X | Y`
 
-
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:70:10
    |
 70 | def f(x: Union[lambda: int]) -> None: ...
    |          ^^^^^^^^^^^^^^^^^^
 help: Convert to `X | Y`
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:74:10
@@ -383,7 +365,6 @@ help: Convert to `X | Y`
 80 + def f(x: int | str | bytes) -> None: ...
 81 |
    |
-
 
 error[UP007]: Use `X | Y` for type annotations
   --> src/mdtest_snippet.py:87:26

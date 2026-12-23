@@ -38,7 +38,6 @@ help: Flatten nested `min` calls
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW3301]: Nested `min` calls can be flattened
  --> src/mdtest_snippet.py:6:1
   |
@@ -53,7 +52,6 @@ help: Flatten nested `min` calls
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW3301]: Nested `min` calls can be flattened
  --> src/mdtest_snippet.py:6:8
   |
@@ -67,7 +65,6 @@ help: Flatten nested `min` calls
 7 | # snapshot: nested-min-max
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW3301]: Nested `min` calls can be flattened
  --> src/mdtest_snippet.py:8:1
@@ -113,7 +110,6 @@ help: Flatten nested `max` calls
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW3301]: Nested `max` calls can be flattened
   --> src/mdtest_snippet.py:15:1
    |
@@ -128,7 +124,6 @@ help: Flatten nested `max` calls
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW3301]: Nested `max` calls can be flattened
   --> src/mdtest_snippet.py:15:8
    |
@@ -142,7 +137,6 @@ help: Flatten nested `max` calls
 16 | # snapshot: nested-min-max
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW3301]: Nested `max` calls can be flattened
   --> src/mdtest_snippet.py:17:1
@@ -245,7 +239,6 @@ help: Flatten nested `min` calls
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW3301]: Nested `min` calls can be flattened
   --> src/mdtest_snippet.py:30:1
    |
@@ -260,7 +253,6 @@ help: Flatten nested `min` calls
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[PLW3301]: Nested `max` calls can be flattened
   --> src/mdtest_snippet.py:32:1
    |
@@ -274,7 +266,6 @@ help: Flatten nested `max` calls
 33 | # snapshot: nested-min-max
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW3301]: Nested `max` calls can be flattened
   --> src/mdtest_snippet.py:34:1
@@ -332,7 +323,6 @@ help: Flatten nested `max` calls
 47 |
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[PLW3301]: Nested `min` calls can be flattened
   --> src/mdtest_snippet.py:51:1

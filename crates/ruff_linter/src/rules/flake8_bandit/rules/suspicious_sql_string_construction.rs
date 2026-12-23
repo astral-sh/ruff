@@ -46,7 +46,7 @@ static SQL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 /// - [B608: Test for SQL injection](https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html)
 /// - [psycopg3: Server-side binding](https://www.psycopg.org/psycopg3/docs/basic/from_pg2.html#server-side-binding)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.245", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.245", category = Category::Pedantic)]
 pub(crate) struct SuspiciousSqlStringConstruction;
 
 impl Violation for SuspiciousSqlStringConstruction {

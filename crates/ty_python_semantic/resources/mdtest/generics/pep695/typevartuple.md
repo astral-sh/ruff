@@ -11,9 +11,25 @@ A PEP 695 type variable tuple is introduced with a single starred type parameter
 
 ```py
 def foo[*Ts](*args: *Ts) -> None:
-    reveal_type(Ts)  # revealed: TypeVarTuple
+    reveal_type(Ts)  # revealed: <TypeVarTuple instance 'Ts'>
+    reveal_type([Ts])  # revealed: list[TypeVarTuple]
     reveal_type(args)  # revealed: tuple[*Ts@foo]
 ```
+
+## Bounds and constraints
+
+A `TypeVarTuple` cannot have constraints. We still check the names in the constraint list.
+
+<!-- fmt:off -->
+
+```py
+# error: [invalid-syntax] "A variadic type parameter cannot have a bound"
+# error: [unresolved-reference]
+def foo[*Ts: (int, Missing)](*args: *Ts) -> None:
+    reveal_type(args)  # revealed: tuple[*Ts@foo]
+```
+
+<!-- fmt:on -->
 
 ## Variance inference
 
@@ -439,6 +455,26 @@ class Array[*Ts]:
 
     def fixed_shape(self) -> "Top[Array[Any]]":
         return self  # error: [invalid-explicit-return]
+```
+
+Providing all fixed arguments is insufficient when the remaining arguments have unknown arity. An
+explicitly empty pack and a homogeneous pack both allow zero additional arguments.
+
+```py
+class Sink[*Ts]:
+    def send(self, label: str, *args: *Ts) -> None: ...
+
+def check(
+    unknown: Top[Sink[*tuple[Any, ...]]],
+    empty: Sink[()],
+    integers: Sink[*tuple[int, ...]],
+) -> None:
+    unknown.send("label")  # error: [call-to-function-with-unknown-signature]
+    unknown.send("label", 1)  # error: [call-to-function-with-unknown-signature]
+    empty.send("label")  # ok
+    empty.send("label", 1)  # error: [too-many-positional-arguments]
+    integers.send("label")  # ok
+    integers.send("label", 1)  # ok
 ```
 
 ### Constrained inference from synthetic `Self`
@@ -1415,8 +1451,8 @@ def check_structural(
     reveal_type(contravariant_structural(contravariant_wrapper))  # revealed: tuple[str]
 ```
 
-Unions of structurally compatible protocols retain the same tuple. Incompatible alternatives are
-rejected without widening their inferred tuple to an unknown-length tuple.
+Unions of structurally compatible protocols retain the same tuple. We reject incompatible
+alternatives.
 
 ```py
 class Other[*Ts](Protocol):
@@ -1431,9 +1467,9 @@ def check_unions(
     reveal_type(invariant_structural(invariant_match))  # revealed: tuple[str]
     reveal_type(contravariant_structural(contravariant_match))  # revealed: tuple[str]
     # error: [invalid-argument-type]
-    reveal_type(invariant_structural(invariant_mismatch))  # revealed: tuple[()]
+    reveal_type(invariant_structural(invariant_mismatch))  # revealed: tuple[Never, ...]
     # error: [invalid-argument-type]
-    reveal_type(contravariant_structural(contravariant_mismatch))  # revealed: tuple[()]
+    reveal_type(contravariant_structural(contravariant_mismatch))  # revealed: tuple[Never, ...]
 ```
 
 A nominal class implementing the same variadic protocol retains its precise method parameter.

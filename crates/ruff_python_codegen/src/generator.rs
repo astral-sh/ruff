@@ -8,7 +8,7 @@ use ruff_python_ast::{
     self as ast, Alias, AnyStringFlags, ArgOrKeyword, BoolOp, BytesLiteralFlags, CmpOp,
     Comprehension, ConversionFlag, DebugText, ExceptHandler, Expr, Identifier, MatchCase, Operator,
     Parameter, Parameters, Pattern, PatternOrKeyword, Singleton, Stmt, StringFlags, Suite,
-    TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
+    TypeParam, TypeParamKind, WithItem,
 };
 use ruff_python_ast::{ParameterWithDefault, TypeParams};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
@@ -589,7 +589,6 @@ impl<'a> Generator<'a> {
                 handlers,
                 orelse,
                 finalbody,
-                is_star,
                 range: _,
                 node_index: _,
             }) => {
@@ -600,7 +599,7 @@ impl<'a> Generator<'a> {
 
                 for handler in handlers {
                     statement!({
-                        self.unparse_except_handler(handler, *is_star);
+                        self.unparse_except_handler(handler);
                     });
                 }
 
@@ -739,31 +738,29 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn unparse_except_handler(&mut self, ast: &ExceptHandler, star: bool) {
-        match ast {
-            ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                type_,
-                name,
-                body,
-                range: _,
-                node_index: _,
-            }) => {
-                self.p("except");
-                if star {
-                    self.p("*");
-                }
-                if let Some(type_) = type_ {
-                    self.p(" ");
-                    self.unparse_expr(type_, precedence::MAX);
-                }
-                if let Some(name) = name {
-                    self.p(" as ");
-                    self.p_id(name);
-                }
-                self.p(":");
-                self.body(body);
-            }
+    fn unparse_except_handler(&mut self, ast: &ExceptHandler) {
+        let ExceptHandler {
+            is_star,
+            type_,
+            name,
+            body,
+            range: _,
+            node_index: _,
+        } = ast;
+        self.p("except");
+        if *is_star {
+            self.p("*");
         }
+        if let Some(type_) = type_ {
+            self.p(" ");
+            self.unparse_expr(type_, precedence::MAX);
+        }
+        if let Some(name) = name {
+            self.p(" as ");
+            self.p_id(name);
+        }
+        self.p(":");
+        self.body(body);
     }
 
     fn unparse_pattern(&mut self, ast: &Pattern) {
@@ -795,25 +792,22 @@ impl<'a> Generator<'a> {
                 }
                 self.p("]");
             }
-            Pattern::MatchMapping(ast::PatternMatchMapping {
-                keys,
-                patterns,
-                rest,
-                range: _,
-                node_index: _,
-            }) => {
+            Pattern::MatchMapping(mapping) => {
                 self.p("{");
                 let mut first = true;
-                for (key, pattern) in keys.iter().zip(patterns) {
+                for item in &mapping.items {
                     self.p_delim(&mut first, ", ");
-                    self.unparse_expr(key, precedence::MAX);
-                    self.p(": ");
-                    self.unparse_pattern(pattern);
-                }
-                if let Some(rest) = rest {
-                    self.p_delim(&mut first, ", ");
-                    self.p("**");
-                    self.p_id(rest);
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            self.unparse_expr(key, precedence::MAX);
+                            self.p(": ");
+                            self.unparse_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(rest) => {
+                            self.p("**");
+                            self.p_id(rest);
+                        }
+                    }
                 }
                 self.p("}");
             }
@@ -826,7 +820,7 @@ impl<'a> Generator<'a> {
                 self.unparse_expr(cls, precedence::MAX);
                 self.p("(");
                 let mut first = true;
-                for pattern_or_keyword in arguments.iter_source_order() {
+                for pattern_or_keyword in &arguments.items {
                     self.p_delim(&mut first, ", ");
                     match pattern_or_keyword {
                         PatternOrKeyword::Pattern(pattern) => self.unparse_pattern(pattern),
@@ -902,40 +896,20 @@ impl<'a> Generator<'a> {
         self.p("]");
     }
 
-    fn unparse_type_param(&mut self, ast: &TypeParam) {
-        match ast {
-            TypeParam::TypeVar(TypeParamTypeVar {
-                name,
-                bound,
-                default,
-                ..
-            }) => {
-                self.p_id(name);
-                if let Some(expr) = bound {
-                    self.p(": ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-                if let Some(expr) = default {
-                    self.p(" = ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-            }
-            TypeParam::TypeVarTuple(TypeParamTypeVarTuple { name, default, .. }) => {
-                self.p("*");
-                self.p_id(name);
-                if let Some(expr) = default {
-                    self.p(" = ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-            }
-            TypeParam::ParamSpec(TypeParamParamSpec { name, default, .. }) => {
-                self.p("**");
-                self.p_id(name);
-                if let Some(expr) = default {
-                    self.p(" = ");
-                    self.unparse_expr(expr, precedence::MAX);
-                }
-            }
+    fn unparse_type_param(&mut self, param: &TypeParam) {
+        match param.kind {
+            TypeParamKind::TypeVar => {}
+            TypeParamKind::TypeVarTuple => self.p("*"),
+            TypeParamKind::ParamSpec => self.p("**"),
+        }
+        self.p_id(&param.name);
+        if let Some(bound) = param.bound() {
+            self.p(": ");
+            self.unparse_expr(bound, precedence::MAX);
+        }
+        if let Some(default) = param.default() {
+            self.p(" = ");
+            self.unparse_expr(default, precedence::MAX);
         }
     }
 
@@ -1857,6 +1831,8 @@ except* Exception as e:
             r"match x:
     case [1, 2, 3]:
         return 2
+    case shape.Point(Empty(), y=other):
+        return other
     case 4 as y:
         return y"
         );

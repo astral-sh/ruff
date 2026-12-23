@@ -375,7 +375,6 @@ help: Combine `if` branches
 6 |         return 3
   |
 
-
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:10:5
    |
@@ -388,10 +387,10 @@ help: Combine `if` branches
    |
 9  |     # snapshot: if-with-identical-branches
    -     elif a < b:  # end-of-line
+   -         return 4
+   -     elif b is None:
 10 +     elif a < b or b is None:  # end-of-line
 11 |         return 4
-   -     elif b is None:
-   -         return 4
    |
 ```
 
@@ -408,7 +407,6 @@ The fix combines an inline suite with a tab-indented `elif` body while preservin
 if(x > 200): pass
 elif(100 < x and x < 200 and 300 < y and y < 800):
 	pass
-
 ```
 
 ```snapshot
@@ -499,7 +497,6 @@ help: Combine `if` branches
 3 |     # snapshot: if-with-identical-branches
   |
 
-
 error[SIM114]: Combine `if` branches using logical `or` operator
  --> src/mdtest_snippet.py:4:5
   |
@@ -520,7 +517,6 @@ help: Combine `if` branches
 4 +     if True or False:
 5 |         for _ in range(20):
   |
-
 
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:12:5
@@ -592,7 +588,6 @@ help: Combine `if` branches
 7 |     errors = 1
   |
 
-
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:9:1
    |
@@ -612,7 +607,6 @@ help: Combine `if` branches
 9  + elif result.eofs == "E" or result.eofs == "X":
 10 |     errors = 1
    |
-
 
 error[SIM114]: Combine `if` branches using logical `or` operator
   --> src/mdtest_snippet.py:12:1

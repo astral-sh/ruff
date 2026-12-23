@@ -19,7 +19,7 @@ use crate::types::{
 use crate::{Db, ProgramEnvironment};
 
 /// Returns whether `class` is a subclass of Django's `Model`.
-pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
+fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
     class
         .iter_mro(db, None)
         .skip(1)
@@ -27,8 +27,8 @@ pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral
         .any(|base| base.is_known(db, KnownClass::DjangoModel))
 }
 
-/// Returns whether `class` is a subclass of Django's `ModelForm`.
-pub(in crate::types) fn is_model_form<'db>(
+/// Returns whether `class` uses a nested `Meta` class for configuration.
+pub(in crate::types) fn uses_meta_options<'db>(
     db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
 ) -> bool {
@@ -36,7 +36,16 @@ pub(in crate::types) fn is_model_form<'db>(
         .iter_mro(db, None)
         .skip(1)
         .filter_map(ClassBase::into_class)
-        .any(|base| base.is_known(db, KnownClass::DjangoModelForm))
+        .any(|base| {
+            matches!(
+                base.known(db),
+                Some(
+                    KnownClass::DjangoModel
+                        | KnownClass::DjangoModelForm
+                        | KnownClass::DjangoModelSerializer
+                )
+            )
+        })
 }
 
 /// The type of a Django model field, and metadata extracted from the field construction.
@@ -351,6 +360,9 @@ pub(in crate::types) fn synthesized_member<'db>(
     }
 
     let field = find_field(name.strip_suffix("_id")?)?;
+    if has_explicit_member(db, class, specialization, name) {
+        return None;
+    }
     let field_ty = field.ty.apply_optional_specialization(db, specialization);
     foreign_key_id_type(db, env, model(), field_ty, &field.metadata)
 }
@@ -365,11 +377,31 @@ fn primary_key_property<'db>(
 ) -> Option<Type<'db>> {
     let read_ty =
         field.class_variable_read_type(db, env, Some(instance), instance.to_meta_type(db, env))?;
-    let write_ty = match descriptor_setter_domain(db, env, field, instance) {
+    let write_ty = field_write_type(db, env, instance, field, read_ty);
+    Some(writable_property(db, env, instance, read_ty, write_ty))
+}
+
+fn field_write_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    instance: Type<'db>,
+    field: Type<'db>,
+    read_ty: Type<'db>,
+) -> Type<'db> {
+    match descriptor_setter_domain(db, env, field, instance) {
         DescriptorSetterDomain::Known(ty) => ty,
         DescriptorSetterDomain::Missing => read_ty,
         DescriptorSetterDomain::Deferred => Type::unknown(),
-    };
+    }
+}
+
+fn writable_property<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    instance: Type<'db>,
+    read_ty: Type<'db>,
+    write_ty: Type<'db>,
+) -> Type<'db> {
     let receiver =
         Parameter::positional_only(Some(Name::new_static("self"))).with_annotated_type(instance);
     let getter = Type::single_callable(
@@ -387,12 +419,27 @@ fn primary_key_property<'db>(
             Type::none(db, env),
         ),
     );
-    Some(Type::PropertyInstance(PropertyInstanceType::new(
+    Type::PropertyInstance(PropertyInstanceType::new(
         db,
         Some(getter),
         Some(setter),
         None,
-    )))
+    ))
+}
+
+/// Explicit declarations take precedence over synthesized primary and foreign key attributes.
+fn has_explicit_member<'db>(
+    db: &'db dyn Db,
+    class: StaticClassLiteral<'db>,
+    specialization: Option<Specialization<'db>>,
+    name: &str,
+) -> bool {
+    class
+        .iter_mro(db, specialization)
+        .filter_map(ClassBase::into_class)
+        .filter_map(|base| base.static_class_literal(db))
+        .filter(|base| !base.is_known(db, KnownClass::DjangoModel))
+        .any(|base| !class_member(db, base.body_scope(db), name).is_undefined())
 }
 
 /// Find the field backing a synthesized `id` or `pk` attribute.
@@ -419,15 +466,7 @@ fn primary_key_field<'db>(
     specialization: Option<Specialization<'db>>,
     name: &str,
 ) -> Option<Type<'db>> {
-    // Explicit `id` or `pk` attributes on base classes take precedence over a synthesized
-    // attribute on this model.
-    if class
-        .iter_mro(db, specialization)
-        .filter_map(ClassBase::into_class)
-        .filter_map(|base| base.static_class_literal(db))
-        .filter(|base| !base.is_known(db, KnownClass::DjangoModel))
-        .any(|base| !class_member(db, base.body_scope(db), name).is_undefined())
-    {
+    if has_explicit_member(db, class, specialization, name) {
         return None;
     }
 
@@ -441,7 +480,8 @@ fn primary_key_field<'db>(
         {
             return (name == "pk").then(|| {
                 let field_ty = base.specialize_type(db, field.ty);
-                foreign_key_id_type(db, env, base, field_ty, &field.metadata).unwrap_or(field_ty)
+                let model = class.apply_optional_specialization(db, specialization);
+                foreign_key_id_type(db, env, model, field_ty, &field.metadata).unwrap_or(field_ty)
             });
         }
     }
@@ -467,7 +507,10 @@ fn own_primary_key<'db>(
         .find(|field| field.metadata.primary_key)
 }
 
-/// Return a relation field's stored ID type, used by both `<field>_id` and `pk`.
+/// Model a relation's stored ID as a writable property for both `<field>_id` and `pk`.
+///
+/// Django installs a `ForeignKeyDeferredAttribute` for `<field>_id`. Its stub accepts and
+/// returns `Any`, so we use a property to express the target field's distinct read and write types.
 ///
 /// For example, `Book().author_id` has type `int`, matching `Author`'s automatic primary key:
 /// ```py
@@ -499,24 +542,44 @@ fn foreign_key_id_type<'db>(
 
     // When `to_field` names another relation, its `<field>_id` attribute holds the stored
     // value. Inspect the field before descriptor binding turns it into a model instance.
-    let to_field = metadata.to_field.as_deref();
-    let target = if let Some(name) = to_field
-        && related_model
+    let target_field = |name: &str| {
+        related_model
             .class_member(db, env, name)
             .place
             .ignore_possibly_undefined()
-            .is_some_and(|ty| is_field_type(db, env, ty, KnownClass::DjangoForeignKey))
-    {
-        related_model.member(db, env, &Name::concat(&[name, "_id"]))
-    } else {
-        related_model.member(db, env, to_field.unwrap_or("pk"))
     };
-    let id_ty = target.place.ignore_possibly_undefined()?;
-    Some(if metadata.null {
-        UnionType::from_elements(db, env, [id_ty, Type::none(db, env)])
-    } else {
-        id_ty
-    })
+
+    let mut name = metadata
+        .to_field
+        .clone()
+        .unwrap_or_else(|| Name::new_static("pk"));
+    let mut field = target_field(&name);
+    if field.is_some_and(|ty| is_field_type(db, env, ty, KnownClass::DjangoForeignKey)) {
+        name = Name::concat(&[&name, "_id"]);
+        field = target_field(&name);
+    }
+    let read_ty = related_model
+        .member(db, env, &name)
+        .place
+        .ignore_possibly_undefined()?;
+    let write_ty = field.map_or(read_ty, |field| {
+        field_write_type(db, env, related_model, field, read_ty)
+    });
+
+    let with_nullability = |ty: Type<'db>| {
+        if metadata.null {
+            UnionType::from_elements(db, env, [ty, Type::none(db, env)])
+        } else {
+            ty.filter_union(db, env, |ty| !ty.is_none(db))
+        }
+    };
+    Some(writable_property(
+        db,
+        env,
+        instance,
+        with_nullability(read_ty),
+        with_nullability(write_ty),
+    ))
 }
 
 /// Synthesize `get_<field>_display()` for fields with `choices` defined.

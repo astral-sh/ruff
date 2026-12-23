@@ -59,7 +59,6 @@ help: Replace with `next(iter(x))`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF015]: Prefer `next(iter(x))` over single element slice
  --> src/mdtest_snippet.py:8:1
   |
@@ -73,7 +72,6 @@ help: Replace with `next(iter(x))`
 9 | # snapshot: unnecessary-iterable-allocation-for-first-element
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF015]: Prefer `next(iter(x))` over single element slice
   --> src/mdtest_snippet.py:10:1
@@ -138,7 +136,6 @@ help: Replace with `next(i + 1 for i in x)`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF015]: Prefer `next(i for i in x if i > 5)` over single element slice
   --> src/mdtest_snippet.py:31:1
    |
@@ -152,7 +149,6 @@ help: Replace with `next(i for i in x if i > 5)`
 32 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF015]: Prefer `next((i, i + 1) for i in x)` over single element slice
   --> src/mdtest_snippet.py:33:1
@@ -219,7 +215,6 @@ help: Replace with `next(iter(range(10)))`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF015]: Prefer `next(iter(x.y))` over single element slice
   --> src/mdtest_snippet.py:40:1
    |
@@ -233,7 +228,6 @@ help: Replace with `next(iter(x.y))`
 41 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF015]: Prefer `next(iter(x["y"]))` over single element slice
   --> src/mdtest_snippet.py:42:1
@@ -280,7 +274,6 @@ help: Replace with `next(iter(range(10)))`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF015]: Prefer `next(iter(x["y"]))` over single element slice
   --> src/mdtest_snippet.py:46:1
    |
@@ -294,7 +287,6 @@ help: Replace with `next(iter(x["y"]))`
 47 | # error: 1 [unnecessary-iterable-allocation-for-first-element] "Prefer `next(iter(x.y))` over single element slice"
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF015]: Prefer `next(iter(x.y))` over single element slice
   --> src/mdtest_snippet.py:50:1
@@ -407,7 +399,6 @@ help: Replace with `next(zip(x, y))`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF015]: Prefer `next(zip(x, y))` over single element slice
   --> src/mdtest_snippet.py:64:1
    |
@@ -449,7 +440,6 @@ help: Replace with `next(iter(x))`
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF015]: Prefer `next(iter(x))` over single element slice
   --> src/mdtest_snippet.py:68:1
    |
@@ -463,7 +453,6 @@ help: Replace with `next(iter(x))`
 69 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[RUF015]: Prefer `next(iter(x))` over single element slice
   --> src/mdtest_snippet.py:70:1

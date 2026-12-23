@@ -427,8 +427,9 @@ For mappings, we do the same, but only widen the value type, since `Mapping` is 
 type. This can (in principle) lead to false positives, as documented in a comment below.
 
 ```py
-from collections import deque
-from collections.abc import Mapping
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Generator, Mapping, MutableMapping, MutableSequence, MutableSet, Set
+from typing import AbstractSet
 
 class LaxListInt(BaseModel):
     value: list[int]
@@ -454,6 +455,26 @@ LaxListInt(value="abc")
 def _(list_int: list[int]):
     LaxListInt(value=list_int)
 
+class LaxAbstractSet(BaseModel):
+    value: Set[int]
+    alias: AbstractSet[int]
+
+LaxAbstractSet(value=["1"], alias={2})
+LaxAbstractSet(value=42, alias={2})  # error: [invalid-argument-type]
+LaxAbstractSet(value={1}, alias=[None])  # error: [invalid-argument-type]
+
+class LaxIterables(BaseModel):
+    items: MutableSet[int]
+    sequence: MutableSequence[int]
+    generator: Generator[int, None, None]
+
+LaxIterables(items=["1"], sequence=("2",), generator=["3"])
+LaxIterables(
+    items=[None],  # error: [invalid-argument-type]
+    sequence=[None],  # error: [invalid-argument-type]
+    generator=[None],  # error: [invalid-argument-type]
+)
+
 class LaxDictStrInt(BaseModel):
     value: dict[str, int]
 
@@ -476,6 +497,23 @@ def _(map_str_int: Mapping[str, int]):
 
 def _(map_str_str: Mapping[str, str]):
     LaxDictStrInt(value=map_str_str)
+
+class LaxMappings(BaseModel):
+    mutable: MutableMapping[str, int]
+    ordered: OrderedDict[str, int]
+    default: defaultdict[str, int]
+
+LaxMappings(mutable={"a": "1"}, ordered={"b": "2"}, default={"c": "3"})
+LaxMappings(
+    mutable={"a": None},  # error: [invalid-argument-type]
+    ordered={"b": None},  # error: [invalid-argument-type]
+    default={"c": None},  # error: [invalid-argument-type]
+)
+LaxMappings(
+    mutable={1: 1},  # error: [invalid-argument-type]
+    ordered={2: 2},  # error: [invalid-argument-type]
+    default={3: 3},  # error: [invalid-argument-type]
+)
 ```
 
 This also works for nested collections:
@@ -1552,9 +1590,9 @@ class FrozenFieldWithCustomSetattr(BaseModel):
 FrozenFieldWithCustomSetattr(value=1).value = 2  # ok
 ```
 
-## Hashability of frozen models
+## Model hashability
 
-Pydantic generates a hash for frozen models even when they define their own equality method.
+Pydantic models are unhashable by default.
 
 ```py
 from collections.abc import Hashable
@@ -1563,6 +1601,17 @@ from pydantic import BaseModel
 
 def accepts_hashable(value: Hashable) -> None: ...
 
+class Mutable(BaseModel):
+    value: int = 0
+
+reveal_type(BaseModel.__hash__)  # revealed: None
+reveal_type(Mutable.__hash__)  # revealed: None
+accepts_hashable(Mutable())  # error: [invalid-argument-type]
+```
+
+Pydantic generates a hash for frozen models even when they define their own equality method.
+
+```py
 class Frozen(BaseModel, frozen=True):
     value: int = 0
     __eq__ = object.__eq__
@@ -1588,6 +1637,7 @@ class Inherited(Custom, frozen=True): ...
 class Disabled(Custom, frozen=True):
     __eq__ = object.__eq__
 
+accepts_hashable(Custom())
 reveal_type(Inherited().__hash__())  # revealed: Literal[7]
 accepts_hashable(Disabled())  # error: [invalid-argument-type]
 ```

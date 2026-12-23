@@ -52,7 +52,6 @@ help: Remove `super()` arguments
 19 |         # snapshot: redundant-super-arguments
    |
 
-
 error[UP008]: Use `super()` instead of `super(__class__, self)`
   --> src/mdtest_snippet.py:20:14
    |
@@ -65,7 +64,6 @@ help: Remove `super()` arguments
 20 +         super().method  # wrong
 21 |         # snapshot: redundant-super-arguments
    |
-
 
 error[UP008]: Use `super()` instead of `super(__class__, self)`
   --> src/mdtest_snippet.py:22:14
@@ -182,7 +180,6 @@ help: Remove `super()` arguments
 38 +         super().f()  # can use super()
 39 |         super().f()
    |
-
 
 error[UP008]: Use `super()` instead of `super(__class__, self)`
   --> src/mdtest_snippet.py:74:18
@@ -325,7 +322,6 @@ help: Remove `super()` arguments
     |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[UP008]: Use `super()` instead of `super(__class__, self)`
    --> src/mdtest_snippet.py:138:14
     |
@@ -348,7 +344,6 @@ help: Remove `super()` arguments
 139 |
     |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[UP008]: Use `super()` instead of `super(__class__, self)`
    --> src/mdtest_snippet.py:145:14
@@ -964,14 +959,12 @@ error[UP008]: Use `super()` instead of `super(__class__, self)`
   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove `super()` arguments
 
-
 error[UP008]: Use `super()` instead of `super(__class__, self)`
  --> src/mdtest_snippet.py:8:14
   |
 8 |         super(ExampleWithKeywords, self, **{"kwarg": "value"}).some_method()  # Should emit diagnostic but NOT be fixed
   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove `super()` arguments
-
 
 error[UP008]: Use `super()` instead of `super(__class__, self)`
   --> src/mdtest_snippet.py:12:14

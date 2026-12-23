@@ -37,7 +37,6 @@ help: Replace with `max(y, x)`
 5 |
   |
 
-
 error[FURB136]: Replace `x if x >= y else y` with `max(x, y)`
  --> src/mdtest_snippet.py:6:1
   |
@@ -51,7 +50,6 @@ help: Replace with `max(x, y)`
 7 |
   |
 
-
 error[FURB136]: Replace `x if x < y else y` with `min(y, x)`
  --> src/mdtest_snippet.py:8:1
   |
@@ -64,7 +62,6 @@ help: Replace with `min(y, x)`
 8 + min(y, x)  # snapshot: if-expr-min-max
 9 |
   |
-
 
 error[FURB136]: Replace `x if x <= y else y` with `min(x, y)`
   --> src/mdtest_snippet.py:10:1
@@ -106,7 +103,6 @@ help: Replace with `min(x, y)`
 12 |
    |
 
-
 error[FURB136]: Replace `y if x >= y else x` with `min(y, x)`
   --> src/mdtest_snippet.py:13:1
    |
@@ -120,7 +116,6 @@ help: Replace with `min(y, x)`
 14 |
    |
 
-
 error[FURB136]: Replace `y if x < y else x` with `max(x, y)`
   --> src/mdtest_snippet.py:15:1
    |
@@ -133,7 +128,6 @@ help: Replace with `max(x, y)`
 15 + max(x, y)  # snapshot: if-expr-min-max
 16 |
    |
-
 
 error[FURB136]: Replace `y if x <= y else x` with `max(y, x)`
   --> src/mdtest_snippet.py:17:1

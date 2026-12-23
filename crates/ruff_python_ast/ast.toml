@@ -206,7 +206,6 @@ fields = [
   { name = "handlers", type = "ExceptHandler*" },
   { name = "orelse", type = "ThinVec<Stmt>" },
   { name = "finalbody", type = "ThinVec<Stmt>" },
-  { name = "is_star", type = "bool" },
 ]
 
 [Stmt.nodes.StmtAssert]
@@ -564,12 +563,6 @@ fields = [
   { name = "value", type = "Box<str>" },
 ]
 
-[ExceptHandler]
-doc = "See also [excepthandler](https://docs.python.org/3/library/ast.html#ast.excepthandler)"
-
-[ExceptHandler.nodes]
-ExceptHandlerExceptHandler = {}
-
 [InterpolatedStringElement.nodes]
 InterpolatedElement = { variant = "Interpolation" }
 InterpolatedStringLiteralElement = { variant = "Literal" }
@@ -592,11 +585,7 @@ fields = [{ name = "patterns", type = "Pattern*" }]
 
 [Pattern.nodes.PatternMatchMapping]
 doc = "See also [MatchMapping](https://docs.python.org/3/library/ast.html#ast.MatchMapping)"
-fields = [
-  { name = "keys", type = "ThinVec<Expr>" },
-  { name = "patterns", type = "ThinVec<Pattern>" },
-  { name = "rest", type = "Identifier?" },
-]
+fields = [{ name = "items", type = "MappingPatternItem*" }]
 custom_source_order = true
 
 [Pattern.nodes.PatternMatchClass]
@@ -621,32 +610,8 @@ fields = [
 doc = "See also [MatchOr](https://docs.python.org/3/library/ast.html#ast.MatchOr)"
 fields = [{ name = "patterns", type = "Pattern*" }]
 
-[TypeParam]
-doc = "See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)"
-
-[TypeParam.nodes.TypeParamTypeVar]
-doc = "See also [TypeVar](https://docs.python.org/3/library/ast.html#ast.TypeVar)"
-fields = [
-  { name = "name", type = "Identifier" },
-  { name = "bound", type = "Box<Expr>?" },
-  { name = "default", type = "Box<Expr>?" },
-]
-
-[TypeParam.nodes.TypeParamTypeVarTuple]
-doc = "See also [TypeVarTuple](https://docs.python.org/3/library/ast.html#ast.TypeVarTuple)"
-fields = [
-  { name = "name", type = "Identifier" },
-  { name = "default", type = "Box<Expr>?" },
-]
-
-[TypeParam.nodes.TypeParamParamSpec]
-doc = "See also [ParamSpec](https://docs.python.org/3/library/ast.html#ast.ParamSpec)"
-fields = [
-  { name = "name", type = "Identifier" },
-  { name = "default", type = "Box<Expr>?" },
-]
-
 [ungrouped.nodes]
+ExceptHandler = {}
 InterpolatedStringFormatSpec = {}
 PatternArguments = {}
 PatternKeyword = {}
@@ -662,6 +627,7 @@ MatchCase = {}
 Decorator = {}
 ElifElseClause = {}
 TypeParams = {}
+TypeParam = {}
 FString = {}
 TString = {}
 StringLiteral = {}

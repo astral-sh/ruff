@@ -39,13 +39,11 @@ error[PLC1901]: `x is ""` can be simplified to `not x` as an empty string is fal
 9 |     if x is "" or x == "":
   |             ^^
 
-
 error[PLC1901]: `x == ""` can be simplified to `not x` as an empty string is falsey
  --> src/mdtest_snippet.py:9:24
   |
 9 |     if x is "" or x == "":
   |                        ^^
-
 
 error[PLC1901]: `y is not ""` can be simplified to `y` as an empty string is falsey
   --> src/mdtest_snippet.py:14:17
@@ -53,13 +51,11 @@ error[PLC1901]: `y is not ""` can be simplified to `y` as an empty string is fal
 14 |     if y is not "" or y != "":
    |                 ^^
 
-
 error[PLC1901]: `y != ""` can be simplified to `y` as an empty string is falsey
   --> src/mdtest_snippet.py:14:28
    |
 14 |     if y is not "" or y != "":
    |                            ^^
-
 
 error[PLC1901]: `"" != z` can be simplified to `z` as an empty string is falsey
   --> src/mdtest_snippet.py:18:8

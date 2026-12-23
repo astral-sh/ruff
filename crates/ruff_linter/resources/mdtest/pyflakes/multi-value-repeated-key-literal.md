@@ -38,7 +38,6 @@ error[F601]: Dictionary key literal `"a"` repeated
   |     ^^^
 help: Remove repeated key literal `"a"`
 
-
 error[F601]: Dictionary key literal `("a", "b")` repeated
  --> src/mdtest_snippet.py:8:5
   |
@@ -46,14 +45,12 @@ error[F601]: Dictionary key literal `("a", "b")` repeated
   |     ^^^^^^^^^^
 help: Remove repeated key literal `("a", "b")`
 
-
 error[F601]: Dictionary key literal `1` repeated (`1` hashes to the same value as `1.0`)
   --> src/mdtest_snippet.py:11:5
    |
 11 |     1: 0,
    |     ^
 help: Remove repeated key literal `1`
-
 
 error[F601]: Dictionary key literal `b"123"` repeated
   --> src/mdtest_snippet.py:16:5
@@ -87,7 +84,6 @@ help: Remove repeated key literal `"a"`
 20 | # snapshot: multi-value-repeated-key-literal
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[F601]: Dictionary key literal `"a"` repeated
   --> src/mdtest_snippet.py:21:22
@@ -203,7 +199,6 @@ error[F601]: Dictionary key literal `1` repeated
    |     ^
 help: Remove repeated key literal `1`
 
-
 error[F601]: Dictionary key literal `True` repeated (`True` hashes to the same value as `1`)
   --> src/mdtest_snippet.py:36:5
    |
@@ -211,14 +206,12 @@ error[F601]: Dictionary key literal `True` repeated (`True` hashes to the same v
    |     ^^^^
 help: Remove repeated key literal `True`
 
-
 error[F601]: Dictionary key literal `0` repeated
   --> src/mdtest_snippet.py:39:5
    |
 39 |     0: "bar",
    |     ^
 help: Remove repeated key literal `0`
-
 
 error[F601]: Dictionary key literal `False` repeated (`False` hashes to the same value as `0`)
   --> src/mdtest_snippet.py:41:5
@@ -256,14 +249,12 @@ error[F601]: Dictionary key literal `-0` repeated (`-0` hashes to the same value
    |                ^^
 help: Remove repeated key literal `-0`
 
-
 error[F601]: Dictionary key literal `False` repeated (`False` hashes to the same value as `-0`)
   --> src/mdtest_snippet.py:49:13
    |
 49 | x = {-0: 1, False: 2}
    |             ^^^^^
 help: Remove repeated key literal `False`
-
 
 error[F601]: Dictionary key literal `1 + 0j` repeated (`1 + 0j` hashes to the same value as `True`)
   --> src/mdtest_snippet.py:51:15
@@ -272,14 +263,12 @@ error[F601]: Dictionary key literal `1 + 0j` repeated (`1 + 0j` hashes to the sa
    |               ^^^^^^
 help: Remove repeated key literal `1 + 0j`
 
-
 error[F601]: Dictionary key literal `True` repeated (`True` hashes to the same value as `1 + 0j`)
   --> src/mdtest_snippet.py:53:17
    |
 53 | x = {1 + 0j: 1, True: 2}
    |                 ^^^^
 help: Remove repeated key literal `True`
-
 
 error[F601]: Dictionary key literal `-1 + 0j` repeated (`-1 + 0j` hashes to the same value as `-1`)
   --> src/mdtest_snippet.py:55:13
@@ -288,14 +277,12 @@ error[F601]: Dictionary key literal `-1 + 0j` repeated (`-1 + 0j` hashes to the 
    |             ^^^^^^^
 help: Remove repeated key literal `-1 + 0j`
 
-
 error[F601]: Dictionary key literal `-1` repeated (`-1` hashes to the same value as `-1 + 0j`)
   --> src/mdtest_snippet.py:57:18
    |
 57 | x = {-1 + 0j: 1, -1: 2}
    |                  ^^
 help: Remove repeated key literal `-1`
-
 
 error[F601]: Dictionary key literal `-1 + 2j` repeated
   --> src/mdtest_snippet.py:59:18
@@ -329,7 +316,6 @@ error[F601]: Dictionary key literal `"a"` repeated
 4 |     "a": 2,
   |     ^^^
 help: Remove repeated key literal `"a"`
-
 
 error[F601]: Dictionary key literal `"a"` repeated
  --> src/mdtest_snippet.py:7:5

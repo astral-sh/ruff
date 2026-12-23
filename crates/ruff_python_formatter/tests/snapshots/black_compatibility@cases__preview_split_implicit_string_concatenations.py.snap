@@ -1,0 +1,312 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_split_implicit_string_concatenations.py
+---
+## Input
+
+```python
+# splits: every literal ending in a newline gets its own line (#1540)
+ValueError("Invalid input:\n" f" * x={x}\n" f" * y={y}\n" f" * z={z}")
+h(f"{x}\n" f"{y}")
+f("x\n" "y", "z")
+f("a\n" "b")  # comment
+i("""abc
+""" "tail")
+
+# mixed: breaks only after the literals that end in a newline
+g("intro:\n" f"{a}" f" mid\n" f"{b}")
+
+# no split: no literal ends in a newline
+f("Data: " f"{foo: <4} | " f"{bar:8d} | " f"{qux: >16}")
+f(r"raw\n" "tail")
+f("path\\n" "tail")
+
+# no split: single string, no concatenation
+ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
+f("aaabbb")  # comment
+f("aaabbb", "ccc")
+f(g("aabb"))
+
+# no split: concatenation treated as a single atom
+x = "a\n" "b"
+d = {"key": "x\n" "y"}
+msg = (
+    "Instructions:\n"
+    " 1) ..."
+)
+
+# long concatenation without newlines: right-hand split, literals stay joined
+f("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" "cccccccccccccccccccccccccccccccccccccccc")
+
+# long assignment RHS: parens kept, literals split
+msg = ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n" "cccc")
+
+# already split: stable
+ValueError(
+    "Invalid input:\n"
+    f" * x={x}\n"
+    f" * y={y}\n"
+    f" * z={z}"
+)
+f(
+    "x\n"
+    "y",
+    "z"
+)
+f(
+    "aaabbb",
+)
+
+# nested brackets cascade
+outer(g("a\n" "b"), "c\n" "d")
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,23 +1,8 @@
+ # splits: every literal ending in a newline gets its own line (#1540)
+-ValueError(
+-    "Invalid input:\n"
+-    f" * x={x}\n"
+-    f" * y={y}\n"
+-    f" * z={z}"
+-)
+-h(
+-    f"{x}\n"
+-    f"{y}"
+-)
+-f(
+-    "x\n"
+-    "y",
+-    "z"
+-)
+-f(
+-    "a\n"
+-    "b"
+-)  # comment
++ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
++h(f"{x}\n{y}")
++f("x\ny", "z")
++f("a\nb")  # comment
+ i(
+     """abc
+ """
+@@ -25,16 +10,12 @@
+ )
+ 
+ # mixed: breaks only after the literals that end in a newline
+-g(
+-    "intro:\n"
+-    f"{a}" f" mid\n"
+-    f"{b}"
+-)
++g(f"intro:\n{a} mid\n{b}")
+ 
+ # no split: no literal ends in a newline
+-f("Data: " f"{foo: <4} | " f"{bar:8d} | " f"{qux: >16}")
++f(f"Data: {foo: <4} | {bar:8d} | {qux: >16}")
+ f(r"raw\n" "tail")
+-f("path\\n" "tail")
++f("path\\ntail")
+ 
+ # no split: single string, no concatenation
+ ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
+@@ -43,9 +24,9 @@
+ f(g("aabb"))
+ 
+ # no split: concatenation treated as a single atom
+-x = "a\n" "b"
+-d = {"key": "x\n" "y"}
+-msg = "Instructions:\n" " 1) ..."
++x = "a\nb"
++d = {"key": "x\ny"}
++msg = "Instructions:\n 1) ..."
+ 
+ # long concatenation without newlines: right-hand split, literals stay joined
+ f(
+@@ -62,27 +43,11 @@
+ )
+ 
+ # already split: stable
+-ValueError(
+-    "Invalid input:\n"
+-    f" * x={x}\n"
+-    f" * y={y}\n"
+-    f" * z={z}"
+-)
+-f(
+-    "x\n"
+-    "y",
+-    "z"
+-)
++ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
++f("x\ny", "z")
+ f(
+     "aaabbb",
+ )
+ 
+ # nested brackets cascade
+-outer(
+-    g(
+-        "a\n"
+-        "b"
+-    ),
+-    "c\n"
+-    "d"
+-)
++outer(g("a\nb"), "c\nd")
+```
+
+## Ruff Output
+
+```python
+# splits: every literal ending in a newline gets its own line (#1540)
+ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
+h(f"{x}\n{y}")
+f("x\ny", "z")
+f("a\nb")  # comment
+i(
+    """abc
+"""
+    "tail"
+)
+
+# mixed: breaks only after the literals that end in a newline
+g(f"intro:\n{a} mid\n{b}")
+
+# no split: no literal ends in a newline
+f(f"Data: {foo: <4} | {bar:8d} | {qux: >16}")
+f(r"raw\n" "tail")
+f("path\\ntail")
+
+# no split: single string, no concatenation
+ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
+f("aaabbb")  # comment
+f("aaabbb", "ccc")
+f(g("aabb"))
+
+# no split: concatenation treated as a single atom
+x = "a\nb"
+d = {"key": "x\ny"}
+msg = "Instructions:\n 1) ..."
+
+# long concatenation without newlines: right-hand split, literals stay joined
+f(
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "cccccccccccccccccccccccccccccccccccccccc"
+)
+
+# long assignment RHS: parens kept, literals split
+msg = (
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+    "cccc"
+)
+
+# already split: stable
+ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
+f("x\ny", "z")
+f(
+    "aaabbb",
+)
+
+# nested brackets cascade
+outer(g("a\nb"), "c\nd")
+```
+
+## Black Output
+
+```python
+# splits: every literal ending in a newline gets its own line (#1540)
+ValueError(
+    "Invalid input:\n"
+    f" * x={x}\n"
+    f" * y={y}\n"
+    f" * z={z}"
+)
+h(
+    f"{x}\n"
+    f"{y}"
+)
+f(
+    "x\n"
+    "y",
+    "z"
+)
+f(
+    "a\n"
+    "b"
+)  # comment
+i(
+    """abc
+"""
+    "tail"
+)
+
+# mixed: breaks only after the literals that end in a newline
+g(
+    "intro:\n"
+    f"{a}" f" mid\n"
+    f"{b}"
+)
+
+# no split: no literal ends in a newline
+f("Data: " f"{foo: <4} | " f"{bar:8d} | " f"{qux: >16}")
+f(r"raw\n" "tail")
+f("path\\n" "tail")
+
+# no split: single string, no concatenation
+ValueError(f"Invalid input:\n * x={x}\n * y={y}\n * z={z}")
+f("aaabbb")  # comment
+f("aaabbb", "ccc")
+f(g("aabb"))
+
+# no split: concatenation treated as a single atom
+x = "a\n" "b"
+d = {"key": "x\n" "y"}
+msg = "Instructions:\n" " 1) ..."
+
+# long concatenation without newlines: right-hand split, literals stay joined
+f(
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    "cccccccccccccccccccccccccccccccccccccccc"
+)
+
+# long assignment RHS: parens kept, literals split
+msg = (
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"
+    "cccc"
+)
+
+# already split: stable
+ValueError(
+    "Invalid input:\n"
+    f" * x={x}\n"
+    f" * y={y}\n"
+    f" * z={z}"
+)
+f(
+    "x\n"
+    "y",
+    "z"
+)
+f(
+    "aaabbb",
+)
+
+# nested brackets cascade
+outer(
+    g(
+        "a\n"
+        "b"
+    ),
+    "c\n"
+    "d"
+)
+```

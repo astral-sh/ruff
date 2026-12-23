@@ -39,7 +39,6 @@ help: Add explicit value for parameter `strict=`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B905]: `zip()` without an explicit `strict=` parameter
  --> src/mdtest_snippet.py:6:1
   |
@@ -54,7 +53,6 @@ help: Add explicit value for parameter `strict=`
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[B905]: `zip()` without an explicit `strict=` parameter
  --> src/mdtest_snippet.py:8:5
   |
@@ -68,7 +66,6 @@ help: Add explicit value for parameter `strict=`
 9 | # snapshot: zip-without-explicit-strict
   |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B905]: `zip()` without an explicit `strict=` parameter
   --> src/mdtest_snippet.py:10:1
@@ -124,7 +121,6 @@ help: Add explicit value for parameter `strict=`
 23 | # snapshot: zip-without-explicit-strict
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[B905]: `zip()` without an explicit `strict=` parameter
   --> src/mdtest_snippet.py:24:1

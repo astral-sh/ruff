@@ -152,7 +152,6 @@ help: Rewrite as a dict comprehension
    |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[C404]: Unnecessary list comprehension (rewrite as a dict comprehension)
   --> src/mdtest_snippet.py:13:34
    |
@@ -187,7 +186,6 @@ help: Rewrite as a dict comprehension
 16 + f'{ {s: s for s in "ab"} | dict([(s,s) for s in "ab"]) }'
    |
 note: This is an unsafe fix and may change runtime behavior
-
 
 error[C404]: Unnecessary list comprehension (rewrite as a dict comprehension)
   --> src/mdtest_snippet.py:16:35

@@ -29,20 +29,17 @@ error[C415]: Unnecessary subscript reversal of iterable within `set()`
 3 | a = set(lst[::-1])
   |     ^^^^^^^^^^^^^^
 
-
 error[C415]: Unnecessary subscript reversal of iterable within `reversed()`
  --> src/mdtest_snippet.py:5:5
   |
 5 | b = reversed(lst[::-1])
   |     ^^^^^^^^^^^^^^^^^^^
 
-
 error[C415]: Unnecessary subscript reversal of iterable within `sorted()`
  --> src/mdtest_snippet.py:7:5
   |
 7 | c = sorted(lst[::-1])
   |     ^^^^^^^^^^^^^^^^^
-
 
 error[C415]: Unnecessary subscript reversal of iterable within `sorted()`
  --> src/mdtest_snippet.py:9:5

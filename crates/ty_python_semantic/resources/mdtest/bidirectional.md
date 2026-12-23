@@ -604,6 +604,32 @@ x3: list[A] | str = [reveal_type({"value": 1})]  # revealed: A
 reveal_type(x3)  # revealed: list[A]
 ```
 
+If no specialization fits, removing `None` can still leave a single list type to guide element
+inference. With two list types, neither supplies a preferred type for `default()`.
+
+```py
+def default[T]() -> T:
+    raise NotImplementedError
+
+# error: [invalid-assignment]
+single: list[int] | None = [1, "x", reveal_type(default())]  # revealed: int
+
+# error: [invalid-assignment]
+mixed: list[int] | list[str] | None = [1, "x", reveal_type(default())]  # revealed: Unknown
+```
+
+Even if multiple dictionary specializations remain, an unpacked mapping receives the union with
+unrelated members removed.
+
+```py
+# error: [invalid-assignment]
+merged: dict[int, int] | dict[str, str] | None = {
+    1: 1,
+    "a": "b",
+    **reveal_type(default()),  # revealed: dict[int, int] | dict[str, str]
+}
+```
+
 When a literal instead produces multiple valid specializations, diagnostics fall back to the types
 inferred without type context.
 
@@ -691,6 +717,41 @@ in the resulting tuple does not discard the element annotations.
 ```py
 x4: tuple[list[Literal[1]], ...] = (*[[1], []],)
 reveal_type(x4)  # revealed: tuple[list[Literal[1]], list[Literal[1]]]
+```
+
+A collection annotation can also supply context to a tuple expression:
+
+```py
+from collections.abc import Iterable, Sequence
+
+def consume(values: Iterable[list[int]]) -> None: ...
+
+consume(([True],))
+consume((["wrong"],))  # error: [invalid-argument-type]
+
+x5: Sequence[list[int]] = ([True], *[[]])
+reveal_type(x5)  # revealed: tuple[list[int], list[int]]
+
+x6: Iterable[list[int]] | Iterable[list[str]] = ([True],)
+reveal_type(x6)  # revealed: tuple[list[int]]
+```
+
+A user-defined protocol can also partially constrain a tuple expression through structural
+subtyping:
+
+```py
+from typing import Protocol
+
+class HasListIntFirstElement(Protocol):
+    def __getitem__(self, key: Literal[0], /) -> list[int]: ...
+
+def consume_first(values: HasListIntFirstElement) -> None: ...
+
+consume_first((reveal_type([]),))  # revealed: list[int]
+consume_first((reveal_type([0]), "foo", "bar"))  # revealed: list[int]
+consume_first((reveal_type([True]),))  # revealed: list[int]
+# error: [invalid-argument-type]
+consume_first((reveal_type(["baz"]),))  # revealed: list[str]
 ```
 
 ## Generator expressions
@@ -1737,17 +1798,41 @@ If the inferred solution does not satisfy the declared constraints, a narrower o
 be chosen:
 
 ```py
+from collections.abc import Mapping
+
 def takes_callable[T](callback: Callable[[T], None]) -> Covariant[T]:
     raise NotImplementedError
 
 def accepts_object(_: object) -> None: ...
+def _(narrow: Callable[[list[int]], None], wide: Callable[[list[int] | None], None]):
+    # revealed: Covariant[int]
+    x1: Covariant[int] = reveal_type(takes_callable(accepts_object))
 
-# revealed: Covariant[int]
-x1: Covariant[int] = reveal_type(takes_callable(accepts_object))
+    # revealed: Covariant[list[Any]]
+    x2: Covariant[list[Any]] = reveal_type(takes_callable(narrow))
 
-def _(a: int | None):
+    # revealed: Covariant[list[Any]]
+    x3: Covariant[list[Any]] = reveal_type(takes_callable(wide))
+
+def make_mapping[K, V](default: V, factory: Callable[[K], V]) -> Mapping[K, V]:
+    raise NotImplementedError
+
+def _(a: int | None, i: int):
     # revealed: (int | None | str, /) -> bool
     x1: Callable[[str], bool] = reveal_type(make_callable(a))
+
+    # revealed: (Any | None, /) -> bool
+    x2: Callable[[Any | None], bool] = reveal_type(make_callable(i))
+
+    # revealed: list[Any | None]
+    x3: list[Any | None] = reveal_type(f(i))
+
+    # revealed: Mapping[str, int | str]
+    x4: Mapping[str, object] = reveal_type(make_mapping(i, identity))
+
+    x5: list[Any | None]
+    x5 = f(i)
+    reveal_type(x5)  # revealed: list[Any | None]
 ```
 
 ## Declared type preference sees through subtyping
@@ -2130,10 +2215,10 @@ As well as to a union nested behind a type alias.
 type EitherList = list[int | str] | list[int | None]
 
 x1: EitherList = list((None, None))
-reveal_type(x1)  # revealed: list[None | int]
+reveal_type(x1)  # revealed: list[int | None]
 
 x2: EitherList = list(("1", "2", "3"))
-reveal_type(x2)  # revealed: list[str | int]
+reveal_type(x2)  # revealed: list[int | str]
 
 type SelfOp[T] = Mapping[Literal["$eq", "$ne"], T]
 type ListOp[T] = Mapping[Literal["$in", "$nin"], Sequence[T]]
@@ -2488,6 +2573,126 @@ x2: tuple[list[str] | list[int]] = wrap_tuple((
     # TODO: This should remain `list[str] | list[int]`.
     reveal_type(make_list()),  # revealed: list[int]
 ))
+```
+
+## Copying a union of tagged dictionaries
+
+Each copy preserves the receiver's required tag. Trying either expected variant alone cannot narrow
+the return type of the whole call.
+
+```py
+from typing import Literal, TypedDict
+
+class First(TypedDict):
+    kind: Literal["a"]
+
+class Second(TypedDict):
+    kind: Literal["b"]
+
+def _(value: First | Second) -> First | Second:
+    return value.copy()
+
+def _(value: First | Second) -> First | None:
+    result: First | Second = value.copy()
+    reveal_type(result)  # revealed: First | Second
+    return value.copy()  # error: [invalid-explicit-return]
+```
+
+A mixed return may absorb a conflicting variant through an intersection. Here an intermediate
+gradual tag allows the subtype to declare a different tag.
+
+```py
+from typing import Any
+from ty_extensions import Intersection, Not
+
+class Extra(TypedDict):
+    kind: Literal["b"]
+    spare: int
+
+class Middle(First):
+    kind: Any
+
+class Derived(Middle):
+    kind: Literal["b"]
+
+class Other(TypedDict):
+    spare: str
+
+class Concrete:
+    def copy(self) -> Intersection[Derived, Not[Other]]:
+        raise NotImplementedError
+
+class Generic:
+    def copy[T](self) -> T:
+        raise NotImplementedError
+
+def _(value: Extra | Concrete | Generic):
+    result: First | str
+    result = value.copy()
+    reveal_type(result)  # revealed: First
+```
+
+## Narrowing a call to a union of generic functions
+
+`pick` can return either argument. When they have unrelated types, each possible return rules out
+narrowing the whole call to the other type.
+
+```py
+def first[T](x: T, y: object) -> T:
+    return x
+
+def second[T](x: object, y: T) -> T:
+    return y
+
+def _(pick_first: bool, x: int, y: str) -> int | None:
+    pick = first if pick_first else second
+    result: int | str | None
+    result = pick(x, y)
+    reveal_type(result)  # revealed: int | str
+    return pick(x, y)  # error: [invalid-explicit-return]
+```
+
+The expected result of `second` also determines the type of `make()`. Trying `str` gives a combined
+result of `int | str`, and trying `int` gives `int`. In an annotated assignment, the wider result
+from the `str` attempt prompts a retry with the full union.
+
+```py
+def make[T]() -> T:
+    raise NotImplementedError
+
+def _(pick_first: bool, x: int):
+    pick = first if pick_first else second
+    result: str | int
+    result = pick(x, make())
+    reveal_type(result)  # revealed: int
+
+    annotated: str | int = pick(x, make())
+    reveal_type(annotated)  # revealed: str | int
+```
+
+Combining the return types can remove a subtype before ty checks the result against a protocol.
+`Child` has a `str` field that fails the `HasInt` check. When the union also contains `Parent`,
+`Child` is redundant, and `Parent` satisfies the protocol through its `Any` field.
+
+```py
+from typing import Any, Protocol
+
+class Parent:
+    value: Any
+
+class Child(Parent):
+    value: str
+
+class HasInt(Protocol):
+    value: int
+
+def with_parent[T](x: object, y: Parent) -> Parent | T:
+    return y
+
+def _(pick_first: bool, child: Child, parent: Parent):
+    pick = first if pick_first else with_parent
+    result: HasInt | bytes
+    result = reveal_type(pick(child, parent))  # revealed: Parent | HasInt
 ```
 
 ## Narrowing generic calls with gradual types
@@ -4056,9 +4261,13 @@ def takes_list_int(x: list[int]): ...
 
 x3 = []
 takes_list_int(x3)
-# TODO: This should reveal `list[int]`, but we do not currently record
-# argument constraints for arbitrary function calls.
+# TODO: A standalone call should constrain the initializer just like the call in `return` below.
 reveal_type(x3)  # revealed: list[Unknown]
+
+def _():
+    xs = []
+    reveal_type(xs)  # revealed: list[int]
+    return takes_list_int(xs)
 ```
 
 ```py
