@@ -816,6 +816,7 @@ impl<'a, E: Element> List<'a, E> {
         (self.slice(..index), self.slice(index..))
     }
 
+    #[inline]
     pub(super) fn words(self) -> &'a [u32] {
         let start = self.range.start as usize;
         if E::IS_NODE {
