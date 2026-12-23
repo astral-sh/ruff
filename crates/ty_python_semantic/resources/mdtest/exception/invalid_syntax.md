@@ -6,7 +6,7 @@
 try:
     print()
 except as e:  # error: [invalid-syntax]
-    reveal_type(e)  # revealed: Unknown
+    reveal_type(e)  # revealed: BaseException & Unknown
 ```
 
 ## Invalid handler syntax does not create an exception path
