@@ -4,7 +4,8 @@ use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
-    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, resolve_module, search_paths,
+    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, SearchPath, resolve_module,
+    search_paths,
 };
 
 use crate::{
@@ -127,7 +128,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
     }
 
-    /// Checks a named import or attribute read without changing its inferred type.
+    /// Checks whether a named import or attribute read uses an implicit re-export
+    /// from a first-party module. The inferred type is unchanged.
+    ///
     /// Returns `true` on the first implicit re-export so a union receiver can
     /// stop after one diagnostic.
     ///
@@ -154,7 +157,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return false;
         }
         let db = self.db();
-        // Rule out ordinary module attributes before calling `is_lint_enabled`.
+        // Rule out ordinary module attributes before calling `enabled_lint`.
         // Even when the rule is disabled, that call can make the current Salsa
         // query depend on the file's lint settings.
         let import = match place.provenance {
@@ -166,7 +169,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Provenance::SingleDefinition(definition) => Some(definition),
             Provenance::MultipleDefinitions => None,
         };
-        if !self.context.is_lint_enabled(&IMPLICIT_REEXPORT) {
+        let Some(lint) = self.context.enabled_lint(&IMPLICIT_REEXPORT) else {
+            return false;
+        };
+        if !module
+            .search_path(db)
+            .is_some_and(SearchPath::is_first_party)
+        {
             return false;
         }
         let Some(file) = module.file(db) else {
@@ -184,7 +193,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let Some(import) = implicit_reexport(db, file, name, import) else {
             return false;
         };
-        if let Some(builder) = self.context.report_lint(&IMPLICIT_REEXPORT, name) {
+        if let Some(builder) = self.context.report_enabled_lint(lint, name) {
             let module_name = module.name(db);
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Module `{module_name}` does not explicitly export `{name}`"

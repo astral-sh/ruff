@@ -1168,7 +1168,7 @@ declare_lint! {
 declare_lint! {
     #[doc = include_str!("../../resources/lint_docs/implicit-reexport.md")]
     pub(crate) static IMPLICIT_REEXPORT = {
-        summary: "detects uses of implicitly re-exported names",
+        summary: "detects uses of names implicitly re-exported by first-party modules",
         status: LintStatus::stable("1.6.0"),
         default_level: Level::Ignore,
     }
