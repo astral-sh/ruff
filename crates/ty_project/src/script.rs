@@ -5,14 +5,14 @@ use ruff_db::diagnostic::{
 use ruff_db::files::File;
 pub use ruff_db::source::script_tag;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::Ranged;
 use serde::Deserialize;
 use ty_combine::Combine;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, UseDefaultStrategy};
 use ty_python_semantic::PythonVersionWithSource;
 use ty_python_semantic::dependency::DependencyMetadata;
 
-use crate::metadata::options::{AnalysisOptionsContext, Options, OptionsContext};
+use crate::metadata::options::{AnalysisOptionsContext, OptionDiagnostic, Options, OptionsContext};
 use crate::metadata::pyproject::Tool;
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{DependencyMetadataError, UvMetadata, add_uv_setting_info, script_environment};
@@ -110,7 +110,7 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         // A script with it's own `tool.ty` table uses its own inline settings over the project settings.
         // Merge and validate the settings (`file_settings` can't report diagnostics).
         let mut script_options = inline_options.clone();
-        metadata.apply_requires_python(file, &mut script_options, &mut diagnostics);
+        metadata.apply_requires_python(db, file, &mut script_options, &mut diagnostics);
         let options = merge_script_options(project_metadata, &script_options);
 
         diagnostics.extend(
@@ -124,9 +124,11 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         if let Some(analysis) = &options.analysis {
             let mut errors = Vec::new();
             analysis.to_settings(db, AnalysisOptionsContext::TopLevel, &mut errors);
-            if let Some(error) = errors.first() {
-                diagnostics.report_invalid(error.to_diagnostic());
-            }
+            diagnostics.report_first_settings_error(
+                db,
+                file,
+                errors.iter().map(OptionDiagnostic::to_diagnostic),
+            );
         }
 
         // Future: Consider reporting a diagnostic for unused tables, e.g. `tool.src`
@@ -145,7 +147,7 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
             project_metadata.options()
         } else {
             // Respect a script's `requires-python` option
-            metadata.apply_requires_python(file, &mut script_options, &mut diagnostics);
+            metadata.apply_requires_python(db, file, &mut script_options, &mut diagnostics);
             script_options.combine_with(project_metadata.options().clone());
             if let Some(environment) = &mut script_options.environment {
                 // Each script is a standalone program with its own first-party roots.
@@ -263,9 +265,8 @@ fn script_metadata(db: &dyn Db, file: File) -> Option<Box<Result<ScriptMetadata,
         Err(error) => {
             let range = tag.source_map().map_toml_span(error.span());
             return Some(Box::new(Err(invalid_script_metadata_diagnostic(
-                file,
+                Span::from(file).with_optional_range(range),
                 error.message(),
-                range,
             ))));
         }
     };
@@ -311,17 +312,14 @@ fn resolve_script_program_settings(
     ) {
         Ok(settings) => settings,
         Err(error) => {
-            let (source_file, range) = error
-                .setting_source(options)
-                .and_then(|(source, range)| source.file(db).map(|file| (file, range)))
-                .unwrap_or((file, None));
-
-            let mut diagnostic =
-                invalid_script_metadata_diagnostic(source_file, error.message(), range);
+            let span = error
+                .setting_source(db, options)
+                .unwrap_or_else(|| Span::from(file));
+            let mut diagnostic = invalid_script_metadata_diagnostic(span, error.message());
             if let Some(hint) = error.hint() {
                 diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Info, hint));
             }
-            diagnostics.report_invalid(diagnostic);
+            diagnostics.report_first_settings_error(db, file, [diagnostic]);
 
             let Ok(settings) = options.to_program_settings(
                 context,
@@ -360,13 +358,18 @@ impl ScriptMetadata {
     /// Applies the `requires-python` constraint to `options`.
     fn apply_requires_python(
         &self,
+        db: &dyn Db,
         file: File,
         options: &mut Options,
         diagnostics: &mut ScriptConfigurationDiagnostics,
     ) {
         if let Err(error) = options.apply_requires_python(self.requires_python.as_ref()) {
-            let range = self.requires_python.as_ref().and_then(RangedValue::range);
-            let mut diagnostic = invalid_script_metadata_diagnostic(file, error.message(), range);
+            let span = self
+                .requires_python
+                .as_ref()
+                .and_then(|requirement| requirement.span(db))
+                .unwrap_or_else(|| Span::from(file));
+            let mut diagnostic = invalid_script_metadata_diagnostic(span, error.message());
             if let Some(hint) = error.hint() {
                 diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Info, hint));
             }
@@ -387,24 +390,42 @@ impl ScriptConfigurationDiagnostics {
         self.diagnostics.push(diagnostic);
     }
 
+    /// Report the first error in the merged settings that still applies.
+    fn report_first_settings_error(
+        &mut self,
+        db: &dyn Db,
+        script: File,
+        errors: impl IntoIterator<Item = Diagnostic>,
+    ) {
+        for error in errors {
+            // An invalid inherited setting still prevents checking the script, but it may
+            // no longer exist in the edited configuration. Keep looking for errors in
+            // the script's own metadata.
+            self.has_invalid_settings = true;
+            if error
+                .primary_span()
+                .is_some_and(|span| span.expect_ty_file() != script)
+                && !db.project().has_current_configuration(db)
+            {
+                continue;
+            }
+            self.diagnostics.push(error);
+            break;
+        }
+    }
+
     fn extend(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
         self.diagnostics.extend(diagnostics);
     }
 }
 
-fn invalid_script_metadata_diagnostic(
-    file: File,
-    message: impl std::fmt::Display,
-    range: Option<TextRange>,
-) -> Diagnostic {
+fn invalid_script_metadata_diagnostic(span: Span, message: impl std::fmt::Display) -> Diagnostic {
     let mut diagnostic = Diagnostic::new(
         DiagnosticId::InvalidScriptMetadata,
         Severity::Error,
         message,
     );
-    diagnostic.annotate(Annotation::primary(
-        Span::from(file).with_optional_range(range),
-    ));
+    diagnostic.annotate(Annotation::primary(span));
     diagnostic
 }
 

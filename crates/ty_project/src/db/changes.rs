@@ -144,7 +144,8 @@ impl ProjectDatabase {
         // Created or opened files to add once `removed_paths` are removed. A path can be deleted
         // and created in the same batch, for example when a directory is replaced by a file.
         let mut added_files = Vec::new();
-        let mut reload_project = false;
+        let mut configuration_changed = false;
+        let mut refresh_uv_metadata = false;
         let mut reload_project_files = false;
         let mut refresh_program_settings = false;
         // TODO: This should be removed once the incremental checker is ported
@@ -170,18 +171,15 @@ impl ProjectDatabase {
 
             // Recreating an environment can change uv's reported interpreter and installed
             // module ownership without changing the lockfile.
-            if project_uses_uv
-                && !reload_project
-                && (environment_changed || affects_uv_metadata(self, change))
-            {
-                reload_project = true;
+            if project_uses_uv && !configuration_changed && !refresh_uv_metadata {
+                refresh_uv_metadata = environment_changed || affects_uv_metadata(self, change);
             }
 
             if let Some(path) = change.system_path() {
                 // Configuration changes can alter ty's settings and project root.
                 if configuration_paths.is_configuration(path, &project_root) {
                     File::sync_path(self, path);
-                    reload_project = true;
+                    configuration_changed = true;
 
                     continue;
                 }
@@ -348,7 +346,7 @@ impl ProjectDatabase {
                                 "Reload project because a configuration file \
                                 may have been deleted."
                             );
-                            reload_project = true;
+                            configuration_changed = true;
                         }
                     }
                 }
@@ -364,7 +362,7 @@ impl ProjectDatabase {
                 }
 
                 ChangeEvent::Rescan => {
-                    reload_project = true;
+                    configuration_changed = true;
                     reload_project_files = true;
                     Files::sync_all(self);
                     sync_recursively.clear();
@@ -376,7 +374,7 @@ impl ProjectDatabase {
 
         Files::sync_all_recursive(self, sync_recursively);
 
-        if reload_project {
+        if configuration_changed || refresh_uv_metadata {
             // The active project root may have been deleted. Start rediscovery from the closest
             // existing ancestor so ty can fall back to an enclosing project.
             let path = project_root
@@ -388,6 +386,10 @@ impl ProjectDatabase {
                 .rediscover(self.system(), path, UvWorkspace::default())
             {
                 Ok(metadata) if metadata.project_uses_uv() => {
+                    // The old settings remain in use until uv finishes rediscovery.
+                    if configuration_changed {
+                        project.clear_settings_diagnostics(self);
+                    }
                     result.project_sync_path = Some(path.to_path_buf());
                 }
                 Ok(metadata) => {
@@ -405,6 +407,9 @@ impl ProjectDatabase {
                     }
                 }
                 Err(error) => {
+                    // Keep the last usable settings and clear their diagnostics because the
+                    // ranges refer to the previous contents of the configuration file.
+                    project.clear_settings_diagnostics(self);
                     let error = anyhow::Error::new(error);
                     tracing::error!(
                         "Failed to load project, keeping old project configuration: {error:#}"
@@ -435,6 +440,10 @@ impl ProjectDatabase {
                 self.vendored(),
                 &FallibleStrategy,
             ) {
+                Ok((program_settings, _)) if !project.has_current_configuration(self) => {
+                    // Resolve the environment without restoring diagnostics from the old options.
+                    project.update_program(self, program_settings);
+                }
                 Ok((program_settings, program_settings_diagnostics)) => {
                     let mut settings_diagnostics =
                         match merged_options.to_settings(self, &FallibleStrategy) {

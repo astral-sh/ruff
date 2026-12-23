@@ -2,6 +2,7 @@ use std::fmt;
 use std::fmt::Formatter;
 use std::hash::Hash;
 
+use ruff_db::diagnostic::Span;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_macros::Combine;
 use ruff_ranged_value::{RangedValue, ValueSource};
@@ -57,8 +58,12 @@ impl RelativePathBuf {
         self.0.source()
     }
 
-    pub(crate) fn range(&self) -> Option<TextRange> {
-        self.0.range()
+    pub(crate) fn unverified_range(&self) -> Option<TextRange> {
+        self.0.unverified_range()
+    }
+
+    pub(crate) fn span(&self, db: &dyn ruff_db::Db) -> Option<Span> {
+        self.0.span(db)
     }
 
     /// Resolves the absolute path for `self` based on its origin.
@@ -159,8 +164,6 @@ impl std::fmt::Display for RelativeGlobPattern {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use ruff_db::system::{SystemPath, SystemPathBuf, TestSystem};
     use ruff_ranged_value::ValueSource;
 
@@ -173,7 +176,7 @@ mod tests {
 
         let path = RelativePathBuf::new(
             "~/projects",
-            ValueSource::File(Arc::new(SystemPathBuf::from("/project"))),
+            ValueSource::from_path(SystemPathBuf::from("/project")),
         );
         let resolved = path.absolute(SystemPath::new("/project"), &system);
 
@@ -187,7 +190,7 @@ mod tests {
 
         let path = RelativePathBuf::new(
             "$MY_DIR/sub",
-            ValueSource::File(Arc::new(SystemPathBuf::from("/project"))),
+            ValueSource::from_path(SystemPathBuf::from("/project")),
         );
         let resolved = path.absolute(SystemPath::new("/project"), &system);
 
@@ -200,7 +203,7 @@ mod tests {
 
         let path = RelativePathBuf::new(
             "$NONEXISTENT/foo",
-            ValueSource::File(Arc::new(SystemPathBuf::from("/project"))),
+            ValueSource::from_path(SystemPathBuf::from("/project")),
         );
         let resolved = path.absolute(SystemPath::new("/project"), &system);
 
@@ -214,7 +217,7 @@ mod tests {
 
         let path = RelativePathBuf::new(
             "src/lib.rs",
-            ValueSource::File(Arc::new(SystemPathBuf::from("/project"))),
+            ValueSource::from_path(SystemPathBuf::from("/project")),
         );
         let resolved = path.absolute(SystemPath::new("/project"), &system);
 

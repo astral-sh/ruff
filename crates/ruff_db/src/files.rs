@@ -20,7 +20,7 @@ use crate::files::file_root::FileRoots;
 use crate::files::private::FileStatus;
 use crate::source::SourceText;
 use crate::system::{
-    Metadata, SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf,
+    Metadata, System, SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf,
     deduplicate_nested_paths,
 };
 use crate::vendored::{VendoredPath, VendoredPathBuf};
@@ -679,6 +679,67 @@ impl fmt::Display for FileError {
 }
 
 impl std::error::Error for FileError {}
+
+/// A file whose ranges can be recorded before the database is available.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
+pub struct FileSource {
+    path: SystemPathBuf,
+    revision: Option<FileRevision>,
+}
+
+impl FileSource {
+    /// Reads the file and records its revision before reading the contents so an edit
+    /// during the read can't associate the old contents with a newer revision.
+    pub fn read(system: &dyn System, path: &SystemPath) -> crate::system::Result<(Self, String)> {
+        let revision = match system.path_metadata(path) {
+            Ok(metadata) => Some(metadata.revision()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(error),
+            // A file can be readable even if its modification time isn't available.
+            Err(_) => None,
+        };
+        let text = system.read_to_string(path)?;
+        Ok((
+            Self {
+                path: path.to_path_buf(),
+                revision,
+            },
+            text,
+        ))
+    }
+
+    /// Records a path when no revision is available.
+    pub fn unversioned(path: SystemPathBuf) -> Self {
+        Self {
+            path,
+            revision: None,
+        }
+    }
+
+    pub fn as_path(&self) -> &SystemPath {
+        &self.path
+    }
+
+    /// Keeps the file but omits the range if the file has changed or disappeared.
+    pub fn span(&self, db: &dyn Db, range: Option<TextRange>) -> Span {
+        // A setting inherited from a deleted file still belongs to that file.
+        let file = db.files().system(db, &self.path);
+        // After a failed configuration reload, ty keeps the previous settings. Their byte
+        // offsets can point to unrelated text in the edited file.
+        let range = range.filter(|_| file.exists(db) && self.revision == Some(file.revision(db)));
+        Span::from(file).with_optional_range(range)
+    }
+
+    /// Reads the source for a diagnostic rendered without a database if the revision
+    /// matches and the range can be sliced from the text.
+    pub fn read_if_current(&self, system: &dyn System, range: TextRange) -> Option<String> {
+        let text = system.read_to_string(&self.path).ok()?;
+        let revision = system.path_metadata(&self.path).ok()?.revision();
+
+        // Two writes can share a modification time on filesystems with coarse timestamps.
+        text.get(range.to_std_range())?;
+        (self.revision == Some(revision)).then_some(text)
+    }
+}
 
 /// Range with its corresponding file.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]

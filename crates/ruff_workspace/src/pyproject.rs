@@ -1,7 +1,6 @@
 //! Utilities for locating (and extracting configuration from) a pyproject.toml.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use log::debug;
@@ -35,9 +34,7 @@ pub struct Pyproject {
 
 fn parse_toml<T: DeserializeOwned>(path: &Path, table_path: &[&str]) -> Result<T> {
     let _guard = ValueSourceGuard::new(
-        ValueSource::File(Arc::new(SystemPathBuf::from_path_buf_lossy(
-            path.to_path_buf(),
-        ))),
+        ValueSource::from_path(SystemPathBuf::from_path_buf_lossy(path.to_path_buf())),
         true,
     );
 
@@ -271,7 +268,6 @@ pub(super) fn get_minimum_supported_version(
 mod tests {
     use std::fs;
     use std::str::FromStr;
-    use std::sync::Arc;
 
     use anyhow::{Context, Result};
     use rustc_hash::FxHashMap;
@@ -289,7 +285,7 @@ mod tests {
     #[test]
     fn deserialize() -> Result<()> {
         let _guard = ValueSourceGuard::new(
-            ValueSource::File(Arc::new(SystemPathBuf::from("<filename>"))),
+            ValueSource::from_path(SystemPathBuf::from("<filename>")),
             true,
         );
         let pyproject: Pyproject = toml::from_str(r"")?;

@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use ruff_db::Db;
 use ruff_db::diagnostic::Span;
-use ruff_db::files::system_path_to_file;
-use ruff_db::system::SystemPathBuf;
+use ruff_db::files::FileSource;
 use ruff_python_ast::PythonVersion;
 use ruff_text_size::TextRange;
 
@@ -51,13 +50,13 @@ pub enum PythonVersionSource {
 /// from which we inferred the Python version.
 #[derive(Debug, PartialEq, Eq, Hash, Clone, get_size2::GetSize)]
 pub struct PythonVersionFileSource {
-    path: Arc<SystemPathBuf>,
+    file: Arc<FileSource>,
     range: Option<TextRange>,
 }
 
 impl PythonVersionFileSource {
-    pub fn new(path: Arc<SystemPathBuf>, range: Option<TextRange>) -> Self {
-        Self { path, range }
+    pub fn new(file: Arc<FileSource>, range: Option<TextRange>) -> Self {
+        Self { file, range }
     }
 
     /// Attempt to resolve a [`Span`] that corresponds to the location of
@@ -66,8 +65,8 @@ impl PythonVersionFileSource {
     /// Useful for subdiagnostics when informing the user
     /// what the inferred Python version of their project is.
     pub fn span(&self, db: &dyn Db) -> Option<Span> {
-        let file = system_path_to_file(db, &*self.path).ok()?;
-        Some(Span::from(file).with_optional_range(self.range))
+        let span = self.file.span(db, self.range);
+        span.expect_ty_file().exists(db).then_some(span)
     }
 }
 

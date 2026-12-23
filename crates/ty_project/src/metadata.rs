@@ -1,8 +1,7 @@
 use compact_str::CompactString;
 use configuration_file::{ConfigurationFile, ConfigurationFileError};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
-use ruff_db::files::FileRootKind;
-use ruff_db::files::system_path_to_file;
+use ruff_db::files::{FileRootKind, FileSource, system_path_to_file};
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_ranged_value::{RangedValue, ValueSource};
@@ -264,11 +263,10 @@ impl ProjectMetadata {
     ) -> Result<Option<ProjectMetadata>, ProjectMetadataError> {
         let pyproject_path = project_root.join("pyproject.toml");
 
-        let pyproject = if let Ok(pyproject_str) = system.read_to_string(&pyproject_path) {
-            match PyProject::from_toml_str(
-                &pyproject_str,
-                ValueSource::File(Arc::new(pyproject_path.clone())),
-            ) {
+        let pyproject = if let Ok((source, pyproject_str)) =
+            FileSource::read(system, &pyproject_path)
+        {
+            match PyProject::from_toml_str(&pyproject_str, ValueSource::File(Arc::new(source))) {
                 Ok(pyproject) => Some(pyproject),
                 Err(error) => {
                     return Err(ProjectMetadataError::InvalidPyProject {
@@ -283,11 +281,9 @@ impl ProjectMetadata {
 
         // A `ty.toml` takes precedence over a `pyproject.toml`.
         let ty_toml_path = project_root.join("ty.toml");
-        if let Ok(ty_str) = system.read_to_string(&ty_toml_path) {
-            let options = match Options::from_toml_str(
-                &ty_str,
-                ValueSource::File(Arc::new(ty_toml_path.clone())),
-            ) {
+        if let Ok((source, ty_str)) = FileSource::read(system, &ty_toml_path) {
+            let options = match Options::from_toml_str(&ty_str, ValueSource::File(Arc::new(source)))
+            {
                 Ok(options) => options,
                 Err(error) => {
                     return Err(ProjectMetadataError::InvalidTyToml {

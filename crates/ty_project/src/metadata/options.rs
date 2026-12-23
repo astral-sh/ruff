@@ -24,7 +24,6 @@ use ruff_macros::{Combine, OptionsMetadata, RustDoc};
 use ruff_options_metadata::{OptionSet, OptionSetKind, OptionsMetadata, Visit};
 use ruff_python_ast::PythonVersion;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
-use ruff_text_size::TextRange;
 use rustc_hash::FxHasher;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -415,8 +414,13 @@ impl Options {
 
         let origin = match python_path.source() {
             ValueSource::Cli => SysPrefixPathOrigin::PythonCliFlag,
-            ValueSource::File(path) => {
-                SysPrefixPathOrigin::ConfigFileSetting(path.clone(), python_path.range())
+            ValueSource::File(source) => {
+                // Program settings can be resolved before we have a database. The error
+                // renderer checks the file revision before using this range.
+                SysPrefixPathOrigin::ConfigFileSetting(
+                    source.clone(),
+                    python_path.unverified_range(),
+                )
             }
             ValueSource::ScriptMetadata(_) => SysPrefixPathOrigin::ScriptMetadataSetting,
             ValueSource::Editor => SysPrefixPathOrigin::Editor,
@@ -713,12 +717,12 @@ fn python_version_from_config(
 ) -> PythonVersionWithSource {
     let source = match ranged_version.source() {
         ValueSource::Cli => PythonVersionSource::Cli,
-        ValueSource::File(path) => PythonVersionSource::ConfigFile(PythonVersionFileSource::new(
-            path.clone(),
-            ranged_version.range(),
+        ValueSource::File(source) => PythonVersionSource::ConfigFile(PythonVersionFileSource::new(
+            source.clone(),
+            ranged_version.unverified_range(),
         )),
         ValueSource::ScriptMetadata(file) => PythonVersionSource::ScriptMetadata(
-            Span::from(*file).with_optional_range(ranged_version.range()),
+            Span::from(*file).with_optional_range(ranged_version.unverified_range()),
         ),
         ValueSource::Editor => PythonVersionSource::Editor,
         ValueSource::UvMetadata => {
@@ -1487,11 +1491,8 @@ fn build_include_filter(
             ));
 
             // Add source annotation if we have source information
-            if let Some(file) = include_patterns.source().file(db) {
-                let annotation = Annotation::primary(
-                    Span::from(file).with_optional_range(include_patterns.range()),
-                )
-                .message("This `include` list is empty");
+            if let Some(span) = include_patterns.span(db) {
+                let annotation = Annotation::primary(span).message("This `include` list is empty");
                 diagnostic = diagnostic.with_annotation(Some(annotation));
             }
 
@@ -2500,24 +2501,21 @@ impl ToProgramSettingsError {
         }
     }
 
-    pub(crate) fn setting_source<'a>(
-        &self,
-        options: &'a Options,
-    ) -> Option<(&'a ValueSource, Option<TextRange>)> {
+    pub(crate) fn setting_source(&self, db: &dyn Db, options: &Options) -> Option<Span> {
         let environment = options.environment.as_ref()?;
 
         match self {
             Self::PythonEnvironment(_) | Self::SitePackagesDiscovery(_) => environment
                 .python
                 .as_ref()
-                .map(|setting| (setting.source(), setting.range())),
+                .and_then(|setting| setting.span(db)),
             Self::SearchPaths(
                 SearchPathSettingsError::FailedToReadVersionsFile { .. }
                 | SearchPathSettingsError::VersionsParseError(_),
             ) => environment
                 .typeshed
                 .as_ref()
-                .map(|setting| (setting.source(), setting.range())),
+                .and_then(|setting| setting.span(db)),
             Self::PythonEnvironmentDiscovery(_)
             | Self::SearchPaths(SearchPathSettingsError::InvalidSearchPath(_)) => None,
         }
@@ -2700,9 +2698,8 @@ impl OptionDiagnostic {
     }
 
     fn at<T>(self, db: &dyn Db, value: &RangedValue<T>, label: Option<&'static str>) -> Self {
-        let annotation = value.source().file(db).map(|file| {
-            let annotation =
-                Annotation::primary(Span::from(file).with_optional_range(value.range()));
+        let annotation = value.span(db).map(|span| {
+            let annotation = Annotation::primary(span);
             if let Some(label) = label {
                 annotation.message(label)
             } else {
@@ -2722,16 +2719,11 @@ impl OptionDiagnostic {
     ) -> Self {
         match value.source() {
             ValueSource::File(_) | ValueSource::ScriptMetadata(_) => {
-                if let Some(file) = value.source().file(db) {
+                if let Some(span) = value.span(db) {
                     let concise_message = std::mem::take(&mut self.message);
                     self.with_concise_message(concise_message)
                         .with_message(format_args!("Invalid {value_label}"))
-                        .with_annotation(Some(
-                            Annotation::primary(
-                                Span::from(file).with_optional_range(value.range()),
-                            )
-                            .message(err.to_string()),
-                        ))
+                        .with_annotation(Some(Annotation::primary(span).message(err.to_string())))
                 } else {
                     self.sub(SubDiagnostic::new(
                         SubDiagnosticSeverity::Info,
