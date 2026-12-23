@@ -2341,7 +2341,7 @@ mod tests {
             None,
             &UseDefaultStrategy,
         );
-        let db = ProjectDatabase::use_defaults(metadata, OsSystem::new(root));
+        let db = ProjectDatabase::use_defaults(metadata, OsSystem::new(root, None));
         let vendored_path = VendoredPath::new("stdlib/builtins.pyi");
         let cached_path = ty_ide::cached_vendored_root(&db)
             .context("typeshed cache root")?

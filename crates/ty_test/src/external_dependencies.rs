@@ -159,7 +159,7 @@ fn copy_site_packages_to_db(
     _python_version: PythonVersion,
 ) -> Result<()> {
     // Discover the site-packages directory in the virtual environment
-    let system = OsSystem::new(venv_path);
+    let system = OsSystem::new(venv_path, None);
     let env = PythonEnvironment::new(venv_path, SysPrefixPathOrigin::LocalVenv, &system)
         .context("Failed to create Python environment for temporary virtual environment")?;
 

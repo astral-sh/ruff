@@ -2980,7 +2980,7 @@ mod tests {
             .canonicalize()
             .context("Failed to canonicalize temp dir")?;
         let root = SystemPath::from_std_path(&root).unwrap();
-        db.use_system(OsSystem::new(root));
+        db.use_system(OsSystem::new(root, None));
 
         let src = root.join("src");
         let site_packages = root.join("site-packages");
@@ -3704,7 +3704,7 @@ not_a_directory
         let a_package_target = root.join("a-package");
         let a_src = src.join("a");
 
-        db.use_system(OsSystem::new(&root));
+        db.use_system(OsSystem::new(&root, None));
 
         db.write_file(
             a_package_target.join("__init__.py"),

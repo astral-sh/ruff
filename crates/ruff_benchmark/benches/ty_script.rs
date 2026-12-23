@@ -13,7 +13,7 @@ use ty_project::{
 use ty_static::EnvVars;
 
 fn setup_iteration(root: &SystemPath, uv: &SystemPath) -> ProjectDatabase {
-    let system = TestSystem::new(OsSystem::new(root));
+    let system = TestSystem::new(OsSystem::new(root, None));
     system.clear_env_vars();
     system.set_env_vars(uv_test_env_vars());
     system.set_env_var(EnvVars::UV, uv.as_str());

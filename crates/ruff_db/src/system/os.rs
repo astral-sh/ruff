@@ -24,20 +24,20 @@ pub struct OsSystem {
     inner: Arc<OsSystemInner>,
 }
 
-#[derive(Clone, Default, Debug)]
+#[derive(Default, Debug)]
 struct OsSystemInner {
     cwd: SystemPathBuf,
     program_version: Option<String>,
 
     /// Overrides the user's configuration directory for testing.
-    /// Clones must share the override so the guard can restore it on drop.
     /// This is an `Option<Option<..>>` to allow setting an override of `None`.
     #[cfg(feature = "testing")]
-    user_config_directory_override: Arc<std::sync::Mutex<Option<Option<SystemPathBuf>>>>,
+    user_config_directory_override: std::sync::Mutex<Option<Option<SystemPathBuf>>>,
 }
 
 impl OsSystem {
-    pub fn new(cwd: impl AsRef<SystemPath>) -> Self {
+    /// Creates a system with the given working directory and optional program version.
+    pub fn new(cwd: impl AsRef<SystemPath>, program_version: Option<String>) -> Self {
         let cwd = cwd.as_ref();
         assert!(cwd.as_utf8_path().is_absolute());
 
@@ -48,18 +48,13 @@ impl OsSystem {
         );
 
         Self {
+            // Spreading `..Default` because it isn't possible to feature gate the initializer of a single field.
             inner: Arc::new(OsSystemInner {
                 cwd: cwd.to_path_buf(),
+                program_version,
                 ..Default::default()
             }),
         }
-    }
-
-    /// Sets the version reported by [`System::program_version`].
-    #[must_use]
-    pub fn with_program_version(mut self, version: impl Into<String>) -> Self {
-        Arc::make_mut(&mut self.inner).program_version = Some(version.into());
-        self
     }
 
     #[cfg(unix)]
@@ -294,6 +289,7 @@ impl Default for OsSystem {
         Self::new(
             SystemPathBuf::from_path_buf(std::env::current_dir().unwrap_or_default())
                 .unwrap_or_default(),
+            None,
         )
     }
 }
@@ -549,21 +545,6 @@ mod tests {
 
     use super::*;
 
-    #[cfg(feature = "testing")]
-    #[test]
-    fn setting_program_version_preserves_scoped_overrides() {
-        let system = OsSystem::default();
-        let version = env!("CARGO_PKG_VERSION");
-        let guard = system.with_user_config_directory(None);
-        let versioned = system.clone().with_program_version(version);
-
-        assert_eq!(system.program_version(), None);
-        assert_eq!(versioned.program_version(), Some(version));
-        assert_eq!(versioned.try_get_user_config_directory_override(), Ok(None));
-        drop(guard);
-        assert!(versioned.try_get_user_config_directory_override().is_err());
-    }
-
     #[test]
     fn read_directory() {
         let tempdir = TempDir::new().unwrap();
@@ -575,7 +556,7 @@ mod tests {
         }
 
         let tempdir_path = SystemPath::from_std_path(tempdir_path).unwrap();
-        let fs = OsSystem::new(tempdir_path);
+        let fs = OsSystem::new(tempdir_path, None);
 
         let mut sorted_contents: Vec<DirectoryEntry> = fs
             .read_directory(&tempdir_path.join("a"))
@@ -596,7 +577,7 @@ mod tests {
     fn read_directory_nonexistent() {
         let tempdir = TempDir::new().unwrap();
 
-        let fs = OsSystem::new(SystemPath::from_std_path(tempdir.path()).unwrap());
+        let fs = OsSystem::new(SystemPath::from_std_path(tempdir.path()).unwrap(), None);
         let result = fs.read_directory(SystemPath::new("doesnt_exist"));
         assert!(result.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound));
     }
@@ -608,7 +589,7 @@ mod tests {
         std::fs::File::create(tempdir_path.join("a.py")).unwrap();
 
         let tempdir_path = SystemPath::from_std_path(tempdir_path).unwrap();
-        let fs = OsSystem::new(tempdir_path);
+        let fs = OsSystem::new(tempdir_path, None);
         let result = fs.read_directory(&tempdir_path.join("a.py"));
         let Err(error) = result else {
             panic!("Expected the read_dir() call to fail!");
@@ -637,7 +618,7 @@ mod tests {
         std::fs::write(root.join("a/b/c.py"), "print('c')")?;
 
         let root_sys = SystemPath::from_std_path(root).unwrap();
-        let system = OsSystem::new(root_sys);
+        let system = OsSystem::new(root_sys, None);
 
         let writer = DirectoryEntryToString::new(root_sys.to_path_buf());
 
@@ -701,7 +682,7 @@ mod tests {
         std::fs::write(root.join("a/b/c.py"), "print('c')\n")?;
 
         let root_sys = SystemPath::from_std_path(root).unwrap();
-        let system = OsSystem::new(root_sys);
+        let system = OsSystem::new(root_sys, None);
 
         let writer = DirectoryEntryToString::new(root_sys.to_path_buf());
 
@@ -752,7 +733,7 @@ mod tests {
         std::fs::write(root.join("foo.py"), "print('foo')\n")?;
 
         let root_sys = SystemPath::from_std_path(root).unwrap();
-        let system = OsSystem::new(root_sys);
+        let system = OsSystem::new(root_sys, None);
 
         let writer = DirectoryEntryToString::new(root_sys.to_path_buf());
 

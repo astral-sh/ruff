@@ -237,7 +237,7 @@ impl TestServer {
         let (server_connection, client_connection) = Connection::memory();
 
         // Create OS system with the test directory as cwd
-        let os_system = OsSystem::new(test_context.root());
+        let os_system = OsSystem::new(test_context.root(), None);
 
         // Create test system and set environment variable overrides
         let test_system = Arc::new(TestSystem::new(os_system));

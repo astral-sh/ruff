@@ -46,7 +46,7 @@ mod tests {
             let temp_dir_path = SystemPath::from_std_path(temp_dir.path()).unwrap();
             let root = temp_dir_path.join(root);
             std::fs::create_dir_all(root.as_std_path()).unwrap();
-            let system = OsSystem::new(&root);
+            let system = OsSystem::new(&root, None);
 
             Self {
                 _temp_dir: temp_dir,

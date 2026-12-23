@@ -1039,7 +1039,7 @@ value = 1
         )
         .expect("UTF-8 temporary directory path");
         let mut db = TestDb::new();
-        db.use_system(OsSystem::new(&root));
+        db.use_system(OsSystem::new(&root, None));
         db.write_file(
             root.join("Tools.py"),
             r#"
