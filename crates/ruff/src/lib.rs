@@ -10,7 +10,7 @@ use anyhow::Result;
 use clap::CommandFactory;
 use colored::Colorize;
 use log::error;
-use notify::{RecursiveMode, Watcher, recommended_watcher};
+use notify::{EventKindMask, PathOp, RecommendedWatcher, Watcher, WatcherKind};
 
 use args::{GlobalConfigArgs, ServerCommand};
 use ruff_command_line::TerminalColor;
@@ -73,7 +73,7 @@ fn change_detected(event: &notify::Event) -> Option<ChangeKind> {
         return Some(ChangeKind::Configuration);
     }
 
-    if event.kind.is_access() || event.kind.is_other() {
+    if event.kind.is_other() {
         return None;
     }
 
@@ -377,13 +377,17 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
     if cli.watch {
         // Configure the file watcher.
         let (tx, rx) = channel();
-        let mut watcher = recommended_watcher(tx)?;
-        for file in &files {
-            watcher.watch(file, RecursiveMode::Recursive)?;
-        }
-        if let Some(file) = root_project.project.config_path() {
-            watcher.watch(file, RecursiveMode::Recursive)?;
-        }
+        let mut watcher = RecommendedWatcher::new(
+            tx,
+            notify::Config::default().with_event_kinds(EventKindMask::CORE),
+        )?;
+        let paths = files
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(root_project.project.config_path())
+            .map(PathOp::watch_recursive)
+            .collect();
+        watcher.update_paths(paths).map_err(notify::Error::from)?;
 
         // Perform an initial run instantly.
         Printer::clear_screen()?;
@@ -405,7 +409,24 @@ pub fn check(args: CheckCommand, global_options: GlobalConfigArgs) -> Result<Exi
         let mut root_project = root_project;
 
         loop {
-            let Some(change_kind) = change_detected(&rx.recv()??) else {
+            let event = match rx.recv()? {
+                Ok(event) => event,
+                // A recursive walk can fail on a child (e.g. a symlink loop) while
+                // inotify and kqueue continue watching the rest of the tree.
+                Err(error)
+                    if !error.paths.is_empty()
+                        && !matches!(error.kind, notify::ErrorKind::MaxFilesWatch)
+                        && matches!(
+                            RecommendedWatcher::kind(),
+                            WatcherKind::Inotify | WatcherKind::Kqueue
+                        ) =>
+                {
+                    warn_user!("File watcher error: {error}");
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let Some(change_kind) = change_detected(&event) else {
                 continue;
             };
 

@@ -4,9 +4,9 @@
 )]
 
 use notify::event::{CreateKind, MetadataKind, ModifyKind, RemoveKind, RenameMode};
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher as _, recommended_watcher};
+use notify::{Config, EventKind, EventKindMask, PathOp, RecommendedWatcher, Watcher as _};
 
-use ruff_db::system::{SystemPath, SystemPathBuf};
+use ruff_db::system::SystemPathBuf;
 
 use crate::watch::{ChangeEvent, ChangedKind, CreatedKind, DeletedKind, ExistingPathKind};
 
@@ -81,8 +81,11 @@ where
         .unwrap();
 
     let debouncer_sender = sender.clone();
-    let watcher =
-        recommended_watcher(move |event| sender.send(DebouncerMessage::Event(event)).unwrap())?;
+    // Avoid filling the debouncer's channel with access events as we walk the project.
+    let watcher = RecommendedWatcher::new(
+        move |event| sender.send(DebouncerMessage::Event(event)).unwrap(),
+        Config::default().with_event_kinds(EventKindMask::CORE),
+    )?;
 
     Ok(Watcher {
         inner: Some(WatcherInner {
@@ -111,12 +114,71 @@ struct WatcherInner {
     debouncer_thread: std::thread::JoinHandle<()>,
 }
 
+/// The paths registered by a batch and whether any registration failed.
+#[derive(Default)]
+pub(super) struct WatchUpdate {
+    pub(super) added: Vec<SystemPathBuf>,
+    pub(super) has_errors: bool,
+}
+
 impl Watcher {
-    /// Returns a transaction-like view for updating watched paths in one backend operation.
-    pub(crate) fn paths_mut(&mut self) -> WatcherPathsMut<'_> {
-        WatcherPathsMut {
-            inner: self.inner_mut().watcher.paths_mut(),
+    /// Removes old watches and registers new ones in a single batch so `FSEvents` only
+    /// needs to restart its stream once.
+    pub(super) fn update_paths<'a>(
+        &mut self,
+        remove: impl IntoIterator<Item = &'a SystemPathBuf>,
+        add: impl IntoIterator<Item = &'a SystemPathBuf>,
+    ) -> WatchUpdate {
+        let mut ops = Vec::new();
+        for path in remove {
+            tracing::debug!("Unwatching path: `{path}`");
+            ops.push(PathOp::unwatch(path.as_std_path()));
         }
+        let mut update = WatchUpdate::default();
+        for path in add {
+            tracing::debug!("Watching path: `{path}`");
+            ops.push(PathOp::watch_recursive(path.as_std_path()));
+            update.added.push(path.clone());
+        }
+
+        // notify stops at the first error. Keep the successful prefix and try the
+        // unattempted operations so one missing path doesn't disable later watches.
+        while !ops.is_empty()
+            && let Err(error) = self.inner_mut().watcher.update_paths(ops)
+        {
+            let source = error.source;
+            match error.origin {
+                Some(PathOp::Unwatch(path)) => {
+                    tracing::info!(
+                        "Failed to remove the file watcher for path `{}`: {source}",
+                        path.display()
+                    );
+                }
+                Some(PathOp::Watch(path, _)) => {
+                    // TODO: Log a user-facing warning.
+                    tracing::warn!(
+                        "Failed to set up watcher for path `{}`: {source}. You have to restart ty after making changes to files under this path or you might see stale results.",
+                        path.display()
+                    );
+                    update.has_errors = true;
+                    update.added.retain(|added| added.as_std_path() != path);
+                }
+                _ => {
+                    // A backend failure can return the entire batch unchanged.
+                    tracing::warn!(
+                        "Failed to apply file watcher updates: {source}. You have to restart ty after making changes to watched files or you might see stale results."
+                    );
+                    update.has_errors = true;
+                    // All additions follow the removals, so any unattempted additions are last.
+                    update
+                        .added
+                        .truncate(update.added.len().saturating_sub(error.remaining.len()));
+                    break;
+                }
+            }
+            ops = error.remaining;
+        }
+        update
     }
 
     /// Stops the file watcher.
@@ -161,26 +223,6 @@ impl Watcher {
     }
 }
 
-pub(crate) struct WatcherPathsMut<'a> {
-    inner: Box<dyn notify::PathsMut + 'a>,
-}
-
-impl WatcherPathsMut<'_> {
-    pub(crate) fn add(&mut self, path: &SystemPath) -> notify::Result<()> {
-        tracing::debug!("Watching path: `{path}`");
-        self.inner.add(path.as_std_path(), RecursiveMode::Recursive)
-    }
-
-    pub(crate) fn remove(&mut self, path: &SystemPath) -> notify::Result<()> {
-        tracing::debug!("Unwatching path: `{path}`");
-        self.inner.remove(path.as_std_path())
-    }
-
-    pub(crate) fn commit(self) -> notify::Result<()> {
-        self.inner.commit()
-    }
-}
-
 impl Drop for Watcher {
     fn drop(&mut self) {
         self.set_stop();
@@ -204,10 +246,8 @@ impl Debouncer {
 
     #[expect(clippy::unused_self, clippy::needless_pass_by_value)]
     fn add_error(&mut self, error: notify::Error) {
-        // Micha: I skimmed through some of notify's source code and it seems the most common errors
-        // are IO errors. All other errors should really only happen when adding or removing a watched folders.
-        // It's not clear what an upstream handler should do in the case of an IOError (other than logging it).
-        // That's what we do for now as well.
+        // A recursive watch can report errors for individual children while continuing
+        // to deliver events for the rest of the tree.
         tracing::warn!("File watcher error: {error:?}");
     }
 
@@ -360,11 +400,6 @@ impl Debouncer {
                 }
             },
 
-            EventKind::Access(_) => {
-                // We're not interested in any access events
-                return;
-            }
-
             EventKind::Remove(kind) => {
                 let kind = match kind {
                     RemoveKind::File => DeletedKind::File,
@@ -375,10 +410,7 @@ impl Debouncer {
                 ChangeEvent::Deleted { path, kind }
             }
 
-            EventKind::Other => {
-                // Skip over meta events
-                return;
-            }
+            EventKind::Access(_) | EventKind::Other => return,
 
             EventKind::Any => {
                 tracing::debug!("Skipping any FS event for `{path}`");
@@ -409,5 +441,34 @@ where
     fn handle(&self, changes: Vec<ChangeEvent>) {
         let f = self;
         f(changes);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anyhow::Context;
+    use notify::Watcher as _;
+    use ruff_db::system::SystemPath;
+
+    use super::directory_watcher;
+
+    #[test]
+    fn failed_path_does_not_skip_later_watches() -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = SystemPath::from_std_path(temp.path()).context("non-UTF-8 temporary path")?;
+        let first = root.join("first");
+        let last = root.join("last");
+        std::fs::create_dir(&first)?;
+        std::fs::create_dir(&last)?;
+
+        let mut watcher = directory_watcher(|_| {})?;
+        let update = watcher.update_paths(
+            &[root.join("already-removed")],
+            &[first.clone(), root.join("missing"), last.clone()],
+        );
+        assert!(update.has_errors);
+        assert_eq!(update.added, [first, last]);
+        assert_eq!(watcher.inner().watcher.watched_paths()?.len(), 2);
+        Ok(())
     }
 }
