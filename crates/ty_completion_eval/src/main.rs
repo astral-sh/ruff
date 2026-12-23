@@ -277,7 +277,7 @@ impl Task {
             anyhow::anyhow!("project directory `{project_path}` does not contain a base name")
         })?;
 
-        let system = OsSystem::new(project_path, None);
+        let system = OsSystem::new(project_path);
         let mut project_metadata = ProjectMetadata::discover(project_path, &system)?;
         // Explicitly point ty to the .venv to avoid any set VIRTUAL_ENV variable to take precedence.
         project_metadata.set_override_options(Options {

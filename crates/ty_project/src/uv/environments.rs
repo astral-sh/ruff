@@ -1649,7 +1649,7 @@ mod tests {
                     )?);
                 }
                 let mut db = TestDb::new(metadata);
-                db.use_system(OsSystem::new(&root, None));
+                db.use_system(OsSystem::new(&root));
                 db.test_system().clear_env_vars();
                 db.test_system().set_env_vars(uv_test_env_vars());
 

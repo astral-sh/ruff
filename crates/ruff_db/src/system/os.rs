@@ -36,9 +36,16 @@ struct OsSystemInner {
 }
 
 impl OsSystem {
-    /// Creates a system with the given working directory and optional program version.
-    pub fn new(cwd: impl AsRef<SystemPath>, program_version: Option<String>) -> Self {
-        let cwd = cwd.as_ref();
+    pub fn new(cwd: impl AsRef<SystemPath>) -> Self {
+        Self::new_impl(cwd.as_ref(), None)
+    }
+
+    /// Creates a system with the given working directory and program version.
+    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: String) -> Self {
+        Self::new_impl(cwd.as_ref(), Some(version))
+    }
+
+    fn new_impl(cwd: &SystemPath, program_version: Option<String>) -> Self {
         assert!(cwd.as_utf8_path().is_absolute());
 
         tracing::debug!(
@@ -289,7 +296,6 @@ impl Default for OsSystem {
         Self::new(
             SystemPathBuf::from_path_buf(std::env::current_dir().unwrap_or_default())
                 .unwrap_or_default(),
-            None,
         )
     }
 }
@@ -556,7 +562,7 @@ mod tests {
         }
 
         let tempdir_path = SystemPath::from_std_path(tempdir_path).unwrap();
-        let fs = OsSystem::new(tempdir_path, None);
+        let fs = OsSystem::new(tempdir_path);
 
         let mut sorted_contents: Vec<DirectoryEntry> = fs
             .read_directory(&tempdir_path.join("a"))
@@ -577,7 +583,7 @@ mod tests {
     fn read_directory_nonexistent() {
         let tempdir = TempDir::new().unwrap();
 
-        let fs = OsSystem::new(SystemPath::from_std_path(tempdir.path()).unwrap(), None);
+        let fs = OsSystem::new(SystemPath::from_std_path(tempdir.path()).unwrap());
         let result = fs.read_directory(SystemPath::new("doesnt_exist"));
         assert!(result.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound));
     }
@@ -589,7 +595,7 @@ mod tests {
         std::fs::File::create(tempdir_path.join("a.py")).unwrap();
 
         let tempdir_path = SystemPath::from_std_path(tempdir_path).unwrap();
-        let fs = OsSystem::new(tempdir_path, None);
+        let fs = OsSystem::new(tempdir_path);
         let result = fs.read_directory(&tempdir_path.join("a.py"));
         let Err(error) = result else {
             panic!("Expected the read_dir() call to fail!");
@@ -618,7 +624,7 @@ mod tests {
         std::fs::write(root.join("a/b/c.py"), "print('c')")?;
 
         let root_sys = SystemPath::from_std_path(root).unwrap();
-        let system = OsSystem::new(root_sys, None);
+        let system = OsSystem::new(root_sys);
 
         let writer = DirectoryEntryToString::new(root_sys.to_path_buf());
 
@@ -682,7 +688,7 @@ mod tests {
         std::fs::write(root.join("a/b/c.py"), "print('c')\n")?;
 
         let root_sys = SystemPath::from_std_path(root).unwrap();
-        let system = OsSystem::new(root_sys, None);
+        let system = OsSystem::new(root_sys);
 
         let writer = DirectoryEntryToString::new(root_sys.to_path_buf());
 
@@ -733,7 +739,7 @@ mod tests {
         std::fs::write(root.join("foo.py"), "print('foo')\n")?;
 
         let root_sys = SystemPath::from_std_path(root).unwrap();
-        let system = OsSystem::new(root_sys, None);
+        let system = OsSystem::new(root_sys);
 
         let writer = DirectoryEntryToString::new(root_sys.to_path_buf());
 

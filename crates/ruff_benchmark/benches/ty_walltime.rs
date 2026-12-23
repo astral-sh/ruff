@@ -39,7 +39,7 @@ impl<'a> Benchmark<'a> {
     fn setup_iteration(&self) -> ProjectDatabase {
         let installed_project = self.installed_project();
         let root = SystemPathBuf::from_path_buf(installed_project.path.clone()).unwrap();
-        let system = OsSystem::new(&root, None);
+        let system = OsSystem::new(&root);
 
         let mut metadata = ProjectMetadata::discover(&root, &system).unwrap();
 

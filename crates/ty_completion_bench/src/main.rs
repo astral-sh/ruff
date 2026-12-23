@@ -88,7 +88,7 @@ fn main() -> anyhow::Result<ExitCode> {
         anyhow::bail!("`uv sync` failed to run with exit code `{code}`, stderr: {stderr}")
     }
 
-    let system = OsSystem::new(&project_dir, None);
+    let system = OsSystem::new(&project_dir);
     let mut project_metadata = ProjectMetadata::discover(&project_dir, &system)?;
     // Explicitly point ty to the .venv to avoid any set VIRTUAL_ENV variable to take precedence.
     project_metadata.set_override_options(Options {

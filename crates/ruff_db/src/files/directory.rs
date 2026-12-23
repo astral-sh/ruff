@@ -165,7 +165,7 @@ mod tests {
         let link = directory.join("link");
 
         let mut db = TestDb::new();
-        db.use_system(OsSystem::new(root, None));
+        db.use_system(OsSystem::new(root));
         std::fs::create_dir(directory.as_std_path())?;
         std::os::unix::fs::symlink(target.as_std_path(), link.as_std_path())?;
 

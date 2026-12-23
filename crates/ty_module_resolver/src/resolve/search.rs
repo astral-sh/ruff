@@ -1472,7 +1472,7 @@ mod tests {
         let root = temp.path().canonicalize()?;
         let root = SystemPath::from_std_path(&root).expect("UTF-8 workspace path");
         let mut db = TestDb::new();
-        db.use_system(OsSystem::new(root, None));
+        db.use_system(OsSystem::new(root));
         for path in [
             "site-packages/acme/shared.py",
             "site-packages/acme/visible.py",
@@ -1523,7 +1523,7 @@ mod tests {
         let root = temp.path().canonicalize()?;
         let root = SystemPath::from_std_path(&root).expect("UTF-8 workspace path");
         let mut db = TestDb::new();
-        db.use_system(OsSystem::new(root, None));
+        db.use_system(OsSystem::new(root));
         db.write_file(root.join("source/pkg/__init__.py"), "")?;
         db.write_file(root.join("source/pkg/child.py"), "")?;
         db.write_file(root.join("typeshed/stdlib/VERSIONS"), "")?;

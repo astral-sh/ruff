@@ -479,7 +479,7 @@ impl MdtestSystem {
 
     fn with_os(&mut self, cwd: SystemPathBuf, temp_dir: TempDir) {
         self.0 = Arc::new(MdtestSystemInner::Os {
-            os_system: OsSystem::new(cwd, None),
+            os_system: OsSystem::new(cwd),
             _temp_dir: temp_dir,
         });
     }

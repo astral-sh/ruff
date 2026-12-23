@@ -313,7 +313,7 @@ BENCHMARK_CONSTANT_{index:03} = {index}
         /// Creates a fresh fixture and database without making a completion request.
         fn new(layout: Layout) -> Self {
             let fixture = Fixture::new(layout);
-            let system = TestSystem::new(OsSystem::new(&fixture.project_root, None));
+            let system = TestSystem::new(OsSystem::new(&fixture.project_root));
             system.clear_env_vars();
             // Synthetic cases must not inherit configuration from the temporary directory's ancestors.
             let mut metadata =

@@ -4094,7 +4094,7 @@ mod tests {
     fn distinguishes_unsuffixed_default_from_free_threaded_executable() {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = SystemPath::from_std_path(temp_dir.path()).unwrap();
-        let system = OsSystem::new(root, None);
+        let system = OsSystem::new(root);
 
         let prefix = root.join("prefix");
         let bin = prefix.join("bin");
@@ -4126,7 +4126,7 @@ mod tests {
     fn identifies_free_threaded_hard_links() {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = SystemPath::from_std_path(temp_dir.path()).unwrap();
-        let system = OsSystem::new(root, None);
+        let system = OsSystem::new(root);
 
         for executable_name in ["python3.14t", "python3.14td"] {
             let prefix = root.join(executable_name);
@@ -4166,7 +4166,7 @@ mod tests {
     fn uses_symlink_target_layout() {
         let temp_dir = tempfile::tempdir().unwrap();
         let root = SystemPath::from_std_path(temp_dir.path()).unwrap();
-        let system = OsSystem::new(root, None);
+        let system = OsSystem::new(root);
 
         let prefix = root.join("prefix");
         let bin = prefix.join("bin");

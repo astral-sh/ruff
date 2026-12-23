@@ -502,7 +502,7 @@ where
         .with_context(|| format!("Failed to create project directory `{project_path}`"))?;
 
     // Keep file-watching tests independent from the shell and user config that run the test binary.
-    let os_system = OsSystem::new(&project_path, None);
+    let os_system = OsSystem::new(&project_path);
     let user_config_directory_override = os_system.with_user_config_directory(None);
     let system = TestSystem::new(os_system);
     system.clear_env_vars();

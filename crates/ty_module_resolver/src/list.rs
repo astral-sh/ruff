@@ -503,7 +503,7 @@ mod tests {
             .canonicalize()
             .context("Failed to canonicalize temp dir")?;
         let root = SystemPath::from_std_path(&root).unwrap();
-        db.use_system(ruff_db::system::OsSystem::new(root, None));
+        db.use_system(ruff_db::system::OsSystem::new(root));
 
         let src = root.join("src");
         let site_packages = root.join("site-packages");
@@ -1226,7 +1226,7 @@ not_a_directory
         let a_package_target = root.join("a-package");
         let a_src = src.join("a");
 
-        db.use_system(ruff_db::system::OsSystem::new(&root, None));
+        db.use_system(ruff_db::system::OsSystem::new(&root));
 
         db.write_file(
             a_package_target.join("__init__.py"),
@@ -1668,7 +1668,7 @@ not_a_directory
         let root = temp.path().canonicalize()?;
         let root = SystemPath::from_std_path(&root).expect("UTF-8 workspace path");
         let mut db = TestDb::new();
-        db.use_system(ruff_db::system::OsSystem::new(root, None));
+        db.use_system(ruff_db::system::OsSystem::new(root));
         db.write_file(root.join("src/pkg/__init__.py"), "")?;
         db.write_file(root.join("src/pkg/child.py"), "")?;
         db.write_file(root.join("typeshed/stdlib/VERSIONS"), "")?;

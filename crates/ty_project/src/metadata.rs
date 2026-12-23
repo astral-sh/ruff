@@ -1273,7 +1273,7 @@ unclosed table, expected `]`
     fn dependency_metadata_tracks_environment_symlink() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = SystemPath::from_std_path(temp.path()).context("non-UTF-8 temporary path")?;
-        let system = OsSystem::new(root, None);
+        let system = OsSystem::new(root);
         let root = system.canonicalize_path(root)?;
         let environment = root.join("environment");
         let link = root.join(".venv");
@@ -1337,7 +1337,7 @@ unclosed table, expected `]`
     fn dependency_metadata_tracks_failed_selected_environment_refresh() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = SystemPath::from_std_path(temp.path()).context("non-UTF-8 temporary path")?;
-        let system = OsSystem::new(root, None);
+        let system = OsSystem::new(root);
         let root = system.canonicalize_path(root)?;
         let environment = root.join("environment");
         let uv_link = root.join(".venv");
@@ -1395,7 +1395,7 @@ unclosed table, expected `]`
 
         std::os::unix::fs::symlink(&environment, &selected_link)?;
         // A different settings error must clear the stale environment error, too.
-        let system = OsSystem::new(&root, None);
+        let system = OsSystem::new(&root);
         system.create_directory_all(&root.join("broken-typeshed/stdlib"))?;
         system.write_file(
             &root.join("pyproject.toml"),
@@ -1443,7 +1443,7 @@ unclosed table, expected `]`
     fn dependency_metadata_rechecks_uv_symlink_after_program_change() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let root = SystemPath::from_std_path(temp.path()).context("non-UTF-8 temporary path")?;
-        let system = OsSystem::new(root, None);
+        let system = OsSystem::new(root);
         let root = system.canonicalize_path(root)?;
         let old_environment = root.join("old");
         let selected_environment = root.join("selected");
