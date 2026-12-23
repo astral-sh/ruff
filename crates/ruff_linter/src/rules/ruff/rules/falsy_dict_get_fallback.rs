@@ -108,7 +108,8 @@ pub(crate) fn falsy_dict_get_fallback(checker: &Checker, expr: &Expr) {
 
     let mut diagnostic = checker.report_diagnostic(FalsyDictGetFallback, fallback_arg.range());
 
-    // Only offer the fix for a valid two-positional-argument call.
+    // All arguments to `dict.get` are positional-only.
+    // And there are only two of them, at most.
     if call.arguments.as_positional_array::<2>().is_none() {
         return;
     }

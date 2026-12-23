@@ -41,6 +41,7 @@ impl Violation for RepeatedKeywordArgument {
 pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ExprCall) {
     let ExprCall { arguments, .. } = call;
 
+    // Avoid allocating the set of explicit names unless the call unpacks a dict literal.
     let mut unpacked_dicts = arguments
         .keywords()
         .filter_map(|keyword| {

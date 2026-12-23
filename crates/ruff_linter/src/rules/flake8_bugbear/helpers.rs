@@ -44,6 +44,9 @@ pub(crate) fn is_infinite_iterable(arg: &Expr, semantic: &SemanticModel) -> bool
         .is_some_and(|qualified_name| match qualified_name.segments() {
             ["itertools", "cycle" | "count"] => true,
             ["itertools", "repeat"] => {
+                // Ex) `itertools.repeat(1)`
+                // Ex) `itertools.repeat(1, None)`
+                // Ex) `itertools.repeat(1, times=None)`
                 let mut positionals = 0;
                 let mut second_is_none = false;
                 for item in arguments.iter_source_order() {

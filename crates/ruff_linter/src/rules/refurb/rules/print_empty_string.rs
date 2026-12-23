@@ -85,6 +85,7 @@ pub(crate) fn print_empty_string(checker: &Checker, call: &ast::ExprCall) {
     let mut positional = call.arguments.args();
     let first = positional.next();
     let (reason, separator) = if let Some(second) = positional.next() {
+        // Ex) `print("foo", "", "bar", sep="")`
         // An unpacked mapping can supply the separator at runtime.
         let mut sep = None;
         for kw in call.arguments.keywords() {
@@ -95,10 +96,12 @@ pub(crate) fn print_empty_string(checker: &Checker, call: &ast::ExprCall) {
                 sep = Some(kw.value.as_ref());
             }
         }
+        // Require an empty `sep` argument.
         if !sep.is_some_and(is_empty_string) {
             return;
         }
 
+        // Count the non-empty arguments that would remain after the fix.
         let mut has_empty = false;
         let mut remaining = 0;
         let mut starred = false;
@@ -116,15 +119,20 @@ pub(crate) fn print_empty_string(checker: &Checker, call: &ast::ExprCall) {
         if !has_empty {
             return;
         }
+        // If removing the empty strings would leave us with one argument or fewer, then
+        // we can remove the separator too. A starred argument may supply more than one value.
         if remaining > 1 || starred {
             (Reason::EmptyArgument, Separator::Retain)
         } else {
             (Reason::Both, Separator::Remove)
         }
     } else {
+        // If there's a starred argument, we can't remove the empty string.
         if first.is_some_and(Expr::is_starred_expr) {
             return;
         }
+        // Ex) `print("")` or `print("", sep="\t")`
+        // Ex) `print(sep="\t")` or `print(obj, sep="\t")`
         let has_sep = call.arguments.find_keyword("sep").is_some();
         let reason = match (first.is_some_and(is_empty_string), has_sep) {
             (true, true) => Reason::Both,

@@ -166,6 +166,8 @@ pub(crate) fn missing_maxsplit_arg(checker: &Checker, value: &Expr, slice: &Expr
         return;
     }
 
+    // Check that the call does not already set `maxsplit`.
+    // Mark the fix as unsafe if there are `*args` or `**kwargs`.
     let mut positional_count = Some(0);
     let mut applicability = Applicability::Safe;
     for item in arguments.iter_source_order() {
@@ -188,6 +190,7 @@ pub(crate) fn missing_maxsplit_arg(checker: &Checker, value: &Expr, slice: &Expr
                     None => applicability = Applicability::Unsafe,
                     _ => {}
                 }
+                // Check for `maxsplit` in an unpacked dict literal.
                 if let Some(dict) = keyword.value.as_dict_expr()
                     && dict.iter_keys().flatten().any(|key| {
                         key.as_string_literal_expr()

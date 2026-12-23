@@ -110,6 +110,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ));
         }
 
+        // For `collections.namedtuple`, both `typename` and `field_names` can be keyword arguments.
+        // For `typing.NamedTuple`, only positional arguments are supported.
         let name_from_keyword = first.is_none() && name_keyword.is_some();
         let fields_from_keyword = second.is_none() && fields_keyword.is_some();
         let name_arg = first.or_else(|| name_keyword.map(|kw| kw.value.as_ref()));

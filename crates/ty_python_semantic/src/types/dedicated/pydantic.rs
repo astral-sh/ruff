@@ -979,6 +979,7 @@ fn model_config_from_keywords(
             // A mapping unpacking can override any option, including one seen earlier.
             return ModelConfig::unknown();
         };
+        // Keep this list of recognized options in sync with `model_config_from_dict`.
         let slot = match name.as_str() {
             "extra" => &mut extra,
             "strict" => &mut strict,

@@ -93,6 +93,7 @@ pub(crate) fn unreliable_callable_check(
     func: &Expr,
     arguments: &ast::Arguments,
 ) {
+    // `hasattr` takes two positional arguments. `getattr` also accepts a third for the default.
     let (obj, attr) = match arguments.len() {
         2 if let Some([obj, attr]) = arguments.as_positional_array() => (obj, attr),
         3 if let Some([obj, attr, _]) = arguments.as_positional_array() => (obj, attr),

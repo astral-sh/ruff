@@ -34,10 +34,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let arguments = &call_expr.arguments;
 
         // `new_class(name, bases=(), kwds=None, exec_body=None)`
+        // Find the arguments we treat specially while preserving normal call-binding diagnostics.
         let [name_kw, bases_kw, exec_body_kw] = arguments
             .find_keywords(["name", "bases", "exec_body"])
             .map(|kw| kw.map(|kw| kw.value.as_ref()));
         let mut positional = arguments.args();
+        // We need at least the `name` argument.
         let Some(name_node) = positional.next().or(name_kw) else {
             // Infer all keyword values for side effects.
             for keyword in arguments.keywords() {

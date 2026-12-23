@@ -78,8 +78,11 @@ pub(crate) fn unnecessary_collection_call(
         return;
     };
     let collection = match builtin {
+        // `dict()` or `dict(a=1)` (as opposed to `dict(**a)`)
         "dict" => Collection::Dict,
+        // `list()`
         "list" if empty => Collection::List,
+        // `tuple()`
         "tuple" if empty => Collection::Tuple,
         _ => return,
     };

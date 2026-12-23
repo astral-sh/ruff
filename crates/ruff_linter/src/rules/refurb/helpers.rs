@@ -266,7 +266,9 @@ fn find_file_open<'a>(
         return None;
     }
 
-    // Match positional arguments, get filename and mode.
+    // Ignore calls with `*args` and `**kwargs`. In the exact case of `open(*filename, mode="w")`,
+    // it could be a match. But in all other cases, the call _could_ contain unsupported keyword
+    // arguments, like `buffering`.
     let (filename, pos_mode) = match_open_args(arguments)?;
 
     // `open` accepts a file descriptor, but `Path` does not, so a `pathlib` replacement

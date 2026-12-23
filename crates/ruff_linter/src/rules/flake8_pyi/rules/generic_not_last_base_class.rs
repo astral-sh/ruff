@@ -118,6 +118,7 @@ pub(crate) fn generic_not_last_base_class(checker: &Checker, class_def: &ast::St
         return;
     };
 
+    // If `Generic[]` exists, but is the last base, don't emit a diagnostic.
     // Recovered syntax can give distinct bases the same range.
     if remaining_bases
         .clone()

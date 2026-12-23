@@ -44,7 +44,8 @@ impl AlwaysFixableViolation for UnnecessaryRangeStart {
 
 /// PIE808
 pub(crate) fn unnecessary_range_start(checker: &Checker, call: &ast::ExprCall) {
-    // A third positional argument supplies the step.
+    // `range` doesn't accept keyword arguments.
+    // Verify that the call has exactly two arguments (no `step`).
     let Some([start, _]) = call.arguments.as_positional_array() else {
         return;
     };

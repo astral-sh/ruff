@@ -257,8 +257,10 @@ fn fields_from_keywords(arguments: &Arguments) -> Option<Suite> {
 /// Match the fields and class keywords from a `TypedDict` call.
 fn match_fields_and_keywords(arguments: &Arguments) -> Option<(Suite, Option<&Arguments>)> {
     let mut args = arguments.args();
+    // `TypedDict()` is missing the required type name.
     let _typename = args.next()?;
     match (args.next(), args.next()) {
+        // Ex) `TypedDict("MyType", {"a": int, "b": str})`
         // Ex) `TypedDict("MyType", {"a": int}, total=False)`
         (Some(fields), None) => {
             let suite = match fields {
@@ -268,7 +270,8 @@ fn match_fields_and_keywords(arguments: &Arguments) -> Option<(Suite, Option<&Ar
             };
             Some((suite, Some(arguments)))
         }
-        // Ex) `TypedDict("MyType", a=int)`
+        // Ex) `TypedDict("MyType")`
+        // Ex) `TypedDict("MyType", a=int, b=str)`
         (None, _) => Some((fields_from_keywords(arguments)?, None)),
         _ => None,
     }

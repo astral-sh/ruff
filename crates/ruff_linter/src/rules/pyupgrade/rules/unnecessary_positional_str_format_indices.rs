@@ -94,6 +94,9 @@ pub(crate) fn unnecessary_positional_str_format_indices(
     let arguments = if is_sequential(&summary.indices) {
         Arguments::Preserve
     } else {
+        // Ex) `"{1} {0}".format(foo=1, bar=2)`
+        // Ex) `"{1} {0}".format(foo)`
+        // Ex) `"{1} {0}".format(*foo)`
         if call.arguments.len() < summary.indices.len()
             || call
                 .arguments

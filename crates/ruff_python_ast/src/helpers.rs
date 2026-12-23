@@ -397,6 +397,8 @@ where
                 range_start: _,
                 node_index: _,
             }) => {
+                // In `f(*args, a=2, *args2, **kwargs)`, Python evaluates `*args2` before `a=2`.
+                // For an existence check we can visit each argument in source order.
                 any_over_expr(call_func, &mut *func)
                     || arguments
                         .iter_source_order()
@@ -546,6 +548,8 @@ where
                 decorator_list,
                 ..
             }) => {
+                // Note that e.g. `class A(*args, a=2, *args2, **kwargs): pass` is a valid class
+                // definition.
                 arguments.as_deref().is_some_and(|arguments| {
                     arguments
                         .iter_source_order()

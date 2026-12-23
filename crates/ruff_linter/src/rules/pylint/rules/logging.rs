@@ -100,6 +100,7 @@ pub(crate) fn logging_call(checker: &Checker, call: &ast::ExprCall) {
     let mut first = None;
     let mut num_positional = 0;
     for argument in call.arguments.iter_source_order() {
+        // If there are any starred arguments or starred keyword arguments, abort.
         if argument.is_variadic() {
             return;
         }

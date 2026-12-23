@@ -249,6 +249,7 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: &ast::ExprCall)
 
     let mut diagnostic = checker.report_diagnostic(RedundantSuperArguments, call.arguments.range());
 
+    // Only provide a fix if there are no keyword arguments, since super() doesn't accept keyword arguments.
     // The call already has two positional arguments.
     if call.arguments.len() == 2 {
         let applicability = if checker.comment_ranges().intersects(call.arguments.range()) {

@@ -66,6 +66,7 @@ pub(crate) fn map_without_explicit_strict(checker: &Checker, call: &ast::ExprCal
     let semantic = checker.semantic();
 
     if semantic.match_builtin_expr(&call.func, "map")
+        // At least 2 iterables (+ 1 function), or a starred argument.
         && needs_strict_argument(&call.arguments, 3)
         && !any_infinite_iterables(call.arguments.args().skip(1), semantic)
     {
