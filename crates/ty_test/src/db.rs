@@ -573,6 +573,10 @@ impl System for MdtestSystem {
         self.as_system().which(name)
     }
 
+    fn program_version(&self) -> Option<&str> {
+        self.as_system().program_version()
+    }
+
     fn current_directory(&self) -> &SystemPath {
         self.as_system().current_directory()
     }

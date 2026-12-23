@@ -33,12 +33,14 @@ use ty_python_core::program::FallibleStrategy;
 use ty_python_semantic::ProgramEnvironment;
 use wasm_bindgen::prelude::*;
 
+const VERSION: &str = match option_env!("TY_WASM_COMMIT_SHORT_HASH") {
+    Some(hash) => hash,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[wasm_bindgen]
 pub fn version() -> String {
-    option_env!("TY_WASM_COMMIT_SHORT_HASH")
-        .or_else(|| option_env!("CARGO_PKG_VERSION"))
-        .unwrap_or("unknown")
-        .to_string()
+    VERSION.to_string()
 }
 
 /// Runs global constructors once per WebAssembly instance.
@@ -69,8 +71,6 @@ pub fn before_main() {}
 #[wasm_bindgen(start)]
 pub fn run() {
     before_main();
-
-    ruff_db::set_program_version(version()).unwrap();
 
     // When the `console_error_panic_hook` feature is enabled, we can call the
     // `set_panic_hook` function at least once during initialization, and then
@@ -1677,6 +1677,10 @@ impl System for WasmSystem {
 
     fn which(&self, _name: &str) -> WhichResult {
         Err(WhichError::CannotFindBinaryPath)
+    }
+
+    fn program_version(&self) -> Option<&str> {
+        Some(VERSION)
     }
 
     fn current_directory(&self) -> &SystemPath {

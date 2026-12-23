@@ -1287,7 +1287,7 @@ where
 
             let message = error.to_diagnostic_message(Some(file.path(db)));
             let mut diagnostic = Diagnostic::new(DiagnosticId::Panic, Severity::Fatal, message);
-            diagnostic.add_bug_sub_diagnostics("%5Bpanic%5D");
+            diagnostic.add_bug_sub_diagnostics("%5Bpanic%5D", db.system().program_version());
 
             if let Some(backtrace) = error.backtrace {
                 match backtrace.status() {

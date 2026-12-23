@@ -27,6 +27,7 @@ pub struct OsSystem {
 #[derive(Default, Debug)]
 struct OsSystemInner {
     cwd: SystemPathBuf,
+    program_version: Option<String>,
 
     /// Overrides the user's configuration directory for testing.
     /// This is an `Option<Option<..>>` to allow setting an override of `None`.
@@ -36,7 +37,15 @@ struct OsSystemInner {
 
 impl OsSystem {
     pub fn new(cwd: impl AsRef<SystemPath>) -> Self {
-        let cwd = cwd.as_ref();
+        Self::new_impl(cwd.as_ref(), None)
+    }
+
+    /// Creates a system with the given working directory and program version.
+    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: String) -> Self {
+        Self::new_impl(cwd.as_ref(), Some(version))
+    }
+
+    fn new_impl(cwd: &SystemPath, program_version: Option<String>) -> Self {
         assert!(cwd.as_utf8_path().is_absolute());
 
         tracing::debug!(
@@ -49,6 +58,7 @@ impl OsSystem {
             // Spreading `..Default` because it isn't possible to feature gate the initializer of a single field.
             inner: Arc::new(OsSystemInner {
                 cwd: cwd.to_path_buf(),
+                program_version,
                 ..Default::default()
             }),
         }
@@ -130,6 +140,10 @@ impl System for OsSystem {
 
     fn command_executor(&self) -> Option<&dyn CommandExecutor> {
         Some(self)
+    }
+
+    fn program_version(&self) -> Option<&str> {
+        self.inner.program_version.as_deref()
     }
 
     fn current_directory(&self) -> &SystemPath {

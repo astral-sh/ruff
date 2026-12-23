@@ -98,7 +98,7 @@ pub(crate) fn analyze_graph(
             .filter_map(|path| SystemPathBuf::from_path_buf(path.to_path_buf()).ok()),
     );
 
-    let system = OsSystem::default();
+    let system = OsSystem::new_with_version(&root, crate::version::version().to_string());
     let search_paths = resolve_search_paths(
         &system,
         src_roots.into_iter().collect(),

@@ -50,7 +50,6 @@ pub use args::Cli;
 
 pub fn run() -> anyhow::Result<ExitStatus> {
     setup_rayon();
-    ruff_db::set_program_version(crate::version::version().to_string()).unwrap();
 
     let args = wild::args_os();
     let args =
@@ -125,14 +124,15 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
     tracing::debug!("Version: {}", version::version());
 
     // The base path to which all CLI arguments are relative to.
-    let cwd = current_directory()?;
+    let system = os_system()?;
+    let cwd = system.current_directory();
 
     let project_path = args
         .project
         .as_ref()
         .map(|project| {
             if project.as_std_path().is_dir() {
-                Ok(SystemPath::absolute(project, &cwd))
+                Ok(SystemPath::absolute(project, cwd))
             } else {
                 Err(anyhow!(
                     "Provided project path `{project}` is not a directory"
@@ -140,12 +140,12 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
             }
         })
         .transpose()?
-        .unwrap_or_else(|| cwd.clone());
+        .unwrap_or_else(|| cwd.to_path_buf());
 
     let check_paths: Vec<_> = args
         .paths
         .iter()
-        .map(|path| SystemPath::absolute(path, &cwd))
+        .map(|path| SystemPath::absolute(path, cwd))
         .collect();
 
     let mode = if args.fix {
@@ -158,14 +158,13 @@ fn run_check(args: CheckCommand) -> anyhow::Result<ExitStatus> {
         MainLoopMode::Check
     };
 
-    let system = OsSystem::new(&cwd);
     let watch = args.watch;
     let exit_zero = args.exit_zero;
     let memory_report = std::env::var(EnvVars::TY_MEMORY_REPORT).ok();
     let config_file = args
         .config_file
         .as_ref()
-        .map(|path| SystemPath::absolute(path, &cwd));
+        .map(|path| SystemPath::absolute(path, cwd));
     let force_exclude = args.force_exclude();
 
     let use_uv = UseUv::from_system(&system);
@@ -1121,15 +1120,19 @@ fn request_check(sender: &crossbeam_channel::Sender<()>) {
     let _ = sender.try_send(());
 }
 
-fn current_directory() -> Result<SystemPathBuf> {
+fn os_system() -> Result<OsSystem> {
     let cwd = std::env::current_dir().context("Failed to get the current working directory")?;
-    SystemPathBuf::from_path_buf(cwd).map_err(|path| {
+    let cwd = SystemPathBuf::from_path_buf(cwd).map_err(|path| {
         anyhow!(
             "The current working directory `{}` contains non-Unicode characters. \
              ty only supports Unicode paths.",
             path.display()
         )
-    })
+    })?;
+    Ok(OsSystem::new_with_version(
+        cwd,
+        version::version().to_string(),
+    ))
 }
 
 /// Initializes the global Rayon thread pool. A positive `TY_MAX_PARALLELISM` takes

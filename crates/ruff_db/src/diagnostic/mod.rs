@@ -101,7 +101,7 @@ impl Diagnostic {
 
     /// Adds sub diagnostics that tell the user that this is a bug in ty
     /// and asks them to open an issue on GitHub.
-    pub fn add_bug_sub_diagnostics(&mut self, url_encoded_title: &str) {
+    pub fn add_bug_sub_diagnostics(&mut self, url_encoded_title: &str, version: Option<&str>) {
         self.sub(SubDiagnostic::new(
             SubDiagnosticSeverity::Info,
             "This indicates a bug in ty.",
@@ -121,7 +121,7 @@ impl Diagnostic {
                 arch = std::env::consts::ARCH
             ),
         ));
-        if let Some(version) = crate::program_version() {
+        if let Some(version) = version {
             self.sub(SubDiagnostic::new(
                 SubDiagnosticSeverity::Info,
                 format!("Version: {version}"),

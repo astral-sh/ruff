@@ -1023,6 +1023,14 @@ level = "expect"
 reason = "command environment methods mirror the standard library Command API"
 
 [[override]]
+lint = "hawk::dead_public"
+crate = "ruff_db"
+item = "system::test::InMemorySystem::with_program_version"
+kind = "inherent_method"
+level = "expect"
+reason = "downstream tests can set the program version independently for each in-memory system"
+
+[[override]]
 lint = "hawk::unnecessary_public"
 crate = "ty_python_core"
 item = "expression::Expression::<'db>::new"

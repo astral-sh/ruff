@@ -285,7 +285,7 @@ fn create_fix_introduced_syntax_error_diagnostic(
         .map(|error| Diagnostic::invalid_syntax(Span::from(file), &error.error, error.location))
         .collect();
 
-    diag.add_bug_sub_diagnostics("%5BFix%20error%5D");
+    diag.add_bug_sub_diagnostics("%5BFix%20error%5D", db.system().program_version());
 
     let file_db: &dyn ruff_db::Db = db;
 
@@ -298,7 +298,11 @@ fn create_fix_introduced_syntax_error_diagnostic(
     diag
 }
 
-fn create_too_many_iterations_diagnostics(file: File, mut fixable_ids: Vec<&str>) -> Diagnostic {
+fn create_too_many_iterations_diagnostics(
+    db: &dyn Db,
+    file: File,
+    mut fixable_ids: Vec<&str>,
+) -> Diagnostic {
     fixable_ids.sort_unstable();
     let codes = fixable_ids.join(", ");
 
@@ -312,7 +316,7 @@ fn create_too_many_iterations_diagnostics(file: File, mut fixable_ids: Vec<&str>
     file_annotation.hide_snippet(true);
     diag.annotate(file_annotation);
 
-    diag.add_bug_sub_diagnostics("%5BInfinite%20loop%5D");
+    diag.add_bug_sub_diagnostics("%5BInfinite%20loop%5D", db.system().program_version());
     diag.info(format_args!("Fixable diagnostics: {codes}"));
 
     diag
@@ -781,6 +785,7 @@ where
                             CheckResult::Checked
                         } else if iteration == MAX_ITERATIONS {
                             CheckResult::DidNotConverge(create_too_many_iterations_diagnostics(
+                                db,
                                 file.file,
                                 fixable.map(|diagnostic| diagnostic.id().as_str()).collect(),
                             ))
