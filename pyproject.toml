@@ -296,8 +296,8 @@ select = [
 
     # F # pyflakes
     "forward-annotation-syntax-error",
-    "undefined-local-with-import-star",
-    "undefined-local-with-import-star-usage",
+    "star-import",
+    "possibly-undefined-name-with-star-import",
 
     # B # bugbear
     "batched-without-explicit-strict",
@@ -305,7 +305,7 @@ select = [
     "map-without-explicit-strict",
     "no-explicit-stacklevel",
     "raise-without-from-inside-except",
-    "re-sub-positional-args",
+    "re-sub-positional-arguments",
     "unused-loop-control-variable",
     "zip-without-explicit-strict",
 
@@ -316,8 +316,8 @@ select = [
     "compare-with-tuple",
     "dict-get-with-none-default",
     "if-else-block-instead-of-dict-lookup",
-    "if-else-block-instead-of-if-exp",
-    "if-expr-with-twisted-arms",
+    "if-else-assignment-to-same-variable",
+    "if-expr-with-negated-else-as-condition",
     "suppressible-exception",
     "uncapitalized-environment-variables",
     "yoda-conditions",
@@ -326,7 +326,7 @@ select = [
     "missing-required-import",
 
     # UP # pyupgrade
-    "convert-typed-dict-functional-to-class",
+    "functional-typed-dict",
     "redundant-open-modes",
 
     # PGH # pygrep-hooks
@@ -334,13 +334,13 @@ select = [
     "blanket-type-ignore",
 
     # PYI # flake8-pyi
-    "argument-default-in-stub",
+    "complex-default-for-unannotated-parameter-in-stub",
     "collections-named-tuple",
     "docstring-in-stub",
-    "numeric-literal-too-long",
-    "redundant-literal-union",
-    "string-or-bytes-too-long",
-    "typed-argument-default-in-stub",
+    "numeric-literal-too-long-in-stub",
+    "literal-union-with-supertype",
+    "string-or-bytes-too-long-in-stub",
+    "complex-default-for-annotated-parameter-in-stub",
     "unsupported-method-call-on-all",
 
     # RUF
@@ -352,7 +352,7 @@ select = [
     "incorrectly-parenthesized-tuple-in-subscript",
     "non-empty-init-module",
     "noqa-comments",
-    "parenthesize-chained-operators",
+    "unclear-boolean-precedence",
     "rule-codes-in-selectors",
     "unnecessary-assign-before-yield",
     "unraw-re-pattern",
@@ -372,6 +372,8 @@ ignore = [
     "line-too-long",
     # This is often more readable in our scripts.
     "repeated-append",
+    # Less explicit and less clear.
+    "path-constructor-current-directory"
 ]
 
 [tool.ruff.lint.per-file-ignores]

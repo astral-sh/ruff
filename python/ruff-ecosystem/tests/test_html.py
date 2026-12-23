@@ -34,7 +34,7 @@ class Report(HTMLParser):
 def result(diff: Diff, *, error: str | None = None) -> Result:
     repo = Repository(owner="example", name="project", ref=None)
     cloned = ClonedRepository(
-        owner=repo.owner, name=repo.name, ref=None, commit_hash="abc123", path=Path(".")
+        owner=repo.owner, name=repo.name, ref=None, commit_hash="abc123", path=Path()
     )
     return Result(
         completed=[(Project(repo), Comparison(diff, cloned))],

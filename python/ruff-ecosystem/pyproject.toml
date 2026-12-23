@@ -14,7 +14,7 @@ ruff-ecosystem = "ruff_ecosystem.cli:entrypoint"
 [tool.ruff.lint]
 ignore = [
     # We're not worried enough about briefly blocking the event loop to add more dependencies.
-    "blocking-path-method-in-async-function",
+    "blocking-path-call-in-async-function",
     "debugger",
     "repeated-append",
 ]
