@@ -8,7 +8,7 @@ input_file: crates/ruff_python_parser/resources/invalid/expressions/arguments/du
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..28,
+        range: 0..53,
         body: [
             Expr(
                 StmtExpr {
@@ -137,10 +137,148 @@ Module(
                     ),
                 },
             ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 29..52,
+                    value: Call(
+                        ExprCall {
+                            node_index: NodeIndex(None),
+                            range: 29..52,
+                            func: Name(
+                                ExprName {
+                                    node_index: NodeIndex(None),
+                                    range: 29..32,
+                                    id: Name("foo"),
+                                    ctx: Load,
+                                },
+                            ),
+                            arguments: Arguments {
+                                range: 32..52,
+                                node_index: NodeIndex(None),
+                                args: [
+                                    NumberLiteral(
+                                        ExprNumberLiteral {
+                                            node_index: NodeIndex(None),
+                                            range: 33..34,
+                                            value: Int(
+                                                1,
+                                            ),
+                                        },
+                                    ),
+                                    NumberLiteral(
+                                        ExprNumberLiteral {
+                                            node_index: NodeIndex(None),
+                                            range: 38..39,
+                                            value: Int(
+                                                3,
+                                            ),
+                                        },
+                                    ),
+                                ],
+                                keywords: [
+                                    Keyword {
+                                        range: 34..36,
+                                        node_index: NodeIndex(None),
+                                        arg: Some(
+                                            Identifier {
+                                                id: Name(""),
+                                                range: 34..34,
+                                                node_index: NodeIndex(None),
+                                            },
+                                        ),
+                                        value: NumberLiteral(
+                                            ExprNumberLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 35..36,
+                                                value: Int(
+                                                    2,
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                    Keyword {
+                                        range: 39..41,
+                                        node_index: NodeIndex(None),
+                                        arg: Some(
+                                            Identifier {
+                                                id: Name(""),
+                                                range: 39..39,
+                                                node_index: NodeIndex(None),
+                                            },
+                                        ),
+                                        value: NumberLiteral(
+                                            ExprNumberLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 40..41,
+                                                value: Int(
+                                                    4,
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                    Keyword {
+                                        range: 43..46,
+                                        node_index: NodeIndex(None),
+                                        arg: Some(
+                                            Identifier {
+                                                id: Name("x"),
+                                                range: 43..44,
+                                                node_index: NodeIndex(None),
+                                            },
+                                        ),
+                                        value: NumberLiteral(
+                                            ExprNumberLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 45..46,
+                                                value: Int(
+                                                    5,
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                    Keyword {
+                                        range: 48..51,
+                                        node_index: NodeIndex(None),
+                                        arg: Some(
+                                            Identifier {
+                                                id: Name("x"),
+                                                range: 48..49,
+                                                node_index: NodeIndex(None),
+                                            },
+                                        ),
+                                        value: NumberLiteral(
+                                            ExprNumberLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 50..51,
+                                                value: Int(
+                                                    6,
+                                                ),
+                                            },
+                                        ),
+                                    },
+                                ],
+                            },
+                        },
+                    ),
+                },
+            ),
         ],
     },
 )
 ```
+## Errors
+
+  |
+2 | foo(1=2, 3=4, x=5, x=6)
+  |     ^ Syntax Error: Expected a parameter name
+
+
+  |
+2 | foo(1=2, 3=4, x=5, x=6)
+  |          ^ Syntax Error: Expected a parameter name
+
+
 ## Semantic Syntax Errors
 
   |
@@ -151,3 +289,8 @@ Module(
   |
 1 | foo(a=1, b=2, c=3, b=4, a=5)
   |                         ^^^ Syntax Error: Duplicate keyword argument `a`
+
+
+  |
+2 | foo(1=2, 3=4, x=5, x=6)
+  |                    ^^^ Syntax Error: Duplicate keyword argument `x`
