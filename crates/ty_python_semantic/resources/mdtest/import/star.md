@@ -582,15 +582,17 @@ reveal_type(___thunder___)  # revealed: Unknown
 reveal_type(Y)  # revealed: bool
 ```
 
-### Implicit re-exports from `.py` files
+### All public symbols are considered re-exported from `.py` files
 
-Without `__all__`, `from b import *` brings every public name in `b` into scope, including `X`. We
-skip wildcard imports when checking for implicit re-exports.
+For `.py` files, we should consider all public symbols in the global namespace exported by that
+module when considering which symbols are made available by a `*` import. Here, `b.py` does not use
+the explicit `from a import X as X` syntax to explicitly mark it as publicly re-exported, and `X` is
+not included in `__all__`; whether it should be considered a "public name" in module `b` is
+ambiguous.
 
-```toml
-[rules]
-implicit-reexport = "error"
-```
+We should consider `X` bound in `c.py`. However, we could consider adding an opt-in rule to warn the
+user when they use `X` in `c.py` that it was neither included in `b.__all__` nor marked as an
+explicit re-export from `b` through the "redundant alias" convention.
 
 `a.py`:
 
@@ -607,8 +609,9 @@ from a import X
 `c.py`:
 
 ```py
-from b import *  # ok
+from b import *
 
+# TODO: we could consider an opt-in diagnostic (see prose commentary above)
 reveal_type(X)  # revealed: bool
 ```
 
