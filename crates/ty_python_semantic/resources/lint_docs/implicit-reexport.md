@@ -1,10 +1,13 @@
 ## What it does
 
-Checks for named imports and attribute accesses that rely on a Python module implicitly re-exporting
-a name it imports from another module.
+Checks for named imports and attribute accesses that rely on a module in your project implicitly
+re-exporting a name it imports from another module.
 
-The rule skips wildcard imports (`from module import *`). It also skips modules that define
-`__all__` when ty can't determine which names it contains.
+The rule skips re-exports from third-party packages. A package may document a name as part of its
+public API without explicitly re-exporting it.
+
+The rule also skips wildcard imports (`from module import *`) and modules that define `__all__` when
+ty can't determine which names it contains.
 
 ## Why is this bad?
 

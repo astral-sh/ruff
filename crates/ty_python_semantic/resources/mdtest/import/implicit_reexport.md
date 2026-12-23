@@ -122,6 +122,46 @@ from api import Path  # ok
 reveal_type(api.Path)  # revealed: <class 'Path'>
 ```
 
+### Third-party packages
+
+The `http_client` package exposes `Client` at the top level. We can use that public API without
+importing from the private `_client` module. If our own `api.py` imports `Client`, we still flag
+uses of its implicit re-export.
+
+```toml
+[environment]
+python = "/.venv"
+
+[rules]
+implicit-reexport = "error"
+```
+
+`/.venv/<path-to-site-packages>/http_client/_client.py`:
+
+```py
+class Client: ...
+```
+
+`/.venv/<path-to-site-packages>/http_client/__init__.py`:
+
+```py
+from ._client import Client
+```
+
+`api.py`:
+
+```py
+from http_client import Client  # ok
+```
+
+```py
+import http_client
+from api import Client  # error: [implicit-reexport]
+
+reveal_type(http_client.Client)  # revealed: <class 'Client'>
+reveal_type(Client)  # revealed: <class 'Client'>
+```
+
 ### Wildcard imports
 
 The rule skips wildcard imports. Here, `from api import *` brings `Path` into scope even though
