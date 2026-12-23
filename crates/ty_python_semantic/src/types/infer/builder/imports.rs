@@ -14,7 +14,7 @@ use crate::{
     diagnostic::LintEnabled,
     place::{
         Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
-        implicit_reexport, module_may_define_getattr,
+        module_may_define_getattr,
     },
     reachability::evaluate_reachability_with_cache,
     types::{
@@ -153,22 +153,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let Place::Defined(place) = member else {
             return false;
         };
-        // A declaration on every path supplies the public type independently of the imports.
-        if place.origin.is_declared() {
-            return false;
-        }
         let db = self.db();
         // Rule out ordinary module attributes before calling `enabled_lint`.
         // Even when the rule is disabled, that call can make the current Salsa
         // query depend on the file's lint settings.
-        let import = match place.provenance {
-            // Submodules and names supplied by `__getattr__` have no source binding.
-            Provenance::Unknown => return false,
-            Provenance::SingleDefinition(definition) if definition.is_reexported(db) => {
-                return false;
-            }
-            Provenance::SingleDefinition(definition) => Some(definition),
-            Provenance::MultipleDefinitions => None,
+        let Some(candidate) = place.implicit_reexport_candidate(db) else {
+            return false;
         };
         let Some(lint) = self.context.enabled_lint(&IMPLICIT_REEXPORT_USAGE) else {
             return false;
@@ -196,7 +186,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .program_environment()
             .program(db)
             .program_file(db, file);
-        let Some(import) = implicit_reexport(db, file, name, import) else {
+        let Some(import) = candidate.resolve(db, file, name) else {
             return false;
         };
         if let Some(builder) = self.context.report_enabled_lint(lint, name) {

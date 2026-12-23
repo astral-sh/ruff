@@ -202,6 +202,25 @@ impl<'db> DefinedPlace<'db> {
             PublicTypePolicy::Promote => self.ty.promote_for_attribute(db, env),
         }
     }
+
+    /// Checks whether this module member could be an implicit re-export without resolving
+    /// individual bindings or evaluating `__all__`.
+    pub(crate) fn implicit_reexport_candidate(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<ImplicitReexportCandidate<'db>> {
+        // A declaration on every path supplies the public type independently of the imports.
+        if self.origin.is_declared() {
+            return None;
+        }
+        match self.provenance {
+            // Submodules and names supplied by `__getattr__` have no source binding.
+            Provenance::Unknown => None,
+            Provenance::SingleDefinition(definition) => (!definition.is_reexported(db))
+                .then_some(ImplicitReexportCandidate::Import(definition)),
+            Provenance::MultipleDefinitions => Some(ImplicitReexportCandidate::MultipleDefinitions),
+        }
+    }
 }
 
 /// The result of a place lookup, which can either be a (possibly undefined) type
@@ -2408,41 +2427,50 @@ fn is_non_exported<'db>(
     requires_explicit_reexport.is_yes() && !is_reexported(db, declaration)
 }
 
-/// Returns an import that implicitly re-exports `name` from the runtime module `file`.
-///
-/// Both branches below contribute to the type of `User`. The second import
-/// alone is enough to trigger the diagnostic.
-///
-/// ```python
-/// if use_v2:
-///     from v2 import User as User
-/// else:
-///     from v1 import User
-/// ```
-///
-/// For a single definition, the caller has already ruled out redundant aliases.
-/// For [`Provenance::MultipleDefinitions`], pass `None` to look up the individual bindings.
-pub(crate) fn implicit_reexport<'db>(
-    db: &'db dyn Db,
-    file: ProgramFile<'db>,
-    name: &str,
-    import: Option<Definition<'db>>,
-) -> Option<Definition<'db>> {
-    let scope = global_scope(db, file);
-    let table = place_table(db, scope);
-    let import =
-        import.or_else(|| implicit_import_from_bindings(db, scope, table.symbol_id(name)?))?;
+/// A module member whose bindings may include an implicit re-export.
+pub(crate) enum ImplicitReexportCandidate<'db> {
+    Import(Definition<'db>),
+    MultipleDefinitions,
+}
 
-    if !table
-        .symbol_by_name("__all__")
-        .is_some_and(Symbol::is_bound)
-    {
-        return Some(import);
+impl<'db> ImplicitReexportCandidate<'db> {
+    /// Returns an import that implicitly re-exports `name` from the runtime module `file`.
+    ///
+    /// Both branches below contribute to the type of `User`. The second import
+    /// alone is enough to trigger the diagnostic.
+    ///
+    /// ```python
+    /// if use_v2:
+    ///     from v2 import User as User
+    /// else:
+    ///     from v1 import User
+    /// ```
+    pub(crate) fn resolve(
+        self,
+        db: &'db dyn Db,
+        file: ProgramFile<'db>,
+        name: &str,
+    ) -> Option<Definition<'db>> {
+        let scope = global_scope(db, file);
+        let table = place_table(db, scope);
+        let import = match self {
+            Self::Import(import) => import,
+            Self::MultipleDefinitions => {
+                implicit_import_from_bindings(db, scope, table.symbol_id(name)?)?
+            }
+        };
+
+        if !table
+            .symbol_by_name("__all__")
+            .is_some_and(Symbol::is_bound)
+        {
+            return Some(import);
+        }
+
+        // If we can't determine the contents of `__all__`, the module may explicitly export `name`.
+        let exports = dunder_all_names(db, file)?;
+        (!exports.contains(name)).then_some(import)
     }
-
-    // If we can't determine the contents of `__all__`, the module may explicitly export `name`.
-    let exports = dunder_all_names(db, file)?;
-    (!exports.contains(name)).then_some(import)
 }
 
 /// Returns the first import without a redundant alias among the symbol's bindings.
