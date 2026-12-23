@@ -30,7 +30,7 @@ jobs:
       - uses: $/.github/actions/setup-ruff-workspace
 
       - name: "Publish versions"
-        uses: astral-sh/github-actions/publish-versions@a1219d234dc374e5d5724f1295a66c59dd51e6d2 # 2026.12.19
+        uses: astral-sh/github-actions/publish-versions@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21
         with:
           project: ruff
           release: ${{ env.VERSION }}
