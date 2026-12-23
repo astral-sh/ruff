@@ -1,7 +1,6 @@
 use std::fmt::{Formatter, Write};
 use std::hash::Hasher;
 
-use notify::{RecommendedWatcher, Watcher as _, WatcherKind};
 use tracing::info;
 
 use ruff_cache::{CacheKey, CacheKeyHasher};
@@ -76,30 +75,26 @@ impl ProjectWatcher {
         }
 
         let paths = watch_plan.paths();
-        // FSEvents stores a single spelling per canonical path. Removing one alias
-        // also drops the other, so replay the watches in order unless we only append.
-        // Inotify reports changes under each separately watched root.
-        let replace = RecommendedWatcher::kind() == WatcherKind::Fsevent
-            && (self.has_errored_paths || !paths.starts_with(&self.watched_paths));
-        let previous: FxHashSet<_> = self
-            .watched_paths
-            .iter()
-            .map(SystemPathBuf::as_path)
-            .collect();
-        let requested: FxHashSet<_> = paths.iter().collect();
-        let update = self.watcher.update_paths(
-            self.watched_paths
-                .iter()
-                .filter(|path| replace || !requested.contains(path)),
-            paths
-                .iter()
-                .filter(|path| replace || !previous.contains(path.as_path())),
-        );
+        // FSEvents reports changes using the last registered spelling of a canonical path.
+        // Appending preserves that precedence. Otherwise, rebuild the watches in order.
+        let keep = if !self.has_errored_paths && paths.starts_with(&self.watched_paths) {
+            self.watched_paths.len()
+        } else {
+            0
+        };
+        let update = self
+            .watcher
+            .update_paths(&self.watched_paths[keep..], &paths[keep..]);
         self.has_errored_paths = update.has_errors;
 
         let mut newly_covered_paths = Vec::new();
         // Skip initial setup to avoid rescanning every project file immediately after discovery.
         if self.cache_key.is_some() {
+            let previous: FxHashSet<_> = self
+                .watched_paths
+                .iter()
+                .map(SystemPathBuf::as_path)
+                .collect();
             for path in &update.added {
                 if !path.ancestors().any(|ancestor| previous.contains(ancestor)) {
                     newly_covered_paths.push(path.clone());
@@ -107,8 +102,7 @@ impl ProjectWatcher {
             }
         }
 
-        self.watched_paths
-            .retain(|path| !replace && requested.contains(path));
+        self.watched_paths.truncate(keep);
         self.watched_paths.extend(update.added);
 
         info!(

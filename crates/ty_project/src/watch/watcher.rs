@@ -115,7 +115,6 @@ struct WatcherInner {
 }
 
 /// The paths registered by a batch and whether any registration failed.
-#[derive(Default)]
 pub(super) struct WatchUpdate {
     pub(super) added: Vec<SystemPathBuf>,
     pub(super) has_errors: bool,
@@ -124,23 +123,25 @@ pub(super) struct WatchUpdate {
 impl Watcher {
     /// Removes old watches and registers new ones in a single batch so `FSEvents` only
     /// needs to restart its stream once.
-    pub(super) fn update_paths<'a>(
+    pub(super) fn update_paths(
         &mut self,
-        remove: impl IntoIterator<Item = &'a SystemPathBuf>,
-        add: impl IntoIterator<Item = &'a SystemPathBuf>,
+        remove: &[SystemPathBuf],
+        add: &[SystemPathBuf],
     ) -> WatchUpdate {
-        let mut ops = Vec::new();
+        let mut ops = Vec::with_capacity(remove.len() + add.len());
         for path in remove {
             tracing::debug!("Unwatching path: `{path}`");
             ops.push(PathOp::unwatch(path.as_std_path()));
         }
-        let mut update = WatchUpdate::default();
         for path in add {
             tracing::debug!("Watching path: `{path}`");
             ops.push(PathOp::watch_recursive(path.as_std_path()));
-            update.added.push(path.clone());
         }
 
+        let mut update = WatchUpdate {
+            added: add.to_vec(),
+            has_errors: false,
+        };
         // notify stops at the first error. Keep the successful prefix and try the
         // unattempted operations so one missing path doesn't disable later watches.
         while !ops.is_empty()
