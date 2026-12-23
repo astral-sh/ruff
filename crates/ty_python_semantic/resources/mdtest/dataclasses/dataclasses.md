@@ -2657,8 +2657,8 @@ python-version = "3.12"
 ```
 
 A descriptor can take the types it accepts and returns from the type it is parametrized with,
-through the annotation of `self`. The generated `__init__` calls `__set__` on the descriptor, so
-the descriptor is bound to `self` and solves the method type variable, as in an explicit attribute
+through the annotation of `self`. The generated `__init__` calls `__set__` on the descriptor, so the
+descriptor is bound to `self` and solves the method type variable, as in an explicit attribute
 assignment:
 
 ```py
