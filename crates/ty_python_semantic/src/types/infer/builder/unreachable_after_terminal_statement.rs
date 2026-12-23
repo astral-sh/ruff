@@ -5,7 +5,7 @@
 //! ```python
 //! def f():
 //!     raise TypeError
-//!     print("unreachable")  # unreachable-code
+//!     print("unreachable")  # unreachable-after-terminal-statement
 //! ```
 //!
 //! A compound statement has the same effect when every branch exits. Here we can
@@ -17,7 +17,7 @@
 //!         return
 //!     else:
 //!         raise ValueError
-//!     print("unreachable")  # unreachable-code
+//!     print("unreachable")  # unreachable-after-terminal-statement
 //! ```
 
 use ruff_db::source::source_text;
@@ -32,19 +32,22 @@ use ty_python_core::reachability_constraints::ScopedReachabilityConstraintId;
 
 use super::TypeInferenceBuilder;
 use super::suite_exit::{SuiteExitKind, suite_ends_with_exit};
-use crate::types::diagnostic::UNREACHABLE_CODE;
+use crate::types::diagnostic::UNREACHABLE_AFTER_TERMINAL_STATEMENT;
 
 /// Limit the number of exits we highlight so diagnostics stay short even for many branches.
 const MAX_EXIT_ANNOTATIONS: usize = 3;
 
 impl TypeInferenceBuilder<'_, '_> {
     /// Warn once when an unconditional exit leaves the rest of a suite unreachable.
-    pub(super) fn check_unreachable_code(&self, suite: &[Stmt]) {
+    pub(super) fn check_unreachable_after_terminal_statement(&self, suite: &[Stmt]) {
         if suite.len() < 2 {
             return;
         }
 
-        if !self.context.is_lint_enabled(&UNREACHABLE_CODE) {
+        if !self
+            .context
+            .is_lint_enabled(&UNREACHABLE_AFTER_TERMINAL_STATEMENT)
+        {
             return;
         }
 
@@ -133,7 +136,10 @@ impl TypeInferenceBuilder<'_, '_> {
             return;
         }
 
-        let Some(builder) = self.context.report_unreachable_code(exit, first.range()) else {
+        let Some(builder) = self
+            .context
+            .report_unreachable_after_terminal_statement(exit, first.range())
+        else {
             return;
         };
 

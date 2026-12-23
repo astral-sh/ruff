@@ -79,7 +79,7 @@ def outer(flag: bool) -> None:
     if flag:
         return
 
-        # error: [unreachable-code]
+        # error: [unreachable-after-terminal-statement]
         x = B()  # this binding of `x` is unreachable
 
     x = C()

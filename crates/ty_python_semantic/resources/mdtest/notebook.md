@@ -45,7 +45,7 @@ error[invalid-syntax]: Expected class, function definition or async function def
 ## Unreachable code across cells
 
 An uncaught exception ends execution of the current cell. A user can still run the next cell, so we
-don't report `unreachable-code` on its first statement.
+don't report `unreachable-after-terminal-statement` on its first statement.
 
 ```ipynb
 {
@@ -84,7 +84,7 @@ defensive check.
       "execution_count": null,
       "metadata": {},
       "outputs": [],
-      "source": ["raise ValueError\n", "print('unreachable')  # error: [unreachable-code]"]
+      "source": ["raise ValueError\n", "print('unreachable')  # error: [unreachable-after-terminal-statement]"]
     },
     {
       "cell_type": "code",

@@ -7,9 +7,9 @@ do not emit (incorrect) diagnostics in unreachable code.
 
 ## Detecting unreachable code
 
-ty reports `unreachable-code` on the first statement after an unconditional exit from a block. In an
-editor, ty grays out the entire unreachable region. It also grays out code that is unreachable only
-under certain conditions, like platform-specific code.
+ty reports `unreachable-after-terminal-statement` on the first statement after an unconditional exit
+from a block. In an editor, ty grays out the entire unreachable region. It also grays out code that
+is unreachable only under certain conditions, like platform-specific code.
 
 ### Terminal statements
 
@@ -18,20 +18,20 @@ Statements after a `return`, `raise`, `break`, or `continue` in the same block a
 ```py
 def f1():
     return
-    print("unreachable")  # error: [unreachable-code]
+    print("unreachable")  # error: [unreachable-after-terminal-statement]
 
 def f2():
     raise TypeError
-    print("unreachable")  # snapshot: unreachable-code
+    print("unreachable")  # snapshot: unreachable-after-terminal-statement
 ```
 
 ```snapshot
-warning[unreachable-code]: Code is unreachable
+warning[unreachable-after-terminal-statement]: Code is unreachable
  --> src/mdtest_snippet.py:7:5
   |
 6 |     raise TypeError
   |     --------------- Execution cannot continue past this statement
-7 |     print("unreachable")  # snapshot: unreachable-code
+7 |     print("unreachable")  # snapshot: unreachable-after-terminal-statement
   |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
@@ -39,13 +39,13 @@ warning[unreachable-code]: Code is unreachable
 def f3():
     while True:
         break
-        print("unreachable")  # error: [unreachable-code]
+        print("unreachable")  # error: [unreachable-after-terminal-statement]
     print("reachable")  # ok
 
 def f4():
     for _ in range(10):
         continue
-        print("unreachable")  # error: [unreachable-code]
+        print("unreachable")  # error: [unreachable-after-terminal-statement]
 ```
 
 An `if` statement can also prevent execution from continuing if every branch exits. We report only
@@ -55,34 +55,34 @@ the first unreachable statement in each block, even if another terminal statemen
 def f(flag: bool):
     if flag:
         return
-        print("unreachable")  # ty: ignore[unreachable-code]
+        print("unreachable")  # ty: ignore[unreachable-after-terminal-statement]
     else:
         raise ValueError
-    print("unreachable")  # snapshot: unreachable-code
+    print("unreachable")  # snapshot: unreachable-after-terminal-statement
     return
     print("still unreachable")
 ```
 
 ```snapshot
-warning[unreachable-code]: Code is unreachable
+warning[unreachable-after-terminal-statement]: Code is unreachable
   --> src/mdtest_snippet.py:24:5
    |
 20 |         return
    |         ------ All branches have terminal statements
-21 |         print("unreachable")  # ty: ignore[unreachable-code]
+21 |         print("unreachable")  # ty: ignore[unreachable-after-terminal-statement]
 22 |     else:
 23 |         raise ValueError
    |         ---------------- Another branch exits here
-24 |     print("unreachable")  # snapshot: unreachable-code
+24 |     print("unreachable")  # snapshot: unreachable-after-terminal-statement
    |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
-Whether an `assert` raises depends on its condition. The `unreachable-code` rule doesn't evaluate
-that condition, even when it's the literal `False`.
+Whether an `assert` raises depends on its condition. The `unreachable-after-terminal-statement` rule
+doesn't evaluate that condition, even when it's the literal `False`.
 
 ```toml
 [rules]
-# Enabled to show how it interacts with `unreachable-code`.
+# Enabled to show how it interacts with `unreachable-after-terminal-statement`.
 redundant-condition-strict = "error"
 ```
 
@@ -111,11 +111,11 @@ def f(x):
             return
         case _:
             return
-    print("unreachable")  # snapshot: unreachable-code
+    print("unreachable")  # snapshot: unreachable-after-terminal-statement
 ```
 
 ```snapshot
-warning[unreachable-code]: Code is unreachable
+warning[unreachable-after-terminal-statement]: Code is unreachable
  --> src/mdtest_snippet.py:7:5
   |
 4 |             return
@@ -123,7 +123,7 @@ warning[unreachable-code]: Code is unreachable
 5 |         case _:
 6 |             return
   |             ------ Another branch exits here
-7 |     print("unreachable")  # snapshot: unreachable-code
+7 |     print("unreachable")  # snapshot: unreachable-after-terminal-statement
   |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
@@ -158,14 +158,14 @@ def parse(parts: list[str]):
             raise ValueError("Missing value")
         case _:
             raise ValueError("Too many values")
-    # snapshot: unreachable-code
+    # snapshot: unreachable-after-terminal-statement
     print(
         "unreachable",
     )
 ```
 
 ```snapshot
-warning[unreachable-code]: Code is unreachable
+warning[unreachable-after-terminal-statement]: Code is unreachable
   --> src/mdtest_snippet.py:15:5
    |
  7 |                   return None
@@ -178,7 +178,7 @@ warning[unreachable-code]: Code is unreachable
    |               --------------------------------- Another branch exits here
 12 |           case _:
 13 |               raise ValueError("Too many values")
-14 |       # snapshot: unreachable-code
+14 |       # snapshot: unreachable-after-terminal-statement
 15 | /     print(
 16 | |         "unreachable",
 17 | |     )
@@ -204,18 +204,18 @@ def constant():
         return 1
     except ValueError:
         pass
-    print("unreachable")  # snapshot: unreachable-code
+    print("unreachable")  # snapshot: unreachable-after-terminal-statement
 ```
 
 ```snapshot
-warning[unreachable-code]: Code is unreachable
+warning[unreachable-after-terminal-statement]: Code is unreachable
   --> src/mdtest_snippet.py:13:5
    |
 10 |         return 1
    |         -------- Execution cannot continue past this statement
 11 |     except ValueError:
 12 |         pass
-13 |     print("unreachable")  # snapshot: unreachable-code
+13 |     print("unreachable")  # snapshot: unreachable-after-terminal-statement
    |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 info: No exception can escape the `try` block, so no `except` clause can run
 ```
@@ -230,18 +230,18 @@ def f():
         return 1
     finally:
         raise RuntimeError
-    print("unreachable")  # snapshot: unreachable-code
+    print("unreachable")  # snapshot: unreachable-after-terminal-statement
 ```
 
 ```snapshot
-warning[unreachable-code]: Code is unreachable
+warning[unreachable-after-terminal-statement]: Code is unreachable
  --> src/mdtest_snippet.py:6:5
   |
 4 |     finally:
   |     ------- This `finally` block always runs
 5 |         raise RuntimeError
   |         ------------------ Execution cannot continue past this statement
-6 |     print("unreachable")  # snapshot: unreachable-code
+6 |     print("unreachable")  # snapshot: unreachable-after-terminal-statement
   |     ^^^^^^^^^^^^^^^^^^^^ This statement is unreachable
 ```
 
@@ -291,7 +291,7 @@ def exit_code(success: bool) -> int:
         return 0
     else:
         return 1
-    return 0  # error: [unreachable-code]
+    return 0  # error: [unreachable-after-terminal-statement]
 ```
 
 ### Empty generators
@@ -314,7 +314,7 @@ async def fetch() -> int:
 
 def f():
     return await fetch()  # error: [invalid-syntax] "`await` outside of an asynchronous function"
-    print("unreachable")  # error: [unreachable-code]
+    print("unreachable")  # error: [unreachable-after-terminal-statement]
 ```
 
 Both branches appear to exit, but the `continue` has no enclosing loop. We report the misplaced
@@ -333,11 +333,11 @@ def g(flag: bool):
 
 When a loop's condition is always true and there's no reachable `break`, `redundant-condition` or
 `redundant-condition-strict` can flag the condition and point to the unreachable statement after the
-loop. We don't also report `unreachable-code` on that statement.
+loop. We don't also report `unreachable-after-terminal-statement` on that statement.
 
 ```toml
 [rules]
-# Enabled to show how it interacts with `unreachable-code`.
+# Enabled to show how it interacts with `unreachable-after-terminal-statement`.
 redundant-condition-strict = "error"
 ```
 
@@ -358,11 +358,12 @@ def literal():
 
 ### Statically known branches
 
-The `unreachable-code` rule skips whole branches, which may be deliberately disabled.
+The `unreachable-after-terminal-statement` rule skips whole branches, which may be deliberately
+disabled.
 
 ```toml
 [rules]
-# Enabled to show how it interacts with `unreachable-code`.
+# Enabled to show how it interacts with `unreachable-after-terminal-statement`.
 redundant-condition-strict = "error"
 ```
 
@@ -403,7 +404,7 @@ def f3():
 
 If a function is annotated with a return type of `Never` or `NoReturn`, we can consider the rest of
 the block after the call unreachable. This requires type inference, so we don't report
-`unreachable-code`.
+`unreachable-after-terminal-statement`.
 
 ```py
 from typing_extensions import NoReturn
@@ -655,7 +656,7 @@ def f():
     x = 1
     return
 
-    print(x)  # error: [unreachable-code]
+    print(x)  # error: [unreachable-after-terminal-statement]
 ```
 
 ### Use of variable in nested function
@@ -831,7 +832,7 @@ if False:
 
 def f():
     return
-    does_not_exist  # error: [unreachable-code]
+    does_not_exist  # error: [unreachable-after-terminal-statement]
 ```
 
 ### Attributes
@@ -942,7 +943,7 @@ def _():
 
     return
 
-    c1: C = C()  # error: [unreachable-code]
+    c1: C = C()  # error: [unreachable-after-terminal-statement]
     c2: C.Inner = C.Inner()
     c3: tuple[C, C] = (C(), C())
     c4: tuple[C.Inner, C.Inner] = (C.Inner(), C.Inner())
@@ -952,7 +953,8 @@ def _():
 
 ### Suppressing errors within unreachable statements
 
-We silence all diagnostics in unreachable code except `unreachable-code` and `revealed-type`.
+We silence all diagnostics in unreachable code except `unreachable-after-terminal-statement` and
+`revealed-type`.
 
 ```py
 if False:
@@ -961,7 +963,7 @@ if False:
 def f():
     return
 
-    1 / 0  # error: [unreachable-code]
+    1 / 0  # error: [unreachable-after-terminal-statement]
 ```
 
 ### Conflicting type information
@@ -1034,7 +1036,7 @@ being unreachable:
 ```py
 raise RuntimeError
 
-class AwesomeAPI: ...  # error: [unreachable-code]
+class AwesomeAPI: ...  # error: [unreachable-after-terminal-statement]
 ```
 
 `main.py`:

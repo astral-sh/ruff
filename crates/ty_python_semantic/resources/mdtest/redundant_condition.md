@@ -2663,7 +2663,7 @@ def f(x: int):
         return
     else:
         return
-    print("unreachable")  # error: [unreachable-code]
+    print("unreachable")  # error: [unreachable-after-terminal-statement]
 ```
 
 ```snapshot

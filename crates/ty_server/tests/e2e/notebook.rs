@@ -189,9 +189,9 @@ fn publish_unreachable_code_across_cells() -> anyhow::Result<()> {
             }
           },
           "severity": 2,
-          "code": "unreachable-code",
+          "code": "unreachable-after-terminal-statement",
           "codeDescription": {
-            "href": "https://ty.dev/rules#unreachable-code"
+            "href": "https://ty.dev/rules#unreachable-after-terminal-statement"
           },
           "source": "ty",
           "message": "This statement is unreachable"

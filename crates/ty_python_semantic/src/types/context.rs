@@ -23,7 +23,7 @@ use crate::diagnostic::DiagnosticGuard;
 use crate::importer::Importer;
 use crate::lint::LintSource;
 use crate::reachability::is_range_reachable;
-use crate::types::diagnostic::{INVALID_TYPE_FORM, UNREACHABLE_CODE};
+use crate::types::diagnostic::{INVALID_TYPE_FORM, UNREACHABLE_AFTER_TERMINAL_STATEMENT};
 use crate::types::function::FunctionDecorators;
 use crate::types::infer::InferenceFlags;
 use crate::{
@@ -383,15 +383,20 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         LintDiagnosticGuardBuilder::new(self, lint, range, range)
     }
 
-    /// Build an `unreachable-code` diagnostic for the first unreachable statement at `range`.
-    /// Check reachability at the preceding exit instead, since checking `range` would always
-    /// suppress the warning. Ignore comments still apply at `range`.
-    pub(super) fn report_unreachable_code(
+    /// Build an `unreachable-after-terminal-statement` diagnostic for the first unreachable
+    /// statement at `range`. Check reachability at the preceding exit instead, since checking
+    /// `range` would always suppress the warning. Ignore comments still apply at `range`.
+    pub(super) fn report_unreachable_after_terminal_statement(
         &self,
         exit: &Stmt,
         range: TextRange,
     ) -> Option<LintDiagnosticGuardBuilder<'_, 'db>> {
-        LintDiagnosticGuardBuilder::new(self, LintId::of(&UNREACHABLE_CODE), range, exit.range())
+        LintDiagnosticGuardBuilder::new(
+            self,
+            LintId::of(&UNREACHABLE_AFTER_TERMINAL_STATEMENT),
+            range,
+            exit.range(),
+        )
     }
 
     /// Optionally return a builder for a diagnostic guard.

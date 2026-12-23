@@ -27,7 +27,7 @@ Unreachable code can indicate a misplaced `return` or an indentation error.
 def greet(name: str) -> None:
     if not name:
         raise ValueError("Missing name")
-        print(f"Hello, {name}!")  # error: [unreachable-code]
+        print(f"Hello, {name}!")  # error: [unreachable-after-terminal-statement]
 ```
 
 Move the greeting outside the `if` block so that it runs when a name is provided.

@@ -8400,12 +8400,12 @@ def encode_patch(channel: str, enabled: bool) -> str:
     return json.dumps(payload)
 ```
 
-## `unreachable-code`
+## `unreachable-after-terminal-statement`
 
 <small>
 Default level: <a href="../../rules#rule-levels" title="This lint has a default level of 'warn'."><code>warn</code></a> ·
 Added in <a href="https://github.com/astral-sh/ty/releases/tag/1.6.0">1.6.0</a> ·
-<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20%22unreachable-code%22" target="_blank">Related issues</a> ·
+<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20%22unreachable-after-terminal-statement%22" target="_blank">Related issues</a> ·
 <a href="https://github.com/astral-sh/ruff/blob/main/crates%2Fty_python_semantic%2Fsrc%2Ftypes%2Fdiagnostic.rs#L1662" target="_blank">View source</a>
 </small>
 
@@ -8442,7 +8442,7 @@ Unreachable code can indicate a misplaced `return` or an indentation error.
 def greet(name: str) -> None:
     if not name:
         raise ValueError("Missing name")
-        print(f"Hello, {name}!")  # error: [unreachable-code]
+        print(f"Hello, {name}!")  # error: [unreachable-after-terminal-statement]
 ```
 
 Move the greeting outside the `if` block so that it runs when a name is provided.

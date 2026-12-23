@@ -202,7 +202,7 @@ mod type_form;
 mod typed_dict;
 mod typeguard;
 mod typevar;
-mod unreachable_code;
+mod unreachable_after_terminal_statement;
 
 use super::comparisons;
 
@@ -2407,7 +2407,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         self.check_suite_for_redundant_conditions(suite);
-        self.check_unreachable_code(suite);
+        self.check_unreachable_after_terminal_statement(suite);
     }
 
     fn infer_statement(&mut self, statement: &ast::Stmt) {

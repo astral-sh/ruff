@@ -781,7 +781,7 @@ for _ in [1]:
             break
     finally:
         pass
-    after_break = 1  # error: [unreachable-code]
+    after_break = 1  # error: [unreachable-after-terminal-statement]
 
 after_break  # error: [unresolved-reference]
 ```
@@ -795,7 +795,7 @@ for _ in [1]:
             continue
     finally:
         pass
-    after_continue = 1  # error: [unreachable-code]
+    after_continue = 1  # error: [unreachable-after-terminal-statement]
 
 after_continue  # error: [unresolved-reference]
 ```
