@@ -1922,7 +1922,7 @@ impl TypeCheckDiagnostics {
         self.diagnostics.push(diagnostic);
     }
 
-    pub(super) fn extend(&mut self, other: &TypeCheckDiagnostics) {
+    pub(crate) fn extend(&mut self, other: &TypeCheckDiagnostics) {
         self.diagnostics.extend_from_slice(&other.diagnostics);
         self.used_suppressions.extend(&other.used_suppressions);
     }
@@ -1942,7 +1942,7 @@ impl TypeCheckDiagnostics {
         self.used_suppressions.extend(&other.used_suppressions);
     }
 
-    pub(super) fn extend_diagnostics(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
+    pub(crate) fn extend_diagnostics(&mut self, diagnostics: impl IntoIterator<Item = Diagnostic>) {
         self.diagnostics.extend(diagnostics);
     }
 
@@ -4186,9 +4186,9 @@ pub(crate) fn report_invalid_match_args_type<T: Ranged>(
     ));
 }
 
-pub(crate) fn add_type_expression_reference_link<'db, 'env>(
-    mut diag: LintDiagnosticGuard<'db, 'env>,
-) -> LintDiagnosticGuard<'db, 'env> {
+pub(crate) fn add_type_expression_reference_link<'ctx, 'db>(
+    mut diag: LintDiagnosticGuard<'ctx, 'db>,
+) -> LintDiagnosticGuard<'ctx, 'db> {
     diag.info("See the following page for a reference on valid type expressions:");
     diag.info(
         "https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions",
@@ -4341,7 +4341,7 @@ pub(crate) fn report_match_pattern_against_typed_dict<T: Ranged>(
 
 fn add_non_runtime_checkable_protocol_context<'db>(
     db: &'db dyn Db,
-    diagnostic: &mut LintDiagnosticGuard<'db, '_>,
+    diagnostic: &mut LintDiagnosticGuard<'_, 'db>,
     protocol: ProtocolClass,
 ) {
     let class_name = protocol.name(db);

@@ -9,34 +9,36 @@ use std::fmt::Write as _;
 
 use crate::lint::LintId;
 use crate::suppression::{
-    CheckSuppressionsContext, Suppression, SuppressionKind, SuppressionTarget,
-    UNUSED_IGNORE_COMMENT, UNUSED_TYPE_IGNORE_COMMENT, select_preferred_suppression,
+    Suppression, SuppressionContext, SuppressionKind, SuppressionTarget, UNUSED_IGNORE_COMMENT,
+    UNUSED_TYPE_IGNORE_COMMENT, select_preferred_suppression,
 };
 
-/// Checks for unused suppression comments in `file` and
-/// adds diagnostic for each of them to `diagnostics`.
+/// Report unused `ty: ignore` and `type: ignore` comments after all other
+/// lints have recorded their suppressions.
 ///
-/// Does nothing if the [`UNUSED_IGNORE_COMMENT`] rule is disabled.
-pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) {
-    if context.is_lint_disabled(&UNUSED_IGNORE_COMMENT)
-        && context.is_lint_disabled(&UNUSED_TYPE_IGNORE_COMMENT)
+/// Skip this check if both [`UNUSED_IGNORE_COMMENT`] and
+/// [`UNUSED_TYPE_IGNORE_COMMENT`] are disabled.
+pub(super) fn check_unused_suppressions(context: &SuppressionContext<'_, '_>) {
+    let lints = context.lints;
+    if lints.is_lint_disabled(&UNUSED_IGNORE_COMMENT)
+        && lints.is_lint_disabled(&UNUSED_TYPE_IGNORE_COMMENT)
     {
         return;
     }
 
-    let diagnostics = context.diagnostics.get_mut();
+    let used = lints.used_suppressions();
 
     let all = context.suppressions;
     let mut unused = Vec::with_capacity(
         all.file
             .len()
             .saturating_add(all.inline.len())
-            .saturating_sub(diagnostics.used_len()),
+            .saturating_sub(used.len()),
     );
 
     // Collect all suppressions that are unused after type-checking.
     for suppression in all.iter() {
-        if diagnostics.is_used(suppression.id()) {
+        if used.contains(suppression.id()) {
             continue;
         }
 
@@ -52,7 +54,7 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
                 }),
             suppression.range,
         ) {
-            diagnostics.mark_used(unused_suppression.id());
+            used.mark_used(unused_suppression.id());
             continue;
         }
 
@@ -67,7 +69,7 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
             // ```py
             // a = 10 / 2  # ty: ignore[unused-ignore-comment, division-by-zero]
             // ```
-            !context.is_suppression_used(suppression.id())
+            !used.contains(suppression.id())
         })
         .peekable();
 
@@ -75,8 +77,8 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
         return;
     }
 
-    let source = source_text(context.db, context.file());
-    let parsed = parsed_module(context.db, context.python_file).load(context.db);
+    let source = source_text(lints.db, lints.file);
+    let parsed = parsed_module(lints.db, lints.python_file()).load(lints.db);
 
     while let Some(suppression) = unused_iter.next() {
         let unused_lint = match suppression.kind {
@@ -86,7 +88,9 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
 
         let mut diag = match suppression.target {
             SuppressionTarget::All => {
-                let Some(diag) = context.report_unchecked(unused_lint, suppression.range) else {
+                let Some(diag) =
+                    context.report_lint_skip_suppression(unused_lint, suppression.range)
+                else {
                     continue;
                 };
 
@@ -135,7 +139,7 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
                         let _ = write!(&mut codes, ", '{code}'");
                     }
 
-                    if let Some(diag) = context.report_unchecked(
+                    if let Some(diag) = context.report_lint_skip_suppression(
                         unused_lint,
                         TextRange::new(suppression.range.start(), current.range.end()),
                     ) {
@@ -184,7 +188,8 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
                 }
 
                 // All codes are unused
-                let Some(diag) = context.report_unchecked(unused_lint, suppression.comment_range)
+                let Some(diag) =
+                    context.report_lint_skip_suppression(unused_lint, suppression.comment_range)
                 else {
                     continue;
                 };
@@ -195,7 +200,9 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
                 ))
             }
             SuppressionTarget::Empty => {
-                let Some(diag) = context.report_unchecked(unused_lint, suppression.range) else {
+                let Some(diag) =
+                    context.report_lint_skip_suppression(unused_lint, suppression.range)
+                else {
                     continue;
                 };
                 diag.into_diagnostic(format_args!(
@@ -211,7 +218,7 @@ pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) 
         diag.set_fix(remove_comment_fix(
             suppression,
             &source,
-            parsed.tokens(context.db),
+            parsed.tokens(lints.db),
         ));
         diag.help("Remove the unused suppression comment");
     }
