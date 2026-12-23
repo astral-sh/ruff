@@ -175,6 +175,18 @@ impl Diagnostic {
         self.sub(SubDiagnostic::new(SubDiagnosticSeverity::Info, message));
     }
 
+    /// Adds an info note and appends its text to the current concise message.
+    ///
+    /// Renderers that show both the concise message and notes can use
+    /// [`ConciseMessage::includes_sub_diagnostic`] to avoid repeating the note.
+    /// Replacing or clearing the concise message leaves the note as a separate sub-diagnostic.
+    pub fn info_in_concise_message(&mut self, message: impl IntoDiagnosticMessage) {
+        let note = SubDiagnostic::new(SubDiagnosticSeverity::Info, message);
+        let concise = format!("{}: {}", self.concise_message(), note.headline_message());
+        Arc::make_mut(&mut self.inner).custom_concise_message = Some(concise.into());
+        self.push_sub(note, true);
+    }
+
     /// Adds an "info" sub-diagnostic before any existing sub-diagnostics.
     pub fn prepend_info<'a>(
         &mut self,
@@ -200,6 +212,12 @@ impl Diagnostic {
     /// to it. For the simpler case of a sub-diagnostic with only a message,
     /// using a method like [`Diagnostic::info`] may be more convenient.
     pub fn sub(&mut self, sub: SubDiagnostic) {
+        self.push_sub(sub, false);
+    }
+
+    fn push_sub(&mut self, mut sub: SubDiagnostic, included_in_concise_message: bool) {
+        // A cloned note may have been included in a different diagnostic's message.
+        sub.inner.included_in_concise_message = included_in_concise_message;
         let subs = &mut Arc::make_mut(&mut self.inner).subs;
         if subs.is_empty() {
             subs.reserve_exact(1);
@@ -272,6 +290,7 @@ impl Diagnostic {
     /// This overrides the default behavior of generating a concise message
     /// from the headline message and the primary annotation.
     pub fn set_concise_message(&mut self, message: impl IntoDiagnosticMessage) {
+        self.clear_concise_message();
         Arc::make_mut(&mut self.inner).custom_concise_message =
             Some(message.into_diagnostic_message());
     }
@@ -279,7 +298,12 @@ impl Diagnostic {
     /// Remove the custom concise message, restoring the default behavior of generating a concise
     /// message from the headline message and the primary annotation.
     pub fn clear_concise_message(&mut self) {
-        Arc::make_mut(&mut self.inner).custom_concise_message = None;
+        let inner = Arc::make_mut(&mut self.inner);
+        if inner.custom_concise_message.take().is_some() {
+            for sub in &mut inner.subs {
+                sub.inner.included_in_concise_message = false;
+            }
+        }
     }
 
     /// Returns the severity of this diagnostic.
@@ -657,6 +681,7 @@ impl SubDiagnostic {
             severity,
             message: message.into_diagnostic_message(),
             annotations: vec![],
+            included_in_concise_message: false,
         });
         SubDiagnostic { inner }
     }
@@ -748,6 +773,7 @@ struct SubDiagnosticInner {
     severity: SubDiagnosticSeverity,
     message: DiagnosticMessage,
     annotations: Vec<Annotation>,
+    included_in_concise_message: bool,
 }
 
 /// Returns all annotations, skipping the first primary annotation.
@@ -1592,6 +1618,11 @@ pub enum ConciseMessage<'a> {
 }
 
 impl<'a> ConciseMessage<'a> {
+    /// Returns whether this message already includes the given note from the same diagnostic.
+    pub fn includes_sub_diagnostic(&self, sub: &SubDiagnostic) -> bool {
+        matches!(self, Self::Custom(_)) && sub.inner.included_in_concise_message
+    }
+
     pub fn to_str(&self) -> Cow<'a, str> {
         match self {
             ConciseMessage::MainDiagnostic(s) | ConciseMessage::Custom(s) => Cow::Borrowed(s),

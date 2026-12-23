@@ -750,24 +750,40 @@ def foo() -> str:
     Ok(())
 }
 
+const RELATED_INFORMATION_SOURCE: &str = r#"
+from typing import TypeVar, assert_type
+
+assert_type("test", list[str])
+
+mixed: list[str | int] = []
+strings: list[str]
+strings = mixed
+
+class C:
+    def __init__(self):
+        self.attr: str = None
+
+numbers: list[int]
+first, *numbers = (1, "wrong")
+
+T = TypeVar("T", int, str)
+def f(x: T) -> T: return x
+f(b"")
+"#;
+
 #[test]
 fn message_without_related_information_support() -> Result<()> {
     let workspace_root = SystemPath::new("src");
     let foo = SystemPath::new("src/foo.py");
-    let foo_content = r#"
-from typing import assert_type
-
-assert_type("test", list[str])
-"#;
 
     let mut server = TestServerBuilder::new()?
         .with_workspace(workspace_root, None)?
-        .with_file(foo, foo_content)?
+        .with_file(foo, RELATED_INFORMATION_SOURCE)?
         .enable_pull_diagnostics(false)
         .build()
         .wait_until_workspaces_are_initialized();
 
-    server.open_text_document(foo, foo_content, 1);
+    server.open_text_document(foo, RELATED_INFORMATION_SOURCE, 1);
     let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
 
     insta::assert_debug_snapshot!(diagnostics);
@@ -779,21 +795,16 @@ assert_type("test", list[str])
 fn message_with_related_information_support() -> Result<()> {
     let workspace_root = SystemPath::new("src");
     let foo = SystemPath::new("src/foo.py");
-    let foo_content = r#"
-from typing import assert_type
-
-assert_type("test", list[str])
-"#;
 
     let mut server = TestServerBuilder::new()?
         .with_workspace(workspace_root, None)?
-        .with_file(foo, foo_content)?
+        .with_file(foo, RELATED_INFORMATION_SOURCE)?
         .enable_diagnostic_related_information(true)
         .enable_pull_diagnostics(false)
         .build()
         .wait_until_workspaces_are_initialized();
 
-    server.open_text_document(foo, foo_content, 1);
+    server.open_text_document(foo, RELATED_INFORMATION_SOURCE, 1);
     let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
 
     insta::assert_debug_snapshot!(diagnostics);
