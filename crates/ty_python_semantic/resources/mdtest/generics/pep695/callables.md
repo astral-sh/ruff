@@ -394,6 +394,23 @@ def body_annotation[**P]() -> Callable[P, None]:
     return local
 ```
 
+## Calling a generic `Callable` with gradual parameters
+
+A returned `Callable[..., list[T]]` accepts any arguments, so the arguments of a call cannot solve
+`T`. The type context can; without one, `T` falls back to `Unknown`, since it has no default:
+
+```py
+from typing import Callable
+
+def make_factory[T]() -> Callable[..., list[T]]:
+    raise NotImplementedError
+
+reveal_type(make_factory()(1))  # revealed: list[Unknown]
+
+x: list[int] | None = make_factory()()
+reveal_type(x)  # revealed: list[int]
+```
+
 ## Inferring an explicit `object` upper bound from a callable
 
 A type variable in a callable parameter position is constrained from above because callable
