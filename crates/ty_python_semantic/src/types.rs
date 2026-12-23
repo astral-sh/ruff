@@ -8130,7 +8130,13 @@ impl<'db> Type<'db> {
             Type::LiteralValue(literal) => match literal.kind() {
                 LiteralValueTypeKind::Enum(enum_literal) => enum_literal
                     .enum_class_instance(db, env)
-                    .bindings_impl(db, env, recursion_guard),
+                    .bindings_with_receiver(
+                        db,
+                        env,
+                        recursion_guard,
+                        // Bind `self` in `__call__` to the member rather than to the whole enum.
+                        Some(receiver.unwrap_or(self)),
+                    ),
                 _ => CallableBinding::not_callable(self).into(),
             },
 
