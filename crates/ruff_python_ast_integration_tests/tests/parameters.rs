@@ -1,26 +1,41 @@
-use ruff_python_ast::{Parameters, PySourceType};
+use ruff_python_ast::{Parameter, Parameters, PySourceType};
 use ruff_python_parser::parse_unchecked_source;
 use ruff_text_size::{Ranged, TextRange};
 
 fn function_parameters(source: &str) -> Parameters {
-    let mut module = parse_unchecked_source(source, PySourceType::Python).into_syntax();
-    *module
-        .body
-        .pop()
-        .unwrap()
-        .function_def_stmt()
-        .unwrap()
-        .parameters
+    let mut body = parse_unchecked_source(source, PySourceType::Python).into_suite();
+    *body.pop().unwrap().function_def_stmt().unwrap().parameters
+}
+
+fn names<'a>(parameters: impl Iterator<Item = &'a Parameter>) -> Vec<&'a str> {
+    parameters.map(|p| p.name().as_str()).collect()
 }
 
 #[test]
 fn positional_and_keyword_parameters() {
     let parameters = function_parameters("def f(p, /, x, *args, y, **kw): ...");
-    let positionals = parameters.iter_positionals().map(|p| p.name().as_str());
-    let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
-    assert_eq!(positionals.collect::<Vec<_>>(), ["p", "x"]);
-    assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
+
+    assert_eq!(names(parameters.iter_positionals()), ["p", "x"]);
+    assert_eq!(names(parameters.iter_keywords()), ["x", "y"]);
+}
+
+#[test]
+fn misplaced_kwargs_do_not_hide_later_parameters() {
+    let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
+
+    assert!(parameters.any_positional_only());
+    assert_eq!(names(parameters.iter_keywords()), ["x", "y"]);
+    assert_eq!(parameters.first_vararg().unwrap().name(), "args");
     assert_eq!(parameters.last_kwarg().unwrap().name(), "kw");
+}
+
+#[test]
+fn first_non_variadic_can_be_keyword_only() {
+    let parameters = function_parameters("def f(*args, x, **kwargs): ...");
+
+    assert!(parameters.first_positional().is_none());
+    assert_eq!(parameters.first_non_variadic().unwrap().name(), "x");
+    assert_eq!(parameters.first_in_binding_order().unwrap().name(), "args");
 }
 
 #[test]
@@ -35,12 +50,24 @@ fn split_variadic_after_partial_iteration() {
 }
 
 #[test]
-fn parameter_lookup_by_name() {
-    let parameters = function_parameters("def f(x, /, *args, **kw): ...");
+fn variadics_use_first_vararg_and_last_kwarg() {
+    let parameters = function_parameters("def f(*a, *b, **c, **d): ...");
+    let (vararg, kwarg) = parameters.variadics();
 
-    assert_eq!(parameters.find("x"), parameters.first_positional());
-    assert_eq!(parameters.find("args"), parameters.first_vararg());
-    assert_eq!(parameters.find("kw"), parameters.last_kwarg());
+    assert_eq!(vararg.unwrap().name(), "a");
+    assert_eq!(kwarg.unwrap().name(), "d");
+    assert_eq!(parameters.first_vararg(), vararg);
+    assert_eq!(parameters.last_kwarg(), kwarg);
+    assert!(parameters.split_variadic().next().is_none());
+}
+
+#[test]
+fn find_includes_repeated_variadics() {
+    let parameters = function_parameters("def f(x, /, *args, *other, **old, **kw): ...");
+
+    assert_eq!(parameters.find("x").unwrap().name(), "x");
+    assert!(parameters.find("other").is_some());
+    assert!(parameters.find("old").is_some());
 
     assert!(parameters.find_non_variadic("x").is_some());
     assert!(parameters.find_non_variadic("args").is_none());
@@ -51,9 +78,8 @@ fn parameter_lookup_by_name() {
 fn parameter_containing_annotation() {
     let parameters = function_parameters("def f(x, *args: Unpack[Ts], **kw): ...");
     let args = parameters.first_vararg().unwrap();
-    let annotation = args.annotation().unwrap();
-    let item = parameters.parameter_containing(annotation.range()).unwrap();
-    assert_eq!(item, args);
+    let annotation = args.annotation().unwrap().range();
+    assert_eq!(parameters.parameter_containing(annotation), Some(args));
 
     let x = parameters.first_positional().unwrap();
     let gap = TextRange::new(x.end(), args.start());
@@ -64,7 +90,7 @@ fn parameter_containing_annotation() {
 fn range_excludes_equal_when_default_is_missing() {
     let source = "def f(x: (int) =): ...";
     let parsed = parse_unchecked_source(source, PySourceType::Python);
-    let function = parsed.syntax().body[0].as_function_def_stmt().unwrap();
+    let function = parsed.suite()[0].as_function_def_stmt().unwrap();
     let parameter = &function.parameters.items[0];
     assert_eq!(
         &source[parameter.range_without_default(parsed.tokens())],
@@ -72,32 +98,31 @@ fn range_excludes_equal_when_default_is_missing() {
     );
 }
 
-#[test]
-fn positional_parameters_after_kwargs() {
-    let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
-    assert_eq!(parameters.first_vararg().unwrap().name(), "args");
-    assert_eq!(parameters.last_kwarg().unwrap().name(), "kw");
-    assert_eq!(parameters.first_in_binding_order().unwrap().name(), "p");
-    assert!(parameters.any_positional_only());
-    let keywords = parameters.iter_keywords().map(|p| p.name().as_str());
-    assert_eq!(keywords.collect::<Vec<_>>(), ["x", "y"]);
-    let written = parameters.iter().map(|p| p.name().as_str());
-    let bound = parameters
+fn binding_order(parameters: &Parameters) -> Vec<(usize, &str)> {
+    parameters
         .iter_in_binding_order_with_indices()
-        .map(|(index, p)| (index, p.name().as_str()));
-    assert_eq!(written.collect::<Vec<_>>(), ["kw", "p", "x", "args", "y"]);
+        .map(|(index, p)| (index, p.name().as_str()))
+        .collect()
+}
+
+#[test]
+fn binding_order_preserves_source_indices() {
+    let parameters = function_parameters("def f(**kw, p, /, x, *args, y): ...");
+
+    assert_eq!(names(parameters.iter()), ["kw", "p", "x", "args", "y"]);
+    assert_eq!(parameters.first_in_binding_order().unwrap().name(), "p");
     assert_eq!(
-        bound.collect::<Vec<_>>(),
+        binding_order(&parameters),
         [(1, "p"), (2, "x"), (3, "args"), (4, "y"), (0, "kw")]
     );
 }
 
 #[test]
-fn first_non_variadic_can_be_keyword_only() {
-    let parameters = function_parameters("def f(*args, x, **kwargs): ...");
-    assert_eq!(parameters.first_in_binding_order().unwrap().name(), "args");
-    assert!(parameters.first_positional().is_none());
-    assert_eq!(parameters.first_non_variadic().unwrap().name(), "x");
+fn binding_order_skips_repeated_variadics() {
+    let parameters = function_parameters("def f(*a, *b, **c, **d): ...");
+
+    assert_eq!(names(parameters.iter()), ["a", "b", "c", "d"]);
+    assert_eq!(binding_order(&parameters), [(0, "a"), (3, "d")]);
 }
 
 #[test]
@@ -108,29 +133,7 @@ fn recovered_defaults_and_annotations_in_source_order() {
     let annotations = parameters
         .iter_annotations()
         .map(|expr| &source[expr.range()]);
+
     assert_eq!(defaults.collect::<Vec<_>>(), ["a", "b", "c"]);
     assert_eq!(annotations.collect::<Vec<_>>(), ["A", "B", "C"]);
-}
-
-#[test]
-fn repeated_variadic_parameters() {
-    let parameters = function_parameters("def f(*first, *second, **old, **last): ...");
-    let written = parameters.iter().map(|p| p.name().as_str());
-    let bound = parameters
-        .iter_in_binding_order_with_indices()
-        .map(|(index, p)| (index, p.name().as_str()));
-    assert_eq!(
-        written.collect::<Vec<_>>(),
-        ["first", "second", "old", "last"]
-    );
-    assert_eq!(bound.collect::<Vec<_>>(), [(0, "first"), (3, "last")]);
-    assert!(parameters.find("second").is_some());
-    assert!(parameters.find("old").is_some());
-    assert!(parameters.split_variadic().next().is_none());
-
-    let (vararg, kwarg) = parameters.variadics();
-    assert_eq!(vararg, parameters.first_vararg());
-    assert_eq!(kwarg, parameters.last_kwarg());
-    assert_eq!(vararg.unwrap().name(), "first");
-    assert_eq!(kwarg.unwrap().name(), "last");
 }
