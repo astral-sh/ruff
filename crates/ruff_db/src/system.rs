@@ -5,7 +5,7 @@ pub use memory_fs::MemoryFileSystem;
 pub use os::testing::UserConfigDirectoryOverrideGuard;
 
 #[cfg(feature = "os")]
-pub use os::{OsSystem, ProgramVersion};
+pub use os::OsSystem;
 
 use ruff_notebook::{Notebook, NotebookError};
 use ruff_python_ast::PySourceType;
@@ -161,14 +161,16 @@ pub trait System: Debug + Sync + Send {
             .is_ok_and(|metadata| metadata.file_type.is_file())
     }
 
-    /// Returns the release version used for version checks, without build information.
+    /// Returns the version of the running program for diagnostics and version checks.
     ///
-    /// The version must remain stable for the lifetime of the database.
-    fn version(&self) -> Option<&str> {
-        None
-    }
-
-    /// Returns the version of the running program, including build information if available.
+    /// For a known release, use `<release>[+<commits>][ (<hash> <date>)]` where
+    /// `<release>` is a PEP 440 version with a dotted release segment. For example,
+    /// ty displays `1.5.0+3 (abc1234 2026-01-01)` but compares only `1.5.0`
+    /// against `required-version`.
+    ///
+    /// Systems without a known release may return `None` or a display-only identifier
+    /// such as `unknown` or a commit hash. The value must remain stable for the
+    /// lifetime of the database.
     fn program_version(&self) -> Option<&str>;
 
     /// Returns the current working directory

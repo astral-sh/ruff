@@ -21,7 +21,14 @@ impl RequiredVersion {
     /// Skip the check when the release is unknown, for example in the playground
     /// or in a development build from a standalone Ruff checkout.
     pub(crate) fn check(&self, running: Option<&str>) -> Result<(), RequiredVersionError> {
-        if let Some(running) = running.and_then(|version| version.parse::<Version>().ok())
+        // See `System::program_version` for the format of development builds.
+        let Some(release) = running.and_then(|version| version.split([' ', '+']).next()) else {
+            return Ok(());
+        };
+
+        // A commit hash can consist entirely of digits.
+        if release.contains('.')
+            && let Ok(running) = Version::from_str(release)
             && !self.0.contains(&running)
         {
             return Err(RequiredVersionError {
@@ -117,10 +124,27 @@ mod tests {
     }
 
     #[test]
+    fn development_build_uses_release_version() {
+        let required = RequiredVersion::from_str("0.0.5").unwrap();
+        assert!(required.check(Some("0.0.5+3 (abc1234 2026-01-01)")).is_ok());
+        let mismatch = required
+            .check(Some("0.0.4+3 (abc1234 2026-01-01)"))
+            .unwrap_err();
+        assert_eq!(mismatch.running.to_string(), "0.0.4");
+        assert!(required.check(Some("0.0.4 (abc1234 2026-01-01)")).is_err());
+    }
+
+    #[test]
     fn unknown_running_version_passes() {
         let required = RequiredVersion::from_str("==0.0.5").unwrap();
         assert!(required.check(None).is_ok());
         assert!(required.check(Some("unknown")).is_ok());
+        assert!(required.check(Some("123456789")).is_ok());
+        assert!(
+            required
+                .check(Some("ruff/0.0.4 (abc1234 2026-01-01)"))
+                .is_ok()
+        );
     }
 
     #[test]

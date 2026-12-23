@@ -28,7 +28,7 @@ impl ConfigurationFile {
         match Options::from_toml_str(
             &ty_toml_str,
             ValueSource::File(Arc::new(path.clone())),
-            system.version(),
+            system.program_version(),
         ) {
             Ok(options) => Ok(Self { path, options }),
             Err(error) => Err(ConfigurationFileError::InvalidTyToml {
@@ -60,7 +60,7 @@ impl ConfigurationFile {
         match Options::from_toml_str(
             &ty_toml_str,
             ValueSource::File(Arc::new(ty_toml_path.clone())),
-            system.version(),
+            system.program_version(),
         ) {
             Ok(options) => Ok(Some(Self {
                 path: ty_toml_path,

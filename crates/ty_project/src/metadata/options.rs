@@ -197,6 +197,8 @@ impl Options {
             .map(|manager| **manager == ScriptProjectManager::Uv)
     }
 
+    /// Parses ty options and, on failure, checks whether the file requires a different
+    /// version of ty. Pass the version in the format of [`ruff_db::system::System::program_version`].
     pub fn from_toml_str(
         content: &str,
         source: ValueSource,
@@ -714,7 +716,7 @@ impl Options {
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) {
         if let Some(required_version) = &self.required_version
-            && let Err(mismatch) = required_version.check(db.system().version())
+            && let Err(mismatch) = required_version.check(db.system().program_version())
         {
             diagnostics.push(
                 OptionDiagnostic::new(

@@ -3009,7 +3009,7 @@ fn project_reload_preserves_override_options() -> anyhow::Result<()> {
             unresolved-reference = "ignore"
             "#,
             ValueSource::Cli,
-            context.system().version(),
+            context.system().program_version(),
         )?);
         Ok(())
     })?;
@@ -3025,7 +3025,7 @@ fn project_reload_preserves_override_options() -> anyhow::Result<()> {
         error-on-warning = false
         "#,
         ValueSource::Cli,
-        case.db().system().version(),
+        case.db().system().program_version(),
     )?)?;
 
     assert_eq!(case.db().check_file(foo).as_slice(), &[]);
@@ -3040,7 +3040,7 @@ fn project_manager_override_prevents_uv_sync_after_reload() -> anyhow::Result<()
         context.set_override_options(Options::from_toml_str(
             "project-manager.project = 'none'",
             ValueSource::Cli,
-            context.system().version(),
+            context.system().program_version(),
         )?);
         Ok(())
     })?;
@@ -3067,7 +3067,7 @@ fn project_reload_preserves_fallback_options() -> anyhow::Result<()> {
             division-by-zero = "warn"
             "#,
             ValueSource::Editor,
-            context.system().version(),
+            context.system().program_version(),
         )?);
         Ok(())
     })?;
@@ -3086,7 +3086,7 @@ fn project_reload_preserves_fallback_options() -> anyhow::Result<()> {
         error-on-warning = false
         "#,
         ValueSource::Cli,
-        case.db().system().version(),
+        case.db().system().program_version(),
     )?)?;
 
     assert_snapshot!(

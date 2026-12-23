@@ -22,7 +22,7 @@ use ruff_command_line::TerminalColor;
 use ruff_db::cancellation::{CancellationToken, CancellationTokenSource};
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity};
 use ruff_db::files::File;
-use ruff_db::system::{OsSystem, ProgramVersion, System, SystemPath, SystemPathBuf};
+use ruff_db::system::{OsSystem, System, SystemPath, SystemPathBuf};
 use ruff_db::{STACK_SIZE, max_parallelism};
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::script::ScriptTag;
@@ -1129,13 +1129,9 @@ fn os_system() -> Result<OsSystem> {
             path.display()
         )
     })?;
-    let version = version::version();
     Ok(OsSystem::new_with_version(
         cwd,
-        ProgramVersion {
-            display: version.to_string(),
-            release: version.version,
-        },
+        version::version().to_string(),
     ))
 }
 

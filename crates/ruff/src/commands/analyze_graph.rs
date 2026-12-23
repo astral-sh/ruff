@@ -5,7 +5,7 @@ use anyhow::Result;
 use indexmap::IndexSet;
 use log::{debug, warn};
 use path_absolutize::CWD;
-use ruff_db::system::{OsSystem, ProgramVersion, SystemPath, SystemPathBuf};
+use ruff_db::system::{OsSystem, SystemPath, SystemPathBuf};
 use ruff_graph::{
     Direction, ImportMap, ModuleDb, ModuleImports, ResolverEnvironment, resolve_search_paths,
 };
@@ -98,14 +98,7 @@ pub(crate) fn analyze_graph(
             .filter_map(|path| SystemPathBuf::from_path_buf(path.to_path_buf()).ok()),
     );
 
-    let version = crate::version::version();
-    let system = OsSystem::new_with_version(
-        &root,
-        ProgramVersion {
-            display: version.to_string(),
-            release: version.version,
-        },
-    );
+    let system = OsSystem::new_with_version(&root, crate::version::version().to_string());
     let search_paths = resolve_search_paths(
         &system,
         src_roots.into_iter().collect(),

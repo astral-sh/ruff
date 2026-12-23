@@ -500,7 +500,7 @@ impl clap::FromArgMatches for ConfigsArg {
         let Some(configs) = matches.get_many::<String>("config") else {
             return Ok(Self(None));
         };
-        let version = crate::version::version().version;
+        let version = crate::version::version().to_string();
         let combined = configs
             .map(|s| {
                 Options::from_toml_str(s, ValueSource::Cli, Some(&version))

@@ -269,7 +269,7 @@ impl ProjectMetadata {
             match PyProject::from_toml_str(
                 &pyproject_str,
                 ValueSource::File(Arc::new(pyproject_path.clone())),
-                system.version(),
+                system.program_version(),
             ) {
                 Ok(pyproject) => Some(pyproject),
                 Err(error) => {
@@ -289,7 +289,7 @@ impl ProjectMetadata {
             let options = match Options::from_toml_str(
                 &ty_str,
                 ValueSource::File(Arc::new(ty_toml_path.clone())),
-                system.version(),
+                system.program_version(),
             ) {
                 Ok(options) => options,
                 Err(error) => {
@@ -682,8 +682,8 @@ mod tests {
     use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity, SubDiagnosticSeverity};
     use ruff_db::files::File;
     #[cfg(unix)]
-    use ruff_db::system::{OsSystem, System, SystemPath, WritableSystem};
-    use ruff_db::system::{SystemPathBuf, TestSystem};
+    use ruff_db::system::{OsSystem, SystemPath, WritableSystem};
+    use ruff_db::system::{System, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_ast::PythonVersion;
     use ruff_ranged_value::ValueSource;
@@ -1218,7 +1218,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_environment}'"),
             ValueSource::Cli,
-            system.version(),
+            system.program_version(),
         )?);
         let mut db = ProjectDatabase::use_defaults(metadata, system.clone());
         let project = db.project();
@@ -1374,7 +1374,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_link}'"),
             ValueSource::Cli,
-            system.version(),
+            system.program_version(),
         )?);
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         let project = db.project();
@@ -1479,7 +1479,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_environment}'"),
             ValueSource::Cli,
-            system.version(),
+            system.program_version(),
         )?);
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         let project = db.project();
@@ -1516,7 +1516,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             "[rules]\nmissing-direct-dependency = 'warn'",
             ValueSource::Cli,
-            system.version(),
+            system.program_version(),
         )?);
         let mut db = TestDb::new(metadata);
         let project = db.project();
@@ -1600,7 +1600,7 @@ unclosed table, expected `]`
             python = "/editor-venv"
             "#,
             ValueSource::Editor,
-            system.version(),
+            system.program_version(),
         )?);
         project.apply_uv_workspace(&system, workspace)?;
 
@@ -1624,7 +1624,7 @@ unclosed table, expected `]`
             python = "/override-venv"
             "#,
             ValueSource::Cli,
-            system.version(),
+            system.program_version(),
         )?);
 
         assert_eq!(
