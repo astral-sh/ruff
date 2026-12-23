@@ -342,13 +342,15 @@ fn configuration_diagnostic_ranges_after_reload() -> Result<()> {
     server.did_change_watched_file(manifest, FileChangeType::Changed);
     let failed =
         condensed_workspace_diagnostic_snapshot(server.workspace_diagnostic_request(None, None));
-    // FIXME: Report an error explaining why ty failed to reload the settings from `pyproject.toml`.
-    // See https://github.com/astral-sh/ty/issues/1805
     insta::assert_snapshot!(failed, @"
     file://<temp_dir>/src/main.py
     	2:6..2:18[ERROR]: Module `sys` has no member `last_exc`
 
     info: The member may be available on other Python versions or platforms
+    file://<temp_dir>/src/pyproject.toml
+    	3:18..3:23[ERROR]: Failed to reload settings: `requires-python` value `>=4` does not include any Python version supported by ty
+
+    info: ty is still using the previous settings
     file://<temp_dir>/src/script.py
     	5:6..5:18[ERROR]: Module `sys` has no member `last_exc`
 
@@ -388,14 +390,19 @@ fn script_inherits_invalid_environment_after_failed_reload() -> Result<()> {
     assert_eq!(message.kind, lsp_types::MessageType::Error);
 
     let initial = server.workspace_diagnostic_request(None, None);
-    let previous_result_ids = extract_result_ids_from_response(&initial);
+    assert_eq!(initial.items.len(), 1);
 
-    // The missing environment still prevents checking the script, but we can't
-    // diagnose a setting that may no longer exist in the edited configuration.
+    // The missing environment still prevents checking the script, but only the TOML
+    // error describes the current configuration.
     server.write_file(config, r#"environment.python = ""#)?;
     server.did_change_watched_file(config, FileChangeType::Changed);
-    let cleared = server.workspace_diagnostic_request(None, Some(previous_result_ids));
-    insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(cleared), @"file://<temp_dir>/script.py");
+    let failed = server.workspace_diagnostic_request(None, None);
+    insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(failed), @r#"
+    file://<temp_dir>/ty.toml
+    	0:22..0:22[ERROR]: Failed to reload settings: invalid basic string, expected `"`
+
+    info: ty is still using the previous settings
+    "#);
 
     Ok(())
 }

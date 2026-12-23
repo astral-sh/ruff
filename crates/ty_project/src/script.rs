@@ -313,7 +313,7 @@ fn resolve_script_program_settings(
         Ok(settings) => settings,
         Err(error) => {
             let span = error
-                .setting_source(db, options)
+                .setting_source(db, options, context)
                 .unwrap_or_else(|| Span::from(file));
             let mut diagnostic = invalid_script_metadata_diagnostic(span, error.message());
             if let Some(hint) = error.hint() {

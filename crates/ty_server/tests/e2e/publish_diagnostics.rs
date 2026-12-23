@@ -228,6 +228,96 @@ fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()>
     Ok(())
 }
 
+/// Regression test for <https://github.com/astral-sh/ty/issues/1805>.
+#[test]
+fn configuration_reload_errors() -> Result<()> {
+    let config = SystemPath::new("src/ty.toml");
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .with_file(config, "")?
+        .with_watched_file_support(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // Wait for the server to load the valid configuration before editing it.
+    server.await_request::<lsp_types::RegistrationRequest>();
+
+    server.write_file(
+        config,
+        dedent(
+            r#"
+            [environment]
+            python = "./venv"
+            "#,
+        ),
+    )?;
+    server.did_change_watched_file(config, FileChangeType::Changed);
+    let failed = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(failed, @r#"
+    {
+      "uri": "file://<temp_dir>/src/ty.toml",
+      "diagnostics": [
+        {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 9
+            },
+            "end": {
+              "line": 2,
+              "character": 17
+            }
+          },
+          "severity": 1,
+          "code": "invalid-configuration",
+          "source": "ty",
+          "message": "Invalid `environment.python` setting `<temp_dir>/src/venv`: does not point to a Python executable or a directory on disk\n\ninfo: ty is still using the previous Python environment and search paths"
+        }
+      ]
+    }
+    "#);
+
+    // A parse error replaces the environment error from the previous edit.
+    server.write_file(config, "[environment")?;
+    server.did_change_watched_file(config, FileChangeType::Changed);
+    let malformed = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(malformed, @r#"
+    {
+      "uri": "file://<temp_dir>/src/ty.toml",
+      "diagnostics": [
+        {
+          "range": {
+            "start": {
+              "line": 0,
+              "character": 12
+            },
+            "end": {
+              "line": 0,
+              "character": 12
+            }
+          },
+          "severity": 1,
+          "code": "invalid-configuration",
+          "source": "ty",
+          "message": "Failed to reload settings: unclosed table, expected `]`\n\ninfo: ty is still using the previous settings"
+        }
+      ]
+    }
+    "#);
+
+    server.write_file(config, "")?;
+    server.did_change_watched_file(config, FileChangeType::Changed);
+    let cleared = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(cleared, @r#"
+    {
+      "uri": "file://<temp_dir>/src/ty.toml",
+      "diagnostics": []
+    }
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn no_settings_diagnostics_at_startup_when_diagnostics_are_off() -> Result<()> {
     let pyproject = dedent(

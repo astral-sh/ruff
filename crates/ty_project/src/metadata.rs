@@ -1,10 +1,11 @@
 use compact_str::CompactString;
 use configuration_file::{ConfigurationFile, ConfigurationFileError};
-use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
+use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, Severity, Span};
 use ruff_db::files::{FileRootKind, FileSource, system_path_to_file};
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_ranged_value::{RangedValue, ValueSource};
+use ruff_text_size::{TextRange, TextSize};
 use std::sync::Arc;
 use thiserror::Error;
 use ty_combine::Combine;
@@ -93,12 +94,7 @@ impl ProjectMetadata {
     ) -> Result<Self, ProjectMetadataError> {
         tracing::debug!("Using overridden configuration file at '{path}'");
 
-        let config_file = ConfigurationFile::from_path(path.clone(), system).map_err(|error| {
-            ProjectMetadataError::ConfigurationFileError {
-                source: Box::new(error),
-                path: path.clone(),
-            }
-        })?;
+        let config_file = ConfigurationFile::from_path(path.clone(), system)?;
 
         let options = config_file.into_options();
 
@@ -279,6 +275,20 @@ impl ProjectMetadata {
             None
         };
 
+        // Like TOML parse errors, this error refers to the file we just parsed. It never
+        // uses a range from the previous project metadata.
+        let requires_python_range = pyproject
+            .as_ref()
+            .and_then(|pyproject| pyproject.project.as_ref())
+            .and_then(|project| project.requires_python.as_ref())
+            .and_then(RangedValue::unverified_range);
+        let invalid_requires_python =
+            |source| ProjectMetadataError::InvalidRequiresPythonConstraint {
+                source,
+                path: pyproject_path.clone(),
+                range: requires_python_range,
+            };
+
         // A `ty.toml` takes precedence over a `pyproject.toml`.
         let ty_toml_path = project_root.join("ty.toml");
         if let Ok((source, ty_str)) = FileSource::read(system, &ty_toml_path) {
@@ -311,12 +321,7 @@ impl ProjectMetadata {
                     .and_then(|pyproject| pyproject.project.as_ref()),
                 &FallibleStrategy,
             )
-            .map_err(|source| {
-                ProjectMetadataError::InvalidRequiresPythonConstraint {
-                    source,
-                    path: pyproject_path,
-                }
-            })?;
+            .map_err(invalid_requires_python)?;
 
             metadata.configuration_source = ConfigurationSource::Ty;
             return Ok(Some(metadata));
@@ -327,12 +332,7 @@ impl ProjectMetadata {
         };
 
         let metadata = ProjectMetadata::from_pyproject(pyproject, project_root.to_path_buf())
-            .map_err(
-                |source| ProjectMetadataError::InvalidRequiresPythonConstraint {
-                    source,
-                    path: pyproject_path,
-                },
-            )?;
+            .map_err(invalid_requires_python)?;
 
         Ok(Some(metadata))
     }
@@ -352,13 +352,7 @@ impl ProjectMetadata {
 
         metadata.apply_uv_workspace(system, workspace)?;
         let mut metadata = metadata.with_applied_options_from(self);
-        if let Err(error) = metadata.apply_configuration_files(system) {
-            let error = anyhow::Error::new(error);
-            tracing::error!(
-                "Failed to apply configuration files, \
-                 continuing without applying them: {error:#}"
-            );
-        }
+        metadata.apply_configuration_files(system)?;
         Ok(metadata)
     }
 
@@ -654,13 +648,66 @@ pub enum ProjectMetadataError {
     InvalidRequiresPythonConstraint {
         source: ResolveRequiresPythonError,
         path: SystemPathBuf,
+        range: Option<TextRange>,
     },
 
-    #[error("Error loading configuration file at {path}")]
-    ConfigurationFileError {
-        source: Box<ConfigurationFileError>,
-        path: SystemPathBuf,
-    },
+    #[error("Error loading configuration file at {}", .0.path())]
+    ConfigurationFileError(#[from] ConfigurationFileError),
+}
+
+impl ProjectMetadataError {
+    /// Report the failure against the file being reloaded, whose contents may no longer
+    /// match any of the ranges in the project's retained metadata.
+    pub(crate) fn reload_diagnostic(&self, db: &dyn Db) -> Diagnostic {
+        let (path, range, message) = match self {
+            Self::InvalidRequiresPythonConstraint {
+                source,
+                path,
+                range,
+            } => (
+                path,
+                *range,
+                format!("`requires-python` {}", source.message()),
+            ),
+            Self::NotADirectory(path) => (path, None, self.to_string()),
+            Self::InvalidPyProject { source, path } => {
+                let PyProjectError::TomlSyntax(error) = &**source;
+                (path, toml_error_range(error), error.message().to_owned())
+            }
+            Self::InvalidTyToml { source, path }
+            | Self::ConfigurationFileError(ConfigurationFileError::InvalidTyToml {
+                source,
+                path,
+            }) => {
+                let TyTomlError::TomlSyntax(error) = &**source;
+                (path, toml_error_range(error), error.message().to_owned())
+            }
+            Self::ConfigurationFileError(ConfigurationFileError::FileReadError {
+                source,
+                path,
+            }) => (path, None, source.to_string()),
+        };
+        let mut diagnostic = Diagnostic::new(
+            DiagnosticId::InvalidConfiguration,
+            Severity::Error,
+            format!("Failed to reload settings: {message}"),
+        );
+        if let Ok(file) = system_path_to_file(db, path) {
+            diagnostic.annotate(Annotation::primary(
+                Span::from(file).with_optional_range(range),
+            ));
+        }
+        diagnostic.info("ty is still using the previous settings");
+        diagnostic
+    }
+}
+
+fn toml_error_range(error: &toml::de::Error) -> Option<TextRange> {
+    let span = error.span()?;
+    Some(TextRange::new(
+        TextSize::try_from(span.start).ok()?,
+        TextSize::try_from(span.end).ok()?,
+    ))
 }
 
 #[cfg(test)]

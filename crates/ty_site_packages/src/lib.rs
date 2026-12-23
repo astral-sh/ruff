@@ -1321,6 +1321,17 @@ impl std::error::Error for SitePackagesDiscoveryError {
 
 impl std::fmt::Display for SitePackagesDiscoveryError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.fmt_message(f, true)
+    }
+}
+
+impl SitePackagesDiscoveryError {
+    /// Return the error without a snippet for diagnostics that render their own annotations.
+    pub fn concise_message(&self) -> String {
+        fmt::from_fn(|f| self.fmt_message(f, false)).to_string()
+    }
+
+    fn fmt_message(&self, f: &mut fmt::Formatter<'_>, show_source: bool) -> fmt::Result {
         match self {
             Self::CanonicalizationError(given_path, origin, _, system) => display_error(
                 f,
@@ -1328,7 +1339,7 @@ impl std::fmt::Display for SitePackagesDiscoveryError {
                 given_path,
                 "Failed to canonicalize",
                 None,
-                &**system,
+                show_source.then_some(&**system),
             ),
             Self::PathNotExecutableOrDirectory(path, origin, _, system) => {
                 let thing = if origin.must_point_directly_to_sys_prefix() {
@@ -1342,7 +1353,7 @@ impl std::fmt::Display for SitePackagesDiscoveryError {
                     path,
                     &format!("Invalid {origin}"),
                     Some(&format!("does not point to a {thing}")),
-                    &**system,
+                    show_source.then_some(&**system),
                 )
             }
             Self::NoPyvenvCfgFile(SysPrefixPath { inner, origin }, _, system) => display_error(
@@ -1351,7 +1362,7 @@ impl std::fmt::Display for SitePackagesDiscoveryError {
                 inner,
                 &format!("Invalid {origin}"),
                 Some("points to a broken venv with no pyvenv.cfg file"),
-                &**system,
+                show_source.then_some(&**system),
             ),
             Self::PyvenvCfgParseError(path, kind) => {
                 write!(
@@ -1367,7 +1378,7 @@ impl std::fmt::Display for SitePackagesDiscoveryError {
                     "Failed to iterate over the contents \
                     of the `lib`/`lib64` directories of the Python installation",
                     None,
-                    &**system,
+                    show_source.then_some(&**system),
                 )
             }
             Self::NoSitePackagesDirFound(SysPrefixPath { inner, origin }, system) => display_error(
@@ -1379,7 +1390,7 @@ impl std::fmt::Display for SitePackagesDiscoveryError {
                     "Could not find a `site-packages` directory for this Python \
                     installation/executable",
                 ),
-                &**system,
+                show_source.then_some(&**system),
             ),
         }
     }
@@ -1412,7 +1423,7 @@ impl std::fmt::Display for StdlibDiscoveryError {
                     "Failed to iterate over the contents \
                     of the `lib` directory of the Python installation",
                     None,
-                    &**system,
+                    Some(&**system),
                 )
             }
             Self::NoStdlibFound(SysPrefixPath { inner, origin }, system) => display_error(
@@ -1421,7 +1432,7 @@ impl std::fmt::Display for StdlibDiscoveryError {
                 inner,
                 &format!("Invalid {origin}"),
                 Some("Could not find a stdlib directory for this Python installation/executable"),
-                &**system,
+                Some(&**system),
             ),
         }
     }
@@ -1433,7 +1444,7 @@ fn display_error(
     given_path: &SystemPath,
     primary_message: &str,
     secondary_message: Option<&str>,
-    system: &dyn System,
+    system: Option<&dyn System>,
 ) -> std::fmt::Result {
     let fallback: &mut dyn FnMut() -> std::fmt::Result = &mut || {
         f.write_str(primary_message)?;
@@ -1445,8 +1456,8 @@ fn display_error(
         Ok(())
     };
 
-    let SysPrefixPathOrigin::ConfigFileSetting(config_file, Some(setting_range)) =
-        sys_prefix_origin
+    let (Some(system), SysPrefixPathOrigin::ConfigFileSetting(config_file, Some(setting_range))) =
+        (system, sys_prefix_origin)
     else {
         return fallback();
     };

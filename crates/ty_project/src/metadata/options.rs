@@ -35,7 +35,7 @@ use strum::IntoEnumIterator;
 use thiserror::Error;
 use ty_combine::Combine;
 use ty_module_resolver::{
-    ModuleGlobError, ModuleGlobSet, ModuleGlobSetBuilder, SearchPathSettings,
+    ModuleGlobError, ModuleGlobSet, ModuleGlobSetBuilder, SearchPathError, SearchPathSettings,
     SearchPathSettingsError, SearchPaths,
 };
 use ty_python_core::platform::PythonPlatform;
@@ -2486,39 +2486,87 @@ pub enum ToProgramSettingsError {
 }
 
 impl ToProgramSettingsError {
+    pub(crate) fn reload_diagnostic(
+        &self,
+        db: &dyn Db,
+        options: &super::MergedOptions<'_>,
+    ) -> OptionDiagnostic {
+        let annotation = self
+            .setting_source(
+                db,
+                options.options(),
+                OptionsContext::Project(options.metadata.root()),
+            )
+            .map(Annotation::primary);
+        let mut diagnostic = OptionDiagnostic::new(
+            DiagnosticId::InvalidConfiguration,
+            self.message(),
+            Severity::Error,
+        )
+        .with_annotation(annotation);
+        if let Some(hint) = self.hint() {
+            diagnostic = diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Info, hint));
+        }
+        diagnostic.sub(SubDiagnostic::new(
+            SubDiagnosticSeverity::Info,
+            "ty is still using the previous Python environment and search paths",
+        ))
+    }
+
     /// Returns the program-settings error without its optional diagnostic detail.
     pub(crate) fn message(&self) -> String {
-        self.to_string()
+        match self {
+            Self::PythonEnvironment(error) => error.concise_message(),
+            _ => self.to_string(),
+        }
     }
 
     /// Returns details for failures whose message only identifies the failed operation.
     pub(crate) fn hint(&self) -> Option<String> {
         match self {
             Self::PythonEnvironmentDiscovery(error) | Self::SitePackagesDiscovery(error) => {
-                Some(error.to_string())
+                Some(error.concise_message())
             }
             Self::PythonEnvironment(_) | Self::SearchPaths(_) => None,
         }
     }
 
-    pub(crate) fn setting_source(&self, db: &dyn Db, options: &Options) -> Option<Span> {
+    /// Locate the setting that failed to resolve, if it came from a file.
+    pub(crate) fn setting_source(
+        &self,
+        db: &dyn Db,
+        options: &Options,
+        context: OptionsContext<'_>,
+    ) -> Option<Span> {
         let environment = options.environment.as_ref()?;
 
-        match self {
-            Self::PythonEnvironment(_) | Self::SitePackagesDiscovery(_) => environment
-                .python
-                .as_ref()
-                .and_then(|setting| setting.span(db)),
-            Self::SearchPaths(
-                SearchPathSettingsError::FailedToReadVersionsFile { .. }
-                | SearchPathSettingsError::VersionsParseError(_),
-            ) => environment
-                .typeshed
-                .as_ref()
-                .and_then(|setting| setting.span(db)),
-            Self::PythonEnvironmentDiscovery(_)
-            | Self::SearchPaths(SearchPathSettingsError::InvalidSearchPath(_)) => None,
-        }
+        let setting = match self {
+            Self::PythonEnvironment(_) | Self::SitePackagesDiscovery(_) => {
+                environment.python.as_ref()?
+            }
+            Self::SearchPaths(error) => match error {
+                SearchPathSettingsError::InvalidSearchPath(SearchPathError::NotADirectory(
+                    path,
+                )) => {
+                    let root = context.configuration_root();
+                    environment
+                        .extra_paths
+                        .iter()
+                        .flatten()
+                        .chain(environment.root.iter().flatten())
+                        .find(|setting| setting.absolute(root, db.system()) == *path)?
+                }
+                SearchPathSettingsError::InvalidSearchPath(
+                    SearchPathError::NoStdlibSubdirectory(_),
+                )
+                | SearchPathSettingsError::FailedToReadVersionsFile { .. }
+                | SearchPathSettingsError::VersionsParseError(_) => {
+                    environment.typeshed.as_ref()?
+                }
+            },
+            Self::PythonEnvironmentDiscovery(_) => return None,
+        };
+        setting.span(db)
     }
 }
 

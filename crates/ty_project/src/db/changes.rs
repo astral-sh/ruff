@@ -1,7 +1,9 @@
 use crate::db::{Db, ProjectDatabase};
 use crate::script::script_tag;
 use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
-use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
+use crate::{
+    GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, SettingsDiagnostics, UvWorkspace,
+};
 use std::collections::BTreeSet;
 
 use crate::walk::{ProjectFilesWalker, create_walker_builder};
@@ -388,7 +390,7 @@ impl ProjectDatabase {
                 Ok(metadata) if metadata.project_uses_uv() => {
                     // The old settings remain in use until uv finishes rediscovery.
                     if configuration_changed {
-                        project.clear_settings_diagnostics(self);
+                        project.update_settings_diagnostics(self, SettingsDiagnostics::Pending);
                     }
                     result.project_sync_path = Some(path.to_path_buf());
                 }
@@ -407,9 +409,7 @@ impl ProjectDatabase {
                     }
                 }
                 Err(error) => {
-                    // Keep the last usable settings and clear their diagnostics because the
-                    // ranges refer to the previous contents of the configuration file.
-                    project.clear_settings_diagnostics(self);
+                    project.report_reload_error(self, &error);
                     let error = anyhow::Error::new(error);
                     tracing::error!(
                         "Failed to load project, keeping old project configuration: {error:#}"
@@ -456,7 +456,10 @@ impl ProjectDatabase {
                             .into_iter()
                             .map(|diagnostic| diagnostic.into_diagnostic(self)),
                     );
-                    project.update_settings_diagnostics(self, settings_diagnostics);
+                    project.update_settings_diagnostics(
+                        self,
+                        SettingsDiagnostics::Resolved(settings_diagnostics),
+                    );
                 }
                 Err(error) => {
                     tracing::error!("Failed to resolve program settings: {error}");

@@ -1006,6 +1006,9 @@ pub enum DiagnosticId {
     /// A PEP 723 script contains invalid metadata or configuration.
     InvalidScriptMetadata,
 
+    /// The project configuration could not be loaded.
+    InvalidConfiguration,
+
     /// The project manager could not provide the Python environment or dependency metadata.
     ProjectManager,
 
@@ -1142,6 +1145,7 @@ impl DiagnosticId {
             DiagnosticId::RenamedRule => "renamed-rule",
             DiagnosticId::InvalidGlob => "invalid-glob",
             DiagnosticId::InvalidScriptMetadata => "invalid-script-metadata",
+            DiagnosticId::InvalidConfiguration => "invalid-configuration",
             DiagnosticId::ProjectManager => "project-manager",
             DiagnosticId::EmptyInclude => "empty-include",
             DiagnosticId::UnnecessaryOverridesSection => "unnecessary-overrides-section",
