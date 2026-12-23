@@ -845,7 +845,6 @@ impl<'src> Parser<'src> {
 
                     seen_keyword_unpacking = true;
                 } else {
-                    let start = parser.node_start();
                     let mut parsed_expr = parser
                         .parse_named_expression_or_higher(ExpressionContext::starred_conditional());
 
@@ -862,7 +861,7 @@ impl<'src> Parser<'src> {
 
                             parsed_expr = Expr::Generator(parser.parse_generator_expression(
                                 parsed_expr.expr,
-                                start,
+                                argument_start,
                                 Parenthesized::No,
                             ))
                             .into();
@@ -879,9 +878,9 @@ impl<'src> Parser<'src> {
                         }
                     }
 
-                    let arg_range = parser.node_range(start);
-                    if parser.eat(TokenKind::Equal) {
+                    if parser.at(TokenKind::Equal) {
                         seen_keyword_argument = true;
+                        let mut keyword_start = argument_start;
                         let arg = if let ParsedExpr {
                             expr: Expr::Name(ident_expr),
                             is_parenthesized,
@@ -900,7 +899,7 @@ impl<'src> Parser<'src> {
                             if is_parenthesized {
                                 parser.add_unsupported_syntax_error(
                                     UnsupportedSyntaxErrorKind::ParenthesizedKeywordArgumentName,
-                                    arg_range,
+                                    parser.node_range(argument_start),
                                 );
                             }
 
@@ -910,26 +909,28 @@ impl<'src> Parser<'src> {
                                 node_index: AtomicNodeIndex::NONE,
                             }
                         } else {
-                            // TODO(dhruvmanila): Parser shouldn't drop the `parsed_expr` if it's
-                            // not a name expression. We could add the expression into `args` but
-                            // that means the error is a missing comma instead.
                             parser.add_error(
                                 ParseErrorType::OtherError("Expected a parameter name".to_string()),
                                 &parsed_expr,
                             );
+
+                            // Recover `call(x + y = 1)` as `call(x + y, <missing> = 1)`.
+                            parser.expr_scratch.push(parsed_expr.expr);
+                            keyword_start = parser.node_start();
                             ast::Identifier {
                                 id: Name::empty(),
-                                range: parsed_expr.range(),
+                                range: TextRange::empty(keyword_start),
                                 node_index: AtomicNodeIndex::NONE,
                             }
                         };
 
+                        parser.bump(TokenKind::Equal);
                         let value = parser.parse_conditional_expression_or_higher();
 
                         parser.keyword_scratch.push(ast::Keyword {
                             arg: Some(arg),
                             value: value.expr,
-                            range: parser.node_range(argument_start),
+                            range: parser.node_range(keyword_start),
                             node_index: AtomicNodeIndex::NONE,
                         });
                     } else {
