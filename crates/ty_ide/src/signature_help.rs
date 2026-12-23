@@ -181,24 +181,9 @@ fn get_call_expr<'ast>(
     };
 
     // Determine which argument corresponds to the current cursor location.
-    let current_arg_index = get_argument_index(call_expr, offset);
+    let current_arg_index = call_expr.arguments.index_at_offset(offset);
 
     Some((call_expr, current_arg_index))
-}
-
-/// Determine which argument is associated with the specified offset.
-/// Returns zero if not within any argument.
-fn get_argument_index(call_expr: &ast::ExprCall, offset: TextSize) -> usize {
-    let mut current_arg = 0;
-
-    for (i, arg) in call_expr.arguments.iter_source_order().enumerate() {
-        if offset <= arg.end() {
-            return i;
-        }
-        current_arg = i + 1;
-    }
-
-    current_arg
 }
 
 /// Create signature details from `CallSignatureDetails`.

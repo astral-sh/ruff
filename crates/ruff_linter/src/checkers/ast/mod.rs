@@ -3037,10 +3037,11 @@ impl<'a> Checker<'a> {
             self.semantic.flags |= SemanticModelFlags::DEFERRED_CLASS_BASE;
             // A forward base may only now identify this class as a `TypedDict`.
             if let Stmt::ClassDef(class_def) = self.semantic.current_statement()
-                && class_def.keywords().any(|keyword| {
-                    keyword.arg.as_ref().is_some_and(|arg| arg == "extra_items")
-                        && keyword.value.range() == expr.range()
-                })
+                && let Some(arguments) = &class_def.arguments
+                && let Some(item) = arguments.items.get(arguments.index_at_offset(expr.end()))
+                && let Some(keyword) = item.as_keyword()
+                && keyword.arg.as_deref() == Some("extra_items")
+                && keyword.value.range() == expr.range()
                 && self.is_typed_dict(class_def)
             {
                 self.visit_type_definition(expr);

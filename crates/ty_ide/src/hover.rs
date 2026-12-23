@@ -266,7 +266,7 @@ fn keyword_argument_hover_contents<'db>(
 
     let name = keyword.arg.as_ref()?.as_str();
     let signature = resolved_call_signature(model, call_expression)?;
-    let argument_index = call_expression.arguments.keyword_position(keyword)?;
+    let argument_index = call_expression.arguments.index_at_offset(keyword.end());
     let argument_mapping = signature
         .argument_to_parameter_mapping
         .get(argument_index)?;

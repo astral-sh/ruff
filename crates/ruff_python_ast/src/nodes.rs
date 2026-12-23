@@ -3810,6 +3810,7 @@ pub enum Argument {
 }
 
 impl Argument {
+    /// Returns the positional expression, including the `*` in `*args`.
     pub fn as_positional(&self) -> Option<&Expr> {
         match self {
             Self::Positional(expr) => Some(expr),
@@ -3817,6 +3818,7 @@ impl Argument {
         }
     }
 
+    /// Returns the keyword argument, including `**kwargs`.
     pub fn as_keyword(&self) -> Option<&Keyword> {
         match self {
             Self::Keyword(keyword) => Some(keyword),
@@ -3824,6 +3826,7 @@ impl Argument {
         }
     }
 
+    /// Borrows the expression or keyword stored in this argument.
     pub fn as_ref(&self) -> ArgOrKeyword<'_> {
         match self {
             Self::Positional(expr) => ArgOrKeyword::Arg(expr),
@@ -3891,8 +3894,8 @@ impl Ranged for ArgOrKeyword<'_> {
 }
 
 impl Arguments {
-    /// Return the `N` positional arguments if the call has exactly that shape.
-    /// A starred argument counts as positional.
+    /// Returns the positional expressions if there are exactly `N` and no keywords.
+    /// Each starred argument counts as one expression, so `f(a, *items)` matches `N = 2`.
     pub fn as_positional_array<const N: usize>(&self) -> Option<[&Expr; N]> {
         if self.len() != N {
             return None;
@@ -3900,7 +3903,7 @@ impl Arguments {
         itertools::Itertools::collect_array(self.items.iter().map_while(Argument::as_positional))
     }
 
-    /// Return the argument if the call contains exactly one positional argument and no keywords.
+    /// Returns the only argument if it is positional. This includes `f(*items)`.
     pub fn as_single_positional(&self) -> Option<&Expr> {
         let [Argument::Positional(arg)] = self.items.as_slice() else {
             return None;
@@ -3908,21 +3911,46 @@ impl Arguments {
         Some(arg)
     }
 
-    /// Positional arguments, including iterable unpacking.
+    /// Returns the first positional expression, including a starred argument.
+    ///
+    /// In `f(key=value, *items)` this returns `*items`. Use [`Self::find_positional`]
+    /// to look up a value at a known position instead.
+    pub fn first_positional(&self) -> Option<&Expr> {
+        self.args().next()
+    }
+
+    /// Iterates over the positional arguments, including `*args`, in source order.
     pub fn args(&self) -> impl DoubleEndedIterator<Item = &Expr> + FusedIterator + Clone {
         self.items.iter().filter_map(Argument::as_positional)
     }
 
-    /// Keyword arguments, including mapping unpacking.
+    /// Iterates over the keyword arguments, including `**kwargs`, in source order.
     pub fn keywords(&self) -> impl DoubleEndedIterator<Item = &Keyword> + FusedIterator + Clone {
         self.items.iter().filter_map(Argument::as_keyword)
     }
 
-    /// Returns the index of this keyword in the written argument list.
-    pub fn keyword_position(&self, keyword: &Keyword) -> Option<usize> {
-        self.items.iter().position(
-            |item| matches!(item, Argument::Keyword(candidate) if std::ptr::eq(candidate, keyword)),
-        )
+    /// Returns whether the call contains a named argument or a `**` unpacking.
+    pub fn any_keywords(&self) -> bool {
+        self.keywords().next().is_some()
+    }
+
+    /// Returns whether the call unpacks an iterable (`*args`) or a mapping (`**kwargs`).
+    pub fn any_unpacking(&self) -> bool {
+        self.iter_source_order().any(ArgOrKeyword::is_variadic)
+    }
+
+    /// Returns whether the call unpacks a mapping (`**kwargs`).
+    pub fn any_keyword_unpacking(&self) -> bool {
+        self.keywords().any(Keyword::is_variadic)
+    }
+
+    /// Returns the index of the first argument whose end is at or after `offset`.
+    ///
+    /// In `f(a, key=b, *items)`, both the space before `key` and the value `b`
+    /// select argument 1. An offset past `*items` returns [`Self::len`].
+    pub fn index_at_offset(&self, offset: TextSize) -> usize {
+        self.items
+            .partition_point(|item| item.as_ref().end() < offset)
     }
 
     /// Return the number of positional and keyword arguments.
@@ -3943,7 +3971,8 @@ impl Arguments {
         })
     }
 
-    /// Look up the first explicit keyword for each requested name.
+    /// Returns the first explicit keyword for each requested name, in the requested order.
+    /// Keys supplied by `**kwargs` are ignored.
     pub fn find_keywords<const N: usize>(&self, names: [&str; N]) -> [Option<&Keyword>; N] {
         let mut values = [None; N];
         if N == 0 {
@@ -3968,7 +3997,10 @@ impl Arguments {
         values
     }
 
-    /// Return the positional argument at the given index, or `None` if no such argument exists.
+    /// Returns the value at the given zero-based position, if known.
+    ///
+    /// In `f(a, *items, b)`, only position zero is known. The number of values
+    /// supplied by `*items` determines the position of `b`.
     pub fn find_positional(&self, position: usize) -> Option<&Expr> {
         self.args()
             .take_while(|expr| !expr.is_starred_expr())
@@ -3982,8 +4014,8 @@ impl Arguments {
         self.find_argument(name, position).map(ArgOrKeyword::value)
     }
 
-    /// Look up the first `N` parameters by position or keyword. An explicit
-    /// keyword takes precedence over a positional value, just like `find_argument`.
+    /// Looks up each name at its corresponding position in a single pass.
+    /// Each result is equivalent to [`Self::find_argument_value`] with `names[i]` and `i`.
     pub fn find_argument_values<const N: usize>(&self, names: [&str; N]) -> [Option<&Expr>; N] {
         let mut values = [None; N];
         let mut from_keyword = [false; N];
@@ -4014,9 +4046,8 @@ impl Arguments {
         values
     }
 
-    /// Return the argument with the given name or at the given position, or `None` if no such
-    /// argument exists. Used to retrieve arguments that can be provided _either_ as keyword or
-    /// positional arguments.
+    /// Returns the first explicit keyword with the given name, falling back to
+    /// [`Self::find_positional`] if the keyword is absent.
     pub fn find_argument(&self, name: &str, position: usize) -> Option<ArgOrKeyword<'_>> {
         let mut position = Some(position);
         let mut positional = None;
@@ -4054,7 +4085,7 @@ impl Arguments {
     ///
     /// f(*args, a=2, *args2, **kwargs)
     /// ```
-    /// where `*args` and `args2` are `args` while `a=1` and `kwargs` are `keywords`.
+    /// Here `*args` and `*args2` are positional arguments, while `a=2` and `**kwargs` are keywords.
     ///
     /// Python evaluates positional arguments before keyword arguments, even when a starred
     /// argument appears after a keyword. See [`Self::for_each_in_evaluation_order`].
@@ -4066,6 +4097,25 @@ impl Arguments {
     }
 
     /// Visits positional arguments (including starred arguments) before keywords.
+    ///
+    /// ```python
+    /// def f(*args, **kwargs):
+    ///     pass
+    ///
+    /// def g(x):
+    ///     print(x)
+    ///     return x
+    ///
+    ///
+    /// f(*g([1]), a=g(2), *g([3]), **g({"4": 5}))
+    /// ```
+    /// Output:
+    /// ```text
+    /// [1]
+    /// [3]
+    /// 2
+    /// {'4': 5}
+    /// ```
     pub fn for_each_in_evaluation_order<'a>(&'a self, mut visit: impl FnMut(ArgOrKeyword<'a>)) {
         let mut items = self.iter_source_order();
         // In f(a, key=b, *c), only the suffix after key=b can contain positional
@@ -4089,14 +4139,17 @@ impl Arguments {
         }
     }
 
+    /// Returns the range between the opening and closing parentheses.
     pub fn inner_range(&self) -> TextRange {
         TextRange::new(self.l_paren_range().end(), self.r_paren_range().start())
     }
 
+    /// Returns the range of the opening parenthesis.
     pub fn l_paren_range(&self) -> TextRange {
         TextRange::at(self.start(), '('.text_len())
     }
 
+    /// Returns the range of the closing parenthesis.
     pub fn r_paren_range(&self) -> TextRange {
         TextRange::new(self.end() - ')'.text_len(), self.end())
     }

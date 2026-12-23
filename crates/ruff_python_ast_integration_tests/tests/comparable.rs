@@ -68,6 +68,22 @@ fn call_arguments() -> Result<(), ParseError> {
 }
 
 #[test]
+fn class_arguments() -> Result<(), ParseError> {
+    let absent = parse_module("class C: pass")?;
+    let empty = parse_module("class C(): pass")?;
+    let base = parse_module("class C(B): pass")?;
+
+    let absent = ComparableStmt::from(&absent.suite()[0]);
+    let empty = ComparableStmt::from(&empty.suite()[0]);
+    assert_eq!(absent, empty);
+    assert_ne!(absent, ComparableStmt::from(&base.suite()[0]));
+
+    let hasher = RandomState::new();
+    assert_eq!(hasher.hash_one(absent), hasher.hash_one(empty));
+    Ok(())
+}
+
+#[test]
 fn lambda_parameter_roles() -> Result<(), ParseError> {
     assert_noncomparable("lambda x: x", "lambda x, /: x")?;
     assert_noncomparable("lambda x: x", "lambda *, x: x")
