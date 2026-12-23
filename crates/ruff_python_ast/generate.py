@@ -481,7 +481,7 @@ def child_sources(
             result.append(
                 (
                     "list",
-                    f"{view}.format_spec().map_or(&[][..], |spec| spec.elements().words())",
+                    f"{view}.format_spec().map(|spec| spec.elements().words()).unwrap_or_default()",
                 )
             )
         elif (

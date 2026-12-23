@@ -495,7 +495,8 @@ impl super::Ast {
                 )),
                 node.retype::<crate::InterpolatedElement>()
                     .format_spec()
-                    .map_or(&[][..], |spec| spec.elements().words()),
+                    .map(|spec| spec.elements().words())
+                    .unwrap_or_default(),
                 None,
             ),
             NodeKind::ElifElseClause => Children::sequence(
@@ -980,7 +981,8 @@ impl super::Ast {
                 stack.push_list(
                     node.retype::<crate::InterpolatedElement>()
                         .format_spec()
-                        .map_or(&[][..], |spec| spec.elements().words()),
+                        .map(|spec| spec.elements().words())
+                        .unwrap_or_default(),
                 );
                 split_words(record.inline_word::<0, 4>())[0]
             }

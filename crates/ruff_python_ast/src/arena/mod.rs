@@ -4,9 +4,10 @@
 //! handle's fields. Growing the backing vectors does not invalidate handles.
 //!
 //! The builder validates each child slot, child list and interned name before
-//! appending the parent row. A child precedes its parent, and each list already
-//! occupies a slice of the extra-data arena. A rewind restores lengths saved
-//! together by this builder, so these references stay valid in the retained rows.
+//! appending the parent row. A child precedes its parent. A one-word list stores
+//! the word inline and longer lists occupy slices of the extra-data arena.
+//! A rewind restores lengths saved together by this builder, so these references
+//! stay valid in the retained rows.
 //! Typed getters can rely on those checks for the lifetime of a shared AST borrow.
 //! When borrowing a concrete node from an external handle, we check the slot and
 //! its kind before interpreting the row as that layout.
@@ -62,7 +63,7 @@ pub type NodeList<'a, T> = List<'a, AstNodeId<T>>;
 pub type Suite<'a> = NodeList<'a, crate::kind::Stmt>;
 /// Literal text and interpolation fields in an f-string or t-string.
 pub type InterpolatedStringElements<'a> = NodeList<'a, crate::kind::InterpolatedStringElement>;
-use list::Interval;
+use list::{Interval, ListWords};
 use row::Row;
 use scalar::Word;
 
@@ -614,8 +615,7 @@ impl RowKeys {
     }
 }
 
-/// Each syntax node occupies one row. Variable-length fields live in the side tables.
-/// Variable-length fields and fields that do not fit inline refer to the extra-data arena.
+/// Each syntax node occupies one row. Fields that do not fit inline refer to the side tables.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 // Resolving a child ID loads the row pointer from `nodes`. Keep `nodes` first
@@ -712,23 +712,22 @@ impl Ast {
     }
 
     #[inline]
-    fn list_words(&self, word: u64) -> &[u32] {
-        self.extra
-            .get(Interval::decode(word).indices())
-            .unwrap_or_else(|| invalid_child())
+    fn list_words(&self, word: u64) -> ListWords<'_> {
+        Interval::decode(word).list_words(&self.extra)
     }
 
     /// Checks a list of required child slots.
     ///
     /// # Safety-usable invariant
     ///
-    /// On return the interval lies in `extra` and every slot is nonzero and in
-    /// bounds. Decoding a concrete node checks its kind separately.
+    /// Every slot is nonzero and in bounds, and any out-of-line interval lies
+    /// in `extra`. Decoding a concrete node checks its kind separately.
     #[inline]
     fn validate_list(&self, word: u64) {
         let items = self.list_words(word);
         let len = self.nodes.len();
         if items
+            .as_slice()
             .iter()
             .any(|&slot| !(1..len).contains(&(slot as usize)))
         {
@@ -745,7 +744,8 @@ impl Ast {
     /// in-bounds slots. Only keys may be absent (slot zero), as in `{**mapping}`.
     #[inline]
     fn validate_dict_items(&self, word: u64) {
-        let (pairs, remainder) = self.list_words(word).as_chunks::<2>();
+        let items = self.list_words(word);
+        let (pairs, remainder) = items.as_slice().as_chunks::<2>();
         let len = self.nodes.len();
         if !remainder.is_empty()
             || pairs
@@ -1133,8 +1133,16 @@ impl Builder {
 
     #[inline]
     pub fn list<I: ListItem>(&mut self, items: impl IntoIterator<Item = I>) -> ListId<I::Element> {
+        let mut words = items.into_iter().map(ListItem::word);
+        let Some(first) = words.next() else {
+            return ListId::default();
+        };
+        let Some(second) = words.next() else {
+            return ListId::new(Interval::singleton(first));
+        };
         let start = self.ast.extra.len();
-        self.ast.extra.extend(items.into_iter().map(ListItem::word));
+        self.ast.extra.extend([first, second]);
+        self.ast.extra.extend(words);
         let len = self.ast.extra.len() - start;
         ListId::new(Interval::new(start, len))
     }
@@ -1185,7 +1193,7 @@ impl Builder {
                 }
                 _ => return,
             };
-            for &child in &extra[Interval::decode(elements).indices()] {
+            for &child in Interval::decode(elements).list_words(extra).as_slice() {
                 set(rows, extra, child, context);
             }
         }
@@ -1209,7 +1217,7 @@ impl Builder {
     /// all spilled fields in `extra`. Each present child must be an existing
     /// nonzero slot in this arena. Single concrete child fields also require
     /// a matching kind. Lists check concrete kinds when decoding each element.
-    /// The caller must validate all node list intervals, their slots and all
+    /// The caller must validate all node list descriptors, their slots and all
     /// name IDs against this builder before publishing the row.
     #[inline]
     #[expect(unsafe_code)]
@@ -1297,7 +1305,7 @@ impl Builder {
     }
 
     fn join_string_literals(&mut self, word: u64) -> Interval {
-        // List::new checks the interval and every child slot before the parent stores them.
+        // List::new checks the descriptor and every child slot before the parent stores them.
         let parts = List::<AstNodeId<crate::kind::StringLiteral>>::new(&self.ast, word);
         let Some(first) = parts.first() else {
             return Interval::new(0, 0);
@@ -1402,6 +1410,9 @@ struct ListBuilder<'a> {
 impl ListBuilder<'_> {
     fn finish<E>(self) -> ListId<E> {
         let items = &self.builder.scratch[self.start..];
+        if let &[word] = items {
+            return ListId::new(Interval::singleton(word));
+        }
         let range = Interval::new(self.builder.ast.extra.len(), items.len());
         self.builder.ast.extra.extend_from_slice(items);
         ListId::new(range)
@@ -1743,7 +1754,7 @@ mod tests {
         let mut builder = Builder::default();
         let value = none(&mut builder);
         let checkpoint = builder.checkpoint();
-        let elts = builder.list([value]);
+        let elts = builder.list([value; 2]);
         builder.rewind(checkpoint);
 
         // The absent key in `{**value}` now occupies the old element's slot.
@@ -1761,14 +1772,14 @@ mod tests {
         let mut builder = Builder::default();
         let value = none(&mut builder);
         let checkpoint = builder.checkpoint();
-        let items = builder.dict_items([build::DictItem { key: None, value }; 2]);
+        let items = builder.dict_items([build::DictItem { key: None, value }; 3]);
         builder.rewind(checkpoint);
 
-        // The old pairs now read [value, 0, value, value]. A zero in the
-        // first value slot would end iteration before the second entry.
-        builder.list([value]);
+        // The old pairs now read [value, value, value, 0, value, value]. A zero
+        // in the second value slot would end iteration before the third entry.
+        builder.list([value; 3]);
         builder.dict_items([build::DictItem { key: None, value }]);
-        builder.list([value]);
+        builder.list([value; 2]);
         builder.add(build::ExprDict {
             range: TextRange::default(),
             items,
@@ -1780,7 +1791,7 @@ mod tests {
     fn reject_list_outside_local_arena() {
         let mut other = Builder::default();
         let item: BuildId<kind::Stmt> = statement(&mut other, "other").into();
-        let body = other.list([item]);
+        let body = other.list([item; 2]);
         Builder::default().add(build::ModModule {
             range: TextRange::default(),
             body,
@@ -1855,7 +1866,7 @@ mod tests {
         let mut builder = Builder::default();
         let retained = module(&mut builder, "kept");
         let local = builder.checkpoint();
-        // The foreign lengths would retain the module but delete its list and name.
+        // The foreign lengths would retain the module but delete its name.
         assert!(catch_unwind(AssertUnwindSafe(|| builder.rewind(foreign))).is_err());
         builder.rewind(local);
         assert_eq!(spelling(builder.get(retained)), "kept");

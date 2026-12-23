@@ -90,9 +90,11 @@ without touching its identifier or kind. Assigning a whole union member could ov
 kind with trailing padding. Compile-time checks verify every field's offset and that it ends
 before the kind. [Row implementation](src/arena/row.rs)
 
-Lists store a starting slot and an element count. A `NodeList<T>` reads a row ID from one
-four-byte word for each element and returns a `T::Borrowed` with the same tree borrow. A `Suite` is
-a `NodeList<kind::Stmt>`. An empty list consumes no element slots in the extra-data column.
+Lists store an offset and a count of four-byte words. When the count is one, the word itself
+occupies the offset field. For example, `x = y` stores the target ID in the assignment row,
+while `x = y = z` stores both target IDs in the extra-data column. Empty lists use no extra
+words. A `NodeList<T>` reads one row ID per element and returns a `T::Borrowed` with the same
+tree borrow. A `Suite` is a `NodeList<kind::Stmt>`.
 Call arguments and class pattern arguments store child IDs in source order. The child’s
 kind distinguishes a positional argument from a keyword. The full list has a stored length.
 Counting a filtered subset, such as the keyword arguments, visits the slots.
@@ -154,9 +156,9 @@ without repeating the bounds check. `Ast::view` checks the slot and kind when a 
 supplies an ID. [Builder invariants](src/arena/mod.rs)
 
 Nested lists of the same kind share a scratch buffer of four-byte slots. Each
-list records the buffer length on entry. When the list closes, the parser copies that suffix
-into the extra-data column and truncates the buffer to the recorded length. The enclosing list
-keeps its handles.
+list records the buffer length on entry. When the list closes, the builder stores a single
+word inline or copies a longer suffix into the extra-data column. Truncating the buffer to
+the recorded length preserves the enclosing list's handles.
 
 During error recovery, a pattern can occupy a position that requires an expression. The parser
 emits rows for the replacement syntax and reuses the handles of expressions the pattern already
@@ -188,8 +190,8 @@ The source-order visitor walks the stored list directly. The evaluation-order vi
 the positional arguments before the keywords in that list.
 
 `node.children()` yields the immediate children in forward source order. For a binary expression
-it borrows the two adjacent operand IDs from the row. For a module it borrows the statement IDs
-from the extra buffer. For nodes with a mix of child fields it opens each list as it reaches
+it borrows the two adjacent operand IDs from the row. For a module with multiple statements it
+borrows their IDs from the extra buffer. For nodes with a mix of fields it opens each list as it reaches
 that field. Calling `next()` takes one traversal step without counting or copying the remaining
 children.
 

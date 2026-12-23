@@ -5,7 +5,7 @@ use std::slice;
 
 use ruff_text_size::{Ranged, TextRange};
 
-use super::{Ast, AstNode, AstNodeId, Row, SyntaxNode};
+use super::{Ast, AstNode, AstNodeId, ListWords, Row, SyntaxNode};
 
 /// Skip absent keys in dictionary unpackings. Each absent key is followed by
 /// a value, so every nonempty suffix of a child list contains a real node.
@@ -22,25 +22,25 @@ pub struct Children<'a> {
 
 enum ChildSource<'a> {
     Empty,
-    Rows(slice::Iter<'a, u32>),
+    Rows(ListWords<'a>),
     #[cfg(target_endian = "big")]
     InlineWords(&'a [u32]),
     Sequence {
         first: Option<AstNodeId<crate::kind::Any>>,
-        rows: slice::Iter<'a, u32>,
+        rows: ListWords<'a>,
         last: Option<AstNodeId<crate::kind::Any>>,
     },
     Fields {
         row: &'a Row,
         unvisited: std::ops::Range<u8>,
-        rows: slice::Iter<'a, u32>,
+        rows: ListWords<'a>,
     },
 }
 
 /// A child field holds either a single node or a list of arena rows.
 pub(super) enum Field<'a> {
     One(Option<AstNodeId<crate::kind::Any>>),
-    Rows(&'a [u32]),
+    Rows(ListWords<'a>),
 }
 
 impl<'a> Children<'a> {
@@ -54,7 +54,8 @@ impl<'a> Children<'a> {
                 | ChildSource::Sequence { rows, .. }
                 | ChildSource::Fields { rows, .. } = &mut self.source
             {
-                let rest = mem::take(rows).as_slice();
+                let rest = mem::take(rows);
+                let rest = rest.as_slice();
                 // Siblings don't overlap. At a shared boundary, prefer the earlier
                 // statement for an empty range, just as a linear scan does.
                 if child.end() < range.end() {
@@ -85,7 +86,7 @@ impl<'a> Children<'a> {
     #[inline]
     pub(super) fn inline(ast: &'a Ast, words: &'a [u32]) -> Self {
         #[cfg(target_endian = "little")]
-        let source = ChildSource::Rows(words.iter());
+        let source = ChildSource::Rows(ListWords::Slice(words));
         #[cfg(target_endian = "big")]
         let source = ChildSource::InlineWords(words);
         Self { ast, source }
@@ -94,24 +95,20 @@ impl<'a> Children<'a> {
     pub(super) fn sequence(
         ast: &'a Ast,
         first: Option<AstNodeId<crate::kind::Any>>,
-        rows: &'a [u32],
+        rows: ListWords<'a>,
         last: Option<AstNodeId<crate::kind::Any>>,
     ) -> Self {
         Self {
             ast,
-            source: ChildSource::Sequence {
-                first,
-                rows: rows.iter(),
-                last,
-            },
+            source: ChildSource::Sequence { first, rows, last },
         }
     }
 
     #[inline]
-    pub(super) fn rows(ast: &'a Ast, rows: &'a [u32]) -> Self {
+    pub(super) fn rows(ast: &'a Ast, rows: ListWords<'a>) -> Self {
         Self {
             ast,
-            source: ChildSource::Rows(rows.iter()),
+            source: ChildSource::Rows(rows),
         }
     }
 
@@ -121,7 +118,7 @@ impl<'a> Children<'a> {
             source: ChildSource::Fields {
                 row: node.row,
                 unvisited: 0..count,
-                rows: slice::Iter::default(),
+                rows: ListWords::default(),
             },
         }
     }
@@ -134,28 +131,33 @@ impl<'a> Iterator for Children<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let handle = match &mut self.source {
             ChildSource::Empty => return None,
-            ChildSource::Rows(words) => AstNodeId::from_word(next_child(words)?),
+            ChildSource::Rows(words) => loop {
+                let word = words.pop_front()?;
+                if word != 0 {
+                    break AstNodeId::from_word(word);
+                }
+            },
             #[cfg(target_endian = "big")]
             ChildSource::InlineWords(words) => {
                 AstNodeId::from_word(u32::from_le(*words.split_off_first()?))
             }
             ChildSource::Sequence { first, rows, last } => first
                 .take()
-                .or_else(|| rows.next().copied().map(AstNodeId::from_word))
+                .or_else(|| rows.pop_front().map(AstNodeId::from_word))
                 .or_else(|| last.take())?,
             ChildSource::Fields {
                 row,
                 unvisited,
                 rows,
             } => loop {
-                if let Some(&word) = rows.next() {
+                if let Some(word) = rows.pop_front() {
                     break AstNodeId::from_word(word);
                 }
                 let parent = SyntaxNode { ast: self.ast, row };
                 match self.ast.child_field(parent, unvisited.next()?) {
                     Field::One(Some(handle)) => break handle,
                     Field::One(None) => {}
-                    Field::Rows(words) => *rows = words.iter(),
+                    Field::Rows(words) => *rows = words,
                 }
             },
         };
@@ -233,13 +235,18 @@ impl<'a> Pending<'a> {
     }
 
     #[inline]
-    pub(super) fn descend_list(&mut self, words: &'a [u32]) -> u32 {
-        let mut rows = words.iter();
-        let Some(first) = next_child(&mut rows) else {
-            return self.resume();
-        };
-        self.push_list(rows.as_slice());
-        first
+    pub(super) fn descend_list(&mut self, words: ListWords<'a>) -> u32 {
+        match words {
+            ListWords::Inline(word) => word,
+            ListWords::Slice(words) => {
+                let mut rows = words.iter();
+                let Some(first) = next_child(&mut rows) else {
+                    return self.resume();
+                };
+                self.push_list(ListWords::Slice(rows.as_slice()));
+                first
+            }
+        }
     }
 
     /// Returns the next stored child ID, or the reserved slot zero at the end of the walk.
@@ -269,11 +276,11 @@ impl<'a> Pending<'a> {
     }
 
     #[inline]
-    pub(super) fn push_list(&mut self, words: &'a [u32]) {
+    pub(super) fn push_list(&mut self, words: ListWords<'a>) {
         match words {
-            [] => {}
-            &[only] => self.nodes.push(only),
-            words => {
+            ListWords::Slice([]) => {}
+            ListWords::Inline(only) | ListWords::Slice(&[only]) => self.nodes.push(only),
+            ListWords::Slice(words) => {
                 self.suspend();
                 self.rows = words.iter();
             }
@@ -351,6 +358,7 @@ mod tests {
             Some(NodeKind::StmtPass)
         );
         let words = module.body().words();
+        let words = words.as_slice();
         let pending = nodes.pending.rows.as_slice();
         assert!(pending.len() >= words.len() - 2);
         assert_eq!(

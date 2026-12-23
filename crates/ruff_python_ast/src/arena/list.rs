@@ -1,6 +1,7 @@
 use std::marker::PhantomData;
 use std::ops::Bound;
 use std::ops::Range;
+use std::slice;
 
 use super::{
     Any, Ast, AstNode, AstNodeId, BuildId, Builder, NodeList, NodeType, SyntaxNode, offset,
@@ -16,6 +17,16 @@ pub(super) struct Interval {
 }
 
 impl Interval {
+    /// A one-word list stores its element in place of the offset into `extra`.
+    /// Text and byte intervals always store offsets, even at length one.
+    #[inline]
+    pub(super) fn singleton(word: u32) -> Self {
+        Self {
+            start: word,
+            len: 1,
+        }
+    }
+
     #[inline]
     pub(super) fn new(start: usize, len: usize) -> Self {
         Self {
@@ -37,9 +48,67 @@ impl Interval {
         let start = self.start as usize;
         start..start + self.len as usize
     }
+
+    #[inline]
+    pub(super) fn list_words(self, extra: &[u32]) -> ListWords<'_> {
+        if self.len == 1 {
+            ListWords::Inline(self.start)
+        } else {
+            ListWords::Slice(
+                extra
+                    .get(self.indices())
+                    .unwrap_or_else(|| super::invalid_child()),
+            )
+        }
+    }
 }
 
 const _: () = assert!(size_of::<Interval>() == 8);
+
+/// A list cursor owns its inline word or borrows a slice of the arena.
+#[derive(Clone, Copy)]
+pub(super) enum ListWords<'a> {
+    Inline(u32),
+    Slice(&'a [u32]),
+}
+
+const _: () = assert!(size_of::<ListWords<'_>>() == size_of::<&[u32]>());
+
+impl Default for ListWords<'_> {
+    fn default() -> Self {
+        Self::Slice(&[])
+    }
+}
+
+impl ListWords<'_> {
+    #[inline]
+    pub(super) fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Inline(word) => slice::from_ref(word),
+            Self::Slice(words) => words,
+        }
+    }
+
+    #[inline]
+    pub(super) fn pop_front(&mut self) -> Option<u32> {
+        match self {
+            Self::Inline(word) => {
+                let value = *word;
+                *self = Self::default();
+                Some(value)
+            }
+            Self::Slice(words) => words.split_off_first().copied(),
+        }
+    }
+
+    #[inline]
+    fn pop_back(&mut self) -> Option<u32> {
+        match self {
+            Self::Inline(_) => self.pop_front(),
+            Self::Slice(words) => words.split_off_last().copied(),
+        }
+    }
+}
 
 /// Items stored in an AST list. The field schema determines how each word is read.
 pub trait Element: Sized {
@@ -129,7 +198,7 @@ impl Builder {
     /// Reads one list element, checking just its slot. Use this when building
     /// new nodes between reads, since each write ends the previous list borrow.
     pub fn list_item<E: Element>(&self, list: ListId<E>, index: usize) -> E::Item<'_> {
-        let value = self.ast.extra[list.range.indices()][index];
+        let value = list.range.list_words(&self.ast.extra).as_slice()[index];
         if E::IS_NODE
             && (value as usize >= self.ast.nodes.len() || (!E::ALLOWS_ABSENT && value == 0))
         {
@@ -698,11 +767,11 @@ impl Element for crate::FStringPart {
     }
 }
 
-/// A borrowed list whose stored descriptor is an eight-byte start and length.
+/// A borrowed list whose eight-byte descriptor stores an offset or inline word and a length.
 pub struct List<'a, E> {
     ast: &'a Ast,
-    // Safety invariant: for node elements, the interval is within `ast.extra`
-    // and each word satisfies the ListWord invariant for `E`.
+    // Safety invariant: for node elements, every word satisfies the ListWord
+    // invariant for `E`. Out-of-line intervals are within `ast.extra`.
     range: Interval,
     element: PhantomData<fn() -> E>,
 }
@@ -738,7 +807,7 @@ impl<'a, E: Element> List<'a, E> {
         if E::IS_NODE {
             ast.validate_list(word);
         }
-        // SAFETY: validate_list checked the interval and all node slots against
+        // SAFETY: validate_list checked the descriptor and all node slots against
         // this AST. Scalar lists use checked indexing in words().
         #[expect(unsafe_code)]
         unsafe {
@@ -748,8 +817,8 @@ impl<'a, E: Element> List<'a, E> {
 
     /// # Safety
     ///
-    /// If `E::IS_NODE`, the caller must ensure the interval is in bounds for
-    /// `ast.extra` and each word is an in-bounds slot in `ast.nodes`. Zero
+    /// If `E::IS_NODE`, the caller must ensure every out-of-line interval is in
+    /// bounds for `ast.extra` and each word is an in-bounds slot in `ast.nodes`. Zero
     /// requires `E::ALLOWS_ABSENT` and denotes an absent dictionary key.
     #[expect(unsafe_code)]
     pub(super) unsafe fn from_validated(ast: &'a Ast, word: u64) -> Self {
@@ -788,10 +857,15 @@ impl<'a, E: Element> List<'a, E> {
             Bound::Excluded(&index) => index,
             Bound::Unbounded => self.len(),
         };
-        (start <= end && end <= self.len()).then(|| Self {
-            range: Interval::new(self.range.start as usize + start, end - start),
-            ..self
-        })
+        if start > end || end > self.len() {
+            return None;
+        }
+        let range = match end - start {
+            0 => Interval::new(0, 0),
+            1 => Interval::singleton(self.words().as_slice()[start]),
+            len => Interval::new(self.range.start as usize + start, len),
+        };
+        Some(Self { range, ..self })
     }
 
     pub fn get(self, index: usize) -> Option<E::Item<'a>> {
@@ -803,7 +877,7 @@ impl<'a, E: Element> List<'a, E> {
         assert!(index < self.len(), "list index out of bounds");
         E::read(ListWord {
             ast: self.ast,
-            value: self.words()[index],
+            value: self.words().as_slice()[index],
             element: PhantomData,
         })
     }
@@ -817,18 +891,17 @@ impl<'a, E: Element> List<'a, E> {
     }
 
     #[inline]
-    pub(super) fn words(self) -> &'a [u32] {
-        let start = self.range.start as usize;
-        if E::IS_NODE {
-            // SAFETY: The interval belongs to this AST by from_validated's contract.
-            // Slicing and iterator cursors only select subranges of that interval.
-            #[expect(unsafe_code)]
-            unsafe {
-                self.ast.extra.get_unchecked(start..start + self.len())
-            }
-        } else {
-            &self.ast.extra[start..start + self.len()]
+    pub(super) fn words(self) -> ListWords<'a> {
+        if !E::IS_NODE {
+            return self.range.list_words(&self.ast.extra);
         }
+        if self.len() == 1 {
+            return ListWords::Inline(self.range.start);
+        }
+        // SAFETY: The out-of-line interval belongs to this AST by from_validated's
+        // contract. Slicing and iterator cursors only select valid subranges.
+        #[expect(unsafe_code)]
+        ListWords::Slice(unsafe { self.ast.extra.get_unchecked(self.range.indices()) })
     }
 
     pub fn split_first(self) -> Option<(E::Item<'a>, Self)> {
@@ -880,7 +953,10 @@ impl<'a, E: Element> List<'a, E> {
             return None;
         }
         let slot = node.node_id().slot.get();
-        self.words().iter().position(|&word| word == slot)
+        self.words()
+            .as_slice()
+            .iter()
+            .position(|&word| word == slot)
     }
 
     #[inline]
@@ -891,9 +967,8 @@ impl<'a, E: Element> List<'a, E> {
 
 pub struct Iter<'a, E> {
     ast: &'a Ast,
-    // Safety invariant: a subslice of the validated list in `ast`. Advancing
-    // from either end can only remove words.
-    words: &'a [u32],
+    // Safety invariant: the remaining words belong to the validated list in `ast`.
+    words: ListWords<'a>,
     marker: PhantomData<E>,
 }
 
@@ -916,16 +991,21 @@ impl<'a, E: Element> Iter<'a, E> {
     }
 
     pub fn as_slice(&self) -> List<'a, E> {
-        // List::words uses unchecked indexing, so even an exhausted iterator
-        // needs an in-bounds start for its empty range.
-        let range = self
-            .ast
-            .extra
-            .subslice_range(self.words)
-            .unwrap_or_else(|| super::invalid_child());
+        let range = match self.words.as_slice() {
+            [] => Interval::new(0, 0),
+            &[word] => Interval::singleton(word),
+            words => {
+                let range = self
+                    .ast
+                    .extra
+                    .subslice_range(words)
+                    .unwrap_or_else(|| super::invalid_child());
+                Interval::new(range.start, words.len())
+            }
+        };
         List {
             ast: self.ast,
-            range: Interval::new(range.start, self.words.len()),
+            range,
             element: PhantomData,
         }
     }
@@ -953,19 +1033,24 @@ impl<'a, E: Element> Iterator for Iter<'a, E> {
     fn next(&mut self) -> Option<Self::Item> {
         Some(E::read(ListWord {
             ast: self.ast,
-            value: *self.words.split_off_first()?,
+            value: self.words.pop_front()?,
             element: PhantomData,
         }))
     }
 
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         // Skip encoded words before decoding the selected item.
-        self.words = &self.words[n.min(self.words.len())..];
+        if n != 0 {
+            self.words = match self.words {
+                ListWords::Inline(_) => ListWords::default(),
+                ListWords::Slice(words) => ListWords::Slice(&words[n.min(words.len())..]),
+            };
+        }
         self.next()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let count = self.words.len();
+        let count = self.words.as_slice().len();
         (count, Some(count))
     }
 }
@@ -975,7 +1060,7 @@ impl<E: Element> DoubleEndedIterator for Iter<'_, E> {
     fn next_back(&mut self) -> Option<Self::Item> {
         Some(E::read(ListWord {
             ast: self.ast,
-            value: *self.words.split_off_last()?,
+            value: self.words.pop_back()?,
             element: PhantomData,
         }))
     }
@@ -1014,7 +1099,69 @@ where
 mod tests {
     use ruff_text_size::TextRange;
 
-    use crate::{AstNode, Builder, Emit, build, kind};
+    use crate::{AstNode, Builder, CmpOp, Emit, ExprContext, build, kind};
+
+    #[test]
+    fn singleton_lists_store_the_child_inline() {
+        let range = TextRange::default();
+        let mut builder = Builder::default();
+        let value = builder.add(build::ExprNoneLiteral { range }).into();
+        let id = builder.intern_name("x");
+        let target: crate::BuildId<kind::Expr> = builder
+            .add(build::ExprName {
+                range,
+                ctx: ExprContext::Store,
+                id,
+            })
+            .into();
+        let targets = builder.list([target]);
+        assert_eq!(targets.range.start, target.slot);
+        assert!(
+            builder
+                .list_item(targets, 0)
+                .is_same_node(builder.get(target))
+        );
+        let assign = builder.add(build::StmtAssign {
+            range,
+            targets,
+            value,
+        });
+        let body = builder.map_list([assign], |_, stmt| crate::BuildId::<kind::Stmt>::from(stmt));
+        let root = builder.add(build::ModModule { range, body });
+        assert!(builder.ast.extra.is_empty());
+
+        let module = builder.get(root);
+        let assign = builder.get(assign);
+        let target = builder.get(target);
+        let value = builder.get(value);
+        assert_eq!(assign.targets().slice(..).as_array(), Some([target]));
+        assert!(assign.targets().slice(1..).is_empty());
+        assert!(assign.targets().slice(..0).is_empty());
+        let mut iter = assign.targets().iter();
+        assert_eq!(iter.as_slice().first(), Some(target));
+        assert_eq!(iter.next_back(), Some(target));
+        assert!(iter.as_slice().is_empty());
+        assert!(iter.next().is_none());
+        assert!(
+            assign
+                .children()
+                .eq([target.syntax_node(), value.syntax_node()])
+        );
+        assert!(module.descendants().eq([
+            module.syntax_node(),
+            assign.syntax_node(),
+            target.syntax_node(),
+            value.syntax_node(),
+        ]));
+    }
+
+    #[test]
+    fn singleton_comparison_can_store_zero() {
+        let mut builder = Builder::default();
+        let ops = builder.list([CmpOp::Eq]);
+        assert!(builder.ast.extra.is_empty());
+        assert_eq!(builder.get_list(ops).as_array(), Some([CmpOp::Eq]));
+    }
 
     #[test]
     fn builder_checks_the_selected_list_item() {
@@ -1120,7 +1267,7 @@ mod tests {
         assert_eq!(iter.next(), list.get(0));
         assert_eq!(iter.next_back(), list.get(2));
         assert_eq!(iter.as_slice(), list.slice(1..2));
-        assert_eq!(iter.as_slice().range.start, list.range.start + 1);
+        assert_eq!(iter.as_slice().range.start, b.slot);
         assert_eq!(iter.as_slice().range.len, 1);
         let clone = iter.clone();
         assert_eq!(clone.as_slice(), list.slice(1..2));
@@ -1133,7 +1280,6 @@ mod tests {
         let mut exhausted = list.iter();
         assert!(exhausted.nth(usize::MAX).is_none());
         assert_eq!(exhausted.as_slice(), list.slice(3..3));
-        assert_eq!(exhausted.as_slice().range.start, list.range.start + 3);
         assert_eq!(exhausted.as_slice().range.len, 0);
         assert!(list.slice(0..0).iter().as_slice().is_empty());
     }
