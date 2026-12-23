@@ -2521,6 +2521,74 @@ class WithOverloadedMethod[T]:
 reveal_type(WithOverloadedMethod[int].method)
 ```
 
+## Overload implementation consistency with an implicit receiver
+
+An unused class type parameter does not exempt a method from overload implementation consistency
+checks.
+
+```py
+from typing import overload
+
+class Parser[T]:
+    @overload
+    # error: [inconsistent-overload-implementation] "Implementation does not accept all arguments of this overload"
+    def parse(self, value: int) -> None: ...
+    @overload
+    def parse(self, value: str) -> None: ...
+    def parse(self, value: str) -> None: ...
+```
+
+## Overload implementation consistency with a class type parameter
+
+A class type parameter used in an annotation is fixed by the receiver, not inferred independently
+for each overload.
+
+```py
+from typing import overload
+
+class Box[T]:
+    @overload
+    def get(self, index: int) -> T: ...
+    @overload
+    def get(self, index: int, default: T) -> T: ...
+    def get(self, index: int, default: T | None = None) -> T | None: ...  # ok
+```
+
+## Overload implementation consistency with `Self` in the return type
+
+When `Self` also appears in the return type, the signature still needs generic comparison.
+
+```py
+from typing import Self, overload
+
+class Builder[T]:
+    @overload
+    # TODO: The implementation should accept `int` here.
+    def add(self, value: int) -> Self: ...
+    @overload
+    def add(self, value: str) -> Self: ...
+    def add(self, value: str) -> Self:
+        return self
+```
+
+## Overload implementation consistency for classmethods
+
+Changing the name of the receiver does not change how a classmethod is called.
+
+```py
+from typing import overload
+
+class Factory[T]:
+    @overload
+    @classmethod
+    def create(cls, value: int) -> None: ...  # ok
+    @overload
+    @classmethod
+    def create(cls, value: str) -> None: ...  # ok
+    @classmethod
+    def create(klass, value: int | str) -> None: ...
+```
+
 ## Ambiguous overloads preserve generic return types
 
 Here, a `Series[Any]` receiver matches both `__add__` overloads, whose return types are

@@ -1197,8 +1197,9 @@ help: Consider replacing this function body with `...` or `pass`
 ### Implementation consistency
 
 The implementation must accept every argument accepted by each overload, and each overload return
-type must be assignable to the implementation return type. This check initially only covers
-overloads where all signatures are non-generic.
+type must be assignable to the implementation return type. This check covers non-generic signatures
+and instance methods on generic classes whose only method type variable is an implicit `Self` used
+solely for the receiver.
 
 ```py
 from typing import overload

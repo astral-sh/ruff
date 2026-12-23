@@ -1,12 +1,15 @@
+use std::borrow::Cow;
+
 use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
 };
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 use crate::{
-    Db,
+    Db, ProgramEnvironment,
     place::{DefinedPlace, Definedness, Place, place_from_bindings},
     types::{
         CallableType, KnownClass, Type,
@@ -17,7 +20,7 @@ use crate::{
         },
         function::{FunctionDecorators, FunctionType, KnownFunction, OverloadLiteral},
         infer::original_class_type,
-        signatures::{ParameterConsistency, ReturnTypeConsistency},
+        signatures::{CallableSignature, ParameterConsistency, ReturnTypeConsistency, Signature},
     },
 };
 use ty_python_core::{
@@ -296,12 +299,11 @@ pub(crate) fn check_overloaded_function<'db>(
     }
 }
 
-/// Check non-generic overload signatures against their implementation.
+/// Check overload implementations whose signatures can be compared without solving for type variables.
 ///
-/// This is the first, deliberately narrow pass at overload implementation consistency. Signature
-/// compatibility is checked only when the overloads and implementation are all non-generic;
-/// generic signatures require careful treatment of type-variable domains. Each callable
-/// alternative of the implementation must contain a signature consistent with each overload.
+/// An implicit receiver-only `Self` can be replaced with its class bound. Other generic signatures
+/// require careful treatment of type-variable domains. Each callable alternative of the
+/// implementation must contain a signature consistent with each overload.
 fn check_non_generic_overload_implementation_consistency<'db>(
     context: &InferContext<'db, '_>,
     overloads: &'db [OverloadLiteral<'db>],
@@ -326,25 +328,26 @@ fn check_non_generic_overload_implementation_consistency<'db>(
         return;
     }
 
-    // TODO: Remove this temporary non-generic restriction once overload implementation consistency
-    // handles type-variable domains.
-    if implementation_callables
+    let mut implementation_signatures: SmallVec<[_; 1]> = implementation_callables
         .iter()
-        .flat_map(|callable| &callable.signatures(db).overloads)
-        .any(|signature| !signature.is_non_generic())
-    {
-        return;
-    }
+        .map(|callable| Cow::Borrowed(callable.signatures(db)))
+        .collect();
+    let mut overload_signatures: SmallVec<[_; 2]> = overloads
+        .iter()
+        .flat_map(|overload| {
+            overload
+                .decorated_signatures(db)
+                .map(move |signature| (overload, signature))
+        })
+        .collect();
 
-    let overload_signatures = overloads.iter().flat_map(|overload| {
-        overload
-            .decorated_signatures(db)
-            .map(move |signature| (overload, signature))
-    });
-
-    if overload_signatures
-        .clone()
-        .any(|(_, signature)| !signature.is_non_generic())
+    if prepare_signatures_for_overload_consistency(
+        db,
+        env,
+        &mut implementation_signatures,
+        &mut overload_signatures,
+    )
+    .is_none()
     {
         return;
     }
@@ -352,9 +355,9 @@ fn check_non_generic_overload_implementation_consistency<'db>(
     for (overload, overload_signature) in overload_signatures {
         let function_node = overload.node(db, context.file(), context.module());
         let Some((implementation_signature, parameter_consistency, return_type_consistency)) =
-            implementation_callables.iter().find_map(|callable| {
+            implementation_signatures.iter().find_map(|signatures| {
                 let mut inconsistency = None;
-                for implementation_signature in &callable.signatures(db).overloads {
+                for implementation_signature in signatures.iter() {
                     let parameter_consistency = implementation_signature
                         .non_generic_implementation_parameters_consistency_with(
                             db,
@@ -445,6 +448,51 @@ fn check_non_generic_overload_implementation_consistency<'db>(
                 .message(format_args!("Implementation defined here")),
         );
     }
+}
+
+/// Prepares signatures for the non-generic overload consistency check. Returns `None` if any
+/// signature still requires generic comparison.
+fn prepare_signatures_for_overload_consistency<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    implementation_signatures: &mut [Cow<'_, CallableSignature<'db>>],
+    overload_signatures: &mut [(&OverloadLiteral<'db>, Signature<'db>)],
+) -> Option<()> {
+    let mut signatures = implementation_signatures
+        .iter()
+        .flat_map(|callable| callable.iter())
+        .chain(overload_signatures.iter().map(|(_, signature)| signature));
+    if signatures.clone().all(Signature::is_non_generic) {
+        return Some(());
+    }
+
+    // TODO: Remove this temporary non-generic restriction once overload implementation consistency
+    // handles type-variable domains (https://github.com/astral-sh/ty/issues/3511).
+    // An explicit receiver can constrain the specialization of the enclosing class for an overload.
+    if !signatures.all(Signature::has_implicit_positional_receiver_annotation) {
+        return None;
+    }
+
+    let signatures = implementation_signatures
+        .iter_mut()
+        .flat_map(|callable| &mut callable.to_mut().overloads)
+        .chain(
+            overload_signatures
+                .iter_mut()
+                .map(|(_, signature)| signature),
+        );
+    for signature in signatures.filter(|signature| !signature.is_non_generic()) {
+        let normalized = signature.with_unused_self_upper_bound(db, env)?;
+        // Only opt in instance methods on generic classes. This check compares unbound
+        // signatures, which can wrongly treat a classmethod's receiver name as a keyword.
+        normalized
+            .parameters()
+            .get(0)?
+            .annotated_type()
+            .class_specialization(db, env)?;
+        *signature = normalized;
+    }
+    Some(())
 }
 
 /// A decorator that is applied inconsistently across an overload set.
