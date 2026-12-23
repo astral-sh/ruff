@@ -128,14 +128,7 @@ pub(crate) struct PathAssignments<'db> {
     /// discovery.
     independent_typevars: FxHashSet<TypeVarId>,
 
-    /// Derived assignments that have been queued up to be added to the current path.
-    assignment_queue: VecDeque<(Assignment<AtomicConstraintId>, AssignmentFuel)>,
-
-    /// The next chunk of derived assignments that have been queued up to add to the current path.
-    /// If we derive the same assignment multiple times, we keep the derivation that lets us make
-    /// the most additional progress (more remaining fuel for this derivation chain, less overall
-    /// fuel consumed).
-    new_assignments: FxIndexMap<Assignment<AtomicConstraintId>, AssignmentFuel>,
+    queue: ImplicationQueue,
 }
 
 /// New facts from assuming an edge. These ranges remain valid until we backtrack.
@@ -235,6 +228,82 @@ impl Ord for AssignmentFuel {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum Conclusion {
+    Assignment(Assignment<AtomicConstraintId>),
+    Diagram(DiagramId),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Priority {
+    Simplification,
+    Ordinary([AtomicConstraintId; 2]),
+}
+
+/// Deductions awaiting admission to the current path.
+///
+/// Apply equivalences and substitutions first so that we can spend the remaining fuel on
+/// the simplified bounds. A rule that needs the original bound may still be the only way
+/// to derive another fact, so run those rules last.
+#[derive(Debug, Default)]
+struct ImplicationQueue {
+    simplifications: VecDeque<(Conclusion, AssignmentFuel)>,
+    ordinary: VecDeque<(Conclusion, AssignmentFuel, [AtomicConstraintId; 2])>,
+    deferred: VecDeque<(Conclusion, AssignmentFuel)>,
+    batch: FxIndexMap<Conclusion, (AssignmentFuel, Priority)>,
+}
+
+impl ImplicationQueue {
+    fn clear(&mut self) {
+        self.simplifications.clear();
+        self.ordinary.clear();
+        self.deferred.clear();
+        self.batch.clear();
+    }
+
+    fn enqueue(&mut self, post: Conclusion, fuel: AssignmentFuel, priority: Priority) {
+        // For each new assignment, keep the proof with the most remaining fuel. Any
+        // substitution for this conclusion makes it worth processing immediately.
+        self.batch
+            .entry(post)
+            .and_modify(|(best, kind)| {
+                if fuel > *best && !matches!(kind, Priority::Simplification)
+                    || matches!(priority, Priority::Simplification)
+                {
+                    *kind = priority;
+                }
+                *best = (*best).max(fuel);
+            })
+            .or_insert((fuel, priority));
+    }
+
+    fn flush(&mut self) {
+        for (post, (fuel, priority)) in self.batch.drain(..) {
+            match priority {
+                Priority::Simplification => self.simplifications.push_back((post, fuel)),
+                Priority::Ordinary(antecedents) => {
+                    self.ordinary.push_back((post, fuel, antecedents))
+                }
+            }
+        }
+    }
+
+    fn pop_ordinary(
+        &mut self,
+        substituted: &FxIndexSet<AtomicConstraintId>,
+    ) -> Option<(Conclusion, AssignmentFuel)> {
+        // A substitution may have been admitted since we queued this implication.
+        while let Some((post, fuel, [ante1, ante2])) = self.ordinary.pop_front() {
+            if substituted.contains(&ante1) || substituted.contains(&ante2) {
+                self.deferred.push_back((post, fuel));
+            } else {
+                return Some((post, fuel));
+            }
+        }
+        self.deferred.pop_front()
+    }
+}
+
 impl Default for PathAssignments<'_> {
     fn default() -> Self {
         Self {
@@ -255,8 +324,7 @@ impl Default for PathAssignments<'_> {
             single_replay_consequents: FxHashMap::default(),
             pair_replay_consequents: FxHashMap::default(),
             independent_typevars: FxHashSet::default(),
-            assignment_queue: VecDeque::default(),
-            new_assignments: FxIndexMap::default(),
+            queue: ImplicationQueue::default(),
         }
     }
 }
@@ -547,12 +615,14 @@ impl<'db> PathAssignments<'db> {
         derived_fuel: Option<u16>,
         construction: &ConstructionBudget,
     ) -> Result<bool, ProjectionError> {
-        debug_assert!(self.assignment_queue.is_empty());
+        debug_assert!(self.queue.simplifications.is_empty());
         // The implication has already paid for the derivation of its conclusion.
         let fuel = derived_fuel.map_or_else(AssignmentFuel::origin, |remaining| {
             AssignmentFuel::derived(0, remaining)
         });
-        self.assignment_queue.push_back((assignment, fuel));
+        self.queue
+            .simplifications
+            .push_back((Conclusion::Assignment(assignment), fuel));
         match self.drain_assignment_queue(
             db,
             env,
@@ -581,7 +651,7 @@ impl<'db> PathAssignments<'db> {
 
     pub(super) fn truncate(&mut self, snapshot: &PathSnapshot) {
         self.active_diagrams.truncate(snapshot.active_diagrams);
-        self.assignment_queue.clear();
+        self.queue.clear();
         self.pending_substitutions.clear();
         // A branch can replenish an assignment more than once. Restore in reverse order while
         // every referenced assignment still exists.
@@ -1034,42 +1104,74 @@ impl<'db> PathAssignments<'db> {
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
         construction: &ConstructionBudget,
     ) -> Result<(), PathError> {
-        while let Some((assignment, fuel)) = self.assignment_queue.pop_front() {
-            self.add_assignment(
-                db,
-                env,
-                storage,
-                inferable,
-                assignment,
-                source_constraint,
-                fuel,
-                construction,
-            )?;
-        }
-        // Either fuel limit can prevent a replacement from being admitted. Keep the original
-        // evidence until the replacement actually holds, including when another derivation
-        // supplied it. Process in discovery order to avoid replacing both sides of a cycle.
-        for (original, replacement) in self.pending_substitutions.drain(..) {
-            if !self
-                .positive_assignment_indices
-                .get(replacement)
-                .is_some_and(Option::is_some)
-                || self.substituted_constraints.contains(&replacement)
-            {
-                continue;
-            }
-
-            let replacement = storage.atomic_constraint_data(replacement);
-            if replacement.provides_candidate_bound(
-                db,
-                env,
-                replacement.as_concrete().map(|(_, bound)| bound),
-                unspecialized_type_var_policy,
-            ) {
-                self.substituted_constraints.insert(original);
+        while let Some((post, fuel)) = self.queue.simplifications.pop_front().or_else(|| {
+            // Even if the substitution ran out of fuel, another rule might have admitted
+            // its replacement since we last checked.
+            self.apply_substitutions(db, env, storage, unspecialized_type_var_policy);
+            self.queue.pop_ordinary(&self.substituted_constraints)
+        }) {
+            match post {
+                Conclusion::Assignment(assignment) => self.add_assignment(
+                    db,
+                    env,
+                    storage,
+                    inferable,
+                    assignment,
+                    source_constraint,
+                    fuel,
+                    construction,
+                )?,
+                Conclusion::Diagram(id) => {
+                    let cost = self.diagrams[id.as_usize()].fuel_cost;
+                    if !self.active_diagrams.iter().any(|d| d.id == id)
+                        && let Some(overall) = self.remaining_overall_fuel.checked_sub(cost)
+                    {
+                        self.remaining_overall_fuel = overall;
+                        self.active_diagrams.push(ActiveDiagram {
+                            id,
+                            fuel: fuel.remaining,
+                        });
+                    }
+                }
             }
         }
+        self.pending_substitutions.clear();
         Ok(())
+    }
+
+    fn apply_substitutions(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &ConstraintSetStorage<'db>,
+        unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
+    ) {
+        // Keep the original evidence until the replacement actually holds. Process
+        // pending substitutions in discovery order to avoid replacing both sides of a cycle.
+        self.pending_substitutions
+            .retain(|&(original, replacement)| {
+                if !self
+                    .positive_assignment_indices
+                    .get(replacement)
+                    .is_some_and(Option::is_some)
+                {
+                    return true;
+                }
+                if self.substituted_constraints.contains(&replacement) {
+                    return false;
+                }
+
+                let replacement = storage.atomic_constraint_data(replacement);
+                if replacement.provides_candidate_bound(
+                    db,
+                    env,
+                    replacement.as_concrete().map(|(_, bound)| bound),
+                    unspecialized_type_var_policy,
+                ) {
+                    self.substituted_constraints.insert(original);
+                }
+                false
+            });
     }
 
     /// Adds a new assignment, along with any derived information that we can infer from the new
@@ -1181,7 +1283,6 @@ impl<'db> PathAssignments<'db> {
         // don't anticipate the sequent maps to be very large. We might consider avoiding the
         // brute-force search.
 
-        self.new_assignments.clear();
         let previous_sequents_len = self.sequents.len();
         let previous_antecedents_len = self
             .sequent_antecedents
@@ -1214,24 +1315,8 @@ impl<'db> PathAssignments<'db> {
             self.check_sequent(db, env, storage, sequent)?;
         }
 
-        // If we were able to derive any new assignments from this one, add them to the processing
-        // queue.
-        self.assignment_queue.extend(self.new_assignments.drain(..));
-
+        self.queue.flush();
         Ok(())
-    }
-
-    fn enqueue_assignment(
-        &mut self,
-        assignment: Assignment<AtomicConstraintId>,
-        new_fuel: AssignmentFuel,
-    ) {
-        self.new_assignments
-            .entry(assignment)
-            .and_modify(|existing_fuel| {
-                *existing_fuel = std::cmp::max(*existing_fuel, new_fuel);
-            })
-            .or_insert(new_fuel);
     }
 
     fn check_sequent(
@@ -1249,20 +1334,16 @@ impl<'db> PathAssignments<'db> {
                 self.check_pair_impossibility(db, env, storage, ante1, ante2)
             }
             Sequent::DiagramImplication { ante1, ante2, post } => {
+                let cost = self.diagrams[post.as_usize()].fuel_cost;
                 if let Some(left) = self.max_remaining_fuel_for(ante1)
                     && let Some(right) = self.max_remaining_fuel_for(ante2)
-                    && !self
-                        .active_diagrams
-                        .iter()
-                        .any(|diagram| diagram.id == post)
+                    && let Some(remaining) = left.min(right).checked_sub(cost)
                 {
-                    let cost = self.diagrams[post.as_usize()].fuel_cost;
-                    if let Some(fuel) = left.min(right).checked_sub(cost)
-                        && let Some(overall) = self.remaining_overall_fuel.checked_sub(cost)
-                    {
-                        self.remaining_overall_fuel = overall;
-                        self.active_diagrams.push(ActiveDiagram { id: post, fuel });
-                    }
+                    self.queue.enqueue(
+                        Conclusion::Diagram(post),
+                        AssignmentFuel::derived(cost, remaining),
+                        Priority::Ordinary([ante1, ante2]),
+                    );
                 }
                 Ok(())
             }
@@ -1273,11 +1354,10 @@ impl<'db> PathAssignments<'db> {
                 is_substitution,
                 fuel_cost,
             } => {
-                self.check_pair_implication(
+                self.check_implication(
                     db,
                     storage,
-                    ante1,
-                    ante2,
+                    [ante1, ante2],
                     post,
                     is_substitution,
                     fuel_cost,
@@ -1289,7 +1369,7 @@ impl<'db> PathAssignments<'db> {
                 post,
                 fuel_cost,
             } => {
-                self.check_single_implication(db, storage, ante, post, fuel_cost);
+                self.check_implication(db, storage, [ante, ante], post, false, fuel_cost);
                 Ok(())
             }
         }
@@ -1353,13 +1433,11 @@ impl<'db> PathAssignments<'db> {
         Ok(())
     }
 
-    #[expect(clippy::too_many_arguments)]
-    fn check_pair_implication(
+    fn check_implication(
         &mut self,
         db: &'db dyn Db,
         storage: &ConstraintSetStorage<'db>,
-        ante1: AtomicConstraintId,
-        ante2: AtomicConstraintId,
+        [ante1, ante2]: [AtomicConstraintId; 2],
         post: AtomicConstraintId,
         is_substitution: bool,
         fuel_cost: u16,
@@ -1379,32 +1457,17 @@ impl<'db> PathAssignments<'db> {
         }
         let available_fuel = ante1_fuel.min(ante2_fuel);
         if let Some(post_fuel) = available_fuel.checked_sub(fuel_cost) {
-            self.enqueue_assignment(
-                post.when_true(),
+            let priority = if is_substitution
+                || matches!(constraint, ConcreteEquivalence(_) | TypeVarEquivalence(_))
+            {
+                Priority::Simplification
+            } else {
+                Priority::Ordinary([ante1, ante2])
+            };
+            self.queue.enqueue(
+                Conclusion::Assignment(post.when_true()),
                 AssignmentFuel::derived(fuel_cost, post_fuel),
-            );
-        }
-    }
-
-    fn check_single_implication(
-        &mut self,
-        db: &'db dyn Db,
-        storage: &ConstraintSetStorage<'db>,
-        ante: AtomicConstraintId,
-        post: AtomicConstraintId,
-        fuel_cost: u16,
-    ) {
-        let constraint = storage.atomic_constraint_data(post);
-        if constraint.is_trivial_self_relation(db) {
-            return;
-        }
-        let Some(available_fuel) = self.max_remaining_fuel_for(ante) else {
-            return;
-        };
-        if let Some(post_fuel) = available_fuel.checked_sub(fuel_cost) {
-            self.enqueue_assignment(
-                post.when_true(),
-                AssignmentFuel::derived(fuel_cost, post_fuel),
+                priority,
             );
         }
     }
