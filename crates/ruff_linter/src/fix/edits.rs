@@ -279,7 +279,7 @@ pub(crate) fn add_argument(argument: &str, arguments: &Arguments, tokens: &Token
     if let Some(keyword) = arguments.keywords.first() {
         // The keyword's range starts at its name, even if its value is parenthesized.
         Edit::insertion(format!("{argument}, "), keyword.start())
-    } else if let Some(last) = arguments.iter_source_order().last() {
+    } else if let Some(last) = arguments.iter_source_order().next_back() {
         // Case 1: existing arguments, so append after the last argument.
         let last = parenthesized_range(last.value().into(), arguments.into(), tokens)
             .unwrap_or(last.range());

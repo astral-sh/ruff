@@ -3899,7 +3899,7 @@ impl Arguments {
             .or_else(|| self.find_positional(position).map(ArgOrKeyword::from))
     }
 
-    /// Iterates over the positional and keyword arguments in the order of declaration.
+    /// Iterates over the positional and keyword arguments in source order.
     ///
     /// Positional arguments are generally before keyword arguments, but star arguments are an
     /// exception:
@@ -3909,10 +3909,10 @@ impl Arguments {
     ///
     /// f(*args, a=2, *args2, **kwargs)
     /// ```
-    /// where `*args` and `args2` are `args` while `a=1` and `kwargs` are `keywords`.
+    /// Here `*args` and `*args2` are positional arguments, while `a=2` and `**kwargs` are keywords.
     ///
-    /// If you would just chain `args` and `keywords` the call would get reordered which we don't
-    /// want. This function instead "merge sorts" them into the correct order.
+    /// The iterator merges the two lists by source offset. It can start at either end
+    /// and always knows the number of arguments left.
     ///
     /// Note that the order of evaluation is always first `args`, then `keywords`:
     /// ```python
@@ -3937,8 +3937,6 @@ impl Arguments {
         ArgumentsSourceOrder {
             args: &self.args,
             keywords: &self.keywords,
-            next_arg: 0,
-            next_keyword: 0,
         }
     }
 
@@ -3960,31 +3958,49 @@ impl Arguments {
 pub struct ArgumentsSourceOrder<'a> {
     args: &'a [Expr],
     keywords: &'a [Keyword],
-    next_arg: usize,
-    next_keyword: usize,
 }
 
 impl<'a> Iterator for ArgumentsSourceOrder<'a> {
     type Item = ArgOrKeyword<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let arg = self.args.get(self.next_arg);
-        let keyword = self.keywords.get(self.next_keyword);
-
-        if let Some(arg) = arg
-            && keyword.is_none_or(|keyword| arg.start() <= keyword.start())
+        if let Some((arg, rest)) = self.args.split_first()
+            && self
+                .keywords
+                .first()
+                .is_none_or(|keyword| arg.start() <= keyword.start())
         {
-            self.next_arg += 1;
+            self.args = rest;
             Some(ArgOrKeyword::Arg(arg))
-        } else if let Some(keyword) = keyword {
-            self.next_keyword += 1;
-            Some(ArgOrKeyword::Keyword(keyword))
         } else {
-            None
+            self.keywords.split_off_first().map(ArgOrKeyword::Keyword)
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.args.len() + self.keywords.len();
+        (len, Some(len))
+    }
+}
+
+impl DoubleEndedIterator for ArgumentsSourceOrder<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        // On equal offsets, next() yields the positional argument first.
+        if let Some((arg, rest)) = self.args.split_last()
+            && self
+                .keywords
+                .last()
+                .is_none_or(|keyword| arg.start() > keyword.start())
+        {
+            self.args = rest;
+            Some(ArgOrKeyword::Arg(arg))
+        } else {
+            self.keywords.split_off_last().map(ArgOrKeyword::Keyword)
         }
     }
 }
 
+impl ExactSizeIterator for ArgumentsSourceOrder<'_> {}
 impl FusedIterator for ArgumentsSourceOrder<'_> {}
 
 /// An AST node used to represent a sequence of type parameters.

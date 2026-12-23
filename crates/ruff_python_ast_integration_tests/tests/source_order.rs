@@ -4,8 +4,49 @@ use insta::assert_snapshot;
 
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{AnyNodeRef, BoolOp, CmpOp, Operator, Singleton, UnaryOp};
-use ruff_python_parser::{Mode, ParseOptions, parse, parse_unchecked};
+use ruff_python_parser::{Mode, ParseOptions, parse, parse_expression, parse_unchecked};
 use ruff_python_trivia::textwrap::dedent;
+use ruff_text_size::Ranged;
+
+#[test]
+fn interleaved_call_arguments() {
+    let trace = trace_source_order_visitation("f(before, key=value, *after, **rest)");
+    assert_snapshot!(trace);
+}
+
+#[test]
+fn call_arguments_from_both_ends() {
+    let source = "f(before, key=value, *after, **rest)";
+    let parsed = parse_expression(source).unwrap();
+    let call = parsed.expr().as_call_expr().unwrap();
+    let mut arguments = call
+        .arguments
+        .iter_source_order()
+        .map(|arg| &source[arg.range()]);
+
+    assert_eq!(arguments.len(), 4);
+    assert_eq!(arguments.next_back(), Some("**rest"));
+    assert_eq!(arguments.next(), Some("before"));
+    assert_eq!(arguments.len(), 2);
+    assert_eq!(arguments.next_back(), Some("*after"));
+    assert_eq!(arguments.next(), Some("key=value"));
+    assert_eq!(arguments.len(), 0);
+    assert_eq!(arguments.next_back(), None);
+    assert_eq!(arguments.next(), None);
+}
+
+#[test]
+fn call_arguments_with_equal_offsets() {
+    let parsed = parse_expression("f(a, key=b)").unwrap();
+    let mut call = parsed.into_syntax().body.call_expr().unwrap();
+    // A synthesized call can give both arguments the same source range.
+    call.arguments.keywords[0].range = call.arguments.args[0].range();
+
+    let mut arguments = call.arguments.iter_source_order();
+    assert!(arguments.next_back().unwrap().as_keyword().is_some());
+    assert!(arguments.next().unwrap().as_keyword().is_none());
+    assert_eq!(arguments.len(), 0);
+}
 
 #[test]
 fn function_arguments() {
