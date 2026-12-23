@@ -471,3 +471,118 @@ help: Replace with `[*foo[:1], 7, 8, 9, *bar[1:]]`
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Multiline collections
+
+Unpacking into a multiline tuple keeps the indentation of the elements inside the call.
+
+<!-- fmt:off -->
+
+```py
+register(
+    # snapshot: collection-literal-concatenation
+    defaults
+    + (
+        case(1),
+        case(2),
+    ),
+)
+```
+
+```snapshot
+error[RUF005]: Consider `(*defaults, case(1), case(2))` instead of concatenation
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | /     defaults
+4 | |     + (
+5 | |         case(1),
+6 | |         case(2),
+7 | |     ),
+  | |_____^
+help: Replace with `(*defaults, case(1), case(2))`
+  |
+2 |     # snapshot: collection-literal-concatenation
+  -     defaults
+  -     + (
+3 +     (
+4 +         *defaults,
+5 |         case(1),
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+The fix preserves grouping parentheses and nested line breaks when merging multiple lists.
+
+```py
+# snapshot: collection-literal-concatenation
+values = [
+    (x for x in items),
+] + others + [
+    call(
+        arg,
+    ),
+    *more,
+]
+```
+
+```snapshot
+error[RUF005]: Consider `[(x for x in items), *others, call(arg), *more]` instead of concatenation
+  --> src/mdtest_snippet.py:10:10
+   |
+10 |   values = [
+   |  __________^
+11 | |     (x for x in items),
+12 | | ] + others + [
+13 | |     call(
+14 | |         arg,
+15 | |     ),
+16 | |     *more,
+17 | | ]
+   | |_^
+help: Replace with `[(x for x in items), *others, call(arg), *more]`
+   |
+11 |     (x for x in items),
+   - ] + others + [
+12 +     *others,
+13 |     call(
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+When only the operands start on separate lines, the fix uses the file's indentation style.
+
+<!-- fmt:off -->
+
+```py
+def build():
+    return (
+        # snapshot: collection-literal-concatenation
+        [first]
+        + items[1:]
+    )
+```
+
+```snapshot
+error[RUF005]: Consider `[first, *items[1:]]` instead of concatenation
+  --> src/mdtest_snippet.py:21:9
+   |
+21 | /         [first]
+22 | |         + items[1:]
+   | |___________________^
+help: Replace with `[first, *items[1:]]`
+   |
+20 |         # snapshot: collection-literal-concatenation
+   -         [first]
+   -         + items[1:]
+21 +         [
+22 +             first,
+23 +             *items[1:],
+24 +         ]
+25 |     )
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->

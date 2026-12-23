@@ -1,5 +1,8 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{self as ast, Expr, ExprContext, Operator};
+use ruff_python_trivia::{indentation_at_offset, leading_indentation};
+use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::checkers::ast::Checker;
@@ -184,6 +187,58 @@ fn concatenate_expressions(expr: &Expr) -> Option<(Expr, Type)> {
     Some((new_expr, type_))
 }
 
+/// Reuse the original elements so that nested expressions keep their formatting.
+fn multiline_replacement(checker: &Checker, expr: &Expr, merged: &Expr) -> Option<String> {
+    let locator = checker.locator();
+    if !locator.contains_line_break(expr.range()) {
+        return None;
+    }
+
+    let (open, elts, close) = match merged {
+        Expr::List(list) => ('[', &list.elts, ']'),
+        Expr::Tuple(tuple) => ('(', &tuple.elts, ')'),
+        _ => return None,
+    };
+    // The starred nodes added by `make_splat_elts` lack a source range. If all
+    // the literals were empty, there's no element layout to preserve.
+    if elts.iter().all(|elt| elt.range().is_empty()) {
+        return None;
+    }
+
+    let base = leading_indentation(locator.line_str(expr.start()));
+    let element_range = |elt: &Expr| {
+        parenthesized_range(elt.into(), expr.into(), checker.tokens()).unwrap_or(elt.range())
+    };
+    let indent = elts
+        .iter()
+        .filter(|elt| !elt.range().is_empty())
+        .find_map(|elt| indentation_at_offset(element_range(elt).start(), checker.source()))
+        .map_or_else(
+            || format!("{base}{}", checker.stylist().indentation().as_str()),
+            str::to_owned,
+        );
+    let newline = checker.stylist().line_ending().as_str();
+    let mut result = String::new();
+    result.push(open);
+    for elt in elts {
+        result.push_str(newline);
+        result.push_str(&indent);
+        if let Expr::Starred(starred) = elt
+            && starred.range.is_empty()
+        {
+            result.push('*');
+            result.push_str(locator.slice(starred.value.range()));
+        } else {
+            result.push_str(locator.slice(element_range(elt)));
+        }
+        result.push(',');
+    }
+    result.push_str(newline);
+    result.push_str(base);
+    result.push(close);
+    Some(result)
+}
+
 /// RUF005
 pub(crate) fn collection_literal_concatenation(checker: &Checker, expr: &Expr) {
     // If the expression is already a child of an addition, we'll have analyzed it already.
@@ -219,7 +274,7 @@ pub(crate) fn collection_literal_concatenation(checker: &Checker, expr: &Expr) {
         // This suggestion could be unsafe if the non-literal expression in the
         // expression has overridden the `__add__` (or `__radd__`) magic methods.
         diagnostic.set_fix(Fix::unsafe_edit(Edit::range_replacement(
-            contents,
+            multiline_replacement(checker, expr, &new_expr).unwrap_or(contents),
             expr.range(),
         )));
     }
