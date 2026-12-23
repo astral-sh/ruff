@@ -72,13 +72,8 @@ Module(
   |
 1 | with (:
   |       ^ Syntax Error: Expected an expression
-2 |
-3 | x + y
-  |
 
 
   |
-1 | with (:
-2 |
 3 | x + y
   |      ^ Syntax Error: unexpected EOF while parsing

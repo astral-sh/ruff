@@ -340,45 +340,23 @@ Module(
   |
 1 | f"hello
   |   ^^^^^ Syntax Error: f-string: missing closing quote
-2 | 1 + 1
-3 | f"hello {x
-  |
 
 
   |
-1 | f"hello
-2 | 1 + 1
 3 | f"hello {x
   |           ^ Syntax Error: f-string: missing closing quote
-4 | 2 + 2
-5 | f"hello {x:
-  |
 
 
   |
-2 | 1 + 1
-3 | f"hello {x
 4 | 2 + 2
   | ^ Syntax Error: f-string: expecting `}`
-5 | f"hello {x:
-6 | 3 + 3
-  |
 
 
   |
-3 | f"hello {x
-4 | 2 + 2
 5 | f"hello {x:
   |            ^ Syntax Error: f-string: newlines are not allowed in format specifiers when using single quotes
-6 | 3 + 3
-7 | f"hello {x}
-  |
 
 
   |
-5 | f"hello {x:
-6 | 3 + 3
 7 | f"hello {x}
   |            ^ Syntax Error: f-string: missing closing quote
-8 | 4 + 4
-  |

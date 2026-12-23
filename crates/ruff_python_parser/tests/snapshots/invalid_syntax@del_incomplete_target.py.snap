@@ -127,13 +127,8 @@ Module(
   |
 1 | del x, y.
   |          ^ Syntax Error: Expected an identifier
-2 | z
-3 | del x, y[
-4 | z
-  |
 
 
   |
-3 | del x, y[
 4 | z
   |  ^ Syntax Error: unexpected EOF while parsing

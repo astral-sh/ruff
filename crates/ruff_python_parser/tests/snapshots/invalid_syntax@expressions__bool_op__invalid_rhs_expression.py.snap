@@ -119,13 +119,8 @@ Module(
   |
 1 | x and lambda y: y
   |       ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-2 |
-3 | x or yield y
-  |
 
 
   |
-1 | x and lambda y: y
-2 |
 3 | x or yield y
   |      ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

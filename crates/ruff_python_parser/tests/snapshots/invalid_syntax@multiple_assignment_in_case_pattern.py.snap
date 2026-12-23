@@ -736,95 +736,50 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | match 2:
 2 |     case [y, z, y]: ...  # MatchSequence
   |                 ^ Syntax Error: multiple assignments to name `y` in pattern
-3 |     case [y, z, *y]: ...  # MatchSequence
-4 |     case [y, y, y]: ...  # MatchSequence multiple
-  |
 
 
   |
-1 | match 2:
-2 |     case [y, z, y]: ...  # MatchSequence
 3 |     case [y, z, *y]: ...  # MatchSequence
   |                  ^ Syntax Error: multiple assignments to name `y` in pattern
-4 |     case [y, y, y]: ...  # MatchSequence multiple
-5 |     case {1: x, 2: x}: ...  # MatchMapping duplicate pattern
-  |
 
 
   |
-2 |     case [y, z, y]: ...  # MatchSequence
-3 |     case [y, z, *y]: ...  # MatchSequence
 4 |     case [y, y, y]: ...  # MatchSequence multiple
   |              ^ Syntax Error: multiple assignments to name `y` in pattern
-5 |     case {1: x, 2: x}: ...  # MatchMapping duplicate pattern
-6 |     case {1: x, **x}: ...  # MatchMapping duplicate in **rest
-  |
 
 
   |
-2 |     case [y, z, y]: ...  # MatchSequence
-3 |     case [y, z, *y]: ...  # MatchSequence
 4 |     case [y, y, y]: ...  # MatchSequence multiple
   |                 ^ Syntax Error: multiple assignments to name `y` in pattern
-5 |     case {1: x, 2: x}: ...  # MatchMapping duplicate pattern
-6 |     case {1: x, **x}: ...  # MatchMapping duplicate in **rest
-  |
 
 
   |
-3 |     case [y, z, *y]: ...  # MatchSequence
-4 |     case [y, y, y]: ...  # MatchSequence multiple
 5 |     case {1: x, 2: x}: ...  # MatchMapping duplicate pattern
   |                    ^ Syntax Error: multiple assignments to name `x` in pattern
-6 |     case {1: x, **x}: ...  # MatchMapping duplicate in **rest
-7 |     case Class(x, x): ...  # MatchClass positional
-  |
 
 
   |
-4 |     case [y, y, y]: ...  # MatchSequence multiple
-5 |     case {1: x, 2: x}: ...  # MatchMapping duplicate pattern
 6 |     case {1: x, **x}: ...  # MatchMapping duplicate in **rest
   |                   ^ Syntax Error: multiple assignments to name `x` in pattern
-7 |     case Class(x, x): ...  # MatchClass positional
-8 |     case Class(y=x, z=x): ...  # MatchClass keyword
-  |
 
 
   |
-5 |     case {1: x, 2: x}: ...  # MatchMapping duplicate pattern
-6 |     case {1: x, **x}: ...  # MatchMapping duplicate in **rest
 7 |     case Class(x, x): ...  # MatchClass positional
   |                   ^ Syntax Error: multiple assignments to name `x` in pattern
+
+
+  |
 8 |     case Class(y=x, z=x): ...  # MatchClass keyword
+  |                       ^ Syntax Error: multiple assignments to name `x` in pattern
+
+
+  |
 9 |     case [x] | {1: x} | Class(y=x, z=x): ...  # MatchOr
-  |
+  |                                      ^ Syntax Error: multiple assignments to name `x` in pattern
 
 
    |
- 6 |     case {1: x, **x}: ...  # MatchMapping duplicate in **rest
- 7 |     case Class(x, x): ...  # MatchClass positional
- 8 |     case Class(y=x, z=x): ...  # MatchClass keyword
-   |                       ^ Syntax Error: multiple assignments to name `x` in pattern
- 9 |     case [x] | {1: x} | Class(y=x, z=x): ...  # MatchOr
-10 |     case x as x: ...  # MatchAs
-   |
-
-
-   |
- 7 |     case Class(x, x): ...  # MatchClass positional
- 8 |     case Class(y=x, z=x): ...  # MatchClass keyword
- 9 |     case [x] | {1: x} | Class(y=x, z=x): ...  # MatchOr
-   |                                      ^ Syntax Error: multiple assignments to name `x` in pattern
-10 |     case x as x: ...  # MatchAs
-   |
-
-
-   |
- 8 |     case Class(y=x, z=x): ...  # MatchClass keyword
- 9 |     case [x] | {1: x} | Class(y=x, z=x): ...  # MatchOr
 10 |     case x as x: ...  # MatchAs
    |               ^ Syntax Error: multiple assignments to name `x` in pattern

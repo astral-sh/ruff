@@ -270,65 +270,35 @@ Module(
 ## Errors
 
   |
-3 | # These are same as for the list expressions.
-4 |
 5 | {,}
   |  ^ Syntax Error: Expected an expression
-6 |
-7 | {1,,2}
-  |
 
 
   |
-5 | {,}
-6 |
 7 | {1,,2}
   |    ^ Syntax Error: Expected an expression or a '}'
-8 |
-9 | {1,,}
+
+
   |
+9 | {1,,}
+  |    ^ Syntax Error: Expected an expression or a '}'
 
 
    |
- 7 | {1,,2}
- 8 |
- 9 | {1,,}
-   |    ^ Syntax Error: Expected an expression or a '}'
-10 |
-11 | # Missing comma
-   |
-
-
-   |
-11 | # Missing comma
 12 | {1 2}
    |    ^ Syntax Error: Expected `,`, found int
-13 |
-14 | # Dictionary element in a list
-   |
 
 
    |
-17 | # Missing expression
 18 | {1, x + }
    |         ^ Syntax Error: Expected an expression
-19 |
-20 | {1; 2}
-   |
 
 
    |
-18 | {1, x + }
-19 |
 20 | {1; 2}
    |   ^ Syntax Error: Expected an expression or a '}'
-21 |
-22 | [*]
-   |
 
 
    |
-20 | {1; 2}
-21 |
 22 | [*]
    |   ^ Syntax Error: Expected an expression

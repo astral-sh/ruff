@@ -1061,182 +1061,95 @@ Module(
 ## Errors
 
   |
-1 | match invalid_lhs_pattern:
 2 |     case Foo() + 1j:
   |          ^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-3 |         pass
-4 |     case x + 2j:
-  |
 
 
   |
-2 |     case Foo() + 1j:
-3 |         pass
 4 |     case x + 2j:
   |          ^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-5 |         pass
-6 |     case _ + 3j:
-  |
 
 
   |
-4 |     case x + 2j:
-5 |         pass
 6 |     case _ + 3j:
   |          ^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-7 |         pass
+
+
+  |
 8 |     case (1 | 2) + 4j:
-  |
+  |          ^^^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
 
 
    |
- 6 |     case _ + 3j:
- 7 |         pass
- 8 |     case (1 | 2) + 4j:
-   |          ^^^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
- 9 |         pass
-10 |     case [1, 2] + 5j:
-   |
-
-
-   |
- 8 |     case (1 | 2) + 4j:
- 9 |         pass
 10 |     case [1, 2] + 5j:
    |          ^^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-11 |         pass
-12 |     case {True: 1} + 6j:
-   |
 
 
    |
-10 |     case [1, 2] + 5j:
-11 |         pass
 12 |     case {True: 1} + 6j:
    |          ^^^^^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-13 |         pass
-14 |     case 1j + 2j:
-   |
 
 
    |
-12 |     case {True: 1} + 6j:
-13 |         pass
 14 |     case 1j + 2j:
    |          ^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-15 |         pass
-16 |     case -1j + 2j:
-   |
 
 
    |
-14 |     case 1j + 2j:
-15 |         pass
 16 |     case -1j + 2j:
    |          ^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-17 |         pass
-18 |     case Foo(a as b) + 1j:
-   |
 
 
    |
-16 |     case -1j + 2j:
-17 |         pass
 18 |     case Foo(a as b) + 1j:
    |          ^^^^^^^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-19 |         pass
-   |
 
 
    |
-21 | match invalid_rhs_pattern:
 22 |     case 1 + Foo():
    |              ^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-23 |         pass
-24 |     case 2 + x:
-   |
 
 
    |
-22 |     case 1 + Foo():
-23 |         pass
 24 |     case 2 + x:
    |              ^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-25 |         pass
-26 |     case 3 + _:
-   |
 
 
    |
-24 |     case 2 + x:
-25 |         pass
 26 |     case 3 + _:
    |              ^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-27 |         pass
-28 |     case 4 + (1 | 2):
-   |
 
 
    |
-26 |     case 3 + _:
-27 |         pass
 28 |     case 4 + (1 | 2):
    |              ^^^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-29 |         pass
-30 |     case 5 + [1, 2]:
-   |
 
 
    |
-28 |     case 4 + (1 | 2):
-29 |         pass
 30 |     case 5 + [1, 2]:
    |              ^^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-31 |         pass
-32 |     case 6 + {True: 1}:
-   |
-
-
-   |
-30 |     case 5 + [1, 2]:
-31 |         pass
-32 |     case 6 + {True: 1}:
-   |              ^^^^^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-33 |         pass
-34 |     case 1 + 2:
-   |
 
 
    |
 32 |     case 6 + {True: 1}:
-33 |         pass
+   |              ^^^^^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
+
+
+   |
 34 |     case 1 + 2:
    |              ^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-35 |         pass
-36 |     case 1 + Foo(a as b):
-   |
 
 
    |
-34 |     case 1 + 2:
-35 |         pass
 36 |     case 1 + Foo(a as b):
    |              ^^^^^^^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-37 |         pass
-   |
 
 
    |
-39 | match invalid_lhs_rhs_pattern:
 40 |     case Foo() + Bar():
    |          ^^^^^ Syntax Error: Expected an unparenthesized real number in a complex literal pattern
-41 |         pass
-   |
 
 
    |
-39 | match invalid_lhs_rhs_pattern:
 40 |     case Foo() + Bar():
    |                  ^^^^^ Syntax Error: Expected an unparenthesized imaginary number in a complex literal pattern
-41 |         pass
-   |

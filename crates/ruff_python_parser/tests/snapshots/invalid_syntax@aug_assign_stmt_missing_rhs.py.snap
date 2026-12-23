@@ -127,25 +127,13 @@ Module(
   |
 1 | x +=
   |     ^ Syntax Error: Expected an expression
-2 | 1 + 1
-3 | x += y +=
-4 | 2 + 2
-  |
 
 
   |
-1 | x +=
-2 | 1 + 1
 3 | x += y +=
   |        ^^ Syntax Error: Expected a statement
-4 | 2 + 2
-  |
 
 
   |
-1 | x +=
-2 | 1 + 1
 3 | x += y +=
   |          ^ Syntax Error: Expected a statement
-4 | 2 + 2
-  |

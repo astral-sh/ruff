@@ -100,19 +100,10 @@ Module(
 ## Errors
 
   |
-1 | if x:
-2 |     pass
 3 | elif *x:
   |      ^^ Syntax Error: Starred expression cannot be used here
-4 |     pass
-5 | elif yield x:
-  |
 
 
   |
-3 | elif *x:
-4 |     pass
 5 | elif yield x:
   |      ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-6 |     pass
-  |

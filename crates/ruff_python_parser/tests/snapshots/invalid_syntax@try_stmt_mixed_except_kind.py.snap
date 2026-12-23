@@ -227,41 +227,24 @@ Module(
 ## Errors
 
   |
-3 |   except:
-4 |       pass
 5 | / except* ExceptionGroup:
 6 | |     pass
   | |________^ Syntax Error: Cannot have both 'except' and 'except*' on the same 'try'
-7 |   try:
-8 |       pass
-  |
 
 
    |
- 9 |   except* ExceptionGroup:
-10 |       pass
 11 | / except:
 12 | |     pass
    | |________^ Syntax Error: Cannot have both 'except' and 'except*' on the same 'try'
-13 |   try:
-14 |       pass
-   |
 
 
    |
-17 |   except:
-18 |       pass
 19 | / except* ExceptionGroup:
 20 | |     pass
    | |________^ Syntax Error: Cannot have both 'except' and 'except*' on the same 'try'
-21 |   except* ExceptionGroup:
-22 |       pass
-   |
 
 
    |
-19 |   except* ExceptionGroup:
-20 |       pass
 21 | / except* ExceptionGroup:
 22 | |     pass
    | |________^ Syntax Error: Cannot have both 'except' and 'except*' on the same 'try'

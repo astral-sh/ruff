@@ -585,71 +585,38 @@ Module(
   |
 1 | type Alias[T, T] = ...
   |               ^ Syntax Error: duplicate type parameter
-2 | def f[T, T](t: T): ...
-3 | class C[T, T]: ...
-  |
 
 
   |
-1 | type Alias[T, T] = ...
 2 | def f[T, T](t: T): ...
   |          ^ Syntax Error: duplicate type parameter
-3 | class C[T, T]: ...
-4 | type Alias[T, U: str, V: (str, bytes), *Ts, **P, T = default] = ...
-  |
 
 
   |
-1 | type Alias[T, T] = ...
-2 | def f[T, T](t: T): ...
 3 | class C[T, T]: ...
   |            ^ Syntax Error: duplicate type parameter
-4 | type Alias[T, U: str, V: (str, bytes), *Ts, **P, T = default] = ...
-5 | def f[T, T, T](): ...  # two errors
-  |
 
 
   |
-2 | def f[T, T](t: T): ...
-3 | class C[T, T]: ...
 4 | type Alias[T, U: str, V: (str, bytes), *Ts, **P, T = default] = ...
   |                                                  ^^^^^^^^^^^ Syntax Error: duplicate type parameter
-5 | def f[T, T, T](): ...  # two errors
-6 | def f[T, *T](): ...    # star is still duplicate
-  |
 
 
   |
-3 | class C[T, T]: ...
-4 | type Alias[T, U: str, V: (str, bytes), *Ts, **P, T = default] = ...
 5 | def f[T, T, T](): ...  # two errors
   |          ^ Syntax Error: duplicate type parameter
-6 | def f[T, *T](): ...    # star is still duplicate
-7 | def f[T, **T](): ...   # as is double star
-  |
 
 
   |
-3 | class C[T, T]: ...
-4 | type Alias[T, U: str, V: (str, bytes), *Ts, **P, T = default] = ...
 5 | def f[T, T, T](): ...  # two errors
   |             ^ Syntax Error: duplicate type parameter
-6 | def f[T, *T](): ...    # star is still duplicate
-7 | def f[T, **T](): ...   # as is double star
-  |
 
 
   |
-4 | type Alias[T, U: str, V: (str, bytes), *Ts, **P, T = default] = ...
-5 | def f[T, T, T](): ...  # two errors
 6 | def f[T, *T](): ...    # star is still duplicate
   |          ^^ Syntax Error: duplicate type parameter
-7 | def f[T, **T](): ...   # as is double star
-  |
 
 
   |
-5 | def f[T, T, T](): ...  # two errors
-6 | def f[T, *T](): ...    # star is still duplicate
 7 | def f[T, **T](): ...   # as is double star
   |          ^^^ Syntax Error: duplicate type parameter

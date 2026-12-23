@@ -83,19 +83,10 @@ Module(
 ## Errors
 
   |
-1 | try:
-2 |     pass
 3 | except Exception as:
   |                    ^ Syntax Error: Expected name after `as`
-4 |     pass
-5 | except Exception as
-  |
 
 
   |
-3 | except Exception as:
-4 |     pass
 5 | except Exception as
   |                    ^ Syntax Error: Expected name after `as`
-6 |     pass
-  |

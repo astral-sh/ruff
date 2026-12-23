@@ -110,17 +110,11 @@ Module(
 ## Errors
 
   |
-1 | # Cannot use starred expression here
 2 | yield (*x)
   |        ^^ Syntax Error: Starred expression cannot be used here
-3 |
-4 | yield *x and y, z
-  |
 
 
   |
-2 | yield (*x)
-3 |
 4 | yield *x and y, z
   |        ^^^^^^^ Syntax Error: Boolean expression cannot be used here
 
@@ -128,9 +122,5 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # Cannot use starred expression here
 2 | yield (*x)
   |        ^^ Syntax Error: Starred expression cannot be used here
-3 |
-4 | yield *x and y, z
-  |

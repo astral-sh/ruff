@@ -142,27 +142,16 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.13"}
 2 | t"{hey}"
   | ^^^^^^^^ Syntax Error: Cannot use t-strings on Python 3.13 (syntax was added in Python 3.14)
-3 | t'{there}'
-4 | t"""what's
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.13"}
-2 | t"{hey}"
 3 | t'{there}'
   | ^^^^^^^^^^ Syntax Error: Cannot use t-strings on Python 3.13 (syntax was added in Python 3.14)
-4 | t"""what's
-5 | happening?"""
-  |
 
 
   |
-2 |   t"{hey}"
-3 |   t'{there}'
 4 | / t"""what's
 5 | | happening?"""
   | |_____________^ Syntax Error: Cannot use t-strings on Python 3.13 (syntax was added in Python 3.14)

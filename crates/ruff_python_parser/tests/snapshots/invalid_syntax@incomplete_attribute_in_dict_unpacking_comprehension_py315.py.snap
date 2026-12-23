@@ -74,6 +74,5 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.15"}
 2 | {**x. for x in xs}
   |       ^^^ Syntax Error: Expected an identifier

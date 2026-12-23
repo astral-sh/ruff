@@ -226,66 +226,43 @@ Module(
   |
 1 | del x + 1
   |     ^^^^^ Syntax Error: Invalid delete target
-2 | del {'x': 1}
-3 | del {'x', 'y'}
-  |
 
 
   |
-1 | del x + 1
 2 | del {'x': 1}
   |     ^^^^^^^^ Syntax Error: Invalid delete target
-3 | del {'x', 'y'}
-4 | del None, True, False, 1, 1.0, "abc"
-  |
 
 
   |
-1 | del x + 1
-2 | del {'x': 1}
 3 | del {'x', 'y'}
   |     ^^^^^^^^^^ Syntax Error: Invalid delete target
-4 | del None, True, False, 1, 1.0, "abc"
-  |
 
 
   |
-2 | del {'x': 1}
-3 | del {'x', 'y'}
 4 | del None, True, False, 1, 1.0, "abc"
   |     ^^^^ Syntax Error: Invalid delete target
 
 
   |
-2 | del {'x': 1}
-3 | del {'x', 'y'}
 4 | del None, True, False, 1, 1.0, "abc"
   |           ^^^^ Syntax Error: Invalid delete target
 
 
   |
-2 | del {'x': 1}
-3 | del {'x', 'y'}
 4 | del None, True, False, 1, 1.0, "abc"
   |                 ^^^^^ Syntax Error: Invalid delete target
 
 
   |
-2 | del {'x': 1}
-3 | del {'x', 'y'}
 4 | del None, True, False, 1, 1.0, "abc"
   |                        ^ Syntax Error: Invalid delete target
 
 
   |
-2 | del {'x': 1}
-3 | del {'x', 'y'}
 4 | del None, True, False, 1, 1.0, "abc"
   |                           ^^^ Syntax Error: Invalid delete target
 
 
   |
-2 | del {'x': 1}
-3 | del {'x', 'y'}
 4 | del None, True, False, 1, 1.0, "abc"
   |                                ^^^^^ Syntax Error: Invalid delete target

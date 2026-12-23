@@ -47,34 +47,20 @@ Module(
 ## Errors
 
   |
-3 | finally:
-4 |     pass
 5 | else:
   | ^^^^ Syntax Error: `else` block must come before `finally` block
-6 |     pass
-  |
 
 
   |
-3 | finally:
-4 |     pass
 5 | else:
   |     ^ Syntax Error: Expected a statement
-6 |     pass
-  |
 
 
   |
-3 | finally:
-4 |     pass
 5 | else:
   |      ^ Syntax Error: Expected a statement
-6 |     pass
-  |
 
 
   |
-4 |     pass
-5 | else:
 6 |     pass
   | ^^^^ Syntax Error: Unexpected indentation

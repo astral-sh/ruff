@@ -471,48 +471,28 @@ Module(
   |
 1 | (*a, *b) = (1, 2)
   | ^^^^^^^^ Syntax Error: Two starred expressions in assignment
-2 | [*a, *b] = (1, 2)
-3 | (*a, *b, c) = (1, 2, 3)
-  |
 
 
   |
-1 | (*a, *b) = (1, 2)
 2 | [*a, *b] = (1, 2)
   | ^^^^^^^^ Syntax Error: Two starred expressions in assignment
-3 | (*a, *b, c) = (1, 2, 3)
-4 | [*a, *b, c] = (1, 2, 3)
-  |
 
 
   |
-1 | (*a, *b) = (1, 2)
-2 | [*a, *b] = (1, 2)
 3 | (*a, *b, c) = (1, 2, 3)
   | ^^^^^^^^^^^ Syntax Error: Two starred expressions in assignment
-4 | [*a, *b, c] = (1, 2, 3)
-5 | (*a, *b, (*c, *d)) = (1, 2)
-  |
 
 
   |
-2 | [*a, *b] = (1, 2)
-3 | (*a, *b, c) = (1, 2, 3)
 4 | [*a, *b, c] = (1, 2, 3)
   | ^^^^^^^^^^^ Syntax Error: Two starred expressions in assignment
-5 | (*a, *b, (*c, *d)) = (1, 2)
-  |
 
 
   |
-3 | (*a, *b, c) = (1, 2, 3)
-4 | [*a, *b, c] = (1, 2, 3)
 5 | (*a, *b, (*c, *d)) = (1, 2)
   | ^^^^^^^^^^^^^^^^^^ Syntax Error: Two starred expressions in assignment
 
 
   |
-3 | (*a, *b, c) = (1, 2, 3)
-4 | [*a, *b, c] = (1, 2, 3)
 5 | (*a, *b, (*c, *d)) = (1, 2)
   |          ^^^^^^^^ Syntax Error: Two starred expressions in assignment

@@ -148,11 +148,8 @@ Module(
   |
 1 | type X[**T: int] = int
   |           ^ Syntax Error: A variadic type parameter cannot have a bound
-2 | type X[**P: int, U] = tuple[U]
-  |
 
 
   |
-1 | type X[**T: int] = int
 2 | type X[**P: int, U] = tuple[U]
   |           ^ Syntax Error: A variadic type parameter cannot have a bound

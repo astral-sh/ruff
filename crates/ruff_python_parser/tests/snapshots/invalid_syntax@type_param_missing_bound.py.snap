@@ -211,31 +211,18 @@ Module(
   |
 1 | type X[T: ] = int
   |           ^ Syntax Error: Expected an expression
-2 | type X[T1: , T2] = int
-3 | type X[*Ts:, T] = T
-  |
 
 
   |
-1 | type X[T: ] = int
 2 | type X[T1: , T2] = int
   |            ^ Syntax Error: Expected an expression
-3 | type X[*Ts:, T] = T
-4 | type X[**P:] = int
-  |
 
 
   |
-1 | type X[T: ] = int
-2 | type X[T1: , T2] = int
 3 | type X[*Ts:, T] = T
   |           ^ Syntax Error: A variadic type parameter cannot have a bound
-4 | type X[**P:] = int
-  |
 
 
   |
-2 | type X[T1: , T2] = int
-3 | type X[*Ts:, T] = T
 4 | type X[**P:] = int
   |           ^ Syntax Error: A variadic type parameter cannot have a bound

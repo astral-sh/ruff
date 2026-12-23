@@ -153,44 +153,23 @@ Module(
   |
 1 | @*x
   |  ^^ Syntax Error: Starred expression cannot be used here
-2 | @(*x)
-3 | @((*x))
-  |
 
 
   |
-1 | @*x
 2 | @(*x)
   |   ^^ Syntax Error: Starred expression cannot be used here
-3 | @((*x))
-4 | @yield x
-  |
 
 
   |
-1 | @*x
-2 | @(*x)
 3 | @((*x))
   |    ^^ Syntax Error: Starred expression cannot be used here
-4 | @yield x
-5 | @yield from x
-  |
 
 
   |
-2 | @(*x)
-3 | @((*x))
 4 | @yield x
   |  ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-5 | @yield from x
-6 | def foo(): ...
-  |
 
 
   |
-3 | @((*x))
-4 | @yield x
 5 | @yield from x
   |  ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-6 | def foo(): ...
-  |

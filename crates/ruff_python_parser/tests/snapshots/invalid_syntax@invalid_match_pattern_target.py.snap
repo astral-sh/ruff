@@ -141,18 +141,10 @@ Module(
 ## Errors
 
   |
-1 | match value:
 2 |     case 1 as _: ...
   |               ^ Syntax Error: cannot use '_' as a target
-3 |     case {**_}: ...
-4 | after = 1
-  |
 
 
   |
-1 | match value:
-2 |     case 1 as _: ...
 3 |     case {**_}: ...
   |             ^ Syntax Error: cannot use '_' as a target
-4 | after = 1
-  |

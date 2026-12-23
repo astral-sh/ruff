@@ -256,32 +256,19 @@ Module(
   |
 1 | type X[T: *int] = int
   |           ^^^^ Syntax Error: Starred expression cannot be used here
-2 | type X[T: yield x] = int
-3 | type X[T: yield from x] = int
-  |
 
 
   |
-1 | type X[T: *int] = int
 2 | type X[T: yield x] = int
   |           ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-3 | type X[T: yield from x] = int
-4 | type X[T: x := int] = int
-  |
 
 
   |
-1 | type X[T: *int] = int
-2 | type X[T: yield x] = int
 3 | type X[T: yield from x] = int
   |           ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-4 | type X[T: x := int] = int
-  |
 
 
   |
-2 | type X[T: yield x] = int
-3 | type X[T: yield from x] = int
 4 | type X[T: x := int] = int
   |             ^^ Syntax Error: Expected `,`, found `:=`
 
@@ -289,18 +276,10 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | type X[T: *int] = int
 2 | type X[T: yield x] = int
   |           ^^^^^^^ Syntax Error: yield expression cannot be used within a TypeVar bound
-3 | type X[T: yield from x] = int
-4 | type X[T: x := int] = int
-  |
 
 
   |
-1 | type X[T: *int] = int
-2 | type X[T: yield x] = int
 3 | type X[T: yield from x] = int
   |           ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a TypeVar bound
-4 | type X[T: x := int] = int
-  |

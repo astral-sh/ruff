@@ -516,83 +516,45 @@ Module(
 ## Errors
 
   |
-2 | if True:
-3 |     pass
 4 |         a + b
   | ^^^^^^^^ Syntax Error: Unexpected indentation
-5 |
-6 |     pass
-  |
 
 
    |
-11 | if True:
-12 |     before_nested
 13 |         first_nested
    | ^^^^^^^^ Syntax Error: Unexpected indentation
-14 |             second_nested
-15 |     after_nested
-   |
 
 
    |
-12 |     before_nested
-13 |         first_nested
 14 |             second_nested
    | ^^^^^^^^^^^^ Syntax Error: Unexpected indentation
-15 |     after_nested
-   |
 
 
    |
-20 | if True:
-21 |     before_compound
 22 |         if condition:
    | ^^^^^^^^ Syntax Error: Unexpected indentation
-23 |             nested_compound
-24 |         recovered_compound
-   |
-
-
-   |
-30 | if True:
-31 |     before_regions
-32 |         first_region
-   | ^^^^^^^^ Syntax Error: Unexpected indentation
-33 |     middle_region
-34 |         second_region
-   |
 
 
    |
 32 |         first_region
-33 |     middle_region
+   | ^^^^^^^^ Syntax Error: Unexpected indentation
+
+
+   |
 34 |         second_region
    | ^^^^^^^^ Syntax Error: Unexpected indentation
-35 |     after_region
-   |
 
 
    |
-40 | if True:
-41 |     before_error
 42 |         broken(,)
    | ^^^^^^^^ Syntax Error: Unexpected indentation
-43 |     after_error
-   |
 
 
    |
-40 | if True:
-41 |     before_error
 42 |         broken(,)
    |                ^ Syntax Error: Expected an expression or a ')'
-43 |     after_error
-   |
 
 
    |
-48 | if True:
-49 |     before_eof
 50 |         final_eof
    | ^^^^^^^^ Syntax Error: Unexpected indentation

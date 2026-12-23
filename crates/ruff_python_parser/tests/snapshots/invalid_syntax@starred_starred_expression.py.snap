@@ -115,15 +115,10 @@ Module(
 ## Errors
 
   |
-1 | print(*
 2 | *[])
   | ^^^ Syntax Error: Starred expression cannot be used here
-3 | print(* *[])
-  |
 
 
   |
-1 | print(*
-2 | *[])
 3 | print(* *[])
   |         ^^^ Syntax Error: Starred expression cannot be used here

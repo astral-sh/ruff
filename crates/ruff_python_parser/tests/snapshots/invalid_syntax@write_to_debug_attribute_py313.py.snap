@@ -206,16 +206,10 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.13"}
 2 | x.__debug__ = x.__debug__
   | ^^^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-3 | x.__debug__ += 1
-4 | del x.__debug__
-  |
 
 
   |
-3 | x.__debug__ += 1
-4 | del x.__debug__
 5 | x.y += [z for a.__debug__ in c]
   |               ^^^^^^^^^^^ Syntax Error: cannot assign to `__debug__`

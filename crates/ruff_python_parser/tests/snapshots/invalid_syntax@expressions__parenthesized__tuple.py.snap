@@ -283,141 +283,75 @@ Module(
 ## Errors
 
   |
-1 | # Test cases for tuple expressions where the parser recovers from a syntax error.
-2 |
 3 | (,)
   |  ^ Syntax Error: Expected an expression
-4 |
-5 | (1,,2)
-  |
 
 
   |
-3 | (,)
-4 |
 5 | (1,,2)
   |    ^ Syntax Error: Expected an expression or a ')'
-6 |
-7 | (1,,)
-  |
 
 
   |
-5 | (1,,2)
-6 |
 7 | (1,,)
   |    ^ Syntax Error: Expected an expression or a ')'
-8 |
-9 | # Missing comma
-  |
 
 
    |
- 9 | # Missing comma
 10 | (1 2)
    |    ^ Syntax Error: Expected `)`, found int
-11 |
-12 | # Dictionary element in a list
-   |
 
 
    |
- 9 | # Missing comma
 10 | (1 2)
    |     ^ Syntax Error: Expected a statement
-11 |
-12 | # Dictionary element in a list
-   |
 
 
    |
- 9 | # Missing comma
 10 | (1 2)
    |      ^ Syntax Error: Expected a statement
-11 |
-12 | # Dictionary element in a list
-13 | (1: 2)
-   |
 
 
    |
-12 | # Dictionary element in a list
 13 | (1: 2)
    |  ^ Syntax Error: Invalid annotated assignment target
-14 |
-15 | # Missing expression
-   |
 
 
    |
-12 | # Dictionary element in a list
 13 | (1: 2)
    |   ^ Syntax Error: Expected `)`, found `:`
-14 |
-15 | # Missing expression
-   |
 
 
    |
-12 | # Dictionary element in a list
 13 | (1: 2)
    |      ^ Syntax Error: Expected a statement
-14 |
-15 | # Missing expression
-   |
 
 
    |
-12 | # Dictionary element in a list
 13 | (1: 2)
    |       ^ Syntax Error: Expected a statement
-14 |
-15 | # Missing expression
-16 | (1, x + )
-   |
 
 
    |
-15 | # Missing expression
 16 | (1, x + )
    |         ^ Syntax Error: Expected an expression
-17 |
-18 | (1; 2)
-   |
 
 
    |
-16 | (1, x + )
-17 |
 18 | (1; 2)
    |   ^ Syntax Error: Expected `)`, found `;`
-19 |
-20 | # Unparenthesized named expression is not allowed
-   |
 
 
    |
-16 | (1, x + )
-17 |
 18 | (1; 2)
    |      ^ Syntax Error: Expected a statement
-19 |
-20 | # Unparenthesized named expression is not allowed
-   |
 
 
    |
-16 | (1, x + )
-17 |
 18 | (1; 2)
    |       ^ Syntax Error: Expected a statement
-19 |
-20 | # Unparenthesized named expression is not allowed
-21 | x, y := 2, z
-   |
 
 
    |
-20 | # Unparenthesized named expression is not allowed
 21 | x, y := 2, z
    |      ^^ Syntax Error: Expected `,`, found `:=`

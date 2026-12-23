@@ -151,46 +151,26 @@ Module(
 ## Errors
 
   |
-1 | # Regression test for https://github.com/astral-sh/ty/issues/1828
 2 | (c: int = 1,f"""{d=[
   |   ^ Syntax Error: Expected `)`, found `:`
-3 | def a(
-4 | class A:
-  |
 
 
   |
-1 | # Regression test for https://github.com/astral-sh/ty/issues/1828
 2 | (c: int = 1,f"""{d=[
   |                    ^ Syntax Error: f-string: expecting `}`
-3 | def a(
-4 | class A:
-  |
 
 
   |
-1 | # Regression test for https://github.com/astral-sh/ty/issues/1828
-2 | (c: int = 1,f"""{d=[
 3 | def a(
   | ^^^ Syntax Error: Expected `:`, found `def`
-4 | class A:
-5 |     pass
-  |
 
 
   |
-1 | # Regression test for https://github.com/astral-sh/ty/issues/1828
-2 | (c: int = 1,f"""{d=[
 3 | def a(
   |     ^ Syntax Error: Expected `]`, found identifier
-4 | class A:
-5 |     pass
-  |
 
 
   |
-1 |   # Regression test for https://github.com/astral-sh/ty/issues/1828
-2 |   (c: int = 1,f"""{d=[
 3 |   def a(
   |  _______^
 4 | | class A:
@@ -199,15 +179,10 @@ Module(
 
 
   |
-2 | (c: int = 1,f"""{d=[
-3 | def a(
 4 | class A:
   | ^^^^^ Syntax Error: Expected `)`, found `class`
-5 |     pass
-  |
 
 
   |
-4 | class A:
 5 |     pass
   |         ^ Syntax Error: unexpected EOF while parsing

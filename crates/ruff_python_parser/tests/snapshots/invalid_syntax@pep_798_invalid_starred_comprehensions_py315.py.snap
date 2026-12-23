@@ -155,15 +155,10 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.15"}
 2 | [*x or () for x in xs]
   |   ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-3 | {*x or () for x in xs}
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.15"}
-2 | [*x or () for x in xs]
 3 | {*x or () for x in xs}
   |   ^^^^^^^ Syntax Error: Boolean expression cannot be used here

@@ -159,43 +159,24 @@ Module(
   |
 1 | return *
   |         ^ Syntax Error: Expected an expression
-2 | return yield x
-3 | return yield from x
-4 | return x := 1
-  |
 
 
   |
-1 | return *
 2 | return yield x
   |        ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-3 | return yield from x
-4 | return x := 1
-  |
 
 
   |
-1 | return *
-2 | return yield x
 3 | return yield from x
   |        ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
-4 | return x := 1
-5 | return *x and y
-  |
 
 
   |
-2 | return yield x
-3 | return yield from x
 4 | return x := 1
   |          ^^ Syntax Error: Expected a statement
-5 | return *x and y
-  |
 
 
   |
-3 | return yield from x
-4 | return x := 1
 5 | return *x and y
   |         ^^^^^^^ Syntax Error: Boolean expression cannot be used here
 
@@ -205,13 +186,8 @@ Module(
   |
 1 | return *
   |        ^ Syntax Error: Starred expression cannot be used here
-2 | return yield x
-3 | return yield from x
-  |
 
 
   |
-3 | return yield from x
-4 | return x := 1
 5 | return *x and y
   |        ^^^^^^^^ Syntax Error: Starred expression cannot be used here
