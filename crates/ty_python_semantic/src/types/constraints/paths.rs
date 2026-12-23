@@ -84,8 +84,9 @@ struct ActiveDiagram {
 pub(crate) struct PathAssignments<'db> {
     /// All of the rules that we know for inferring derived constraints on the current path.
     sequents: Vec<LocalSequent>,
-    /// Indexed by the conclusion of a diagram implication.
-    diagrams: IndexVec<DiagramId, &'db CachedDiagram<'db>>,
+    /// Rules with the same conclusion share a diagram ID so we only charge for and visit
+    /// it once per path. The conclusion includes its provenance and fuel cost.
+    diagrams: FxIndexSet<&'db CachedDiagram<'db>>,
     /// During projection, each entry in `diagrams` also has a builder-local copy at the same index.
     projected_diagrams: Option<IndexVec<DiagramId, ProjectedDiagram>>,
     /// Diagram implications in the order they were triggered on this path.
@@ -238,7 +239,7 @@ impl Default for PathAssignments<'_> {
     fn default() -> Self {
         Self {
             sequents: Vec::default(),
-            diagrams: IndexVec::default(),
+            diagrams: FxIndexSet::default(),
             projected_diagrams: None,
             active_diagrams: Vec::new(),
             sequent_antecedents: FxHashMap::default(),
@@ -387,7 +388,7 @@ impl<'db> PathAssignments<'db> {
 
     pub(super) fn implied_diagram(&self, index: usize) -> (&'db CachedDiagram<'db>, u16) {
         let ActiveDiagram { id, fuel } = self.active_diagrams[index];
-        (self.diagrams[id], fuel)
+        (self.diagrams[id.as_usize()], fuel)
     }
 
     pub(super) fn projected_diagram(&self, index: usize) -> (NodeId, &[AtomicConstraintId]) {
@@ -469,7 +470,7 @@ impl<'db> PathAssignments<'db> {
                                         .expect("projecting this path")[id];
                                     if visitor.retain_diagram(storage, diagram.node) {
                                         retained.push(index);
-                                    } else if path.diagrams[id].is_conjunction {
+                                    } else if path.diagrams[id.as_usize()].is_conjunction {
                                         pending.push((diagram.node, Some(fuel)));
                                     } else {
                                         // Projecting a disjunction can enumerate exponentially many
@@ -826,7 +827,8 @@ impl<'db> PathAssignments<'db> {
                         let ante2 = storage.intern_atomic_constraint(db, env, ante2.constraint(db));
                         add_antecedent(storage, ante1.when_true());
                         add_antecedent(storage, ante2.when_true());
-                        if let Some(projected) = &mut path.projected_diagrams {
+                        let (index, is_new) = path.diagrams.insert_full(post);
+                        if is_new && let Some(projected) = &mut path.projected_diagrams {
                             let (node, order) = storage.load_with_provenance(
                                 db,
                                 env,
@@ -838,7 +840,7 @@ impl<'db> PathAssignments<'db> {
                             let atoms = node.atoms_by_source_order(storage, &order).collect();
                             projected.push(ProjectedDiagram { node, atoms });
                         }
-                        let post = path.diagrams.push(post);
+                        let post = DiagramId::from_usize(index);
                         Sequent::DiagramImplication { ante1, ante2, post }
                     }
                     Sequent::PairImplication {
@@ -1254,7 +1256,7 @@ impl<'db> PathAssignments<'db> {
                         .iter()
                         .any(|diagram| diagram.id == post)
                 {
-                    let cost = self.diagrams[post].fuel_cost;
+                    let cost = self.diagrams[post.as_usize()].fuel_cost;
                     if let Some(fuel) = left.min(right).checked_sub(cost)
                         && let Some(overall) = self.remaining_overall_fuel.checked_sub(cost)
                     {
