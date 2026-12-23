@@ -5609,7 +5609,7 @@ impl<'db> Parameters<'db> {
         let parameters = parameters
             .iter_in_binding_order_with_indices()
             .enumerate()
-            .map(|(i, (source_index, node))| {
+            .map(|(binding_index, (source_index, node))| {
                 let definition = index.expect_single_definition(db, node);
                 let name = node.name.id.clone();
                 let default_type = node
@@ -5625,7 +5625,8 @@ impl<'db> Parameters<'db> {
                     }
                     ast::ParameterKind::PositionalOrKeyword
                         if legacy_positional_prefix
-                            && ((i == 0 && has_implicitly_positional_first_parameter)
+                            && ((binding_index == 0
+                                && has_implicitly_positional_first_parameter)
                                 || node.uses_pep_484_positional_only_convention()) =>
                     {
                         ParameterKind::PositionalOnly {

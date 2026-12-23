@@ -9325,10 +9325,12 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                         } else if let Some(source) =
                             argument_index.and_then(|index| sources.get(index))
                         {
-                            parameter.signature_parameter_index = source.parameter_index;
-                            parameter.source_parameter_index = self.signature.parameters()
-                                [source.parameter_index]
-                                .source_parameter_index();
+                            let index = source.signature_parameter_index;
+                            let wrapper_parameter = &self.signature.parameters()[index];
+
+                            parameter.signature_parameter_index = index;
+                            parameter.source_parameter_index =
+                                wrapper_parameter.source_parameter_index();
                         }
                     }
 
@@ -9733,7 +9735,7 @@ impl<'db> ArgumentTypeContext<'db> {
 /// The original call argument and wrapper parameter for a forwarded argument.
 struct ParamSpecArgumentSource {
     argument_index: usize,
-    parameter_index: usize,
+    signature_parameter_index: usize,
 }
 
 /// Select the arguments forwarded to a `ParamSpec` sub-call. Each selected argument
@@ -9788,7 +9790,7 @@ fn select_paramspec_arguments<'a, 'db>(
         if let Some(argument_index) = source_index {
             sources.push(ParamSpecArgumentSource {
                 argument_index,
-                parameter_index: parameter.index,
+                signature_parameter_index: parameter.index,
             });
         }
     }
