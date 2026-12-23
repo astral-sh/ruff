@@ -294,7 +294,7 @@ mod print_arguments {
             });
 
         let args = arguments
-            .args()
+            .iter_positionals()
             .map(expr_to_fstring_elements)
             .collect::<Vec<_>>();
 

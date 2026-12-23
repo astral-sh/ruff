@@ -123,7 +123,7 @@ fn get_undecorated_methods(checker: &Checker, class_stmt: &Stmt, method_type: &M
                 if let Expr::Name(ast::ExprName { id, .. }) = func.as_ref() {
                     if id == method_name && checker.semantic().has_builtin_binding(method_name) {
                         let Some([Expr::Name(ast::ExprName { id, .. })]) =
-                            arguments.args().collect_array()
+                            arguments.iter_positionals().collect_array()
                         else {
                             continue;
                         };

@@ -73,11 +73,11 @@ pub(crate) fn unnecessary_comprehension_in_reduction(
     func: &Expr,
     arguments: &Arguments,
 ) {
-    let mut items = arguments.iter_source_order();
+    let mut items = arguments.iter();
     let Some(ArgOrKeyword::Arg(arg)) = items.next() else {
         return;
     };
-    if items.any(|item| matches!(item, ArgOrKeyword::Keyword(_))) {
+    if items.any(ArgOrKeyword::is_keyword) {
         return;
     }
     let Some(comprehension_kind) = ComprehensionKind::from_expr(arg) else {

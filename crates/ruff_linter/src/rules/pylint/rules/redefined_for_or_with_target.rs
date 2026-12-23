@@ -272,7 +272,8 @@ fn assignment_is_cast_expr(value: &Expr, target: &Expr, semantic: &SemanticModel
     let Expr::Name(ast::ExprName { id: target_id, .. }) = target else {
         return false;
     };
-    let Some([_, Expr::Name(ast::ExprName { id: arg_id, .. })]) = arguments.args().collect_array()
+    let Some([_, Expr::Name(ast::ExprName { id: arg_id, .. })]) =
+        arguments.iter_positionals().collect_array()
     else {
         return false;
     };

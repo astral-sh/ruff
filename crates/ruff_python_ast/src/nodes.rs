@@ -33,14 +33,16 @@ use crate::{
 impl StmtClassDef {
     /// Return an iterator over the bases of the class.
     pub fn bases(&self) -> impl DoubleEndedIterator<Item = &Expr> + FusedIterator + Clone {
-        self.arguments.iter().flat_map(|arguments| arguments.args())
+        self.arguments
+            .iter()
+            .flat_map(|arguments| arguments.iter_positionals())
     }
 
     /// Return the keyword arguments in the class header.
     pub fn keywords(&self) -> impl DoubleEndedIterator<Item = &Keyword> + FusedIterator + Clone {
         self.arguments
             .iter()
-            .flat_map(|arguments| arguments.keywords())
+            .flat_map(|arguments| arguments.iter_keywords())
     }
 }
 
@@ -3810,8 +3812,23 @@ pub enum Argument {
 }
 
 impl Argument {
+    /// Returns whether this is a positional argument, including `*args`.
+    pub const fn is_positional(&self) -> bool {
+        self.as_ref().is_positional()
+    }
+
+    /// Returns whether this is a keyword argument, including `**kwargs`.
+    pub const fn is_keyword(&self) -> bool {
+        self.as_ref().is_keyword()
+    }
+
+    /// Returns whether the argument unpacks an iterable (`*args`) or a mapping (`**kwargs`).
+    pub const fn is_variadic(&self) -> bool {
+        self.as_ref().is_variadic()
+    }
+
     /// Returns the positional expression, including the `*` in `*args`.
-    pub fn as_positional(&self) -> Option<&Expr> {
+    pub const fn as_positional(&self) -> Option<&Expr> {
         match self {
             Self::Positional(expr) => Some(expr),
             Self::Keyword(_) => None,
@@ -3819,7 +3836,7 @@ impl Argument {
     }
 
     /// Returns the keyword argument, including `**kwargs`.
-    pub fn as_keyword(&self) -> Option<&Keyword> {
+    pub const fn as_keyword(&self) -> Option<&Keyword> {
         match self {
             Self::Keyword(keyword) => Some(keyword),
             Self::Positional(_) => None,
@@ -3827,7 +3844,7 @@ impl Argument {
     }
 
     /// Borrows the expression or keyword stored in this argument.
-    pub fn as_ref(&self) -> ArgOrKeyword<'_> {
+    pub const fn as_ref(&self) -> ArgOrKeyword<'_> {
         match self {
             Self::Positional(expr) => ArgOrKeyword::Arg(expr),
             Self::Keyword(keyword) => ArgOrKeyword::Keyword(keyword),
@@ -3835,7 +3852,13 @@ impl Argument {
     }
 }
 
-/// An entry in the argument list of a function call.
+impl Ranged for Argument {
+    fn range(&self) -> TextRange {
+        self.as_ref().range()
+    }
+}
+
+/// A borrowed positional or keyword argument.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ArgOrKeyword<'a> {
     Arg(&'a Expr),
@@ -3843,6 +3866,7 @@ pub enum ArgOrKeyword<'a> {
 }
 
 impl<'a> ArgOrKeyword<'a> {
+    /// Returns the positional expression or the value of a keyword argument.
     pub const fn value(self) -> &'a Expr {
         match self {
             ArgOrKeyword::Arg(argument) => argument,
@@ -3850,6 +3874,17 @@ impl<'a> ArgOrKeyword<'a> {
         }
     }
 
+    /// Returns whether this is a positional argument, including `*args`.
+    pub const fn is_positional(self) -> bool {
+        matches!(self, Self::Arg(_))
+    }
+
+    /// Returns whether this is a keyword argument, including `**kwargs`.
+    pub const fn is_keyword(self) -> bool {
+        matches!(self, Self::Keyword(_))
+    }
+
+    /// Returns whether the argument unpacks an iterable (`*args`) or a mapping (`**kwargs`).
     pub const fn is_variadic(self) -> bool {
         match self {
             ArgOrKeyword::Arg(expr) => expr.is_starred_expr(),
@@ -3857,13 +3892,7 @@ impl<'a> ArgOrKeyword<'a> {
         }
     }
 
-    pub const fn as_variadic(self) -> Option<&'a Keyword> {
-        match self {
-            ArgOrKeyword::Keyword(keyword) if keyword.is_variadic() => Some(keyword),
-            _ => None,
-        }
-    }
-
+    /// Returns the keyword argument, including `**kwargs`.
     pub const fn as_keyword(self) -> Option<&'a Keyword> {
         match self {
             ArgOrKeyword::Keyword(keyword) => Some(keyword),
@@ -3916,41 +3945,44 @@ impl Arguments {
     /// In `f(key=value, *items)` this returns `*items`. Use [`Self::find_positional`]
     /// to look up a value at a known position instead.
     pub fn first_positional(&self) -> Option<&Expr> {
-        self.args().next()
+        self.iter_positionals().next()
     }
 
     /// Iterates over the positional arguments, including `*args`, in source order.
-    pub fn args(&self) -> impl DoubleEndedIterator<Item = &Expr> + FusedIterator + Clone {
+    pub fn iter_positionals(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &Expr> + FusedIterator + Clone {
         self.items.iter().filter_map(Argument::as_positional)
     }
 
     /// Iterates over the keyword arguments, including `**kwargs`, in source order.
-    pub fn keywords(&self) -> impl DoubleEndedIterator<Item = &Keyword> + FusedIterator + Clone {
+    pub fn iter_keywords(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &Keyword> + FusedIterator + Clone {
         self.items.iter().filter_map(Argument::as_keyword)
     }
 
     /// Returns whether the call contains a named argument or a `**` unpacking.
     pub fn any_keywords(&self) -> bool {
-        self.keywords().next().is_some()
+        self.items.iter().any(Argument::is_keyword)
     }
 
     /// Returns whether the call unpacks an iterable (`*args`) or a mapping (`**kwargs`).
     pub fn any_unpacking(&self) -> bool {
-        self.iter_source_order().any(ArgOrKeyword::is_variadic)
+        self.items.iter().any(Argument::is_variadic)
     }
 
     /// Returns whether the call unpacks a mapping (`**kwargs`).
     pub fn any_keyword_unpacking(&self) -> bool {
-        self.keywords().any(Keyword::is_variadic)
+        self.iter_keywords().any(Keyword::is_variadic)
     }
 
-    /// Returns the index of the first argument whose end is at or after `offset`.
+    /// Returns the source-order index of the first argument whose end is at or after `offset`.
     ///
     /// In `f(a, key=b, *items)`, both the space before `key` and the value `b`
     /// select argument 1. An offset past `*items` returns [`Self::len`].
     pub fn index_at_offset(&self, offset: TextSize) -> usize {
-        self.items
-            .partition_point(|item| item.as_ref().end() < offset)
+        self.items.partition_point(|item| item.end() < offset)
     }
 
     /// Return the number of positional and keyword arguments.
@@ -3965,7 +3997,7 @@ impl Arguments {
 
     /// Return the [`Keyword`] with the given name, or `None` if no such [`Keyword`] exists.
     pub fn find_keyword(&self, keyword_name: &str) -> Option<&Keyword> {
-        self.keywords().find(|keyword| {
+        self.iter_keywords().find(|keyword| {
             let Keyword { arg, .. } = keyword;
             arg.as_ref().is_some_and(|arg| arg == keyword_name)
         })
@@ -3979,7 +4011,7 @@ impl Arguments {
             return values;
         }
         let mut remaining = N;
-        for keyword in self.keywords() {
+        for keyword in self.iter_keywords() {
             let Some(name) = &keyword.arg else {
                 continue;
             };
@@ -4002,7 +4034,7 @@ impl Arguments {
     /// In `f(a, *items, b)`, only position zero is known. The number of values
     /// supplied by `*items` determines the position of `b`.
     pub fn find_positional(&self, position: usize) -> Option<&Expr> {
-        self.args()
+        self.iter_positionals()
             .take_while(|expr| !expr.is_starred_expr())
             .nth(position)
     }
@@ -4020,7 +4052,7 @@ impl Arguments {
         let mut values = [None; N];
         let mut from_keyword = [false; N];
         let mut position = 0;
-        for item in self.iter_source_order() {
+        for item in self.iter() {
             match item {
                 ArgOrKeyword::Arg(arg) if position < N => {
                     if arg.is_starred_expr() {
@@ -4051,7 +4083,7 @@ impl Arguments {
     pub fn find_argument(&self, name: &str, position: usize) -> Option<ArgOrKeyword<'_>> {
         let mut position = Some(position);
         let mut positional = None;
-        for item in self.iter_source_order() {
+        for item in self.iter() {
             match item {
                 ArgOrKeyword::Keyword(keyword)
                     if keyword.arg.as_ref().is_some_and(|arg| arg == name) =>
@@ -4075,7 +4107,7 @@ impl Arguments {
         positional.map(ArgOrKeyword::Arg)
     }
 
-    /// Iterates over the positional and keyword arguments in the order of declaration.
+    /// Iterates over all positional and keyword arguments in source order.
     ///
     /// Positional arguments are generally before keyword arguments, but star arguments are an
     /// exception:
@@ -4089,7 +4121,7 @@ impl Arguments {
     ///
     /// Python evaluates positional arguments before keyword arguments, even when a starred
     /// argument appears after a keyword. See [`Self::for_each_in_evaluation_order`].
-    pub fn iter_source_order(
+    pub fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = ArgOrKeyword<'_>> + ExactSizeIterator + FusedIterator + Clone
     {
@@ -4117,7 +4149,7 @@ impl Arguments {
     /// {'4': 5}
     /// ```
     pub fn for_each_in_evaluation_order<'a>(&'a self, mut visit: impl FnMut(ArgOrKeyword<'a>)) {
-        let mut items = self.iter_source_order();
+        let mut items = self.iter();
         // In f(a, key=b, *c), only the suffix after key=b can contain positional
         // arguments that must move ahead of it.
         let first_keyword = loop {
@@ -4127,14 +4159,11 @@ impl Arguments {
                 None => return,
             }
         };
-        for arg in items
-            .clone()
-            .filter(|item| matches!(item, ArgOrKeyword::Arg(_)))
-        {
+        for arg in items.clone().filter(|item| item.is_positional()) {
             visit(arg);
         }
         visit(first_keyword);
-        for keyword in items.filter(|item| matches!(item, ArgOrKeyword::Keyword(_))) {
+        for keyword in items.filter(|item| item.is_keyword()) {
             visit(keyword);
         }
     }

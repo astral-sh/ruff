@@ -268,15 +268,13 @@ pub(crate) fn dict_get_with_none_default(checker: &Checker, expr: &Expr) {
     if attr != "get" {
         return;
     }
-    let mut items = arguments.iter_source_order();
+    let mut items = arguments.iter();
     let (Some(ast::ArgOrKeyword::Arg(key)), Some(ast::ArgOrKeyword::Arg(default))) =
         (items.next(), items.next())
     else {
         return;
     };
-    if !default.is_none_literal_expr()
-        || items.any(|item| matches!(item, ast::ArgOrKeyword::Keyword(_)))
-    {
+    if !default.is_none_literal_expr() || items.any(ast::ArgOrKeyword::is_keyword) {
         return;
     }
 

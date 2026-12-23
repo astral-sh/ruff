@@ -161,7 +161,7 @@ fn match_iteration_target(expr: &Expr, semantic: &SemanticModel) -> Option<Itera
         Expr::Call(ast::ExprCall {
             func, arguments, ..
         }) => {
-            let [arg] = arguments.args().collect_array()?;
+            let [arg] = arguments.iter_positionals().collect_array()?;
 
             let builtin_function_name = semantic.resolve_builtin_symbol(func)?;
             if !matches!(builtin_function_name, "tuple" | "list") {

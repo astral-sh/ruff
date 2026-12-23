@@ -299,7 +299,7 @@ impl ast::Arguments {
     where
         V: SourceOrderVisitor<'a> + ?Sized,
     {
-        for arg_or_keyword in self.iter_source_order() {
+        for arg_or_keyword in self.iter() {
             match arg_or_keyword {
                 ArgOrKeyword::Arg(arg) => visitor.visit_expr(arg),
                 ArgOrKeyword::Keyword(keyword) => visitor.visit_keyword(keyword),

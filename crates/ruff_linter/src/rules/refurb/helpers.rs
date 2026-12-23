@@ -309,7 +309,7 @@ fn find_path_open<'a>(
     }
 
     let attr = func.as_attribute_expr()?;
-    let mut positional = arguments.args();
+    let mut positional = arguments.iter_positionals();
     let mode = match positional.next() {
         Some(mode) => match_open_mode(mode)?,
         None => OpenMode::ReadText,
@@ -336,7 +336,7 @@ fn find_path_open<'a>(
 
 /// Match positional arguments. Return expression for the file name and open mode.
 fn match_open_args(arguments: &ast::Arguments) -> Option<(&Expr, OpenMode)> {
-    let mut args = arguments.args();
+    let mut args = arguments.iter_positionals();
     let filename = args.next()?;
     if filename.is_starred_expr() {
         return None;
@@ -358,7 +358,7 @@ fn match_open_keywords(
     let mut result: Vec<&ast::Keyword> = vec![];
     let mut mode: Option<OpenMode> = None;
 
-    for keyword in arguments.keywords() {
+    for keyword in arguments.iter_keywords() {
         match keyword.arg.as_ref()?.as_str() {
             "encoding" | "errors" => result.push(keyword),
             "newline" => {

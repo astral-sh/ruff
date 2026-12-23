@@ -74,13 +74,13 @@ pub(super) fn bind_type_guard_return_type<'db>(
         });
 
         let argument = match matched_narrowed_argument_index {
-            Some(Some(argument_index)) => arguments.iter_source_order().nth(argument_index),
+            Some(Some(argument_index)) => arguments.iter().nth(argument_index),
             // The target parameter was omitted, so there is no expression to narrow.
             Some(None) => None,
             // Preserve positional behavior when there isn't a unique callable binding whose
             // parameter mapping we can use.
             None => arguments
-                .args()
+                .iter_positionals()
                 .nth(narrowed_argument_index())
                 .map(ast::ArgOrKeyword::from),
         }?;

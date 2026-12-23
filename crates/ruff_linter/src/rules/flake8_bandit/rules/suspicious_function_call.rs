@@ -1026,7 +1026,7 @@ fn suspicious_function(
     fn url_without_unpacking(arguments: &Arguments) -> Option<&Expr> {
         let mut positional = None;
         let mut named = None;
-        for item in arguments.iter_source_order() {
+        for item in arguments.iter() {
             match item {
                 ast::ArgOrKeyword::Arg(arg) => {
                     if arg.is_starred_expr() {
@@ -1187,7 +1187,7 @@ fn suspicious_function(
         // MarkSafe
         ["django", "utils", "safestring" | "html", "mark_safe"] => {
             if let Some(arguments) = arguments {
-                if let Some([single]) = arguments.args().collect_array() {
+                if let Some([single]) = arguments.iter_positionals().collect_array() {
                     if single.is_string_literal_expr() {
                         return;
                     }

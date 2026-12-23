@@ -459,8 +459,8 @@ fn grouped_arguments<'a>(
 ) -> impl Iterator<Item = ComparableArgument<'a>> {
     items
         .clone()
-        .filter(|item| matches!(item, ast::ArgOrKeyword::Arg(_)))
-        .chain(items.filter(|item| matches!(item, ast::ArgOrKeyword::Keyword(_))))
+        .filter(|item| item.is_positional())
+        .chain(items.filter(|item| item.is_keyword()))
         .map(ComparableArgument::from)
 }
 
@@ -486,11 +486,7 @@ impl PartialEq for ComparableArguments<'_> {
         if left_args.len() != right_args.len() {
             return false;
         }
-        for (index, (left, right)) in left_args
-            .iter_source_order()
-            .zip(right_args.iter_source_order())
-            .enumerate()
-        {
+        for (index, (left, right)) in left_args.iter().zip(right_args.iter()).enumerate() {
             let equal = match (left, right) {
                 (ast::ArgOrKeyword::Arg(left), ast::ArgOrKeyword::Arg(right)) => {
                     ComparableExpr::from(left) == ComparableExpr::from(right)
@@ -500,9 +496,8 @@ impl PartialEq for ComparableArguments<'_> {
                 }
                 // f(key=x, *ys) and f(*ys, key=x) evaluate their arguments in the same order.
                 _ => {
-                    return grouped_arguments(left_args.iter_source_order().skip(index)).eq(
-                        grouped_arguments(right_args.iter_source_order().skip(index)),
-                    );
+                    return grouped_arguments(left_args.iter().skip(index))
+                        .eq(grouped_arguments(right_args.iter().skip(index)));
                 }
             };
             if !equal {

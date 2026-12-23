@@ -87,7 +87,7 @@ pub(crate) fn functional_named_tuple(
         return;
     };
 
-    let mut positional = arguments.args();
+    let mut positional = arguments.iter_positionals();
     let fields = match (positional.next(), positional.next()) {
         // Ex) `NamedTuple("MyType")`
         (Some(_), None) if arguments.len() == 1 => Suite::from([Stmt::Pass(ast::StmtPass {
@@ -222,7 +222,7 @@ fn create_fields_from_fields_arg(fields: &Expr) -> Option<Suite> {
 /// Create a list of field assignments from the `NamedTuple` keyword arguments.
 fn create_fields_from_keywords(arguments: &Arguments) -> Option<Suite> {
     arguments
-        .keywords()
+        .iter_keywords()
         .map(|keyword| {
             keyword
                 .arg

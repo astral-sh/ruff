@@ -76,7 +76,7 @@ pub(crate) fn no_implicit_cwd(checker: &Checker, call: &ExprCall) {
 
     // Match on arguments, but ignore keyword arguments. `Path()` accepts keyword arguments, but
     // ignores them. See: https://github.com/python/cpython/issues/98094.
-    let mut args = arguments.args();
+    let mut args = arguments.iter_positionals();
     match (args.next(), args.next()) {
         // Ex) `Path().resolve()`
         (None, _) => {}

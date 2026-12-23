@@ -23,6 +23,13 @@ fn argument_index_in_source_order() {
 fn first_positional_can_be_starred() {
     let arguments = call_arguments("f(key=value, *items)");
 
+    let keyword = &arguments.items[0];
+    assert!(keyword.is_keyword());
+    assert!(!keyword.is_variadic());
+    let starred = &arguments.items[1];
+    assert!(starred.is_positional());
+    assert!(starred.is_variadic());
+
     assert!(arguments.first_positional().unwrap().is_starred_expr());
     assert!(arguments.find_positional(0).is_none());
     assert!(arguments.any_unpacking());
@@ -33,6 +40,8 @@ fn first_positional_can_be_starred() {
 fn keyword_unpacking_counts_as_a_keyword() {
     let arguments = call_arguments("f(**kwargs)");
 
+    assert!(arguments.items[0].is_keyword());
+    assert!(arguments.items[0].is_variadic());
     assert!(arguments.any_keywords());
     assert!(arguments.any_unpacking());
     assert!(arguments.any_keyword_unpacking());

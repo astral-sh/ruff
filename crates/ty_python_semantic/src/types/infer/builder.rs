@@ -3891,7 +3891,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let mut name_arg = None;
         let mut first_starred = None;
-        for item in arguments.iter_source_order() {
+        for item in arguments.iter() {
             match item {
                 ast::ArgOrKeyword::Keyword(_) => {
                     return error(
@@ -3999,7 +3999,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
         let mut name_arg = None;
         let mut repr_arg = None;
-        for item in arguments.iter_source_order() {
+        for item in arguments.iter() {
             match item {
                 ast::ArgOrKeyword::Arg(arg) if arg.is_starred_expr() => return None,
                 ast::ArgOrKeyword::Arg(arg) if name_arg.is_none() => name_arg = Some(arg),
@@ -4116,7 +4116,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if func_ty == Type::SpecialForm(SpecialFormType::NamedTuple) {
             // Only the `fields` argument is deferred for `NamedTuple`;
             // other arguments are inferred eagerly.
-            if let Some(fields) = arguments.args().nth(1) {
+            if let Some(fields) = arguments.iter_positionals().nth(1) {
                 self.infer_typing_namedtuple_fields(fields);
             }
             return;
@@ -4138,7 +4138,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     let mut call_arguments = self.prepare_call_arguments(arguments);
                     // Leave the types of `name`, `value`, and `type_params` unset because
                     // these parameters have their own validation rules.
-                    for (index, argument) in arguments.iter_source_order().enumerate() {
+                    for (index, argument) in arguments.iter().enumerate() {
                         if let ArgOrKeyword::Keyword(keyword) = argument
                             && let Some(name) = keyword.arg.as_deref()
                             && !matches!(name, "name" | "value" | "type_params")
@@ -4187,7 +4187,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn infer_newtype_assignment_deferred(&mut self, arguments: &ast::Arguments) {
         let db = self.db();
         let env = self.program_environment();
-        let Some(base) = arguments.args().nth(1) else {
+        let Some(base) = arguments.iter_positionals().nth(1) else {
             return;
         };
         let inferred = self.infer_type_expression(base);
@@ -4257,7 +4257,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let arguments = &call_expr.arguments;
 
         let mut count = 0;
-        for arg in arguments.args() {
+        for arg in arguments.iter_positionals() {
             if arg.is_starred_expr() {
                 return error(
                     &self.context,
@@ -4359,7 +4359,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut type_params = FxHashSet::default();
         let mut valid_type_params = true;
         // Infer keyword arguments (e.g. `type_params`) so their types are stored.
-        for ast::Keyword { arg, value, .. } in arguments.keywords() {
+        for ast::Keyword { arg, value, .. } in arguments.iter_keywords() {
             let value = value.as_ref();
             if std::ptr::eq(value, name_arg) || std::ptr::eq(value, value_arg) {
                 continue;
@@ -9048,7 +9048,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let file_scope_id = self.scope().file_scope_id(db);
         let use_def = self.index.use_def_map(db, file_scope_id);
 
-        let keyword = argument.as_variadic()?;
+        let keyword = argument
+            .as_keyword()
+            .filter(|keyword| keyword.is_variadic())?;
 
         if !argument_type
             .as_nominal_instance()?
@@ -9158,7 +9160,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             })
             .with_known_unpacking(arguments, |expression| self.try_expression_type(expression));
 
-        for arg in arguments.args() {
+        for arg in arguments.iter_positionals() {
             if let ast::Expr::Starred(ast::ExprStarred { value, .. }) = arg {
                 let iterable_type = self.expression_type(value);
                 if let Err(err) = iterable_type.try_iterate(db, env) {
@@ -9167,7 +9169,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         }
 
-        for keyword in arguments.keywords().filter(|keyword| keyword.arg.is_none()) {
+        for keyword in arguments
+            .iter_keywords()
+            .filter(|keyword| keyword.arg.is_none())
+        {
             let mapping_type = self.expression_type(keyword.value.as_ref());
 
             if mapping_type.as_paramspec_typevar(self.db()).is_some()
@@ -9298,7 +9303,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
         if !class.is_known(self.db(), KnownClass::Range)
             || !matches!(arguments.len(), 1..=3)
-            || arguments.iter_source_order().any(|item| match item {
+            || arguments.iter().any(|item| match item {
                 ast::ArgOrKeyword::Arg(arg) => arg.is_starred_expr(),
                 ast::ArgOrKeyword::Keyword(_) => true,
             })
@@ -9433,7 +9438,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         if self.can_skip_dynamic_call_binding(call_expression, callable_type) {
-            for argument in arguments.iter_source_order() {
+            for argument in arguments.iter() {
                 self.infer_expression(argument.value(), TypeContext::default());
             }
             return callable_type;

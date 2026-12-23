@@ -97,7 +97,10 @@ pub(crate) fn pytest_raises_exception_group(checker: &Checker, call: &ExprCall) 
             call.arguments.first_positional().filter(is_exception_group),
             false,
         ),
-        ["pytest", "RaisesGroup"] => (call.arguments.args().find(is_exception_group), true),
+        ["pytest", "RaisesGroup"] => (
+            call.arguments.iter_positionals().find(is_exception_group),
+            true,
+        ),
         ["pytest", "mark", "xfail"] => (
             call.arguments
                 .find_keyword("raises")

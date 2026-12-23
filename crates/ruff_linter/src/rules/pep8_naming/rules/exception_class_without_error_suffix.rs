@@ -62,7 +62,7 @@ pub(crate) fn exception_class_without_error_suffix(
     }
 
     if !arguments.is_some_and(|arguments| {
-        arguments.args().any(|base| {
+        arguments.iter_positionals().any(|base| {
             if let Expr::Name(ast::ExprName { id, .. }) = &base {
                 id == "Exception" || id.ends_with("Error")
             } else {

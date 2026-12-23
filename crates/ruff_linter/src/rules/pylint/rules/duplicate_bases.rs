@@ -81,7 +81,7 @@ pub(crate) fn duplicate_bases(checker: &Checker, name: &str, arguments: Option<&
     let Some(arguments) = arguments else {
         return;
     };
-    let bases = arguments.args();
+    let bases = arguments.iter_positionals();
 
     let mut seen: FxHashSet<&str> =
         FxHashSet::with_capacity_and_hasher(arguments.len(), FxBuildHasher);

@@ -217,7 +217,7 @@ pub(crate) fn remove_argument<T: Ranged>(
     let (before, rest) = arguments.items.split_at(index);
     let (arg, after) = rest
         .split_first()
-        .filter(|(item, _)| item.as_ref().range() == argument.range())
+        .filter(|(item, _)| item.range() == argument.range())
         .context("Unable to find argument")?;
 
     let parenthesized_range = match arg.as_ref() {
@@ -249,7 +249,7 @@ pub(crate) fn remove_argument<T: Ranged>(
     } else if let Some(previous) = before.last() {
         // Case 2: argument or keyword is the last node, so delete from the start of the
         // previous comma to the end of the argument.
-        let mut tokenizer = SimpleTokenizer::starts_at(previous.as_ref().end(), source);
+        let mut tokenizer = SimpleTokenizer::starts_at(previous.end(), source);
 
         // Find the trailing comma.
         let comma = tokenizer
@@ -272,10 +272,10 @@ pub(crate) fn remove_argument<T: Ranged>(
 /// The new argument will be inserted before the first existing keyword argument in `arguments`, if
 /// there are any present. Otherwise, the new argument is added to the end of the argument list.
 pub(crate) fn add_argument(argument: &str, arguments: &Arguments, tokens: &Tokens) -> Edit {
-    if let Some(keyword) = arguments.keywords().next() {
+    if let Some(keyword) = arguments.iter_keywords().next() {
         // The keyword's range starts at its name, even if its value is parenthesized.
         Edit::insertion(format!("{argument}, "), keyword.start())
-    } else if let Some(last) = arguments.iter_source_order().next_back() {
+    } else if let Some(last) = arguments.iter().next_back() {
         // Case 1: existing arguments, so append after the last argument.
         let last = parenthesized_range(last.value().into(), arguments.into(), tokens)
             .unwrap_or(last.range());

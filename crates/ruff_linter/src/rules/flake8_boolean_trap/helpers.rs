@@ -147,7 +147,7 @@ pub(super) fn allow_boolean_trap(call: &ast::ExprCall, checker: &Checker) -> boo
         || func_name
             .strip_prefix("set")
             .is_some_and(|suffix| suffix.starts_with(|c: char| c == '_' || c.is_ascii_uppercase()));
-    if is_setter && call.arguments.args().take(2).count() == 1 {
+    if is_setter && call.arguments.iter_positionals().take(2).count() == 1 {
         return true;
     }
 

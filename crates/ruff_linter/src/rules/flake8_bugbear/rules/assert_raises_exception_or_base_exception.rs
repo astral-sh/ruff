@@ -148,7 +148,7 @@ pub(crate) fn assert_raises_exception_or_base_exception_call(
         return;
     }
     let mut positionals = 0;
-    let has_callable = arguments.iter_source_order().any(|item| match item {
+    let has_callable = arguments.iter().any(|item| match item {
         ast::ArgOrKeyword::Arg(_) => {
             positionals += 1;
             positionals == 2

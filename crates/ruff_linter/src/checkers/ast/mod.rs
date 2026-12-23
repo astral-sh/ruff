@@ -2005,7 +2005,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         });
                 match callable {
                     Some(typing::Callable::Bool) => {
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         if let Some(arg) = args.next() {
                             self.visit_boolean_test(arg);
                         }
@@ -2014,7 +2014,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         }
                     }
                     Some(typing::Callable::Cast) => {
-                        for (i, arg) in arguments.iter_source_order().enumerate() {
+                        for (i, arg) in arguments.iter().enumerate() {
                             match (i, arg) {
                                 (0, ArgOrKeyword::Arg(arg)) => self.visit_cast_type_argument(arg),
                                 (_, ArgOrKeyword::Arg(arg)) => self.visit_non_type_definition(arg),
@@ -2031,19 +2031,19 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         }
                     }
                     Some(typing::Callable::TypeForm) => {
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         if let Some(arg) = args.next() {
                             self.visit_type_definition(arg);
                         }
                         for arg in args {
                             self.visit_non_type_definition(arg);
                         }
-                        for keyword in arguments.keywords() {
+                        for keyword in arguments.iter_keywords() {
                             self.visit_non_type_definition(&keyword.value);
                         }
                     }
                     Some(typing::Callable::NewType) => {
-                        for (i, arg) in arguments.iter_source_order().enumerate() {
+                        for (i, arg) in arguments.iter().enumerate() {
                             match (i, arg) {
                                 (1, ArgOrKeyword::Arg(arg)) => self.visit_type_definition(arg),
                                 (_, ArgOrKeyword::Arg(arg)) => self.visit_non_type_definition(arg),
@@ -2060,14 +2060,14 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         }
                     }
                     Some(typing::Callable::TypeVar) => {
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         if let Some(arg) = args.next() {
                             self.visit_non_type_definition(arg);
                         }
                         for arg in args {
                             self.visit_type_definition(arg);
                         }
-                        for keyword in arguments.keywords() {
+                        for keyword in arguments.iter_keywords() {
                             let Keyword {
                                 arg,
                                 value,
@@ -2088,7 +2088,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     }
                     Some(typing::Callable::TypeAliasType) => {
                         // Ex) TypeAliasType("Json", "Union[dict[str, Json]]", type_params=())
-                        for (i, arg) in arguments.iter_source_order().enumerate() {
+                        for (i, arg) in arguments.iter().enumerate() {
                             match (i, arg) {
                                 (1, ArgOrKeyword::Arg(arg)) => self.visit_type_definition(arg),
                                 (_, ArgOrKeyword::Arg(arg)) => self.visit_non_type_definition(arg),
@@ -2106,7 +2106,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     }
                     Some(typing::Callable::NamedTuple) => {
                         // Ex) NamedTuple("a", [("a", int)])
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         if let Some(arg) = args.next() {
                             self.visit_non_type_definition(arg);
                         }
@@ -2135,7 +2135,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                             }
                         }
 
-                        for keyword in arguments.keywords() {
+                        for keyword in arguments.iter_keywords() {
                             let Keyword { arg, value, .. } = keyword;
                             match (arg.as_ref(), value.as_ref()) {
                                 // Ex) NamedTuple("a", **{"a": int})
@@ -2162,7 +2162,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     }
                     Some(typing::Callable::TypedDict) => {
                         // Ex) TypedDict("a", {"a": int})
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         // Before Python 3.13, field names could be passed as keyword arguments when
                         // the field mapping is omitted or `None`:
                         //
@@ -2198,7 +2198,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                             }
                         }
 
-                        for Keyword { arg, value, .. } in arguments.keywords() {
+                        for Keyword { arg, value, .. } in arguments.iter_keywords() {
                             let is_type = match arg.as_deref() {
                                 // `total` is a boolean argument available since `TypedDict` was
                                 // introduced.
@@ -2223,7 +2223,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         }
                     }
                     Some(typing::Callable::MypyExtension) => {
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         if let Some(arg) = args.next() {
                             // Ex) DefaultNamedArg(bool | None, name="some_prop_name")
                             self.visit_type_definition(arg);
@@ -2231,13 +2231,13 @@ impl<'a> Visitor<'a> for Checker<'a> {
                             for arg in args {
                                 self.visit_non_type_definition(arg);
                             }
-                            for keyword in arguments.keywords() {
+                            for keyword in arguments.iter_keywords() {
                                 let Keyword { value, .. } = keyword;
                                 self.visit_non_type_definition(value);
                             }
                         } else {
                             // Ex) DefaultNamedArg(type="bool", name="some_prop_name")
-                            for keyword in arguments.keywords() {
+                            for keyword in arguments.iter_keywords() {
                                 let Keyword {
                                     value,
                                     arg,

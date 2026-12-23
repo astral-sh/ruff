@@ -399,7 +399,7 @@ pub(crate) fn duplicate_isinstance_call(checker: &Checker, expr: &Expr) {
                             unreachable!("Indices should only contain `isinstance` calls")
                         };
                         let value = arguments
-                            .args()
+                            .iter_positionals()
                             .nth(1)
                             .expect("`isinstance` should have two arguments");
                         if let Expr::Tuple(tuple) = value {

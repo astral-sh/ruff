@@ -74,7 +74,7 @@ impl<'a> FormatSummaryValues<'a> {
         let mut extracted_args: Vec<&Expr> = Vec::new();
         let mut extracted_kwargs: FxHashMap<&str, &Expr> = FxHashMap::default();
 
-        for item in call.arguments.iter_source_order() {
+        for item in call.arguments.iter() {
             let (name, value) = match item {
                 ast::ArgOrKeyword::Arg(arg) if arg.is_starred_expr() => return None,
                 ast::ArgOrKeyword::Arg(arg) => (None, arg),

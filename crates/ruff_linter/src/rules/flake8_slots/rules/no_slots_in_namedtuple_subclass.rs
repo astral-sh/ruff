@@ -102,7 +102,7 @@ pub(crate) fn no_slots_in_namedtuple_subclass(
 /// (either `collections.namedtuple()`, or `typing.NamedTuple()`). Otherwise, return `None`.
 fn namedtuple_base(arguments: &Arguments, semantic: &SemanticModel) -> Option<NamedTupleKind> {
     let mut kind = None;
-    for base in arguments.args() {
+    for base in arguments.iter_positionals() {
         if let Expr::Call(ast::ExprCall { func, .. }) = base {
             // Ex) `collections.namedtuple()`
             let qualified_name = semantic.resolve_qualified_name(func)?;

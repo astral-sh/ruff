@@ -147,7 +147,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut infer_variance = false;
         let mut name_argument = None;
 
-        let mut positional = arguments.args();
+        let mut positional = arguments.iter_positionals();
         let name_arg = positional.next();
         let constraint = positional.next();
         if !is_typevar && constraint.is_some() {
@@ -158,7 +158,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        if let Some(starred) = arguments.args().find(|arg| arg.is_starred_expr()) {
+        if let Some(starred) = arguments
+            .iter_positionals()
+            .find(|arg| arg.is_starred_expr())
+        {
             return kind.error(
                 &self.context,
                 format_args!("Starred arguments are not supported in `{name}` creation"),
@@ -166,7 +169,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
 
-        for kwarg in arguments.keywords() {
+        for kwarg in arguments.iter_keywords() {
             let Some(identifier) = kwarg.arg.as_ref() else {
                 return kind.error(
                     &self.context,
@@ -381,7 +384,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
         let env = self.program_environment();
         let mut constraint_tys = Vec::new();
-        for arg in arguments.args().skip(1) {
+        for arg in arguments.iter_positionals().skip(1) {
             let constraint = self.infer_type_expression(arg);
             constraint_tys.push(constraint);
 
@@ -432,7 +435,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 let bound_or_constraints_node = bound
                     .map(|kw| BoundOrConstraintsNodes::Bound(&kw.value))
                     .or_else(|| {
-                        let mut args = arguments.args();
+                        let mut args = arguments.iter_positionals();
                         let first = args.nth(1)?;
                         let last = args.next_back()?;
                         Some(BoundOrConstraintsNodes::Constraints(TextRange::new(

@@ -67,7 +67,7 @@ pub(crate) fn unnecessary_collection_call(
     let empty = call.arguments.is_empty();
     if !empty
         && (settings.allow_dict_calls_with_keyword_arguments
-            || call.arguments.iter_source_order().any(|item| match item {
+            || call.arguments.iter().any(|item| match item {
                 ast::ArgOrKeyword::Arg(_) => true,
                 ast::ArgOrKeyword::Keyword(keyword) => keyword.arg.is_none(),
             }))

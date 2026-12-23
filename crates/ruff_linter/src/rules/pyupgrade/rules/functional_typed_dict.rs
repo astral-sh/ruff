@@ -179,7 +179,7 @@ fn create_class_def_stmt(
                 .chain(
                     class_keywords
                         .into_iter()
-                        .flat_map(Arguments::keywords)
+                        .flat_map(Arguments::iter_keywords)
                         .cloned()
                         .map(ast::Argument::Keyword),
                 )
@@ -235,7 +235,7 @@ fn fields_from_dict_call(func: &Expr, arguments: &Arguments) -> Option<Suite> {
 
 // Deprecated in Python 3.11, removed in Python 3.13.
 fn fields_from_keywords(arguments: &Arguments) -> Option<Suite> {
-    let mut keywords = arguments.keywords().peekable();
+    let mut keywords = arguments.iter_keywords().peekable();
     if keywords.peek().is_none() {
         let node = Stmt::Pass(ast::StmtPass {
             range: TextRange::default(),
@@ -256,7 +256,7 @@ fn fields_from_keywords(arguments: &Arguments) -> Option<Suite> {
 
 /// Match the fields and class keywords from a `TypedDict` call.
 fn match_fields_and_keywords(arguments: &Arguments) -> Option<(Suite, Option<&Arguments>)> {
-    let mut args = arguments.args();
+    let mut args = arguments.iter_positionals();
     // `TypedDict()` is missing the required type name.
     let _typename = args.next()?;
     match (args.next(), args.next()) {

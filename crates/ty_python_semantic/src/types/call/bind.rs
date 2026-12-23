@@ -12191,9 +12191,7 @@ impl<'db> BindingError<'db> {
                                 node,
                                 argument_index.map(|index| index + context.argument_index_offset),
                             )
-                            .map_or(parameter.positional, |argument| {
-                                matches!(argument, ArgOrKeyword::Arg(_))
-                            });
+                            .map_or(parameter.positional, ArgOrKeyword::is_positional);
                             overload_literal
                                 .signature(db)
                                 .parameters()
@@ -12763,7 +12761,7 @@ impl<'db> BindingError<'db> {
             (ast::AnyNodeRef::ExprCall(call_node), Some(argument_index)) => Some(
                 call_node
                     .arguments
-                    .iter_source_order()
+                    .iter()
                     .nth(argument_index)
                     .expect("argument index should not be out of range"),
             ),
@@ -12774,8 +12772,7 @@ impl<'db> BindingError<'db> {
             // argument index when looking up the relevant keyword-argument node.
             (ast::AnyNodeRef::StmtClassDef(class_def), Some(argument_index)) => {
                 class_def.arguments.as_deref().and_then(|args| {
-                    args.iter_source_order()
-                        .filter_map(ArgOrKeyword::as_keyword)
+                    args.iter_keywords()
                         .filter(|keyword| {
                             keyword.arg.as_deref().is_none_or(|arg| arg != "metaclass")
                         })

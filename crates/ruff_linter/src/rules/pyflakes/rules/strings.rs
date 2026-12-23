@@ -804,7 +804,7 @@ pub(crate) fn str_format_unused_keyword_arguments(
 
     let missing: Vec<_> = call
         .arguments
-        .keywords()
+        .iter_keywords()
         .enumerate()
         .filter_map(|(index, keyword)| {
             let name = keyword.arg.as_ref()?.id();
@@ -858,7 +858,7 @@ pub(crate) fn str_format_unused_positional_arguments(
     let mut missing = Vec::new();
     let mut side_effects = false;
     let mut can_fix = true;
-    for (index, arg) in call.arguments.args().enumerate() {
+    for (index, arg) in call.arguments.iter_positionals().enumerate() {
         if arg.is_starred_expr()
             || summary.autos.contains(&index)
             || summary.indices.contains(&index)
@@ -915,7 +915,7 @@ pub(crate) fn str_format_missing_arguments(
 ) {
     let mut positional_count = 0;
     let mut keywords = FxHashSet::default();
-    for argument in call.arguments.iter_source_order() {
+    for argument in call.arguments.iter() {
         match argument {
             ast::ArgOrKeyword::Arg(arg) if !arg.is_starred_expr() => positional_count += 1,
             ast::ArgOrKeyword::Keyword(keyword) if let Some(name) = &keyword.arg => {

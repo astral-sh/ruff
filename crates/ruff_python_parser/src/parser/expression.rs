@@ -3133,7 +3133,7 @@ impl<'src> Parser<'src> {
         };
 
         if generator_must_be_parenthesized {
-            for arg in arguments.args() {
+            for arg in arguments.iter_positionals() {
                 if let Some(ast::ExprGenerator {
                     range,
                     parenthesized: false,

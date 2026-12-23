@@ -90,7 +90,7 @@ impl Violation for UnnecessaryDictKwargs {
 /// PIE804
 pub(crate) fn unnecessary_dict_kwargs(checker: &Checker, call: &ast::ExprCall) {
     let mut duplicate_keywords = None;
-    for keyword in call.arguments.keywords() {
+    for keyword in call.arguments.iter_keywords() {
         // keyword is a spread operator (indicated by None).
         if keyword.arg.is_some() {
             continue;
@@ -178,7 +178,7 @@ pub(crate) fn unnecessary_dict_kwargs(checker: &Checker, call: &ast::ExprCall) {
 fn duplicates(call: &ast::ExprCall) -> FxHashSet<&str> {
     let mut seen = FxHashSet::default();
     let mut duplicates = FxHashSet::default();
-    for keyword in call.arguments.keywords() {
+    for keyword in call.arguments.iter_keywords() {
         if let Some(name) = &keyword.arg {
             if !seen.insert(name.as_str()) {
                 duplicates.insert(name.as_str());

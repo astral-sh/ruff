@@ -83,7 +83,7 @@ pub(crate) fn mutable_fromkeys_value(checker: &Checker, call: &ast::ExprCall) {
     }
 
     // Check that the value parameter is a mutable object.
-    let Some([keys, value]) = call.arguments.args().collect_array() else {
+    let Some([keys, value]) = call.arguments.iter_positionals().collect_array() else {
         return;
     };
     if !is_mutable_expr(value, semantic) {

@@ -68,7 +68,7 @@ impl Violation for StrFormatInGettextCall {
 
 /// INT002
 pub(crate) fn str_format_in_gettext_call(checker: &Checker, func: &Expr, arguments: &Arguments) {
-    let mut args = arguments.args();
+    let mut args = arguments.iter_positionals();
 
     // Check first argument (singular)
     let Some(first) = args.next() else {

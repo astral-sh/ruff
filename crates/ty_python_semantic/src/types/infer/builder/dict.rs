@@ -80,7 +80,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // `infer_collection_literal` operates on expressions rather than keywords.
         let mut items = Vec::with_capacity(arguments.len());
         let mut keyword_names = FxHashMap::with_capacity_and_hasher(arguments.len(), FxBuildHasher);
-        for keyword in arguments.keywords() {
+        for keyword in arguments.iter_keywords() {
             let value = keyword.value.as_ref();
             items.push([Some(value), Some(value)]);
             keyword_names.insert(value.node_index().load(), keyword.arg.as_ref()?.id());

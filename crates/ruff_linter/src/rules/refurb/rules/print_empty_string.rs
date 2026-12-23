@@ -82,13 +82,13 @@ pub(crate) fn print_empty_string(checker: &Checker, call: &ast::ExprCall) {
         return;
     }
 
-    let mut positional = call.arguments.args();
+    let mut positional = call.arguments.iter_positionals();
     let first = positional.next();
     let (reason, separator) = if let Some(second) = positional.next() {
         // Ex) `print("foo", "", "bar", sep="")`
         // An unpacked mapping can supply the separator at runtime.
         let mut sep = None;
-        for kw in call.arguments.keywords() {
+        for kw in call.arguments.iter_keywords() {
             let Some(name) = &kw.arg else {
                 return;
             };

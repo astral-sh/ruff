@@ -120,7 +120,7 @@ pub(crate) fn zip_instead_of_pairwise(checker: &Checker, call: &ast::ExprCall) {
     } = call;
 
     // Require exactly two positional arguments.
-    let Some([first, second]) = arguments.args().collect_array() else {
+    let Some([first, second]) = arguments.iter_positionals().collect_array() else {
         return;
     };
 

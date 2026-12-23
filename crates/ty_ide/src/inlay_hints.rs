@@ -648,7 +648,7 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
                 // `argument_names` is keyed by positional-arg index, not source-order index,
                 // so track them separately to stay in sync after keyword args appear mid-call.
                 let mut positional_index = 0;
-                let mut arguments = call.arguments.iter_source_order();
+                let mut arguments = call.arguments.iter();
                 while let Some(arg_or_keyword) = arguments.next() {
                     if let ArgOrKeyword::Arg(argument) = arg_or_keyword {
                         if let Some(details) = &details
@@ -660,9 +660,8 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
                             // includes starred arguments. Changing `f(value(), *items())` to
                             // `f(x=value(), *items())` would evaluate `items()` first and could
                             // pass `x` twice.
-                            let is_last_positional = !arguments
-                                .clone()
-                                .any(|item| matches!(item, ArgOrKeyword::Arg(_)));
+                            let is_last_positional =
+                                !arguments.clone().any(ArgOrKeyword::is_positional);
                             // For `def f(ｉｆ): ...`, `name` is already normalized to the
                             // reserved word `if`. Inserting `if=` would be a syntax error.
                             // Repeating an existing keyword, as in `f(x=1, x=2)`, would be too.

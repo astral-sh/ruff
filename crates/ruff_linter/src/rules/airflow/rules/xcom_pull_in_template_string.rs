@@ -96,7 +96,7 @@ pub(crate) fn xcom_pull_in_template_string(checker: &Checker, call: &ast::ExprCa
     // arguments.
     for arg_value in call
         .arguments
-        .iter_source_order()
+        .iter()
         .map(ruff_python_ast::ArgOrKeyword::value)
     {
         let Some(string_literal) = arg_value.as_string_literal_expr() else {

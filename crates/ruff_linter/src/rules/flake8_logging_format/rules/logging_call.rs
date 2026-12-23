@@ -32,7 +32,7 @@ fn logging_f_string(
 
     // If there are existing positional arguments after the message, bail out.
     // This could indicate a mistake or complex usage we shouldn't try to fix.
-    if arguments.args().nth(msg_pos + 1).is_some() {
+    if arguments.iter_positionals().nth(msg_pos + 1).is_some() {
         return;
     }
 
@@ -200,7 +200,7 @@ fn check_log_record_attr_clash(checker: &Checker, extra: &Keyword) {
         Expr::Call(ast::ExprCall {
             func, arguments, ..
         }) if checker.semantic().match_builtin_expr(func, "dict") => {
-            for keyword in arguments.keywords() {
+            for keyword in arguments.iter_keywords() {
                 if let Some(attr) = &keyword.arg {
                     if is_reserved_attr(attr) {
                         checker.report_diagnostic(

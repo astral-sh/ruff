@@ -180,7 +180,7 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
         return;
     };
 
-    let mut bases = arguments.args();
+    let mut bases = arguments.iter_positionals();
     let Some(generic_expr @ ExprSubscript { slice, range, .. }) =
         find_generic(&mut bases, checker.semantic())
     else {

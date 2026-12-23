@@ -164,7 +164,7 @@ pub(crate) fn builtin_open(checker: &Checker, call: &ExprCall, segments: &[&str]
 
         let open_args = itertools::join(
             call.arguments
-                .iter_source_order()
+                .iter()
                 .enumerate()
                 .filter_map(|(i, arg)| args(i, arg)),
             ", ",

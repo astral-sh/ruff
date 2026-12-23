@@ -296,7 +296,7 @@ fn affix_removal_data<'a>(
         .id
         .as_str();
 
-    let func_args = test.as_call_expr()?.arguments.args();
+    let func_args = test.as_call_expr()?.arguments.iter_positionals();
 
     let [affix] = func_args.collect_array()?;
     if compr_value != compr_test_expr || compr_test_expr != compr_else_or_target {

@@ -395,7 +395,7 @@ pub(crate) fn is_not_implemented_stub_with_variable(
         return false;
     }
 
-    let Some([argument]) = arguments.args().collect_array() else {
+    let Some([argument]) = arguments.iter_positionals().collect_array() else {
         return false;
     };
 

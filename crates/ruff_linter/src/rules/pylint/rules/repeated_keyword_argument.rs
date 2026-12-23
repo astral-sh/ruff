@@ -43,7 +43,7 @@ pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ExprCall) {
 
     // Avoid allocating the set of explicit names unless the call unpacks a dict literal.
     let mut unpacked_dicts = arguments
-        .keywords()
+        .iter_keywords()
         .filter_map(|keyword| {
             if keyword.arg.is_none() {
                 keyword.value.as_dict_expr()
@@ -58,7 +58,7 @@ pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ExprCall) {
 
     // Explicit names anywhere in the call take precedence over names in unpacked dicts.
     let mut seen: FxHashSet<_> = arguments
-        .keywords()
+        .iter_keywords()
         .filter_map(|keyword| {
             keyword
                 .arg

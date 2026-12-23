@@ -329,9 +329,9 @@ pub(crate) fn expr_name_to_type_var<'a>(
                     .map(|default| default.value.as_ref());
                 let restriction = if let Some(bound) = arguments.find_keyword("bound") {
                     Some(TypeVarRestriction::Bound(&bound.value))
-                } else if arguments.args().nth(1).is_some() {
+                } else if arguments.iter_positionals().nth(1).is_some() {
                     Some(TypeVarRestriction::Constraint(
-                        arguments.args().skip(1).collect(),
+                        arguments.iter_positionals().skip(1).collect(),
                     ))
                 } else {
                     None

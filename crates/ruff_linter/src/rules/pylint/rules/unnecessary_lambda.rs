@@ -104,7 +104,7 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
             let mut positional = parameters.iter_positional_or_keyword();
             let mut starred = None;
             let mut keyword = None;
-            for argument in arguments.iter_source_order() {
+            for argument in arguments.iter() {
                 let (slot, value) = match argument {
                     ArgOrKeyword::Arg(arg) => match arg {
                         // Match positional arguments in order (e.g., `lambda x, y: func(x, y)`).

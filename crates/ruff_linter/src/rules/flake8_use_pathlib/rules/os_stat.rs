@@ -180,7 +180,7 @@ pub(crate) fn os_stat(checker: &Checker, call: &ExprCall, segment: &[&str]) {
             _ => None,
         };
 
-        let stat_args = itertools::join(call.arguments.iter_source_order().filter_map(args), ", ");
+        let stat_args = itertools::join(call.arguments.iter().filter_map(args), ", ");
 
         let replacement = if is_pathlib_path_call(checker, path_args) {
             format!("{path_code}.{method}({stat_args})")

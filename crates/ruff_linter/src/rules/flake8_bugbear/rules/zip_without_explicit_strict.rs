@@ -61,7 +61,7 @@ pub(crate) fn zip_without_explicit_strict(checker: &Checker, call: &ast::ExprCal
     // any call to `zip()` with at least 2 iterables, or a starred argument.
     if semantic.match_builtin_expr(&call.func, "zip")
         && needs_strict_argument(&call.arguments, 2)
-        && !any_infinite_iterables(call.arguments.args(), semantic)
+        && !any_infinite_iterables(call.arguments.iter_positionals(), semantic)
     {
         checker
             .report_diagnostic(ZipWithoutExplicitStrict, call.range())

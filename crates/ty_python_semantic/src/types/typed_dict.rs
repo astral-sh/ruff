@@ -1499,7 +1499,7 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
 
     let mut schema = TypedDictSchema::default();
 
-    if let Some(fields_arg) = node.arguments.args().nth(1) {
+    if let Some(fields_arg) = node.arguments.iter_positionals().nth(1) {
         let ast::Expr::Dict(dict_expr) = fields_arg else {
             return schema;
         };
@@ -2176,7 +2176,7 @@ pub(super) fn infer_unpacked_keyword_types<'ast, 'db>(
     mut expression_type_fn: impl FnMut(&'ast ast::Expr, TypeContext<'db>) -> Type<'db>,
 ) -> Vec<(&'ast ast::Expr, Type<'db>)> {
     arguments
-        .keywords()
+        .iter_keywords()
         .filter(|keyword| keyword.is_variadic())
         .map(|keyword| {
             let value = keyword.value.as_ref();
@@ -2210,7 +2210,7 @@ pub(super) fn collect_guaranteed_keyword_keys<'db>(
     expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
 ) -> OrderSet<Name> {
     let mut provided_keys: OrderSet<Name> = arguments
-        .keywords()
+        .iter_keywords()
         .filter_map(|keyword| keyword.arg.as_ref().map(|arg| arg.id.clone()))
         .collect();
 
@@ -2606,7 +2606,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
     let typed_dict_ty = Type::TypedDict(typed_dict);
     let env = context.program_environment();
 
-    let mut positional = arguments.args();
+    let mut positional = arguments.iter_positionals();
     let positional_arg = positional.next();
     if let Some(extra) = positional.next() {
         if let Some(builder) = context.report_lint(&TOO_MANY_POSITIONAL_ARGUMENTS, extra) {
@@ -2771,7 +2771,7 @@ fn validate_from_keywords<'db, 'ast>(
 ) -> OrderSet<Name> {
     let mut guaranteed_keys = BTreeMap::new();
 
-    for keyword in arguments.keywords() {
+    for keyword in arguments.iter_keywords() {
         let keyword_node: AnyNodeRef<'ast> = keyword.into();
 
         if let Some(arg_name) = &keyword.arg {

@@ -139,7 +139,7 @@ pub(crate) fn sorted_min_max(checker: &Checker, subscript: &ast::ExprSubscript) 
     }
 
     // Check if the call to `sorted()` has a single argument.
-    let Some([list_expr]) = arguments.args().collect_array() else {
+    let Some([list_expr]) = arguments.iter_positionals().collect_array() else {
         return;
     };
 
@@ -147,7 +147,7 @@ pub(crate) fn sorted_min_max(checker: &Checker, subscript: &ast::ExprSubscript) 
     let mut key_keyword_expr = None;
 
     // Check if the call to `sorted()` has the `reverse` and `key` keywords.
-    for keyword in arguments.keywords() {
+    for keyword in arguments.iter_keywords() {
         // If the call contains `**kwargs`, return.
         let Some(arg) = keyword.arg.as_ref() else {
             return;

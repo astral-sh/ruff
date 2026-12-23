@@ -88,7 +88,7 @@ pub(crate) fn strip_with_duplicate_characters(
     };
 
     let Some([Expr::StringLiteral(ast::ExprStringLiteral { value, .. })]) =
-        arguments.args().collect_array()
+        arguments.iter_positionals().collect_array()
     else {
         return;
     };

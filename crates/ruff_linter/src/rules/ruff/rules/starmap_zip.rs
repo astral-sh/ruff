@@ -77,7 +77,7 @@ pub(crate) fn starmap_zip(checker: &Checker, call: &ExprCall, qualified_name: &Q
     let mut has_positional = false;
     let mut has_plain_positional = false;
     let mut has_strict = false;
-    for item in iterable_call.arguments.iter_source_order() {
+    for item in iterable_call.arguments.iter() {
         match item {
             ArgOrKeyword::Arg(arg) => {
                 has_positional = true;

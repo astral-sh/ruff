@@ -42,11 +42,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 .dunder_class(db, env);
         }
 
-        for keyword in arguments.keywords() {
+        for keyword in arguments.iter_keywords() {
             self.infer_expression(&keyword.value, TypeContext::default());
         }
 
-        let mut positional = arguments.args();
+        let mut positional = arguments.iter_positionals();
         let [name_arg, bases_arg, namespace_arg] = match (
             positional.next(),
             positional.next(),
@@ -55,7 +55,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         ) {
             (Some(single), None, None, None) => {
                 self.infer_expression(single, TypeContext::default());
-                if arguments.keywords().any(|keyword| keyword.arg.is_some())
+                if arguments
+                    .iter_keywords()
+                    .any(|keyword| keyword.arg.is_some())
                     && let Some(builder) =
                         self.context.report_lint(&NO_MATCHING_OVERLOAD, call_expr)
                 {
@@ -72,7 +74,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 self.infer_expression(first, TypeContext::default());
                 self.infer_expression(second, TypeContext::default());
 
-                match arguments.keywords().collect_array() {
+                match arguments.iter_keywords().collect_array() {
                     Some([single]) if single.arg.is_none() => {
                         return SubclassOfType::subclass_of_unknown();
                     }
@@ -96,7 +98,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             _ => {
                 let mut count = 0;
-                for arg in arguments.args() {
+                for arg in arguments.iter_positionals() {
                     count += 1;
                     self.infer_expression(arg, TypeContext::default());
                 }
@@ -120,7 +122,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         // TODO: validate other keywords against `__init_subclass__` methods of superclasses
         if arguments
-            .keywords()
+            .iter_keywords()
             .any(|keyword| keyword.arg.as_deref() == Some("metaclass"))
         {
             if let Some(builder) = self.context.report_lint(&NO_MATCHING_OVERLOAD, call_expr) {
@@ -334,7 +336,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return;
         };
 
-        let Some([_name_arg, bases_arg, _namespace_arg]) = call.arguments.args().collect_array()
+        let Some([_name_arg, bases_arg, _namespace_arg]) =
+            call.arguments.iter_positionals().collect_array()
         else {
             return;
         };

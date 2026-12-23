@@ -181,7 +181,7 @@ where
                         self.can_complete(&call.func)
                             && call
                                 .arguments
-                                .iter_source_order()
+                                .iter()
                                 .all(|argument| self.can_complete(argument.value()))
                     }
                     ast::Expr::Compare(compare) => {

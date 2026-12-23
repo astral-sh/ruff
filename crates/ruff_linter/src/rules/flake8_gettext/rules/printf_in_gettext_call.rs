@@ -65,7 +65,7 @@ impl Violation for PrintfInGettextCall {
 
 /// INT003
 pub(crate) fn printf_in_gettext_call(checker: &Checker, func: &Expr, arguments: &ast::Arguments) {
-    let mut args = arguments.args();
+    let mut args = arguments.iter_positionals();
 
     // Check first argument (singular)
     let Some(first) = args.next() else {

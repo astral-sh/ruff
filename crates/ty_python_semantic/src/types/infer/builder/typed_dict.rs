@@ -92,7 +92,7 @@ enum TypedDictConstructorForm<'expr> {
 impl<'expr> TypedDictConstructorForm<'expr> {
     /// Return the constructor form for `arguments`.
     fn from_arguments(arguments: &'expr ast::Arguments) -> Self {
-        let mut positional = arguments.args();
+        let mut positional = arguments.iter_positionals();
         let Some(argument) = positional.next() else {
             return Self::KeywordOnly;
         };
@@ -129,7 +129,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let mut starred_arguments: SmallVec<[_; 1]> = SmallVec::new();
         let mut double_starred_arguments: SmallVec<[_; 1]> = SmallVec::new();
-        for argument in arguments.iter_source_order() {
+        for argument in arguments.iter() {
             match argument {
                 ast::ArgOrKeyword::Arg(arg) if arg.is_starred_expr() => starred_arguments.push(arg),
                 ast::ArgOrKeyword::Keyword(kw) if kw.is_variadic() => {
@@ -201,7 +201,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             || typed_dict_module == TypingModule::TypingExtensions
             || self.program_environment().python_version(db) >= PythonVersion::PY315;
 
-        for kw in arguments.keywords() {
+        for kw in arguments.iter_keywords() {
             let Some(arg) = &kw.arg else {
                 continue;
             };
@@ -274,13 +274,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
 
         if !starred_arguments.is_empty() || !double_starred_arguments.is_empty() {
-            for arg in arguments.args() {
+            for arg in arguments.iter_positionals() {
                 self.infer_expression(arg, TypeContext::default());
             }
             return fallback();
         }
 
-        let mut positional = arguments.args();
+        let mut positional = arguments.iter_positionals();
         let name_arg = positional.next();
         let fields_arg = positional.next();
         let mut extra_args = positional.peekable();
@@ -498,7 +498,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             Type::ClassLiteral(class_literal) if class_literal.generic_context(db).is_some()
         );
         if is_generic && arguments.first_positional().is_none() {
-            for keyword in arguments.keywords() {
+            for keyword in arguments.iter_keywords() {
                 if keyword.arg.is_none() && !keyword.value.is_dict_expr() {
                     self.get_or_infer_expression(keyword.value.as_ref(), TypeContext::default());
                 }
@@ -545,7 +545,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         return_ty.unwrap_or_else(|CallError(_, bindings)| {
             self.context.mark_failed_call(call_expression);
             if can_infer
-                && arguments.keywords().any(|keyword| {
+                && arguments.iter_keywords().any(|keyword| {
                     keyword
                         .arg
                         .as_ref()
@@ -623,7 +623,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let typed_dict = TypedDictType::new(class_literal.identity_specialization(db));
 
         !has_gradual_class_context
-            && arguments.iter_source_order().all(|argument| {
+            && arguments.iter().all(|argument| {
                 let ast::ArgOrKeyword::Keyword(keyword) = argument else {
                     return false;
                 };
@@ -722,7 +722,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         arguments: &ast::Arguments,
         tcx: TypeContext<'db>,
     ) {
-        for keyword in arguments.keywords() {
+        for keyword in arguments.iter_keywords() {
             let value_tcx = keyword
                 .arg
                 .as_ref()
@@ -838,7 +838,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// definition is complete. This enables support for recursive `TypedDict`s where field types
     /// may reference the `TypedDict` being defined.
     pub(super) fn infer_functional_typeddict_deferred(&mut self, arguments: &ast::Arguments) {
-        if let Some(ast::Expr::Dict(dict_expr)) = arguments.args().nth(1) {
+        if let Some(ast::Expr::Dict(dict_expr)) = arguments.iter_positionals().nth(1) {
             for ast::DictItem { key, value } in dict_expr {
                 if key.is_some() {
                     self.infer_typeddict_field(value);

@@ -38,11 +38,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let [name_kw, bases_kw, exec_body_kw] = arguments
             .find_keywords(["name", "bases", "exec_body"])
             .map(|kw| kw.map(|kw| kw.value.as_ref()));
-        let mut positional = arguments.args();
+        let mut positional = arguments.iter_positionals();
         // We need at least the `name` argument.
         let Some(name_node) = positional.next().or(name_kw) else {
             // Infer all keyword values for side effects.
-            for keyword in arguments.keywords() {
+            for keyword in arguments.iter_keywords() {
                 self.infer_expression(&keyword.value, TypeContext::default());
             }
             if let Some(builder) = self.context.report_lint(&NO_MATCHING_OVERLOAD, call_expr) {

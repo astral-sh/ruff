@@ -60,7 +60,7 @@ impl Violation for StarArgAfterKeyword {
 /// B026
 pub(crate) fn star_arg_after_keyword(checker: &Checker, arguments: &Arguments) {
     let mut items = arguments.items.iter();
-    if items.any(|item| matches!(item, Argument::Keyword(_))) {
+    if items.any(Argument::is_keyword) {
         for item in items {
             if let Argument::Positional(Expr::Starred(starred)) = item {
                 checker.report_diagnostic(StarArgAfterKeyword, starred.range());

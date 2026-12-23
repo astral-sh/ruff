@@ -791,7 +791,7 @@ impl SemanticSyntaxChecker {
         }
 
         let mut names = args
-            .keywords()
+            .iter_keywords()
             .filter_map(|kw| kw.arg.as_ref().map(|arg| (arg, kw.range)));
         let (Some((first, _)), Some(second)) = (names.next(), names.next()) else {
             return;

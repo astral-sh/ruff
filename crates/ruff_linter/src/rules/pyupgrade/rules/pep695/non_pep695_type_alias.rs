@@ -150,7 +150,7 @@ pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: &StmtAssign) {
     if !(2..=3).contains(&arguments.len()) {
         return;
     }
-    let mut positional = arguments.args();
+    let mut positional = arguments.iter_positionals();
     let (Some(name), Some(value)) = (positional.next(), positional.next()) else {
         return;
     };
@@ -163,7 +163,7 @@ pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: &StmtAssign) {
 
     let type_params = if arguments.len() == 2 {
         &[][..]
-    } else if let Some(keyword) = arguments.keywords().next()
+    } else if let Some(keyword) = arguments.iter_keywords().next()
         && keyword
             .arg
             .as_ref()

@@ -124,7 +124,7 @@ pub(crate) fn reimplemented_starmap(checker: &Checker, target: &StarmapCandidate
         // Ex) `f(x, y, z) for x, y, z in iter`
         ComprehensionTarget::Tuple(tuple) => {
             if tuple.len() != arguments.len()
-                || !std::iter::zip(tuple, arguments.iter_source_order()).all(|(target, arg)| {
+                || !std::iter::zip(tuple, arguments.iter()).all(|(target, arg)| {
                     matches!(arg, ast::ArgOrKeyword::Arg(expr) if ComparableExpr::from(target) == ComparableExpr::from(expr))
                 })
             {

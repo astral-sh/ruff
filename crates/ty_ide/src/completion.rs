@@ -1600,9 +1600,7 @@ impl<'m> ContextCursor<'m> {
             ast::AnyNodeRef::ExprLambda(expr) => contains(&expr.body),
 
             // arguments := (positional arguments | keyword arguments | "*" expression | "**" expression)*
-            ast::AnyNodeRef::Arguments(args) => {
-                args.iter_source_order().any(|arg| contains(arg.value()))
-            }
+            ast::AnyNodeRef::Arguments(args) => args.iter().any(|arg| contains(arg.value())),
             ast::AnyNodeRef::Parameter(param) => {
                 param.annotation().is_some_and(contains) || param.default().is_some_and(contains)
             }
@@ -2274,7 +2272,7 @@ fn detect_set_function_args<'m>(cursor: &ContextCursor<'m>) -> FxHashSet<&'m str
             _ => None,
         })
         .map_or_default(|args| {
-            args.keywords()
+            args.iter_keywords()
                 .filter_map(|kw| kw.arg.as_ref().map(|ident| ident.id.as_str()))
                 .collect()
         })

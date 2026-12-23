@@ -109,7 +109,7 @@ pub(crate) fn call_datetime_strptime_without_zone(
     }
 
     // Does the `strptime` call contain a format string with a timezone specifier?
-    if let Some(expr) = call.arguments.args().nth(1) {
+    if let Some(expr) = call.arguments.iter_positionals().nth(1) {
         match expr {
             Expr::StringLiteral(ast::ExprStringLiteral { value, .. })
                 if value.to_str().contains("%z") =>

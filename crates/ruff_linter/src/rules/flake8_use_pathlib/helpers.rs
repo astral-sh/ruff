@@ -198,7 +198,7 @@ pub(crate) fn has_unknown_keywords_or_starred_expr(
     arguments: &Arguments,
     allowed: &[&str],
 ) -> bool {
-    arguments.iter_source_order().any(|arg| match arg {
+    arguments.iter().any(|arg| match arg {
         ast::ArgOrKeyword::Arg(arg) => arg.is_starred_expr(),
         ast::ArgOrKeyword::Keyword(kw) => kw
             .arg

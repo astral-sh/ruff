@@ -67,7 +67,7 @@ impl Violation for FStringInGettextCall {
 
 /// INT001
 pub(crate) fn f_string_in_gettext_call(checker: &Checker, func: &Expr, arguments: &Arguments) {
-    let mut args = arguments.args();
+    let mut args = arguments.iter_positionals();
 
     // Check first argument (singular)
     let Some(first) = args.next() else {

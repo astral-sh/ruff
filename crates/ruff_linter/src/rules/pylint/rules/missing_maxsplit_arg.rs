@@ -170,7 +170,7 @@ pub(crate) fn missing_maxsplit_arg(checker: &Checker, value: &Expr, slice: &Expr
     // Mark the fix as unsafe if there are `*args` or `**kwargs`.
     let mut positional_count = Some(0);
     let mut applicability = Applicability::Safe;
-    for item in arguments.iter_source_order() {
+    for item in arguments.iter() {
         match item {
             ArgOrKeyword::Arg(arg) => {
                 if arg.is_starred_expr() {

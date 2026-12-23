@@ -63,7 +63,7 @@ pub(crate) fn type_of_primitive(
     func: &Expr,
     arguments: &Arguments,
 ) {
-    let Some([arg]) = arguments.args().collect_array() else {
+    let Some([arg]) = arguments.iter_positionals().collect_array() else {
         return;
     };
     let Some(primitive) = Primitive::from_expr(arg) else {

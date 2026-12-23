@@ -94,7 +94,7 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: &ast::ExprCall)
     // For a `super` invocation to be unnecessary, the first argument needs to match
     // the enclosing class, and the second argument needs to match the first
     // argument to the enclosing function.
-    let Some([first_arg, second_arg]) = call.arguments.args().collect_array() else {
+    let Some([first_arg, second_arg]) = call.arguments.iter_positionals().collect_array() else {
         return;
     };
 

@@ -137,7 +137,7 @@ fn collect_nested_args(
         semantic: &SemanticModel,
         new_args: &mut Vec<Expr>,
     ) {
-        for arg in arguments.args() {
+        for arg in arguments.iter_positionals() {
             if let Expr::Call(ast::ExprCall {
                 func,
                 arguments,
@@ -184,7 +184,7 @@ pub(crate) fn nested_min_max(checker: &Checker, expr: &Expr, func: &Expr, argume
     let Some(min_max) = MinMax::try_from_call(func, arguments, checker.semantic()) else {
         return;
     };
-    if arguments.args().any(|arg| {
+    if arguments.iter_positionals().any(|arg| {
         let Expr::Call(ast::ExprCall {
             func, arguments, ..
         }) = arg

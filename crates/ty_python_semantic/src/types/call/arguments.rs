@@ -598,7 +598,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
             items: Vec::with_capacity(arguments.len()),
         };
 
-        for arg_or_keyword in arguments.iter_source_order() {
+        for arg_or_keyword in arguments.iter() {
             let (argument, ty) = match arg_or_keyword {
                 ast::ArgOrKeyword::Arg(arg) => match arg {
                     ast::Expr::Starred(ast::ExprStarred { value, .. }) => {
@@ -631,7 +631,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         mut infer_argument_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
     ) -> Self {
         let call_arguments: Self = arguments
-            .iter_source_order()
+            .iter()
             .map(|arg_or_keyword| match arg_or_keyword {
                 ast::ArgOrKeyword::Arg(arg) => match arg {
                     ast::Expr::Starred(ast::ExprStarred { value, .. }) => {
@@ -677,7 +677,7 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         arguments: &ast::Arguments,
         mut expression_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
     ) -> Self {
-        for (argument, source) in self.items.iter_mut().zip(arguments.iter_source_order()) {
+        for (argument, source) in self.items.iter_mut().zip(arguments.iter()) {
             match (argument, source) {
                 (
                     CallArgument::Variadic(argument),

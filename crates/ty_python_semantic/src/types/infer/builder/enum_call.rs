@@ -277,7 +277,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let arguments = &call_expr.arguments;
 
         let [mut value_kw, mut names_kw, mut start_kw, mut type_kw] = [None; 4];
-        for kw in arguments.keywords() {
+        for kw in arguments.iter_keywords() {
             let Some(name) = &kw.arg else {
                 continue;
             };
@@ -303,7 +303,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
         }
 
-        let mut positional = arguments.args();
+        let mut positional = arguments.iter_positionals();
         let first = positional.next();
         let second = positional.next();
         let has_positional_keyword_conflict =

@@ -4847,10 +4847,10 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                     NarrowingConstraint::intersection(constraint_type)
                 };
                 let mut constraints = NarrowingConstraints::from_iter([(place, constraint)]);
-                for argument in expr_call.arguments.args().chain(
+                for argument in expr_call.arguments.iter_positionals().chain(
                     expr_call
                         .arguments
-                        .keywords()
+                        .iter_keywords()
                         .map(|keyword| keyword.value.as_ref()),
                 ) {
                     if let ast::Expr::Subscript(subscript) = argument.expression_value()
@@ -5448,7 +5448,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         if any_over_expr(&call.func, ast::Expr::is_named_expr)
             || call
                 .arguments
-                .iter_source_order()
+                .iter()
                 .any(|argument| any_over_expr(argument.value(), ast::Expr::is_named_expr))
         {
             return None;

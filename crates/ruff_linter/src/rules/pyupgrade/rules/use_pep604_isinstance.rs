@@ -97,7 +97,7 @@ pub(crate) fn use_pep604_isinstance(
     func: &Expr,
     arguments: &Arguments,
 ) {
-    let Some(types) = arguments.args().nth(1) else {
+    let Some(types) = arguments.iter_positionals().nth(1) else {
         return;
     };
     let Expr::Tuple(tuple) = types else {

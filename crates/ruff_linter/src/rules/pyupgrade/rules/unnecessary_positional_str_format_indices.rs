@@ -100,7 +100,7 @@ pub(crate) fn unnecessary_positional_str_format_indices(
         if call.arguments.len() < summary.indices.len()
             || call
                 .arguments
-                .iter_source_order()
+                .iter()
                 .enumerate()
                 .any(|(index, item)| match item {
                     ast::ArgOrKeyword::Arg(arg) => {

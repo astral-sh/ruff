@@ -111,7 +111,7 @@ pub(super) fn is_django_model_import(name: &str, stmt: &Stmt, semantic: &Semanti
     fn model_name(arguments: &ast::Arguments) -> Option<&Expr> {
         let mut last = None;
         let mut unpacked = false;
-        for item in arguments.iter_source_order() {
+        for item in arguments.iter() {
             match item {
                 ast::ArgOrKeyword::Keyword(keyword)
                     if keyword

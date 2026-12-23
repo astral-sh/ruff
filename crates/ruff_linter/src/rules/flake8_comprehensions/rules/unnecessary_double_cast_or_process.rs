@@ -104,12 +104,12 @@ pub(crate) fn unnecessary_double_cast_or_process(
     // Avoid collapsing nested `sorted` calls with non-identical keyword arguments
     // (i.e., `key`, `reverse`).
     if inner_func_name == "sorted" && outer_func_name == "sorted" {
-        if arguments.keywords().count() != outer_arguments.keywords().count() {
+        if arguments.iter_keywords().count() != outer_arguments.iter_keywords().count() {
             return;
         }
-        if !arguments.keywords().all(|inner| {
+        if !arguments.iter_keywords().all(|inner| {
             outer_arguments
-                .keywords()
+                .iter_keywords()
                 .any(|outer| ComparableKeyword::from(inner) == ComparableKeyword::from(outer))
         }) {
             return;

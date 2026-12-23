@@ -237,7 +237,7 @@ impl UnittestAssert {
         let mut args_map =
             FxHashMap::with_capacity_and_hasher(arguments.len().min(arg_spec.len()), FxBuildHasher);
         let mut unknown_keyword = false;
-        for argument in arguments.iter_source_order() {
+        for argument in arguments.iter() {
             match argument {
                 ArgOrKeyword::Arg(value) if !value.is_starred_expr() => {
                     if let Some(&name) = positional_names.next() {

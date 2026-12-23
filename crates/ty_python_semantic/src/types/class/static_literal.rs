@@ -1220,7 +1220,7 @@ impl<'db> StaticClassLiteral<'db> {
             if let Some(arguments) = &class_def.node(&module).arguments {
                 let mut flags = transformer_params.flags(db);
 
-                for ast::Keyword { arg, value, .. } in arguments.keywords() {
+                for ast::Keyword { arg, value, .. } in arguments.iter_keywords() {
                     if let Some(arg_name) = arg
                         && let ast::Expr::BooleanLiteral(is_set) = value.as_ref()
                     {

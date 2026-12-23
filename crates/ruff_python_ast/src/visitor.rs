@@ -655,7 +655,7 @@ pub fn walk_except_handler<'a, V: Visitor<'a> + ?Sized>(
 pub fn walk_arguments<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, arguments: &'a Arguments) {
     // Note that there might be keywords before the last arg, e.g. in
     // `f(*args, a=2, *args2, **kwargs)`, but we follow Python in evaluating first `args` and then
-    // `keywords`. See also [`Arguments::iter_source_order`].
+    // `keywords`. See also [`Arguments::iter`].
     arguments.for_each_in_evaluation_order(|argument| match argument {
         ArgOrKeyword::Arg(expr) => visitor.visit_expr(expr),
         ArgOrKeyword::Keyword(keyword) => visitor.visit_keyword(keyword),

@@ -974,7 +974,7 @@ fn model_config_from_keywords(
         mut validate_by_name,
         mut populate_by_name,
     ] = [None; 7];
-    for keyword in arguments.keywords() {
+    for keyword in arguments.iter_keywords() {
         let Some(name) = keyword.arg.as_ref() else {
             // A mapping unpacking can override any option, including one seen earlier.
             return ModelConfig::unknown();
@@ -1143,7 +1143,7 @@ fn raw_input_validator_targets<'db>(
             continue;
         }
 
-        fields.extend(call.arguments.args().filter_map(|field| {
+        fields.extend(call.arguments.iter_positionals().filter_map(|field| {
             let name = decorators
                 .expression_type(field)?
                 .as_string_literal()?
@@ -1562,7 +1562,7 @@ pub(in crate::types) fn report_discarded_extra_arguments<'db>(
     }
 
     let extra_names: Vec<_> = arguments
-        .iter_source_order()
+        .iter()
         .enumerate()
         .filter_map(|(argument_index, argument)| {
             let ArgOrKeyword::Keyword(keyword) = argument else {

@@ -97,7 +97,7 @@ pub(crate) fn subclass_builtin(checker: &Checker, class: &StmtClassDef) {
     };
 
     // Expect only one base class else return
-    let Some([base]) = arguments.args().collect_array() else {
+    let Some([base]) = arguments.iter_positionals().collect_array() else {
         return;
     };
 

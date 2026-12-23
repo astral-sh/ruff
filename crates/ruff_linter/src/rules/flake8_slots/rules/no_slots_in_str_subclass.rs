@@ -81,6 +81,6 @@ pub(crate) fn no_slots_in_str_subclass(checker: &Checker, stmt: &Stmt, class: &S
 /// Return `true` if the class is a subclass of `str`.
 fn is_str_subclass(arguments: &Arguments, semantic: &SemanticModel) -> bool {
     arguments
-        .args()
+        .iter_positionals()
         .any(|base| semantic.match_builtin_expr(base, "str"))
 }

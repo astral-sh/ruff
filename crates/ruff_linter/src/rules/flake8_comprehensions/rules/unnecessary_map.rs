@@ -210,7 +210,7 @@ fn map_lambda_and_iterables<'a>(
         return None;
     }
 
-    let mut iterables = arguments.args();
+    let mut iterables = arguments.iter_positionals();
     let Some(Expr::Lambda(lambda)) = iterables.next() else {
         return None;
     };

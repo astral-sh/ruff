@@ -63,7 +63,7 @@ pub(crate) fn no_slots_in_tuple_subclass(checker: &Checker, stmt: &Stmt, class: 
 
     let semantic = checker.semantic();
 
-    if arguments.args().any(|base| {
+    if arguments.iter_positionals().any(|base| {
         let base = map_subscript(base);
         semantic.match_builtin_expr(base, "tuple") || semantic.match_typing_expr(base, "Tuple")
     }) {

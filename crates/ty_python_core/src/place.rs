@@ -668,7 +668,7 @@ impl<'db, 'a> PossiblyNarrowedPlacesBuilder<'db, 'a> {
         // This set is only a conservative upper bound.
         let arguments = &expr_call.arguments;
         let mut positional_count = 0;
-        for item in arguments.iter_source_order() {
+        for item in arguments.iter() {
             let argument = match item {
                 ast::ArgOrKeyword::Arg(arg) if positional_count < 2 => {
                     positional_count += 1;
@@ -729,7 +729,7 @@ impl<'db, 'a> PossiblyNarrowedPlacesBuilder<'db, 'a> {
             // type(x) is Y can narrow x
             ast::Expr::Call(call) => {
                 if let Some([first_arg]) =
-                    itertools::Itertools::collect_array(call.arguments.args())
+                    itertools::Itertools::collect_array(call.arguments.iter_positionals())
                     && let Some(place_expr) = PlaceExpr::try_from_expr(first_arg)
                     && let Some(place) = self.places.place_id((&place_expr).into())
                 {

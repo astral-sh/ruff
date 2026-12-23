@@ -79,7 +79,7 @@ pub(crate) fn unnecessary_list_cast(checker: &Checker, iter: &Expr, body: &[Stmt
         return;
     };
 
-    let Some([arg]) = arguments.args().collect_array() else {
+    let Some([arg]) = arguments.iter_positionals().collect_array() else {
         return;
     };
 

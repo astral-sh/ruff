@@ -63,7 +63,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let [mut name_keyword, mut fields_keyword] = [None; 2];
         let mut has_starred = false;
         let mut has_double_starred = false;
-        for item in arguments.iter_source_order() {
+        for item in arguments.iter() {
             match item {
                 ast::ArgOrKeyword::Arg(value) => {
                     match positional_count {
@@ -119,10 +119,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         // Check if we have both required arguments.
         let (Some(name_arg), Some(fields_arg)) = (name_arg, fields_arg) else {
-            for arg in arguments.args() {
+            for arg in arguments.iter_positionals() {
                 self.infer_expression(arg, TypeContext::default());
             }
-            for kw in arguments.keywords() {
+            for kw in arguments.iter_keywords() {
                 self.infer_expression(kw.value.as_ref(), TypeContext::default());
             }
 
@@ -151,7 +151,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let name_type = self.infer_expression(name_arg, TypeContext::default());
 
         if first_extra.is_some() {
-            for arg in arguments.args().skip(2) {
+            for arg in arguments.iter_positionals().skip(2) {
                 self.infer_expression(arg, TypeContext::default());
             }
         }
@@ -161,7 +161,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         if has_starred || has_double_starred {
             self.infer_expression(fields_arg, TypeContext::default());
 
-            for kw in arguments.keywords() {
+            for kw in arguments.iter_keywords() {
                 if let Some(arg) = kw.arg.as_deref() {
                     if name_from_keyword && arg == "typename" {
                         continue;
@@ -192,7 +192,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let mut defaults_kw: Option<&ast::Keyword> = None;
         let mut rename_type = None;
 
-        for kw in arguments.keywords() {
+        for kw in arguments.iter_keywords() {
             // `kw.arg` is `None` for double-starred kwargs (`**kwargs`), but we already
             // returned early above if there were any, so this should always be `Some`.
             let arg = kw

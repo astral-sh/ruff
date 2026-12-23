@@ -401,7 +401,7 @@ where
                 // For an existence check we can visit each argument in source order.
                 any_over_expr(call_func, &mut *func)
                     || arguments
-                        .iter_source_order()
+                        .iter()
                         .any(|argument| any_over_expr(argument.value(), &mut *func))
             }
             Expr::Subscript(ast::ExprSubscript { value, slice, .. }) => {
@@ -552,7 +552,7 @@ where
                 // definition.
                 arguments.as_deref().is_some_and(|arguments| {
                     arguments
-                        .iter_source_order()
+                        .iter()
                         .any(|argument| any_over_expr(argument.value(), &mut *func))
                 }) || type_params.as_ref().is_some_and(|type_params| {
                     type_params

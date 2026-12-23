@@ -147,10 +147,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             );
         }
 
-        for argument in arguments.args() {
+        for argument in arguments.iter_positionals() {
             self.infer_expression(argument, TypeContext::default());
         }
-        for keyword in arguments.keywords() {
+        for keyword in arguments.iter_keywords() {
             self.infer_expression(&keyword.value, TypeContext::default());
         }
 

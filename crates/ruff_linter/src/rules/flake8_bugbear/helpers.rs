@@ -49,7 +49,7 @@ pub(crate) fn is_infinite_iterable(arg: &Expr, semantic: &SemanticModel) -> bool
                 // Ex) `itertools.repeat(1, times=None)`
                 let mut positionals = 0;
                 let mut second_is_none = false;
-                for item in arguments.iter_source_order() {
+                for item in arguments.iter() {
                     match item {
                         ArgOrKeyword::Arg(arg) => {
                             positionals += 1;
@@ -75,7 +75,7 @@ pub(crate) fn is_infinite_iterable(arg: &Expr, semantic: &SemanticModel) -> bool
 /// Tests the positional arity for B905 and B912. An iterable unpacking can
 /// supply any number of arguments, while an explicit `strict` suppresses both rules.
 pub(crate) fn needs_strict_argument(arguments: &Arguments, mut required: usize) -> bool {
-    for item in arguments.iter_source_order() {
+    for item in arguments.iter() {
         match item {
             ArgOrKeyword::Keyword(keyword)
                 if keyword.arg.as_ref().is_some_and(|name| name == "strict") =>

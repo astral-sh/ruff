@@ -74,7 +74,7 @@ pub(crate) fn metaclass_abcmeta(checker: &Checker, class_def: &StmtClassDef) {
     };
 
     // Identify the `metaclass` keyword.
-    let mut keywords = arguments.keywords().peekable();
+    let mut keywords = arguments.iter_keywords().peekable();
     let Some(&first_keyword) = keywords.peek() else {
         return;
     };

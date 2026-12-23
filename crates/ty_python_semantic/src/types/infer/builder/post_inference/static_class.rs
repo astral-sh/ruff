@@ -767,7 +767,7 @@ pub(crate) fn check_static_class_definitions<'db>(
                 || class.typed_dict_module(db) == Some(TypingModule::TypingExtensions)
                 || env.python_version(db) >= PythonVersion::PY315;
 
-            for keyword in args.keywords() {
+            for keyword in args.iter_keywords() {
                 if !supports_pep_728
                     && let Some(arg_name @ ("closed" | "extra_items")) = keyword.arg.as_deref()
                     && let Some(builder) = context.report_lint(&UNKNOWN_ARGUMENT, keyword)
@@ -828,7 +828,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             }
         } else {
             let call_args: CallArguments = args
-                .keywords()
+                .iter_keywords()
                 .filter_map(|keyword| match keyword.arg.as_ref() {
                     // We mimic the runtime behaviour and discard the metaclass argument
                     Some(name) if name.id.as_str() == "metaclass" => None,
