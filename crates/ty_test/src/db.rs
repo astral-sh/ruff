@@ -3,7 +3,7 @@ use camino::{Utf8Component, Utf8PathBuf};
 use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::{Diagnostic, LintName, Severity};
 use ruff_db::files::{File, Files};
-use ruff_db::source::source_text;
+use ruff_db::source::script_tag;
 use ruff_db::system::{
     DbWithWritableSystem, InMemorySystem, OsSystem, System, SystemPath, SystemPathBuf, WhichResult,
     WritableSystem,
@@ -17,7 +17,7 @@ use tempfile::TempDir;
 use ty_module_resolver::ModuleGlobSetBuilder;
 use ty_python_core::program::ProgramSettings;
 use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
-use ty_python_semantic::dependency::DependencyMetadata;
+use ty_python_semantic::dependency::{DependencyDeclaration, DependencyMetadata};
 use ty_python_semantic::lint::{LintRegistry, LintRegistryBuilder, LintStatus, RuleSelection};
 use ty_python_semantic::{
     AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, check_file_unwrap, declare_lint,
@@ -183,14 +183,22 @@ impl SemanticDb for Db {
         file_settings(self, file).analysis(self)
     }
 
+    fn dependency_declarations(&self, file: File) -> &[DependencyDeclaration] {
+        match file_settings(self, file) {
+            FileSettings::Global => &[],
+            FileSettings::InheritProjectConfig { dependencies }
+            | FileSettings::File { dependencies, .. } => dependencies,
+        }
+    }
+
     fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
         match file_settings(self, file) {
             FileSettings::Global => self.settings().dependency_metadata(self).as_ref(),
-            FileSettings::InheritProjectConfig => None,
+            FileSettings::InheritProjectConfig { .. } => None,
             FileSettings::File {
                 dependency_metadata,
                 ..
-            } => dependency_metadata.as_ref(),
+            } => dependency_metadata.as_deref(),
         }
     }
 
@@ -217,47 +225,52 @@ impl DbWithWritableSystem for Db {
 
 #[salsa::tracked(returns(ref))]
 fn file_settings(db: &dyn SemanticDb, file: File) -> FileSettings {
-    let source = source_text(db, file);
-    if source.is_notebook() {
-        return FileSettings::Global;
-    }
-    let Some(metadata) = ScriptMetadata::from_source(&source) else {
+    let Some(tag) = script_tag(db, file) else {
         return FileSettings::Global;
     };
-    let Some(options) = metadata.into_options() else {
-        return FileSettings::InheritProjectConfig;
+
+    let (options, dependencies) = ScriptMetadata::from_tag(file, tag);
+    let Some(options) = options else {
+        return FileSettings::InheritProjectConfig { dependencies };
     };
 
     FileSettings::File {
+        dependencies,
         rules: MdtestRuleSelection(mdtest_rule_selection(options.rules.as_ref(), None)),
         analysis: mdtest_analysis_settings(options.analysis.as_ref()),
-        dependency_metadata: options.dependency_metadata.map(|fixture| fixture.metadata),
+        dependency_metadata: options
+            .dependency_metadata
+            .map(|fixture| Box::new(fixture.metadata)),
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FileSettings {
     Global,
-    /// A script without `[tool.ty]` inherits settings but has its own dependency metadata.
-    InheritProjectConfig,
+    /// A script without `[tool.ty]` inherits rules and analysis settings, but keeps its own
+    /// dependency declarations.
+    InheritProjectConfig {
+        dependencies: Box<[DependencyDeclaration]>,
+    },
     File {
+        dependencies: Box<[DependencyDeclaration]>,
         rules: MdtestRuleSelection,
         analysis: AnalysisSettings,
-        dependency_metadata: Option<DependencyMetadata>,
+        dependency_metadata: Option<Box<DependencyMetadata>>,
     },
 }
 
 impl FileSettings {
     fn rules<'db>(&'db self, db: &'db Db) -> &'db RuleSelection {
         match self {
-            Self::Global | Self::InheritProjectConfig => db.settings().rule_selection(db),
+            Self::Global | Self::InheritProjectConfig { .. } => db.settings().rule_selection(db),
             Self::File { rules, .. } => rules,
         }
     }
 
     fn analysis<'db>(&'db self, db: &'db Db) -> &'db AnalysisSettings {
         match self {
-            Self::Global | Self::InheritProjectConfig => db.settings().analysis(db),
+            Self::Global | Self::InheritProjectConfig { .. } => db.settings().analysis(db),
             Self::File { analysis, .. } => analysis,
         }
     }
@@ -639,5 +652,30 @@ impl WritableSystem for MdtestSystem {
 
     fn dyn_clone(&self) -> Box<dyn WritableSystem> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_db::files::system_path_to_file;
+    use ruff_db::system::DbWithWritableSystem as _;
+    use ty_python_semantic::Db as _;
+
+    use super::Db;
+
+    #[test]
+    fn script_declarations_without_tool_ty() -> anyhow::Result<()> {
+        let mut db = Db::setup();
+        db.write_dedented(
+            "/src/script.py",
+            r#"
+            # /// script
+            # dependencies = ["requests"]
+            # ///
+            "#,
+        )?;
+        let file = system_path_to_file(&db, "/src/script.py")?;
+        assert_eq!(db.dependency_declarations(file).len(), 1);
+        Ok(())
     }
 }

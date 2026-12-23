@@ -6,11 +6,11 @@ use ruff_db::files::File;
 pub use ruff_db::source::script_tag;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
 use ruff_text_size::{Ranged, TextRange};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use ty_combine::Combine;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, UseDefaultStrategy};
 use ty_python_semantic::PythonVersionWithSource;
-use ty_python_semantic::dependency::DependencyMetadata;
+use ty_python_semantic::dependency::{DependencyDeclaration, DependencyMetadata};
 
 use crate::metadata::options::{AnalysisOptionsContext, Options, OptionsContext};
 use crate::metadata::pyproject::Tool;
@@ -244,6 +244,17 @@ pub(crate) fn inline_script_options(db: &dyn Db, file: File) -> Option<&Options>
     script.ty()
 }
 
+/// Returns the inline requirements with their ranges in the current script.
+pub(crate) fn dependency_declarations(db: &dyn Db, file: File) -> &[DependencyDeclaration] {
+    if script_tag(db, file).is_some()
+        && let Some(Ok(metadata)) = script_metadata(db, file)
+    {
+        &metadata.dependencies
+    } else {
+        &[]
+    }
+}
+
 /// Parses a script's inline metadata. Edits that move an option must invalidate its diagnostic
 /// spans even when the option's value compares equal.
 #[salsa::tracked(returns(as_deref), no_eq, heap_size=ruff_memory_usage::heap_size)]
@@ -348,6 +359,8 @@ struct ScriptMetadata {
     // VersionSpecifiers does not expose its heap allocation.
     #[get_size(ignore)]
     requires_python: Option<RangedValue<VersionSpecifiers>>,
+    #[serde(default, deserialize_with = "deserialize_dependencies")]
+    dependencies: Box<[DependencyDeclaration]>,
     tool: Option<Tool>,
 }
 
@@ -373,6 +386,21 @@ impl ScriptMetadata {
             diagnostics.report_invalid(diagnostic);
         }
     }
+}
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Serde requires a Result for deserialize_with"
+)]
+fn deserialize_dependencies<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Box<[DependencyDeclaration]>, D::Error> {
+    // Leave validation to the project manager, even when this field isn't an array of strings.
+    let requirements = Vec::<RangedValue<String>>::deserialize(deserializer).unwrap_or_default();
+    Ok(requirements
+        .into_iter()
+        .filter_map(|req| DependencyDeclaration::from_requirement(&req, req.range()?))
+        .collect())
 }
 
 #[derive(Default)]
@@ -410,11 +438,14 @@ fn invalid_script_metadata_diagnostic(
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Context;
     use ruff_db::files::system_path_to_file;
     use ruff_db::source::source_text;
     use ruff_db::system::{DbWithWritableSystem as _, SystemPath, SystemPathBuf};
     use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};
+    use ruff_text_size::{TextRange, TextSize};
     use ty_python_semantic::Db as _;
+    use ty_python_semantic::dependency::DependencyDeclaration;
 
     use crate::db::testing::TestDb;
     use crate::{Db as _, ProjectMetadata};
@@ -473,6 +504,35 @@ mod tests {
         // This assertion would fail if index already read the full text of notebook.
         assert_function_query_was_run(&db, source_text, notebook, &events);
 
+        Ok(())
+    }
+
+    #[test]
+    fn dependency_ranges_follow_edits_to_the_script() -> anyhow::Result<()> {
+        let mut db = TestDb::new(ProjectMetadata::new(
+            "test",
+            SystemPathBuf::from("/project"),
+        ));
+        let path = "/project/script.py";
+        let prefix = "# /// script\n# dependencies = [\n#     ";
+        let requirement = r#""HTTPX[http2]>=0.28""#;
+        let source = format!("{prefix}{requirement},\n# ]\n# ///\n");
+        db.write_file(path, &source)?;
+
+        let file = system_path_to_file(&db, path)?;
+        let range = TextRange::at(TextSize::of(prefix), TextSize::of(requirement));
+        let expected = |range| {
+            DependencyDeclaration::from_requirement("httpx", range).context("valid package name")
+        };
+        assert_eq!(db.dependency_declarations(file), [expected(range)?]);
+
+        // Moving the block changes the range even though the TOML is identical.
+        let shebang = "#!/usr/bin/env python3\n";
+        db.write_file(path, format!("{shebang}{source}"))?;
+        assert_eq!(
+            db.dependency_declarations(file),
+            [expected(range + TextSize::of(shebang))?]
+        );
         Ok(())
     }
 
