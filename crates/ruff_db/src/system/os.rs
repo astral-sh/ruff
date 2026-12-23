@@ -22,17 +22,18 @@ use std::{any::Any, path::PathBuf};
 #[derive(Debug, Clone)]
 pub struct OsSystem {
     inner: Arc<OsSystemInner>,
-    program_version: Option<Arc<str>>,
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 struct OsSystemInner {
     cwd: SystemPathBuf,
+    program_version: Option<String>,
 
     /// Overrides the user's configuration directory for testing.
+    /// Clones must share the override so the guard can restore it on drop.
     /// This is an `Option<Option<..>>` to allow setting an override of `None`.
     #[cfg(feature = "testing")]
-    user_config_directory_override: std::sync::Mutex<Option<Option<SystemPathBuf>>>,
+    user_config_directory_override: Arc<std::sync::Mutex<Option<Option<SystemPathBuf>>>>,
 }
 
 impl OsSystem {
@@ -47,19 +48,17 @@ impl OsSystem {
         );
 
         Self {
-            // Spreading `..Default` because it isn't possible to feature gate the initializer of a single field.
             inner: Arc::new(OsSystemInner {
                 cwd: cwd.to_path_buf(),
                 ..Default::default()
             }),
-            program_version: None,
         }
     }
 
     /// Sets the version reported by [`System::program_version`].
     #[must_use]
-    pub fn with_program_version(mut self, version: impl Into<Arc<str>>) -> Self {
-        self.program_version = Some(version.into());
+    pub fn with_program_version(mut self, version: impl Into<String>) -> Self {
+        Arc::make_mut(&mut self.inner).program_version = Some(version.into());
         self
     }
 
@@ -142,7 +141,7 @@ impl System for OsSystem {
     }
 
     fn program_version(&self) -> Option<&str> {
-        self.program_version.as_deref()
+        self.inner.program_version.as_deref()
     }
 
     fn current_directory(&self) -> &SystemPath {
@@ -549,6 +548,21 @@ mod tests {
     use crate::system::walk_directory::tests::DirectoryEntryToString;
 
     use super::*;
+
+    #[cfg(feature = "testing")]
+    #[test]
+    fn setting_program_version_preserves_scoped_overrides() {
+        let system = OsSystem::default();
+        let version = env!("CARGO_PKG_VERSION");
+        let guard = system.with_user_config_directory(None);
+        let versioned = system.clone().with_program_version(version);
+
+        assert_eq!(system.program_version(), None);
+        assert_eq!(versioned.program_version(), Some(version));
+        assert_eq!(versioned.try_get_user_config_directory_override(), Ok(None));
+        drop(guard);
+        assert!(versioned.try_get_user_config_directory_override().is_err());
+    }
 
     #[test]
     fn read_directory() {
