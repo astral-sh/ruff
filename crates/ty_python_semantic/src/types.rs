@@ -12146,8 +12146,9 @@ fn self_typevar_origin_class_literal<'db>(
     }
 }
 
+/// Returns the class and its known bases in method resolution order, without type arguments.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
-fn class_mro_literals<'db>(
+pub(crate) fn class_mro_literals<'db>(
     db: &'db dyn Db,
     class_literal: ClassLiteral<'db>,
 ) -> Box<[ClassLiteral<'db>]> {

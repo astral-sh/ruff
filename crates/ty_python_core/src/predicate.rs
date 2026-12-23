@@ -116,6 +116,26 @@ pub struct WhileConditionOnEntry<'db> {
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for WhileConditionOnEntry<'_> {}
 
+/// The exception expressions of one `try` statement in source order.
+/// A bare handler occupies a `None` slot.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+pub struct ExceptionHandlers<'db> {
+    #[returns(copy)]
+    pub scope: ScopeId<'db>,
+    #[returns(deref)]
+    pub exceptions: Box<[Option<Expression<'db>>]>,
+}
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for ExceptionHandlers<'_> {}
+
+/// A handler whose reachability and captured exception type depend on earlier handlers.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub struct ExceptionHandlerPredicate<'db> {
+    pub handlers: ExceptionHandlers<'db>,
+    pub index: u32,
+}
+
 /// A call-completion query key owned by the semantic index that creates its expressions.
 ///
 /// Creating it while building predicates lets cached queries use its ID directly, without looking
@@ -191,6 +211,8 @@ pub enum PredicateNode<'db> {
         expression: Expression<'db>,
         is_async: bool,
     },
+    /// Whether this handler can catch an exception that earlier handlers missed.
+    ExceptionHandler(ExceptionHandlerPredicate<'db>),
     /// These predicates are recorded for statements with call expressions. As part of
     /// reachability constraints, they are used to determine whether control flow can
     /// continue past this statement or not.
@@ -230,6 +252,7 @@ impl<'db> PredicateNode<'db> {
             | Self::ContextManagerSuppresses { expression, .. }
             | Self::IsNonEmptyIterable(expression) => expression.scope(db),
             Self::WhileConditionOnEntry(entry) => entry.expression(db).scope(db),
+            Self::ExceptionHandler(handler) => handler.handlers.scope(db),
             Self::IsNonTerminalCall(call) => call.callable(db).scope(db),
             Self::Pattern(pattern) => pattern.scope(db),
             Self::FlowAlternative(scope) => scope,

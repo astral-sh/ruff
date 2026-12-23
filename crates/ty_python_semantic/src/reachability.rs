@@ -202,8 +202,9 @@ use crate::{
     dunder_all::dunder_all_names,
     place::{DefinedPlace, Definedness, Place, RequiresExplicitReExport, imported_symbol},
     types::{
-        CallableType, ComparisonSoundnessPolicy, EnumClassLiteral, IntersectionType,
-        KnownInstanceType, NarrowingConstraint, SpecialFormType, Type, TypeContext, UnionType,
+        CallableType, ClassLiteral, ComparisonSoundnessPolicy, EnumClassLiteral,
+        IntersectionBuilder, IntersectionType, KnownClass, KnownInstanceType, NarrowingConstraint,
+        SpecialFormType, SubclassOfInner, Type, TypeContext, UnionType, class_mro_literals,
         class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, enum_has_distinct_member_equality,
         equality_truthiness, expand_type, infer_narrowing_constraints, infer_predicate_truthiness,
@@ -229,8 +230,8 @@ use ty_python_core::{
     place::ScopedPlaceId,
     place_table,
     predicate::{
-        CallableAndCallExpr, PatternPredicate, PatternPredicateKind, Predicate, PredicateNode,
-        ScopedPredicateId,
+        CallableAndCallExpr, ExceptionHandlerPredicate, ExceptionHandlers, PatternPredicate,
+        PatternPredicateKind, Predicate, PredicateNode, ScopedPredicateId,
     },
     reachability_constraints::{
         InteriorNode, ReachabilityConstraints, ScopedReachabilityConstraintId,
@@ -2109,6 +2110,138 @@ fn analyze_non_empty_iterable(db: &dyn Db, iterable: Expression) -> Truthiness {
     }
 }
 
+/// Visits the exception classes this handler is guaranteed to catch.
+///
+/// With `type[]` types the handler might catch only a subclass. The variable-length part
+/// of a tuple might be empty, so only its fixed elements can rule out later matches.
+fn visit_caught_exception_classes<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    mut visit: impl FnMut(ClassLiteral<'db>),
+) {
+    let mut visit_class = |ty: Type<'db>| {
+        if let Type::ClassLiteral(class) = ty
+            && class_mro_literals(db, class)
+                .iter()
+                .any(|base| base.is_known(db, KnownClass::BaseException))
+        {
+            visit(class);
+        }
+    };
+    if let Some(tuple) = ty.tuple_instance_spec(db, env) {
+        tuple.fixed_elements().copied().for_each(visit_class);
+    } else {
+        visit_class(ty);
+    }
+}
+
+/// Removes exceptions that earlier handlers are guaranteed to catch. For `except*`, this
+/// narrows the matching exceptions before we choose the group type.
+pub(crate) fn type_narrowed_by_previous_handlers<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    predicate: ExceptionHandlerPredicate<'db>,
+    caught: Type<'db>,
+) -> Type<'db> {
+    let previous = &predicate.handlers.exceptions(db)[..predicate.index as usize];
+    let mut intersection = None;
+    for &expression in previous.iter().flatten() {
+        let ty = infer_same_file_expression_type(db, expression, TypeContext::default());
+        visit_caught_exception_classes(db, env, ty, |class| {
+            // Use the top materialization to exclude every specialization of a generic exception.
+            let excluded = Type::instance(db, env, class.top_materialization(db));
+            intersection
+                .get_or_insert_with(|| IntersectionBuilder::new(db, env).add_positive(caught))
+                .add_negative_in_place(excluded);
+        });
+    }
+    intersection
+        .map(IntersectionBuilder::build)
+        .unwrap_or(caught)
+}
+
+/// Returns whether each handler is shadowed by earlier handlers in the same `try` statement.
+///
+/// We check each exception's bases against a set of classes that earlier handlers definitely
+/// catch. This avoids comparing every pair of handlers.
+#[salsa::tracked(
+    returns(deref),
+    cycle_initial = |db, _, _, handlers: ExceptionHandlers<'db>| {
+        vec![false; handlers.exceptions(db).len()].into_boxed_slice()
+    },
+    heap_size = ruff_memory_usage::heap_size
+)]
+fn shadowed_exception_handlers<'db>(
+    db: &'db dyn Db,
+    handlers: ExceptionHandlers<'db>,
+) -> Box<[bool]> {
+    let env = ProgramEnvironment::from_scope(handlers.scope(db));
+    let base_exception = KnownClass::BaseException
+        .try_to_class_literal(db, &env)
+        .map(ClassLiteral::Static);
+    let mut caught = FxHashSet::default();
+
+    handlers
+        .exceptions(db)
+        .iter()
+        .map(|&expression| {
+            // Catching BaseException covers even a bare handler or an unknown exception type.
+            if base_exception.is_some_and(|base| caught.contains(&base)) {
+                return true;
+            }
+            let Some(expression) = expression else {
+                return false;
+            };
+            let ty = infer_same_file_expression_type(db, expression, TypeContext::default());
+            let alternatives = ty
+                .as_union()
+                .map(|union| union.elements(db))
+                .unwrap_or_else(|| std::slice::from_ref(&ty));
+            let shadowed = alternatives.iter().all(|&alternative| {
+                if let Some(tuple) = alternative.tuple_instance_spec(db, &env) {
+                    tuple
+                        .iter_element_types(db)
+                        .all(|element| exception_is_covered(db, element, &caught))
+                } else {
+                    exception_is_covered(db, alternative, &caught)
+                }
+            });
+
+            visit_caught_exception_classes(db, &env, ty, |class| {
+                caught.insert(class);
+            });
+            shadowed
+        })
+        .collect()
+}
+
+/// Returns whether earlier handlers provably catch every exception class this type can denote.
+fn exception_is_covered<'db>(
+    db: &'db dyn Db,
+    ty: Type<'db>,
+    caught: &FxHashSet<ClassLiteral<'db>>,
+) -> bool {
+    let class = match ty {
+        Type::ClassLiteral(class) => class,
+        Type::SubclassOf(subclass)
+            if let SubclassOfInner::Class(class) = subclass.subclass_of() =>
+        {
+            class.class_literal(db)
+        }
+        Type::Union(union) => {
+            return union
+                .elements(db)
+                .iter()
+                .all(|element| exception_is_covered(db, *element, caught));
+        }
+        _ => return false,
+    };
+    class_mro_literals(db, class)
+        .iter()
+        .any(|base| caught.contains(base))
+}
+
 /// Cache the whole predicate so repeated reachability walks can reuse one query result
 /// instead of looking up the expression's type and suppression behavior separately.
 /// Separate sync and async queries use the expression directly as their Salsa key.
@@ -2167,6 +2300,13 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
             sync_context_manager_suppresses(db, expression)
         })
         .negate_if(!predicate.is_positive),
+        PredicateNode::ExceptionHandler(ExceptionHandlerPredicate { handlers, index }) => {
+            if shadowed_exception_handlers(db, handlers)[index as usize] {
+                Truthiness::AlwaysFalse.negate_if(!predicate.is_positive)
+            } else {
+                Truthiness::Ambiguous
+            }
+        }
         PredicateNode::IsNonTerminalCall(call) => {
             analyze_non_terminal_call(db, call).negate_if(!predicate.is_positive)
         }

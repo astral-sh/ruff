@@ -115,6 +115,7 @@ pub(crate) fn infer_narrowing_constraints<'db>(
         }
         PredicateNode::WhileConditionOnEntry(_)
         | PredicateNode::ContextManagerSuppresses { .. }
+        | PredicateNode::ExceptionHandler(_)
         | PredicateNode::IsNonTerminalCall(_)
         | PredicateNode::IsNonEmptyIterable(_)
         | PredicateNode::FlowAlternative(_)
@@ -1787,6 +1788,7 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
             }
             PredicateNode::WhileConditionOnEntry(_)
             | PredicateNode::ContextManagerSuppresses { .. }
+            | PredicateNode::ExceptionHandler(_)
             | PredicateNode::IsNonTerminalCall(_) => return None,
             PredicateNode::IsNonEmptyIterable(_) => return None,
             PredicateNode::FlowAlternative(_) => return None,

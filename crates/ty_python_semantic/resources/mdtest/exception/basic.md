@@ -9,8 +9,30 @@ try:
     help()
 except NameError as e:
     reveal_type(e)  # revealed: NameError
+
+try:
+    help()
 except re.error as f:
     reveal_type(f)  # revealed: error
+```
+
+## Narrowing by earlier handlers
+
+Each handler excludes exceptions caught by earlier handlers. An exception can inherit from both
+`TypeError` and `ValueError`, but the first handler catches all such exceptions, so we can exclude
+`TypeError` from the type of `exc` in the second handler.
+
+```py
+def foo(): ...
+
+try:
+    foo()
+except TypeError:
+    pass
+except ValueError as exc:
+    reveal_type(exc)  # revealed: ValueError & ~TypeError
+except Exception as exc:
+    reveal_type(exc)  # revealed: Exception & ~TypeError & ~ValueError
 ```
 
 ## Unknown exception class
@@ -37,6 +59,10 @@ except foo as e:
 
 ## Multiple Exceptions in a Tuple
 
+We exclude both classes caught by the first handler from each alternative in the second.
+`AttributeError` and `OSError` are already disjoint, so `~OSError` only appears on the `TypeError`
+alternative.
+
 ```py
 EXCEPTIONS = (AttributeError, TypeError)
 
@@ -45,10 +71,13 @@ try:
 except (RuntimeError, OSError) as e:
     reveal_type(e)  # revealed: RuntimeError | OSError
 except EXCEPTIONS as f:
-    reveal_type(f)  # revealed: AttributeError | TypeError
+    reveal_type(f)  # revealed: (AttributeError & ~RuntimeError) | (TypeError & ~RuntimeError & ~OSError)
 ```
 
 ## Dynamic exception types
+
+When an exception class is passed as an argument, the handler might catch only a subclass of the
+annotated class. Later handlers can still catch other instances of the annotated class.
 
 ```py
 def foo(

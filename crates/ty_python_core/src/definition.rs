@@ -16,7 +16,7 @@ use crate::builder::environment_check;
 use crate::member::ScopedMemberId;
 use crate::node_key::NodeKey;
 use crate::place::ScopedPlaceId;
-use crate::predicate::PatternPredicate;
+use crate::predicate::{ExceptionHandlerPredicate, PatternPredicate};
 use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
 use crate::unpack::{Unpack, UnpackPosition};
@@ -354,7 +354,10 @@ pub(crate) enum DefinitionNodeRef<'ast, 'db> {
     LambdaParameter(LambdaParameterDefinitionNodeRef<'ast>),
     WithItem(WithItemDefinitionNodeRef<'ast, 'db>),
     MatchPattern(MatchPatternDefinitionNodeRef<'ast, 'db>),
-    ExceptHandler(&'ast ast::ExceptHandler),
+    ExceptHandler {
+        handler: &'ast ast::ExceptHandler,
+        predicate: Option<ExceptionHandlerPredicate<'db>>,
+    },
     TypeParam(&'ast ast::TypeParam),
     LoopHeader(LoopHeaderDefinitionNodeRef<'ast>),
 }
@@ -722,8 +725,11 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 identifier: AstNodeRef::new(parsed, identifier),
                 predicate,
             }),
-            DefinitionNodeRef::ExceptHandler(handler) => {
-                DefinitionKind::ExceptHandler(AstNodeRef::new(parsed, handler))
+            DefinitionNodeRef::ExceptHandler { handler, predicate } => {
+                DefinitionKind::ExceptHandler(ExceptHandlerDefinitionKind {
+                    node: AstNodeRef::new(parsed, handler),
+                    predicate,
+                })
             }
             DefinitionNodeRef::TypeParam(param) => {
                 DefinitionKind::TypeParam(AstNodeRef::new(parsed, param))
@@ -802,7 +808,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
             Self::MatchPattern(MatchPatternDefinitionNodeRef { identifier, .. }) => {
                 identifier.into()
             }
-            Self::ExceptHandler(handler) => handler.into(),
+            Self::ExceptHandler { handler, .. } => handler.into(),
             Self::TypeParam(node) => node.into(),
             Self::LoopHeader(LoopHeaderDefinitionNodeRef { loop_stmt, .. }) => match loop_stmt {
                 LoopStmtRef::While(stmt) => stmt.into(),
@@ -874,7 +880,7 @@ pub enum DefinitionKind<'db> {
     LambdaParameter(LambdaParameterDefinitionNodeKind),
     WithItem(WithItemDefinitionKind<'db>),
     MatchPattern(MatchPatternDefinitionKind<'db>),
-    ExceptHandler(AstNodeRef<ast::ExceptHandler>),
+    ExceptHandler(ExceptHandlerDefinitionKind<'db>),
     TypeParam(AstNodeRef<ast::TypeParam>),
     LoopHeader(LoopHeaderDefinitionKind),
     // Boxing here helps avoid growing the memory footprint of this enum.
@@ -980,11 +986,13 @@ impl<'db> DefinitionKind<'db> {
             DefinitionKind::MatchPattern(match_pattern) => {
                 match_pattern.identifier.node(module).range()
             }
-            DefinitionKind::ExceptHandler(handler) => handler
-                .node(module)
-                .name
-                .as_ref()
-                .map_or_else(|| handler.node(module).range(), Ranged::range),
+            DefinitionKind::ExceptHandler(handler) => {
+                let node = handler.node(module);
+                node.name
+                    .as_ref()
+                    .map(Ranged::range)
+                    .unwrap_or_else(|| node.range())
+            }
             DefinitionKind::TypeParam(param) => param.node(module).name.range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
@@ -1191,6 +1199,20 @@ impl<'db> MatchPatternDefinitionKind<'db> {
 
     pub fn predicate(&self) -> PatternPredicate<'db> {
         self.predicate
+    }
+}
+
+/// The binding introduced by an exception handler's `as` clause.
+#[derive(Clone, Debug, get_size2::GetSize, salsa::SalsaValue)]
+pub struct ExceptHandlerDefinitionKind<'db> {
+    node: AstNodeRef<ast::ExceptHandler>,
+    /// `None` for the first handler, since no earlier handler has caught any exceptions.
+    pub predicate: Option<ExceptionHandlerPredicate<'db>>,
+}
+
+impl ExceptHandlerDefinitionKind<'_> {
+    pub fn node<'ast>(&self, module: &'ast ParsedModuleRef) -> &'ast ast::ExceptHandler {
+        self.node.node(module)
     }
 }
 
