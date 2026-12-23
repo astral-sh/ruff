@@ -24,10 +24,8 @@ benchmark = "benchmark.run:main"
 requires = ["uv_build>=0.13.5,<0.14"]
 build-backend = "uv_build"
 
-[tool.ruff.lint]
-ignore = [
-    "E501", # We use ruff format
-]
+# This empty table keeps Ruff from inheriting the repository's settings.
+[tool.ruff]
 
 [tool.ty.analysis]
 return-type-inference = "always"
