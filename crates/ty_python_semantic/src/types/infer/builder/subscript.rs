@@ -1951,6 +1951,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     // fail to provide the "can only be subscripted with a string literal key" hint in that case.
 
                     if slice_ty.is_dynamic() {
+                        infer_rhs_value(self, TypeContext::default());
                         return true;
                     }
 
@@ -2236,6 +2237,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         false
                     }
                     CallDunderError::MethodNotAvailable => {
+                        // Lookup failed before argument inference, so infer the key and value
+                        // without type context.
+                        infer_slice_ty(self, TypeContext::default());
+                        infer_rhs_value(self, TypeContext::default());
+
                         if emit_diagnostic
                             && let Some(builder) =
                                 self.context.report_lint(&INVALID_ASSIGNMENT, target)

@@ -2870,8 +2870,8 @@ def _(person: Person, str_key: str, literalstr_key: LiteralString):
     person[literalstr_key] = None
 
 def _(person: Person, unknown_key: Any):
-    # No error here:
-    person[unknown_key] = "Eve"
+    # We accept a dynamic key and still infer the type of the value.
+    person[unknown_key] = reveal_type("Eve")  # revealed: Literal["Eve"]
 ```
 
 ### Suppressing non-literal key errors

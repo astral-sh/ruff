@@ -204,11 +204,15 @@ a[0] = 0
 
 ## Subscript store with no `__setitem__`
 
+Even when the assignment is invalid, we still infer the types of the key and the value.
+
 ```py
 class NoSetitem: ...
 
 a = NoSetitem()
-a[0] = 0  # error: "Cannot assign to a subscript on an object of type `NoSetitem`"
+# error: [invalid-assignment] "Cannot assign to a subscript on an object of type `NoSetitem`"
+# revealed: Literal[0]
+a[reveal_type(0)] = reveal_type("value")  # revealed: Literal["value"]
 
 def write(out: object) -> None:
     if out is not None:
