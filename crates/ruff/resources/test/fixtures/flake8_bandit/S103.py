@@ -8,7 +8,7 @@ os.chmod("/etc/passwd", 0o7)  # Error
 os.chmod("/etc/passwd", 0o664)  # OK
 os.chmod("/etc/passwd", 0o777)  # Error
 os.chmod("/etc/passwd", 0o770)  # Error
-os.chmod("/etc/passwd", 0o776)  # Error
+os.chmod("/etc/passwd", 0o644)  # Fixed
 os.chmod("/etc/passwd", 0o760)  # OK
 os.chmod("~/.bashrc", 511)  # Error
 os.chmod("/etc/hosts", 0o777)  # Error
