@@ -2,7 +2,7 @@ import os
 
 
 async def foo():
-    os.popen()
+    await asyncio.to_thread(os.popen)
 
 
 async def foo():
