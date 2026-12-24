@@ -384,3 +384,273 @@ help: Remove leading underscores
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Class, function, and import bindings
+
+Local dummy names introduced by `class`, `def`, `import`, or `from ... import` are reported when
+they are used. The unsafe fix renames the binding and its uses. For an unaliased import, the fix
+adds an alias rather than rewriting the imported module or member name.
+
+```py
+def test_class_binding():
+    # snapshot: used-dummy-variable
+    class _C:
+        pass
+
+    return _C
+```
+
+```snapshot
+error[RUF052]: Local dummy variable `_C` is accessed
+ --> src/mdtest_snippet.py:3:11
+  |
+3 |     class _C:
+  |           ^^
+help: Remove leading underscores
+  |
+2 |     # snapshot: used-dummy-variable
+  -     class _C:
+3 +     class C:
+4 |         pass
+5 |
+  -     return _C
+6 +     return C
+7 | def test_function_binding():
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+def test_function_binding():
+    # snapshot: used-dummy-variable
+    def _f():
+        pass
+
+    return _f
+```
+
+```snapshot
+error[RUF052]: Local dummy variable `_f` is accessed
+ --> src/mdtest_snippet.py:9:9
+  |
+9 |     def _f():
+  |         ^^
+help: Remove leading underscores
+   |
+8  |     # snapshot: used-dummy-variable
+   -     def _f():
+9  +     def f():
+10 |         pass
+11 |
+   -     return _f
+12 +     return f
+13 | def test_import_alias_binding():
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+def test_import_alias_binding():
+    # snapshot: used-dummy-variable
+    import rlcompleter as _rlcompleter
+
+    return _rlcompleter
+```
+
+```snapshot
+error[RUF052]: Local dummy variable `_rlcompleter` is accessed
+  --> src/mdtest_snippet.py:15:27
+   |
+15 |     import rlcompleter as _rlcompleter
+   |                           ^^^^^^^^^^^^
+help: Remove leading underscores
+   |
+14 |     # snapshot: used-dummy-variable
+   -     import rlcompleter as _rlcompleter
+15 +     import rlcompleter as rlcompleter
+16 |
+   -     return _rlcompleter
+17 +     return rlcompleter
+18 | def test_from_import_alias_binding():
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+def test_from_import_alias_binding():
+    # snapshot: used-dummy-variable
+    from sys import getandroidapilevel as _getandroidapilevel
+
+    return _getandroidapilevel
+```
+
+```snapshot
+error[RUF052]: Local dummy variable `_getandroidapilevel` is accessed
+  --> src/mdtest_snippet.py:20:43
+   |
+20 |     from sys import getandroidapilevel as _getandroidapilevel
+   |                                           ^^^^^^^^^^^^^^^^^^^
+help: Remove leading underscores
+   |
+19 |     # snapshot: used-dummy-variable
+   -     from sys import getandroidapilevel as _getandroidapilevel
+20 +     from sys import getandroidapilevel as getandroidapilevel
+21 |
+   -     return _getandroidapilevel
+22 +     return getandroidapilevel
+23 | def test_unaliased_dummy_import():
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+Unaliased imports whose bound name is a dummy name are reported the same way:
+
+```py
+def test_unaliased_dummy_import():
+    # snapshot: used-dummy-variable
+    import _thread
+
+    return _thread
+```
+
+```snapshot
+error[RUF052]: Local dummy variable `_thread` is accessed
+  --> src/mdtest_snippet.py:25:12
+   |
+25 |     import _thread
+   |            ^^^^^^^
+help: Remove leading underscores
+   |
+24 |     # snapshot: used-dummy-variable
+   -     import _thread
+25 +     import _thread as thread
+26 |
+   -     return _thread
+27 +     return thread
+28 | def test_unaliased_dummy_from_import():
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+def test_unaliased_dummy_from_import():
+    # error: [used-dummy-variable] "Local dummy variable `_helper` is accessed"
+    from sys import _helper
+
+    return _helper
+```
+
+Async functions, recursive functions, and annotation uses are reported too:
+
+```py
+def test_async_function_binding():
+    # error: [used-dummy-variable] "Local dummy variable `_a` is accessed"
+    async def _a():
+        pass
+
+    return _a
+
+
+def test_recursive_function_binding():
+    # error: [used-dummy-variable] "Local dummy variable `_g` is accessed"
+    def _g(n):
+        return 0 if n == 0 else _g(n - 1)
+
+    return _g(1)
+
+
+def test_class_used_in_annotation():
+    # error: [used-dummy-variable] "Local dummy variable `_C` is accessed"
+    class _C:
+        pass
+
+    value: _C
+    return value
+
+
+def test_nested_function_binding():
+    def inner():
+        # error: [used-dummy-variable] "Local dummy variable `_C` is accessed"
+        class _C:
+            pass
+
+        return _C
+
+    return inner
+```
+
+## Bindings that should not be reported
+
+Unused dummy class, function, and import bindings are accepted, as are dummy names bound at module
+or class scope. Dunder names, function parameters, and non-dummy import names stay ignored.
+
+```py
+class _ModuleClass:  # ok
+    pass
+
+
+_ModuleClass()
+
+def _module_function():  # ok
+    pass
+
+
+_module_function()
+
+import rlcompleter as _module_import  # ok
+
+_module_import
+
+from sys import getandroidapilevel as _module_from_import  # ok
+
+_module_from_import
+
+
+class Outer:
+    class _Inner:  # ok
+        pass
+
+    value = _Inner
+
+
+def unused_bindings():
+    class _C:  # ok
+        pass
+
+    def _f():  # ok
+        pass
+
+    import rlcompleter as _rlcompleter  # ok
+    from sys import getandroidapilevel as _getandroidapilevel  # ok
+    import _thread  # ok
+
+
+def dunder_bindings():
+    class __C__:  # ok
+        pass
+
+    __C__
+
+    def __f__():  # ok
+        pass
+
+    __f__
+
+
+def parameter_binding(_var):  # ok
+    return _var
+
+
+def non_dummy_imports():
+    import rlcompleter  # ok
+
+    rlcompleter
+
+    from sys import getandroidapilevel  # ok
+
+    getandroidapilevel
+
+    import os.path  # ok
+
+    os.path
+```
