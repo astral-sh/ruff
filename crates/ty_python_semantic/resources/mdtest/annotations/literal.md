@@ -74,7 +74,15 @@ invalid6: Literal[a_list[0]]
 ## Large integers
 
 Even for integers larger than 64 bits, a function parameter annotated with `Literal[...]` accepts
-only the specified value. Different spellings of the same integer are equivalent:
+only the specified value, up to 4,300 decimal digits. ty stores large integer literals as decimal
+strings so it can recognize equivalent spellings across bases.
+
+Converting integers from other bases to decimal can take quadratic time in the number of digits. To
+bound that cost, ty infers `int` for both integer expressions and `Literal[...]` annotations above
+the limit. Silently widening an explicit annotation to `int` can hide type errors because ty then
+accepts any integer in place of the one specified. However, we don't expect this to matter in
+practice because integers this large are exceedingly unlikely to appear in `Literal[...]`
+annotations.
 
 ```py
 from typing import Literal

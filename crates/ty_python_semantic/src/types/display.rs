@@ -1742,9 +1742,6 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                     write!(f.with_type(self.ty), "{short}")
                 }
                 LiteralValueTypeKind::Int(IntLiteralType::Big(value)) => {
-                    if !value.fits_decimal_limit(db) {
-                        f.set_invalid_type_annotation();
-                    }
                     f.with_type(self.ty).write_str(value.decimal(db))
                 }
                 LiteralValueTypeKind::Int(IntLiteralType::Small(value)) => {

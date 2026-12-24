@@ -5,7 +5,6 @@ use crate::ProgramEnvironment;
 use bitflags::bitflags;
 use compact_str::{CompactString, ToCompactString};
 use itertools::Itertools;
-use num_bigint::{BigInt, Sign};
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashSet;
 
@@ -15,6 +14,8 @@ use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::{ClassLiteral, KnownClass, Truthiness, Type, UnionType};
 use ty_python_core::definition::Definition;
 use ty_python_core::{place_table, use_def_map};
+
+mod bigint;
 
 /// A literal value. See [`LiteralValueTypeKind`] for details.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
@@ -344,13 +345,10 @@ impl<'db> From<LiteralValueType<'db>> for Type<'db> {
     }
 }
 
-/// We infer `int` for decimal literals above CPython's default digit limit. We still
-/// infer exact values for literals in other bases, but we don't suggest inserting
-/// their decimal spelling into Python source if it would exceed this limit.
-const MAX_DECIMAL_DIGITS: usize = 4_300;
-
 /// An integer literal. Every value that fits in an `i64` is stored inline. All other
 /// values are interned, so equality and hashing never need to look up the value.
+/// The [`bigint`] module adapts `num-bigint`'s base conversion routines to our
+/// decimal representation of large integers.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum IntLiteralType<'db> {
     Small(SmallInt),
@@ -362,40 +360,18 @@ impl<'db> IntLiteralType<'db> {
         Self::Small(SmallInt::from_i64(value))
     }
 
-    fn from_bigint(db: &'db dyn Db, value: BigInt) -> Self {
-        match i64::try_from(&value) {
-            Ok(value) => Self::from_i64(value),
-            Err(_) => Self::Big(BigIntLiteral::new(db, value)),
-        }
-    }
-
-    /// Infers the value of an unsigned integer token. Decimal conversion takes quadratic
-    /// time, so we return `None` above CPython's default limit of 4,300 digits. Parsing
-    /// binary, octal and hexadecimal literals takes linear time and needs no such limit.
+    /// Infers an integer literal type, or returns `None` if the magnitude exceeds
+    /// our decimal digit limit.
     pub(super) fn from_ast(db: &'db dyn Db, int: &ruff_python_ast::Int) -> Option<Self> {
-        if let Some(value) = int.as_u64() {
-            return Some(match i64::try_from(value) {
-                Ok(value) => Self::from_i64(value),
-                Err(_) => Self::Big(BigIntLiteral::new(db, BigInt::from(value))),
-            });
-        }
-
-        let text = int.as_big_literal()?;
-        let (digits, radix) = match text.as_bytes() {
-            [b'0', b'x' | b'X', ..] => (&text[2..], 16),
-            [b'0', b'o' | b'O', ..] => (&text[2..], 8),
-            [b'0', b'b' | b'B', ..] => (&text[2..], 2),
-            // The parser has already stripped underscores from decimal literals.
-            _ if text.len() <= MAX_DECIMAL_DIGITS => (text, 10),
-            _ => return None,
+        let decimal = if let Some(value) = int.as_u64() {
+            if let Ok(value) = i64::try_from(value) {
+                return Some(Self::from_i64(value));
+            }
+            value.to_compact_string()
+        } else {
+            bigint::decimal(int.as_big_literal()?)?
         };
-        // Python allows an underscore immediately after a base prefix. `parse_bytes`
-        // accepts underscores between digits but requires a digit at the start.
-        let digits = digits.trim_start_matches('_');
-        Some(Self::from_bigint(
-            db,
-            BigInt::parse_bytes(digits.as_bytes(), radix)?,
-        ))
+        Some(Self::Big(BigIntLiteral::new(db, decimal)))
     }
 
     pub(super) const fn as_i64(self) -> Option<i64> {
@@ -416,31 +392,51 @@ impl<'db> IntLiteralType<'db> {
     pub(super) fn is_negative(self, db: &'db dyn Db) -> bool {
         match self {
             Self::Small(value) => value.as_i64().is_negative(),
-            // This stays cheap even for huge integers. Salsa returns a reference to the
-            // interned `BigInt` by ID, and reading its sign never touches the digits.
-            Self::Big(value) => value.value(db).sign() == Sign::Minus,
+            // Even for huge integers this is cheap. Salsa returns a borrowed string
+            // by ID and we only inspect the first byte.
+            Self::Big(value) => value.decimal(db).starts_with('-'),
         }
     }
 
     pub(super) fn negated(self, db: &'db dyn Db) -> Self {
-        match self {
+        let decimal = match self {
             Self::Small(value) => match value.as_i64().checked_neg() {
-                Some(negated) => Self::from_i64(negated),
-                None => Self::from_bigint(db, -BigInt::from(i64::MIN)),
+                Some(negated) => return Self::from_i64(negated),
+                None => i64::MIN.unsigned_abs().to_compact_string(),
             },
-            // Negating a borrowed `BigInt` copies its magnitude, and Salsa hashes the result
-            // when interning it. Both steps are linear, but we expect them to be very cheap
-            // in practice. Even for a literal with 65,536 hexadecimal digits, the magnitude
-            // we copy and hash is only 32 KiB.
-            Self::Big(value) => Self::from_bigint(db, -value.value(db)),
-        }
+            // We store the sign in the decimal string, so negation copies the digits
+            // and adds or removes the leading minus sign. `num-bigint` also copies
+            // the magnitude when negating a borrowed `BigInt`, but it copies binary
+            // digits and flips a separate sign field. Salsa hashes our string when
+            // interning the result. Copying and hashing both take linear time, but
+            // we expect them to be cheap even at our limit of 4,300 digits.
+            Self::Big(value) => {
+                let decimal = value.decimal(db);
+                if let Some(positive) = decimal.strip_prefix('-') {
+                    CompactString::new(positive)
+                } else {
+                    let negative = compact_str::format_compact!("-{decimal}");
+                    // The negative range of `i64` has one extra value, so negating
+                    // the magnitude of `i64::MIN` brings it back into the inline
+                    // range. We detect this by parsing the signed decimal string.
+                    // `num-bigint` checks the binary magnitude directly.
+                    if let Ok(value) = negative.parse::<i64>() {
+                        return Self::from_i64(value);
+                    }
+                    negative
+                }
+            }
+        };
+        Self::Big(BigIntLiteral::new(db, decimal))
     }
 
     /// Compares the numeric values, including when only one fits in an `i64`.
     pub(super) fn cmp(self, db: &'db dyn Db, other: Self) -> Ordering {
         match (self, other) {
             (Self::Small(a), Self::Small(b)) => a.as_i64().cmp(&b.as_i64()),
-            (Self::Big(a), Self::Big(b)) => a.value(db).cmp(b.value(db)),
+            (Self::Big(a), Self::Big(b)) => a.cmp(db, b),
+            // A big integer lies outside the entire range of small integers,
+            // so its sign alone determines the ordering.
             (Self::Big(_), Self::Small(_)) => {
                 if self.is_negative(db) {
                     Ordering::Less
@@ -459,7 +455,7 @@ impl<'db> IntLiteralType<'db> {
 
     /// Returns the type of Python's decimal string representation of this integer.
     /// We infer an exact string literal for values that fit in an `i64` and `LiteralString`
-    /// otherwise to avoid the cost of decimal conversion.
+    /// otherwise.
     pub(super) fn repr(self, db: &'db dyn Db) -> Type<'db> {
         match self {
             Self::Small(value) => Type::string_literal(db, value.as_i64().to_compact_string()),
@@ -498,26 +494,31 @@ impl fmt::Debug for SmallInt {
     }
 }
 
-/// An integer outside the range of an `i64`.
-#[salsa::interned(debug, heap_size=bigint_heap_size)]
+/// An integer outside the range of an `i64`. We intern the signed decimal spelling
+/// without leading zeros so all spellings of the same value share one ID. Equality
+/// and hashing then use that ID. `num-bigint` compares and hashes the sign and
+/// binary magnitude directly.
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub(crate) struct BigIntLiteral<'db> {
-    #[returns(ref)]
-    value: BigInt,
+    #[returns(deref)]
+    pub(super) decimal: CompactString,
 }
 
-#[salsa::tracked]
 impl<'db> BigIntLiteral<'db> {
-    /// Returns the full decimal spelling, including the sign for negative values.
-    /// Cache it so checking for ambiguous abbreviations and displaying the type share
-    /// a single conversion, even for very large non-decimal literals.
-    #[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
-    pub(super) fn decimal(self, db: &'db dyn Db) -> Box<str> {
-        self.value(db).to_str_radix(10).into_boxed_str()
-    }
-
-    /// Returns whether this integer fits ty's digit limit for decimal literals in generated code.
-    pub(super) fn fits_decimal_limit(self, db: &'db dyn Db) -> bool {
-        self.decimal(db).trim_start_matches('-').len() <= MAX_DECIMAL_DIGITS
+    fn cmp(self, db: &'db dyn Db, other: Self) -> Ordering {
+        let a = self.decimal(db);
+        let b = other.decimal(db);
+        // With matching signs and no leading zeros, a longer string means a
+        // larger magnitude. We break ties lexicographically because the most
+        // significant digit comes first. `num-bigint` uses the same ordering
+        // but reads its binary words in reverse.
+        let magnitude = || a.len().cmp(&b.len()).then_with(|| a.cmp(b));
+        match (a.starts_with('-'), b.starts_with('-')) {
+            (false, false) => magnitude(),
+            (true, true) => magnitude().reverse(),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        }
     }
 
     /// Abbreviates integers longer than 40 decimal digits for display in diagnostics.
@@ -538,11 +539,6 @@ impl<'db> BigIntLiteral<'db> {
 }
 
 impl get_size2::GetSize for BigIntLiteral<'_> {}
-
-// Estimate the storage for the magnitude. BigInt doesn't expose its spare capacity.
-fn bigint_heap_size((value,): &(BigInt,)) -> usize {
-    value.iter_u32_digits().len() * size_of::<u32>()
-}
 
 /// The parts of an integer visible in its abbreviated display. Distinct integers with
 /// the same abbreviation need to be displayed in full when they occur together.

@@ -456,6 +456,39 @@ fn multiplied_literal_string() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Checks that ty preserves literal types at 4,300 decimal digits and infers
+/// `int` for expressions and literal annotations above that limit. The two
+/// hexadecimal values have the same bit length but straddle the decimal cutoff.
+#[test]
+fn integer_literal_size_limit() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let content = format!(
+        "
+            from typing_extensions import Literal, assert_type
+
+            decimal = {nines}
+            hexadecimal = -0x1{zeros}
+            assert_type(1{nines}, int)
+            assert_type(0x1{fs}, int)
+
+            def f(x: Literal[-0x1{fs}]):
+                assert_type(x, int)
+            ",
+        nines = "9".repeat(4_300),
+        zeros = "_0".repeat(3_571),
+        fs = "f".repeat(3_571),
+    );
+    db.write_dedented("src/a.py", &content)?;
+    assert_file_diagnostics(&db, "src/a.py", &[]);
+
+    let file = system_path_to_file(&db, "src/a.py")?;
+    for name in ["decimal", "hexadecimal"] {
+        let ty = global_symbol(&db, file, name).place.expect_type();
+        assert!(ty.is_int_literal(), "{name} was inferred as {ty:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn concatenated_bytes_literal_size_limit() -> anyhow::Result<()> {
     let mut db = setup_db();

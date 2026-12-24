@@ -24,8 +24,10 @@ We can distinguish consecutive integers even when both exceed 128 bits.
 ```py
 lower = 999999999999999999999999999999999999998
 upper = 999999999999999999999999999999999999999
+power_of_ten = 1000000000000000000000000000000000000000
 reveal_type(-lower < 0 < upper)  # revealed: Literal[True]
 reveal_type(upper > lower)  # revealed: Literal[True]
+reveal_type(-power_of_ten < -upper < -lower < upper < power_of_ten)  # revealed: Literal[True]
 reveal_type(upper == lower)  # revealed: Literal[False]
 ```
 
