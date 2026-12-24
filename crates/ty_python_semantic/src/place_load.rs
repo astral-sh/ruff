@@ -624,7 +624,7 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
         if let Some(symbol) = place_expr.as_symbol()
             && let Some(symbol_id) = self.context.local_symbol(symbol.name())
         {
-            if let Some(role) = self.context.global_fallback(file_scope, symbol_id) {
+            if let Some(role) = self.context.global_fallback(symbol_id) {
                 return PlaceLoadResolutionNode::ExplicitGlobalSource(role);
             }
 
@@ -678,17 +678,18 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
             let enclosing_place_id = enclosing_place_table.place_id(place_expr);
             let enclosing_place = enclosing_place_id.map(|id| enclosing_place_table.place(id));
 
-            // When this load looks up the root name globally, the enclosing scope can
-            // narrow the member only if it can refer to the same global. Otherwise, return
-            // `NotFound` before collecting its bindings or constraints so that expression
-            // inference uses the global object's type.
+            // If this member's root name falls back to globals here but resolves to a
+            // different binding in the enclosing scope, that scope's member bindings and
+            // constraints may describe a different object. Stop the search so expression
+            // inference looks up the member on the global object's type.
             if let Some(PlaceExprRef::Member(member)) = enclosing_place
                 && let Some(root) = self.context.local_symbol(member.root_name())
-                && self.context.global_fallback(file_scope, root).is_some()
+                && self.context.global_fallback(root).is_some()
                 && let Some(enclosing_root) = enclosing_place_table.symbol_id(member.root_name())
                 && !self
                     .context
-                    .can_narrow_global(enclosing_file_scope, enclosing_root)
+                    .index
+                    .symbol_resolves_to_global_scope(enclosing_root, enclosing_file_scope)
             {
                 return (
                     PlaceLoadResolutionNode::Failure(PlaceLoadFailure::NotFound),
@@ -1369,31 +1370,17 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         )
     }
 
-    /// Returns the module lookup's role if an unbound name in `scope` would skip
-    /// enclosing scopes and go directly to globals.
-    fn global_fallback(
-        self,
-        scope: FileScopeId,
-        symbol: ScopedSymbolId,
-    ) -> Option<PlaceLoadSourceRole> {
-        let symbol = self.index.place_table(scope).symbol(symbol);
-        if self.index.scope(scope).kind().is_class() && symbol.is_local() {
+    /// Returns the module lookup's role if `symbol` would skip enclosing scopes and go
+    /// directly to globals when unbound in this scope.
+    fn global_fallback(self, symbol: ScopedSymbolId) -> Option<PlaceLoadSourceRole> {
+        let symbol = self.index.place_table(self.scope).symbol(symbol);
+        if self.is_class_body_scope() && symbol.is_local() {
             Some(PlaceLoadSourceRole::ClassBodyGlobalFallback)
-        } else if !scope.is_global() && symbol.is_global() {
+        } else if !self.scope.is_global() && symbol.is_global() {
             Some(PlaceLoadSourceRole::Ordinary)
         } else {
             None
         }
-    }
-
-    /// Returns whether `root` in `scope` could refer to the global and allow narrowing of
-    /// its members.
-    ///
-    /// A class-local name can refer to the global before the class binds it. Member
-    /// assignments made then remain visible to nested scopes even after the name is bound.
-    fn can_narrow_global(self, scope: FileScopeId, root: ScopedSymbolId) -> bool {
-        self.global_fallback(scope, root).is_some()
-            || self.index.symbol_resolves_to_global_scope(root, scope)
     }
 
     fn dunder_class_cell_definition(self) -> Option<Definition<'db>> {

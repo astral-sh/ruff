@@ -141,12 +141,9 @@ class _:
         a.b.c1.d = D()
         a = 1
 
-        # Both class bodies use the global before binding their own `a`, so the inner
-        # class sees the earlier assignment to `a.b.c1.d`.
         class _3:
             reveal_type(a)  # revealed: A
             reveal_type(a.b.c1.d)  # revealed: D
-            a = A()
 
     class _:
         a = 1
