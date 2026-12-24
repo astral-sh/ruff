@@ -403,6 +403,65 @@ help: Remove assignment to unused variable `x`
    |
 ```
 
+### Exception target shadows a previously read binding
+
+An earlier read of the shadowed name does not count as a use of the exception target. Each unused
+handler is reported, while subsequent reads and deletion of the shadowed local name are accepted.
+
+```py
+e = None
+print(e)
+try:
+    0 / 1
+# error: 21 [unused-variable] "Local variable `e` is assigned to but never used"
+except Exception as e:
+    pass
+print(e)
+try:
+    1 / 0
+# error: 29 [unused-variable] "Local variable `e` is assigned to but never used"
+except ZeroDivisionError as e:
+    pass
+print(e)
+del e
+```
+
+Using the exception target inside the handler body suppresses the unused-variable diagnostic, while
+an unused `except*` target shadowing a previously read binding is still reported.
+
+```py
+used_e = None
+print(used_e)
+try:
+    0 / 1
+except Exception as used_e:
+    print(used_e)
+
+group_e = None
+print(group_e)
+try:
+    0 / 1
+# error: 22 [unused-variable] "Local variable `group_e` is assigned to but never used"
+except* Exception as group_e:
+    pass
+```
+
+### Nested exception target shadows a used exception target
+
+Reading the outer exception target does not count as a use of an inner shadowing exception target.
+
+```py
+try:
+    1 / 0
+except Exception as e:
+    print(e)
+    try:
+        1 / 0
+    # error: 26 [unused-variable] "Local variable `e` is assigned to but never used"
+    except ValueError as e:
+        pass
+```
+
 ### Nested exception targets and a module binding
 
 Both exception targets are unused. The inner exception target makes `x` local to the nested function, but Ruff does not report the later load as undefined.

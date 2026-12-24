@@ -465,6 +465,17 @@ impl<'a> SemanticModel<'a> {
         let is_unbound = self.scopes[self.scope_id]
             .get(symbol)
             .is_none_or(|binding_id| {
+                // If an exception handler shadowed a binding in this scope, resolve `del`
+                // against that shadowed binding to match `resolve_load`. Bindings from
+                // enclosing scopes are excluded because `del` only deletes in the current scope.
+                let binding_id = match self.bindings[binding_id].kind {
+                    BindingKind::UnboundException(Some(shadowed_id))
+                        if self.bindings[shadowed_id].scope == self.scope_id =>
+                    {
+                        shadowed_id
+                    }
+                    _ => binding_id,
+                };
                 // Treat the deletion of a name as a reference to that name.
                 self.add_local_reference(binding_id, ExprContext::Del, range);
                 self.bindings[binding_id].is_unbound()

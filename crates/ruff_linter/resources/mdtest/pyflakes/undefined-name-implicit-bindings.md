@@ -475,3 +475,107 @@ def f():
         else:
             print(e)
 ```
+
+### Deletion after a shadowing handler
+
+Deleting a name that was bound in the same scope before a shadowing exception handler matches
+ordinary reads of that name. A second deletion or subsequent read after the deletion is still
+reported as undefined.
+
+```py
+e = None
+try:
+    0 / 1
+except Exception as e:
+    print(e)
+del e
+# error: 5 [undefined-name] "Undefined name `e`"
+del e
+# error: 7 [undefined-name] "Undefined name `e`"
+print(e)
+```
+
+Deleting in a `try` `else` branch or through an explicit `global` or `nonlocal` binding in the same
+scope is also accepted.
+
+```py
+def try_else():
+    try:
+        x = 3
+    except ImportError as x:
+        print(x)
+    else:
+        del x
+
+
+g = None
+
+
+def delete_global():
+    global g
+    try:
+        pass
+    except Exception as g:
+        print(g)
+    del g
+
+
+def outer():
+    n = None
+
+    def inner():
+        nonlocal n
+        try:
+            pass
+        except Exception as n:
+            print(n)
+        del n
+
+    inner()
+```
+
+### Deletion after a handler without a local binding
+
+Deleting the exception target is reported when there was no live binding in the same scope before
+the handler, including when the shadowed binding lives in an enclosing scope or was only annotated.
+
+```py
+try:
+    pass
+except Exception as unbound_e:
+    print(unbound_e)
+# error: 5 [undefined-name] "Undefined name `unbound_e`"
+del unbound_e
+
+
+outer_e = None
+
+
+def shadows_module():
+    try:
+        pass
+    except Exception as outer_e:
+        print(outer_e)
+    # error: 9 [undefined-name] "Undefined name `outer_e`"
+    del outer_e
+
+
+deleted_e = None
+del deleted_e
+try:
+    pass
+except Exception as deleted_e:
+    print(deleted_e)
+# error: 5 [undefined-name] "Undefined name `deleted_e`"
+del deleted_e
+
+
+def annotated_only():
+    ann_e: int
+    try:
+        pass
+    except Exception as ann_e:
+        print(ann_e)
+    # error: 9 [undefined-name] "Undefined name `ann_e`"
+    del ann_e
+```

@@ -125,8 +125,12 @@ pub(crate) fn yield_in_for_loop(checker: &Checker, stmt_for: &ast::StmtFor) {
             .semantic()
             .current_scope()
             .get_all(name.id.as_str())
-            // Skip unbound bindings like `del x`
-            .find(|&id| !checker.semantic().binding(id).is_unbound())
+            // Skip unbound bindings like `del x` and exception targets, which do not inherit
+            // references from shadowed bindings.
+            .find(|&id| {
+                let binding = checker.semantic().binding(id);
+                !binding.is_unbound() && !binding.kind.is_bound_exception()
+            })
             .is_some_and(|binding_id| {
                 let binding = checker.semantic().binding(binding_id);
                 binding.references.iter().any(|reference_id| {

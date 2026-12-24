@@ -2791,6 +2791,7 @@ impl<'a> Checker<'a> {
 
         // Create the `Binding`.
         let is_annotation = kind.is_annotation();
+        let is_bound_exception = kind.is_bound_exception();
         let binding_id = self.semantic.push_binding(name, range, kind, flags);
 
         // If the name is private, mark is as such.
@@ -2813,9 +2814,12 @@ impl<'a> Checker<'a> {
                 shadowed.kind,
                 BindingKind::Builtin | BindingKind::Deletion | BindingKind::UnboundException(_)
             ) {
-                let references = shadowed.references.clone();
                 let is_global = shadowed.is_global();
                 let is_nonlocal = shadowed.is_nonlocal();
+                // An `except ... as name:` binding is only live inside its handler body and is
+                // unconditionally unbound on exit, so earlier references to the shadowed binding
+                // cannot refer to it.
+                let references = (!is_bound_exception).then(|| shadowed.references.clone());
 
                 // If the shadowed binding was global, then this one is too.
                 if is_global {
@@ -2827,7 +2831,9 @@ impl<'a> Checker<'a> {
                     self.semantic.bindings[binding_id].flags |= BindingFlags::NONLOCAL;
                 }
 
-                self.semantic.bindings[binding_id].references = references;
+                if let Some(references) = references {
+                    self.semantic.bindings[binding_id].references = references;
+                }
             }
         } else if let Some(shadowed_id) = self
             .semantic
