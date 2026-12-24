@@ -152,7 +152,7 @@ class _:
 
         class _3:
             reveal_type(a)  # revealed: A
-            reveal_type(a.b.c1.d)  # revealed: D
+            reveal_type(a.b.c1.d)  # revealed: D | None
 
 a.b.c1 = C()
 a.b.c1.d = D()
@@ -164,6 +164,137 @@ class _:
         # error: [missing-union-attribute]
         reveal_type(a.b.c1.d)  # revealed: D | None
         reveal_type(a.b.c1)  # revealed: C | None
+```
+
+### Shadowing the name of a modified object in a class body
+
+In this example, `Outer` sets the global box's name to `"Ada"` before creating its own `box`. When
+`Inner` reads `box.name` before binding `box`, Python looks up `box` in the module globals. It skips
+the namespace of `Outer`, so `Inner` still sees `"Ada"`.
+
+```py
+class Box:
+    name: str | None = None
+
+box = Box()
+
+class Outer:
+    box.name = "Ada"
+    box = Box()
+    reveal_type(box.name)  # revealed: str | None
+    box.name = "Bob"
+    reveal_type(box.name)  # revealed: Literal["Bob"]
+
+    class Inner:
+        reveal_type(box.name)  # revealed: Literal["Ada"]
+        box = Box()
+
+    # Deleting the class attribute makes the original object visible again.
+    del box
+    reveal_type(box.name)  # revealed: Literal["Ada"]
+    box.name = "Eve"
+
+    class AfterDeletion:
+        reveal_type(box.name)  # revealed: Literal["Eve"]
+```
+
+### Narrowing an attribute before and after shadowing a name
+
+Here, `Checked` tests `user.name` before it binds `user`. The check narrows the attribute of the
+global `user`, which is the object that `Inner` sees.
+
+```py
+class User:
+    def __init__(self, name: str | None):
+        self.name = name
+
+user = User("Ada")
+
+class Checked:
+    if user.name is not None:
+        user = User(None)
+
+        class Inner:
+            reveal_type(user.name)  # revealed: str
+```
+
+In the next example, the class conditionally rebinds `account` before the check. If `replace` is
+false, the check narrows the global account's name to `str`. If `replace` is true, the check applies
+to the new account, but the global account's name is already `"Bob"`.
+
+```py
+class Account:
+    name: str | None = "Ada"
+
+account = Account()
+
+def check(value: str | None, replace: bool):
+    class Outer:
+        account.name = value
+        if replace:
+            account.name = "Bob"
+            account = Account()
+
+        if account.name is not None:
+            class Inner:
+                reveal_type(account.name)  # revealed: str
+```
+
+### Shadowing a list in a class body
+
+In these examples, the nested classes skip the enclosing class namespace and read from the global
+list. Here, the assignment of `2` updates the global list only if the class hasn't created its own
+list.
+
+```py
+items = [0]
+
+class Conditional:
+    items[0] = 1
+    if bool(input()):
+        items = [0]
+    items[0] = 2
+
+    class Inner:
+        reveal_type(items[0])  # revealed: Literal[1, 2]
+```
+
+In this example, both branches bind `values` in the class body, but only the `else` branch writes to
+the global list. Its first item can still be `None`.
+
+```py
+values: list[int | None] = [None]
+
+class Mixed:
+    if bool(input()):
+        values = [1]
+    else:
+        values[0] = 1
+        values = [2]
+
+    class Inner:
+        reveal_type(values[0])  # revealed: int | None
+```
+
+In the following loop, each iteration creates a new list before assigning `3` to its first item. At
+the start of each iteration, `AtStart` still sees `1` in the global list. After the loop, `Inner`
+sees `1` even if the loop never ran.
+
+```py
+numbers = [0]
+
+def run(iterations: list[int]):
+    class Loop:
+        numbers[0] = 1
+        for _ in iterations:
+            class AtStart:
+                reveal_type(numbers[0])  # revealed: Literal[1]
+
+            numbers = [2]
+            numbers[0] = 3
+
+        class Inner:
+            reveal_type(numbers[0])  # revealed: Literal[1]
 ```
 
 ### Narrowing constraints introduced in eager nested scopes

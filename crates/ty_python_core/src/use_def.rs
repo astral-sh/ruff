@@ -257,7 +257,7 @@ use std::sync::{Arc, LazyLock};
 use ruff_index::{FrozenIndexVec, Idx, IndexSlice, IndexVec, newtype_index};
 use ruff_python_ast::NodeIndex;
 use ruff_text_size::TextRange;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHasher};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 use thin_vec::ThinVec;
 
@@ -269,7 +269,7 @@ use crate::member::ScopedMemberId;
 use crate::narrowing_constraints::{
     ConstraintKey, NarrowingConstraints, NarrowingConstraintsBuilder, ScopedNarrowingConstraint,
 };
-use crate::place::{PlaceExprRef, ScopedPlaceId};
+use crate::place::{PlaceExprRef, PlaceTableBuilder, ScopedPlaceId};
 use crate::predicate::{PredicateOrLiteral, Predicates, PredicatesBuilder, ScopedPredicateId};
 use crate::reachability_constraints::{
     ReachabilityConstraints, ReachabilityConstraintsBuilder, ScopedReachabilityConstraintId,
@@ -2869,6 +2869,21 @@ pub(super) struct SingleSymbolSnapshot {
     associated_member_states: FxHashMap<ScopedMemberId, PlaceState>,
 }
 
+/// How a definition affects the members visible outside a class namespace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClassBindingChange<'a> {
+    Assignment,
+    Deletion,
+    /// All places that the loop can bind or invalidate.
+    LoopHeader(&'a FxHashSet<ScopedPlaceId>),
+}
+
+/// Paths through a class body grouped by whether the class namespace binds a given name.
+struct ClassNamePaths {
+    bound: ScopedReachabilityConstraintId,
+    unbound: ScopedReachabilityConstraintId,
+}
+
 #[derive(Debug)]
 pub(super) struct UseDefMapBuilder<'db> {
     pub(super) stub_parameters: Option<Vec<StubParameter<'db>>>,
@@ -2932,6 +2947,11 @@ pub(super) struct UseDefMapBuilder<'db> {
 
     member_states: IndexVec<ScopedMemberId, PendingPlaceState>,
 
+    /// Member definitions to exclude when looking up the outer object, in definition order.
+    /// A later join can give the bound and unbound paths overlapping reachability,
+    /// so we cannot always recover this information from the root at a use.
+    class_local_member_definitions: ThinVec<ScopedDefinitionId>,
+
     /// Reachability constraints that apply to every currently live place are recorded here and
     /// folded into individual place states only when that place is observed or changed.
     pending_reachability: PendingReachability,
@@ -2976,6 +2996,7 @@ impl<'db> UseDefMapBuilder<'db> {
             definitions_by_definition: FxHashMap::default(),
             symbol_states: IndexVec::new(),
             member_states: IndexVec::new(),
+            class_local_member_definitions: ThinVec::new(),
             pending_reachability: PendingReachability::default(),
             reachable_member_definitions: IndexVec::new(),
             reachable_symbol_definitions: IndexVec::new(),
@@ -3629,7 +3650,119 @@ impl<'db> UseDefMapBuilder<'db> {
         }
     }
 
-    pub(super) fn delete_binding(&mut self, place: ScopedPlaceId) {
+    /// Preserves the outer object's members across a change to a class-local name
+    /// and identifies member definitions that apply only to the local object.
+    /// Call immediately before recording the definition, while the old bindings are live.
+    pub(super) fn prepare_class_binding(
+        &mut self,
+        place: ScopedPlaceId,
+        places: &PlaceTableBuilder,
+        change: ClassBindingChange,
+    ) {
+        if !self.is_class_scope {
+            return;
+        }
+        match place {
+            ScopedPlaceId::Symbol(root) if places.symbol(root).is_local() => {
+                let members = places.associated_place_ids(place);
+                if members.is_empty() || matches!(change, ClassBindingChange::LoopHeader(_)) {
+                    return;
+                }
+                let paths = self.class_name_paths(root);
+                if change == ClassBindingChange::Assignment
+                    && paths.unbound == ScopedReachabilityConstraintId::ALWAYS_FALSE
+                {
+                    return;
+                }
+                for &member in members {
+                    let outer = self.outer_member_bindings(member, &paths);
+                    let state = Rc::make_mut(&mut self.member_states[member].state);
+                    if change == ClassBindingChange::Deletion {
+                        state.restore_member(outer);
+                    } else {
+                        state.shadow_member(outer);
+                    }
+                }
+            }
+            ScopedPlaceId::Symbol(_) => {}
+            ScopedPlaceId::Member(member) => {
+                let Some(root) = places.member_root(member) else {
+                    return;
+                };
+                if places.symbol(root).is_global() || places.symbol(root).is_nonlocal() {
+                    return;
+                }
+
+                // A loop that rebinds the root can carry invalidations of this
+                // member from a later iteration. Only keep the member header
+                // for the outer object if the loop leaves the root alone.
+                let loop_rebinds_root = matches!(
+                    change,
+                    ClassBindingChange::LoopHeader(targets) if targets.contains(&root.into())
+                );
+                if loop_rebinds_root
+                    || self.current_binding_ids(root.into()).all(|id| {
+                        !matches!(
+                            self.all_definitions[id],
+                            DefinitionEntry::Undefined | DefinitionEntry::Deleted
+                        )
+                    })
+                {
+                    self.class_local_member_definitions
+                        .push(self.next_definition_id());
+                }
+            }
+        }
+    }
+
+    /// Separates paths on which the class namespace binds `root` from those where it doesn't.
+    fn class_name_paths(&mut self, root: ScopedSymbolId) -> ClassNamePaths {
+        let state = self.pending_reachability.materialize_ref(
+            &mut self.symbol_states[root],
+            self.pending_reachability.current,
+            &mut self.narrowing_constraints,
+            &mut self.reachability_constraints,
+        );
+        let mut paths = ClassNamePaths {
+            bound: ScopedReachabilityConstraintId::ALWAYS_FALSE,
+            unbound: ScopedReachabilityConstraintId::ALWAYS_FALSE,
+        };
+        for binding in state.bindings().iter() {
+            let definition = self.all_definitions[binding.binding()];
+            let path = match definition {
+                DefinitionEntry::Undefined | DefinitionEntry::Deleted => &mut paths.unbound,
+                _ if definition.binding_kind() == BindingKind::LoopHeader => continue,
+                _ => &mut paths.bound,
+            };
+            *path = self
+                .reachability_constraints
+                .add_or_constraint(*path, binding.reachability_constraint());
+        }
+        paths
+    }
+
+    /// Combines the saved and still-live bindings for a member of the outer object.
+    fn outer_member_bindings(
+        &mut self,
+        member: ScopedMemberId,
+        paths: &ClassNamePaths,
+    ) -> Bindings {
+        let state = self.pending_reachability.materialize_ref(
+            &mut self.member_states[member],
+            self.pending_reachability.current,
+            &mut self.narrowing_constraints,
+            &mut self.reachability_constraints,
+        );
+        state.outer_member_bindings(
+            paths,
+            &self.class_local_member_definitions,
+            &mut self.narrowing_constraints,
+            &mut self.reachability_constraints,
+        )
+    }
+
+    pub(super) fn delete_binding(&mut self, place: ScopedPlaceId, places: &PlaceTableBuilder) {
+        self.prepare_class_binding(place, places, ClassBindingChange::Deletion);
         let def_id = self.push_definition(DefinitionEntry::Deleted);
         let pending = self.pending_reachability.current;
         let place_state =
@@ -3811,51 +3944,62 @@ impl<'db> UseDefMapBuilder<'db> {
         self.boolean_test_roots.push(node);
     }
 
+    /// Records the bindings or narrowing a nested scope can use to resolve this place.
+    /// When `snapshot_symbol_bindings` is false, the nested scope skips a class
+    /// namespace but can still see writes to members of objects whose names the
+    /// class has since shadowed.
     pub(super) fn snapshot_enclosing_state(
         &mut self,
         enclosing_place: ScopedPlaceId,
-        enclosing_place_expr: PlaceExprRef,
+        places: &PlaceTableBuilder,
         snapshot_symbol_bindings: bool,
     ) -> ScopedEnclosingSnapshotId {
-        let pending = self.pending_reachability.current;
-        let place_state = pending_place_state_mut(
-            enclosing_place,
-            &mut self.symbol_states,
-            &mut self.member_states,
-        );
-        let bindings = self
-            .pending_reachability
-            .materialize_ref(
+        let enclosing_place_expr = places.place(enclosing_place);
+        // A loop header can carry a later class-local write before we reach
+        // the first assignment, so we can't require the root to be marked local yet.
+        let (bindings, forwards_lookup) = if !snapshot_symbol_bindings
+            && let ScopedPlaceId::Member(member) = enclosing_place
+            && let Some(root) = places.member_root(member)
+            && !places.symbol(root).is_global()
+            && !places.symbol(root).is_nonlocal()
+        {
+            let paths = self.class_name_paths(root);
+            (Cow::Owned(self.outer_member_bindings(member, &paths)), true)
+        } else {
+            let place_state = pending_place_state_mut(
+                enclosing_place,
+                &mut self.symbol_states,
+                &mut self.member_states,
+            );
+            let state = self.pending_reachability.materialize_ref(
                 place_state,
-                pending,
+                self.pending_reachability.current,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
-            )
-            .bindings();
+            );
+            let is_forwarding_symbol = enclosing_place_expr
+                .as_symbol()
+                .is_some_and(|symbol| symbol.is_global() || symbol.is_nonlocal());
+            (Cow::Borrowed(state.bindings()), is_forwarding_symbol)
+        };
 
-        let is_forwarding_symbol = enclosing_place_expr
-            .as_symbol()
-            .is_some_and(|symbol| symbol.is_global() || symbol.is_nonlocal());
-        let stores_visible_bindings = enclosing_place_expr.is_bound()
-            && bindings
-                .iter()
-                .any(|binding| !binding.binding().is_unbound());
-        // Member bindings can be visible even when the enclosing scope's names are hidden
-        // (e.g. a comprehension in a class body). Likewise, unbound `global` and
-        // `nonlocal` symbols in the enclosing scope are forwarding declarations, so nested scopes
-        // should continue walking outward instead of treating any bindings here as owned by this
-        // scope. However, if the enclosing scope actually rebound the forwarded name, that visible
-        // state needs to be snapshotted so nested scopes can see the rebound type.
+        // The class may have bound a member only on the replacement object. If the
+        // original member is unbound, keep its narrowing and continue lookup outside
+        // the class. Likewise, an unbound `global` or `nonlocal` declaration forwards
+        // the lookup, but a write to the forwarded name is visible to nested scopes.
         if (enclosing_place.is_symbol() && !snapshot_symbol_bindings)
             || !enclosing_place_expr.is_bound()
-            || (is_forwarding_symbol && !stores_visible_bindings)
+            || (forwards_lookup
+                && bindings
+                    .iter()
+                    .all(|binding| binding.binding().is_unbound()))
         {
             self.enclosing_snapshots.push(EnclosingSnapshot::Constraint(
                 bindings.unbound_narrowing_constraint(&mut self.narrowing_constraints),
             ))
         } else {
             self.enclosing_snapshots
-                .push(EnclosingSnapshot::Bindings(bindings.clone()))
+                .push(EnclosingSnapshot::Bindings(bindings.into_owned()))
         }
     }
 
