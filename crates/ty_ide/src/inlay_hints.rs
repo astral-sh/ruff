@@ -125,19 +125,31 @@ impl InlayHint {
                             return None;
                         }
 
-                        let module =
-                            file_to_module(db, definition.program_file(db).resolver_file(db))?;
+                        // Don't try to import symbols in scope
+                        if definition.file(db) == file.file(db) {
+                            return None;
+                        }
+
+                        let Some(module) =
+                            file_to_module(db, definition.program_file(db).resolver_file(db))
+                        else {
+                            // Files that don't resolve to a module cannot be imported from.
+                            // Do not provide edits unless the symbol is already in scope.
+                            if !dynamic_importer.is_in_scope(
+                                db,
+                                &env,
+                                ty,
+                                &details.label[start..end],
+                            ) {
+                                allow_edits = false;
+                            }
+                            return None;
+                        };
 
                         // Types like `ty_extensions.Unknown` only exist in stubs and cannot be
                         // imported at runtime, so we do not provide edits.
                         if module.is_known_stub_only(db) {
                             allow_edits = false;
-                            return None;
-                        }
-
-                        // Don't try to import symbols in scope
-                        let definition_file = definition.file(db);
-                        if definition_file == file.file(db) {
                             return None;
                         }
 
@@ -838,6 +850,21 @@ impl<'a, 'db> DynamicImporter<'a, 'db> {
             scope_node,
             dynamic_imports: FxIndexMap::default(),
         }
+    }
+
+    /// Checks if a given symbol is already in scope.
+    /// Returns `true` if `name` refers to the same definition as `ty`.
+    fn is_in_scope(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: &Type<'db>,
+        name: &str,
+    ) -> bool {
+        self.importer
+            .members_in_scope_at(self.scope_node, self.scope_node.start())
+            .find_member(name)
+            .is_some_and(|member| member.ty.definition(db, env) == ty.definition(db, env))
     }
 
     /// Attempts to import a given symbol.
@@ -8957,6 +8984,198 @@ Source with applied edits:
         8 | x[: Inner] = Outer().make()
           |     ^^^^^
         "#);
+    }
+
+    #[test]
+    fn test_auto_import_sibling_in_directory_with_invalid_module_name() {
+        let mut test = inlay_hint_test_with_db(
+            ty_project::TestDb::new(ProjectMetadata::new("test", SystemPathBuf::from("/"))),
+            "daily-report/main.py",
+            r#"
+            from settings import load_settings
+
+            settings = load_settings()
+            "#,
+        );
+
+        test.with_extra_file(
+            "daily-report/settings.py",
+            r#"
+class Settings: ...
+
+def load_settings() -> Settings:
+    return Settings()
+"#,
+        );
+
+        assert_snapshot!(test.inlay_hints(), @"
+
+        from settings import load_settings
+
+        settings[: Settings] = load_settings()
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+         --> daily-report/settings.py:2:7
+          |
+        2 | class Settings: ...
+          |       ^^^^^^^^
+        info: Source
+         --> main2.py:4:12
+          |
+        4 | settings[: Settings] = load_settings()
+          |            ^^^^^^^^
+        ");
+    }
+
+    #[test]
+    fn test_auto_import_sibling_in_directory_with_invalid_module_name_already_imported() {
+        let mut test = inlay_hint_test_with_db(
+            ty_project::TestDb::new(ProjectMetadata::new("test", SystemPathBuf::from("/"))),
+            "daily-report/main.py",
+            r#"
+            from settings import Settings, load_settings
+
+            settings = load_settings()
+            "#,
+        );
+
+        test.with_extra_file(
+            "daily-report/settings.py",
+            r#"
+class Settings: ...
+
+def load_settings() -> Settings:
+    return Settings()
+"#,
+        );
+
+        assert_snapshot!(test.inlay_hints(), @"
+
+        from settings import Settings, load_settings
+
+        settings[: Settings] = load_settings()
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+         --> daily-report/settings.py:2:7
+          |
+        2 | class Settings: ...
+          |       ^^^^^^^^
+        info: Source
+         --> main2.py:4:12
+          |
+        4 | settings[: Settings] = load_settings()
+          |            ^^^^^^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> daily-report/main.py:1:1
+          |
+        3 |
+          - settings = load_settings()
+        4 + settings: Settings = load_settings()
+          |
+        ");
+    }
+
+    #[test]
+    fn test_auto_import_sibling_at_workspace_root() {
+        let mut test = inlay_hint_test(
+            r#"
+            from settings import load_settings
+
+            settings = load_settings()
+            "#,
+        );
+
+        test.with_extra_file(
+            "settings.py",
+            r#"
+class Settings: ...
+
+def load_settings() -> Settings:
+    return Settings()
+"#,
+        );
+
+        assert_snapshot!(test.inlay_hints(), @"
+
+        from settings import load_settings
+
+        settings[: Settings] = load_settings()
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+         --> settings.py:2:7
+          |
+        2 | class Settings: ...
+          |       ^^^^^^^^
+        info: Source
+         --> main2.py:4:12
+          |
+        4 | settings[: Settings] = load_settings()
+          |            ^^^^^^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 |
+          - from settings import load_settings
+        2 + from settings import load_settings, Settings
+        3 |
+          - settings = load_settings()
+        4 + settings: Settings = load_settings()
+          |
+        ");
+    }
+
+    #[test]
+    fn test_auto_import_same_file_in_directory_with_invalid_module_name() {
+        let mut test = inlay_hint_test_with_db(
+            ty_project::TestDb::new(ProjectMetadata::new("test", SystemPathBuf::from("/"))),
+            "daily-report/main.py",
+            r#"
+            class Settings: ...
+
+            def load_settings() -> Settings:
+                return Settings()
+
+            settings = load_settings()
+            "#,
+        );
+
+        assert_snapshot!(test.inlay_hints(), @"
+
+        class Settings: ...
+
+        def load_settings() -> Settings:
+            return Settings()
+
+        settings[: Settings] = load_settings()
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+         --> daily-report/main.py:2:7
+          |
+        2 | class Settings: ...
+          |       ^^^^^^^^
+        info: Source
+         --> main2.py:7:12
+          |
+        7 | settings[: Settings] = load_settings()
+          |            ^^^^^^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> daily-report/main.py:1:1
+          |
+        6 |
+          - settings = load_settings()
+        7 + settings: Settings = load_settings()
+          |
+        ");
     }
 
     struct InlayHintLocationDiagnostic {
