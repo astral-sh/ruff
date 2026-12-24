@@ -12,7 +12,7 @@ os.chmod("/etc/passwd", 0o776)  # Error
 os.chmod("/etc/passwd", 0o760)  # OK
 os.chmod("~/.bashrc", 511)  # Error
 os.chmod("/etc/hosts", 0o777)  # Error
-os.chmod("/tmp/oh_hai", 0x1FF)  # Error
+os.chmod("/tmp/oh_hai", 0o644)  # Fixed
 os.chmod("/etc/passwd", stat.S_IRWXU)  # OK
 os.chmod(keyfile, 0o777)  # Error
 os.chmod(keyfile, 0o7 | 0o70 | 0o700)  # Error
