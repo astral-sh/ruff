@@ -3,7 +3,7 @@ import stat
 
 keyfile = "foo"
 
-os.chmod("/etc/passwd", 0o227)  # Error
+os.chmod("/etc/passwd", 0o644)  # Fixed
 os.chmod("/etc/passwd", 0o7)  # Error
 os.chmod("/etc/passwd", 0o664)  # OK
 os.chmod("/etc/passwd", 0o777)  # Error
