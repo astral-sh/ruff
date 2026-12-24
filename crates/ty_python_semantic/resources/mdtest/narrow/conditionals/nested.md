@@ -141,9 +141,12 @@ class _:
         a.b.c1.d = D()
         a = 1
 
+        # Both class bodies use the global before binding their own `a`, so the inner
+        # class sees the earlier assignment to `a.b.c1.d`.
         class _3:
             reveal_type(a)  # revealed: A
             reveal_type(a.b.c1.d)  # revealed: D
+            a = A()
 
     class _:
         a = 1
@@ -430,6 +433,32 @@ def f():
             reveal_type(l[0])  # revealed: str
 
         [reveal_type(l[0]) for _ in range(1)]  # revealed: str
+```
+
+### Narrowing attributes in a class body that reads a global
+
+Checking an attribute of a parameter only narrows the attribute in classes that read that parameter.
+Both an explicit `global` declaration and a later assignment in the class body make the read refer
+to the module's `a` instead.
+
+```py
+class A:
+    x: str | None = None
+
+a = A()
+
+def check_parameter(a: A):
+    if a.x is not None:
+        class Captured:
+            reveal_type(a.x)  # revealed: str
+
+        class ExplicitGlobal:
+            global a
+            reveal_type(a.x)  # revealed: str | None
+
+        class ClassLocal:
+            reveal_type(a.x)  # revealed: str | None
+            a = A()
 ```
 
 ### Narrowing constraints introduced in multiple scopes
