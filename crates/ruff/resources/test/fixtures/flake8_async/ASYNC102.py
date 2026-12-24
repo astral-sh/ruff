@@ -6,7 +6,7 @@ async def foo():
 
 
 async def foo():
-    os.spawnl()
+    await asyncio.to_thread(os.spawnl)
 
 
 async def foo():
