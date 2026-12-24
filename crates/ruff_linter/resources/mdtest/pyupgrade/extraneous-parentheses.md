@@ -262,3 +262,67 @@ def f():
 # OK
 sum((i for i in range(3)), [])
 ```
+
+## Generator expressions as class bases
+
+Unlike a call, a class definition requires parentheses around a generator expression, even when it is
+the only base.
+
+```py
+class C((base for base in bases)): ...
+
+
+class D[T: (int, str)]((base for base in bases)): ...
+```
+
+An extra layer around the generator expression can still be removed.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: extraneous-parentheses
+class E(((base for base in bases))): ...
+```
+
+```snapshot
+error[UP034]: Avoid extraneous parentheses
+ --> src/mdtest_snippet.py:6:9
+  |
+6 | class E(((base for base in bases))): ...
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove extraneous parentheses
+  |
+5 | # snapshot: extraneous-parentheses
+  - class E(((base for base in bases))): ...
+6 + class E((base for base in bases)): ...
+7 | # snapshot: extraneous-parentheses
+  |
+```
+
+<!-- fmt:on -->
+
+Parentheses around any other base remain redundant, including a call whose sole argument is a
+generator expression.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: extraneous-parentheses
+class F((make_base(base for base in bases))): ...
+```
+
+```snapshot
+error[UP034]: Avoid extraneous parentheses
+ --> src/mdtest_snippet.py:8:9
+  |
+8 | class F((make_base(base for base in bases))): ...
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove extraneous parentheses
+  |
+7 | # snapshot: extraneous-parentheses
+  - class F((make_base(base for base in bases))): ...
+8 + class F(make_base(base for base in bases)): ...
+  |
+```
+
+<!-- fmt:on -->
