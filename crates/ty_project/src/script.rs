@@ -126,7 +126,7 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         // configuration file, so a user-level requirement can apply to the script only.
         if options.required_version.as_ref() != project_metadata.required_version() {
             let mut errors = Vec::new();
-            options.lint_required_version(db, &mut errors);
+            options.check_required_version(db, &mut errors);
             diagnostics.extend(errors.iter().map(OptionDiagnostic::to_diagnostic));
         }
 

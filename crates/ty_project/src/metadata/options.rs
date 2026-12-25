@@ -610,7 +610,7 @@ impl Options {
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
         let mut diagnostics = Vec::new();
-        self.lint_required_version(db, &mut diagnostics);
+        self.check_required_version(db, &mut diagnostics);
 
         let rules = self.rules.or_default().to_rule_selection(db);
 
@@ -709,7 +709,7 @@ impl Options {
     ///
     /// Call this on the merged options, so that a source with a higher precedence, such as
     /// `--config`, can override the requirement of another source.
-    pub(crate) fn lint_required_version(
+    pub(crate) fn check_required_version(
         &self,
         db: &dyn Db,
         diagnostics: &mut Vec<OptionDiagnostic>,
