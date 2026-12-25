@@ -1,5 +1,4 @@
 //! Code for representing ty's release version number.
-use anyhow::Context;
 use ruff_db::system::ProgramVersion;
 use serde::Serialize;
 use std::fmt;
@@ -19,9 +18,6 @@ pub(crate) struct CommitInfo {
 pub(crate) struct VersionInfo {
     /// ty's version, such as "0.5.1"
     version: String,
-    /// Whether `version` came from a Git tag or the "unknown" fallback.
-    #[serde(skip)]
-    is_fallback: bool,
     /// Information about the git commit we may have been built from.
     ///
     /// `None` if not built from a git repo or if retrieval failed.
@@ -44,18 +40,12 @@ impl fmt::Display for VersionInfo {
     }
 }
 
-impl TryFrom<VersionInfo> for ProgramVersion {
-    type Error = anyhow::Error;
-
-    fn try_from(info: VersionInfo) -> Result<Self, Self::Error> {
+impl From<VersionInfo> for ProgramVersion {
+    fn from(info: VersionInfo) -> Self {
         let display = info.to_string();
         match info.version.parse() {
-            Ok(version) => Ok(Self::with_display(version, display)),
-            // Git tags need not be valid PEP 440 versions.
-            Err(_) if info.is_fallback => Ok(Self::display_only(display)),
-            Err(error) => {
-                Err(error).with_context(|| format!("Invalid ty release version `{}`", info.version))
-            }
+            Ok(version) => Self::with_display(version, display),
+            Err(_) => Self::display_only(display),
         }
     }
 }
@@ -87,18 +77,22 @@ pub(crate) fn version() -> VersionInfo {
     });
 
     // The version is pulled from `dist-workspace.toml` and set by `build.rs`
-    let release = option_env_str!("TY_VERSION");
+    let version = option_env_str!("TY_VERSION").unwrap_or_else(|| {
+        // If missing, using the last tag
+        commit_info
+            .as_ref()
+            .and_then(|info| {
+                info.last_tag.as_ref().map(|tag| {
+                    tag.strip_prefix("v")
+                        .map(std::string::ToString::to_string)
+                        .unwrap_or(tag.clone())
+                })
+            })
+            .unwrap_or("unknown".to_string())
+    });
+
     VersionInfo {
-        is_fallback: release.is_none(),
-        version: release.unwrap_or_else(|| {
-            let Some(tag) = commit_info
-                .as_ref()
-                .and_then(|info| info.last_tag.as_deref())
-            else {
-                return "unknown".to_owned();
-            };
-            tag.strip_prefix('v').unwrap_or(tag).to_owned()
-        }),
+        version,
         commit_info,
     }
 }
@@ -114,7 +108,6 @@ mod tests {
     fn version_formatting() {
         let version = VersionInfo {
             version: "0.0.0".to_string(),
-            is_fallback: false,
             commit_info: None,
         };
         assert_snapshot!(version, @"0.0.0");
@@ -124,7 +117,6 @@ mod tests {
     fn version_formatting_with_commit_info() {
         let version = VersionInfo {
             version: "0.0.0".to_string(),
-            is_fallback: false,
             commit_info: Some(CommitInfo {
                 short_commit_hash: "53b0f5d92".to_string(),
                 commit_hash: "53b0f5d924110e5b26fbf09f6fd3a03d67b475b7".to_string(),
@@ -141,7 +133,6 @@ mod tests {
         let release = "0.0.0";
         let version = VersionInfo {
             version: release.to_string(),
-            is_fallback: false,
             commit_info: Some(CommitInfo {
                 short_commit_hash: "53b0f5d92".to_string(),
                 commit_hash: "53b0f5d924110e5b26fbf09f6fd3a03d67b475b7".to_string(),
@@ -150,7 +141,7 @@ mod tests {
                 commits_since_last_tag: 24,
             }),
         };
-        let version = ProgramVersion::try_from(version).unwrap();
+        let version = ProgramVersion::from(version);
         assert_eq!(version.version().unwrap().to_string(), release);
         assert_snapshot!(version, @"0.0.0+24 (53b0f5d92 2023-10-19)");
     }
@@ -158,32 +149,19 @@ mod tests {
     #[test]
     fn unknown_release() {
         for label in ["unknown", "ruff/v0.0.0", "nightly"] {
-            let version = ProgramVersion::try_from(VersionInfo {
+            let version = ProgramVersion::from(VersionInfo {
                 version: label.to_owned(),
-                is_fallback: true,
                 commit_info: None,
-            })
-            .unwrap();
+            });
             assert!(version.version().is_none());
             assert_eq!(version.display_str(), label);
         }
     }
 
     #[test]
-    fn invalid_release() {
-        let info = VersionInfo {
-            version: "nightly".to_owned(),
-            is_fallback: false,
-            commit_info: None,
-        };
-        assert!(ProgramVersion::try_from(info).is_err());
-    }
-
-    #[test]
     fn version_serializable() {
         let version = VersionInfo {
             version: "0.0.0".to_string(),
-            is_fallback: false,
             commit_info: Some(CommitInfo {
                 short_commit_hash: "53b0f5d92".to_string(),
                 commit_hash: "53b0f5d924110e5b26fbf09f6fd3a03d67b475b7".to_string(),
