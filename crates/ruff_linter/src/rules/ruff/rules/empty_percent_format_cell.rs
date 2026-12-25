@@ -149,21 +149,7 @@ impl CellDelimiter {
         }
 
         let start = range.start();
-        // Only comments at the start of a line are delimiters. Jupytext doesn't strip a byte order
-        // mark before the first line.
-        if start > TextSize::default() && !source[TextRange::up_to(start)].ends_with(['\n', '\r']) {
-            return None;
-        }
-        // A comment after a line continuation belongs to the continued line.
-        if indexer.preceded_by_continuations(start, source).is_some() {
-            return None;
-        }
-        // Jupytext doesn't split cells inside f-strings.
-        if indexer
-            .interpolated_string_ranges()
-            .innermost(start)
-            .is_some()
-        {
+        if !is_cell_delimiter_position(source, indexer, start) {
             return None;
         }
 
@@ -180,4 +166,15 @@ impl CellDelimiter {
             has_suppression,
         })
     }
+}
+
+/// Returns `true` if a comment at `start` can be a cell delimiter.
+pub(super) fn is_cell_delimiter_position(source: &str, indexer: &Indexer, start: TextSize) -> bool {
+    // Only comments at the start of a line are delimiters. Jupytext doesn't strip a byte order
+    // mark before the first line.
+    (start == TextSize::default() || source[TextRange::up_to(start)].ends_with(['\n', '\r']))
+        // A comment after a line continuation belongs to the continued line.
+        && indexer.preceded_by_continuations(start, source).is_none()
+        // Jupytext doesn't split cells inside f-strings.
+        && indexer.interpolated_string_ranges().innermost(start).is_none()
 }

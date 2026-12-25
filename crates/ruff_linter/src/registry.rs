@@ -296,6 +296,7 @@ impl Rule {
             | Rule::CommentedOutCode
             | Rule::EmptyComment
             | Rule::EmptyPercentFormatCell
+            | Rule::MisformattedPercentFormatDelimiter
             | Rule::ExtraneousParentheses
             | Rule::UnescapedBackspaceCharacter
             | Rule::UnescapedEscapeCharacter
