@@ -240,7 +240,7 @@ def check_code(
             return check_ty(
                 code, ty_executable=executable_path, timeout_seconds=timeout_seconds
             )
-        case _ as unreachable:
+        case _ as unreachable:  # ty: ignore[unreachable-case]
             assert_never(unreachable)
 
 
@@ -255,7 +255,7 @@ class ReportKind(enum.Enum):
                 return "daily_fuzz_issue.md.jinja"
             case ReportKind.PULL_REQUEST_COMMENT:
                 return "fuzz_reproducers.md.jinja"
-            case _ as unreachable:
+            case _ as unreachable:  # ty: ignore[unreachable-case]
                 assert_never(unreachable)
 
 
@@ -311,7 +311,7 @@ def read_failure(path: Path) -> DetectedFailure:
             return InitialTimeoutWithBaseline(**data)
         case DetectedFailureKind.RETRIED_TIMEOUT_WITH_BASELINE:
             return RetriedTimeoutWithBaseline(**data)
-        case _ as unreachable:
+        case _ as unreachable:  # ty: ignore[unreachable-case]
             assert_never(unreachable)
 
 
@@ -332,7 +332,7 @@ def write_failure(failure: DetectedFailure, path: Path) -> None:
                 "kind": DetectedFailureKind.RETRIED_TIMEOUT_WITH_BASELINE.value,
                 **dataclasses.asdict(failure),
             }
-        case _:
+        case _:  # ty: ignore[unreachable-case]
             assert_never(failure)
     path.write_text(json.dumps(data), encoding="utf-8")
 
@@ -358,7 +358,7 @@ def describe_failure(failure: DetectedFailure, executable: Executable) -> str:
             cutoff = f"{CHECK_TIMEOUT_SECONDS} s"
         case RetriedTimeoutWithBaseline():
             cutoff = f"{failure.retry_seconds:.3f} s ({TIMEOUT_RETRY_FACTOR} times the baseline runtime)"
-        case _ as unreachable:
+        case _ as unreachable:  # ty: ignore[unreachable-case]
             assert_never(unreachable)
     return (
         f"{tool_name} **timed out** on the original input. "
@@ -414,7 +414,7 @@ class FuzzResult:
                         f"The following code triggers a {new}ty panic or timeout with "
                         f"`--python-version={OLDEST_SUPPORTED_PYTHON} --python-platform={TY_TARGET_PLATFORM}`:"
                     )
-                case _ as unreachable:
+                case _ as unreachable:  # ty: ignore[unreachable-case]
                     assert_never(unreachable)
 
             if self.maybe_bug.minimization_succeeded:
@@ -690,7 +690,7 @@ def render_issue_body(
                 f"--python-version={OLDEST_SUPPORTED_PYTHON} "
                 f"--python-platform={TY_TARGET_PLATFORM}"
             )
-        case _ as unreachable:
+        case _ as unreachable:  # ty: ignore[unreachable-case]
             assert_never(unreachable)
 
     return render_github_report(
