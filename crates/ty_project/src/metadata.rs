@@ -37,6 +37,12 @@ pub struct ProjectMetadata {
 
     pub(super) root: SystemPathBuf,
 
+    /// The directory ty started discovery from (for example the LSP workspace folder).
+    ///
+    /// This can differ from [`Self::root`] when discovery settled on an ancestor project.
+    #[cfg_attr(test, serde(skip))]
+    pub(super) discovery_path: SystemPathBuf,
+
     /// The highest-precedence options, such as CLI flags or inline editor configuration.
     #[cfg_attr(test, serde(skip_serializing_if = "Option::is_none"))]
     override_options: Option<Box<Options>>,
@@ -73,9 +79,11 @@ pub struct ProjectMetadata {
 impl ProjectMetadata {
     /// Creates a project with the given name and root that uses the default options.
     pub fn new(name: impl AsRef<str>, root: SystemPathBuf) -> Self {
+        let discovery_path = root.clone();
         Self {
             name: ProjectName::new(name),
             root,
+            discovery_path,
             options: Options::default(),
             configuration_source: ConfigurationSource::Default,
             uv_workspace_options: None,
@@ -106,6 +114,7 @@ impl ProjectMetadata {
         Ok(Self {
             name: ProjectName::new(root.file_name().unwrap_or("root")),
             root: root.to_path_buf(),
+            discovery_path: root.to_path_buf(),
             options,
             configuration_source: ConfigurationSource::ConfigFile(path),
             uv_workspace_options: None,
@@ -157,9 +166,11 @@ impl ProjectMetadata {
             )?;
         }
 
+        let discovery_path = root.clone();
         Ok(Self {
             name,
             root,
+            discovery_path,
             options,
             configuration_source: ConfigurationSource::Default,
             uv_workspace_options: None,
@@ -193,6 +204,8 @@ impl ProjectMetadata {
 
             if matches!(metadata.configuration_source, ConfigurationSource::Ty) {
                 tracing::debug!("Found project at '{}'", project_root);
+                let mut metadata = metadata;
+                metadata.discovery_path = path.to_path_buf();
                 return Ok(metadata);
             }
 
@@ -213,7 +226,13 @@ impl ProjectMetadata {
             );
             Self::new(path.file_name().unwrap_or("root"), path.to_path_buf())
         };
+        let mut metadata = metadata;
+        metadata.discovery_path = path.to_path_buf();
         Ok(metadata)
+    }
+
+    pub(crate) fn discovery_path(&self) -> &SystemPath {
+        &self.discovery_path
     }
 
     /// Applies a previously obtained uv workspace without invoking uv or checking [`Self::project_uses_uv`].
@@ -371,6 +390,7 @@ impl ProjectMetadata {
         self.fallback_options.clone_from(&previous.fallback_options);
         self.user_configuration
             .clone_from(&previous.user_configuration);
+        self.discovery_path.clone_from(&previous.discovery_path);
         self
     }
 
@@ -766,10 +786,12 @@ mod tests {
         });
 
         // Discovery from a subdirectory uses the same `pyproject.toml`.
-        let from_src = ProjectMetadata::discover(&root.join("db"), &system)
+        let db = root.join("db");
+        let from_src = ProjectMetadata::discover(&db, &system)
             .context("Failed to discover project from src sub-directory")?;
 
-        assert_eq!(from_src, project);
+        assert_eq!(from_src.root(), project.root());
+        assert_eq!(from_src.discovery_path(), db.as_path());
 
         Ok(())
     }

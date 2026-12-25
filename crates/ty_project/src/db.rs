@@ -1029,6 +1029,65 @@ mod tests {
     }
 
     #[test]
+    fn nested_configuration_reload_uses_workspace_discovery_path() -> anyhow::Result<()> {
+        use crate::watch::ChangedKind;
+
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let repo = SystemPathBuf::from("/repo");
+        let pkg = repo.join("pkg");
+        fs.write_files_all([
+            (
+                repo.join("pyproject.toml"),
+                r#"
+                [project]
+                name = "repo"
+
+                [tool.ty.rules]
+                invalid-assignment = "ignore"
+                "#,
+            ),
+            (
+                pkg.join("pyproject.toml"),
+                r#"
+                [project]
+                name = "pkg"
+                "#,
+            ),
+            (pkg.join("a.py"), r#"x: int = "s""#),
+        ])?;
+        let metadata = ProjectMetadata::discover(pkg.as_path(), &system)?;
+        assert_eq!(metadata.root(), repo.as_path());
+        assert_eq!(metadata.discovery_path(), pkg.as_path());
+
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let file = system_path_to_file(&db, pkg.join("a.py"))?;
+        assert!(db.check_file(file).is_empty());
+
+        fs.write_file_all(
+            pkg.join("pyproject.toml"),
+            r#"
+            [project]
+            name = "pkg"
+
+            [tool.ty.rules]
+            invalid-assignment = "warn"
+            "#,
+        )?;
+        let result = db.apply_changes(&[ChangeEvent::Changed {
+            path: pkg.join("pyproject.toml"),
+            kind: ChangedKind::Any,
+        }]);
+        assert!(result.project_changed());
+        assert_eq!(db.project().root(&db), pkg.as_path());
+        let diagnostics = db.check_file(file);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id().as_str(), "invalid-assignment");
+
+        Ok(())
+    }
+
+    #[test]
     fn unrelated_file_change_does_not_advance_revision() -> anyhow::Result<()> {
         let system = TestSystem::default();
         let fs = system.memory_file_system().clone();
