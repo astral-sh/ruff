@@ -68,6 +68,13 @@ def generic_union(
     match choice:
         case Won("primray", value):  # snapshot: unreachable-case
             reveal_type(value)  # revealed: Never
+
+def generic_union_without_capture(
+    choice: Won[Literal["primary"], int] | Won[Literal["backup"], str],
+) -> None:
+    match choice:
+        case Won("primray", _):  # error: [unreachable-case] "Case is unreachable"
+            pass
 ```
 
 ```snapshot
