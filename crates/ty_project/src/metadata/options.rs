@@ -1,7 +1,9 @@
 use crate::glob::{ExcludeFilter, IncludeExcludeFilter, IncludeFilter, PortableGlobKind};
 use crate::metadata::pyproject::{ResolveRequiresPythonError, resolve_requires_python_lower_bound};
 use crate::metadata::python_version::SupportedPythonVersion;
-use crate::metadata::required_version::{RequiredVersion, RequiredVersionError};
+use crate::metadata::required_version::{
+    RequiredVersion, RequiredVersionError, TomlLayout, required_version_mismatch,
+};
 use crate::metadata::settings::{OverrideSettings, SrcSettings};
 use crate::{Db, UseUv};
 
@@ -196,14 +198,8 @@ impl Options {
     ) -> Result<Self, TyTomlError> {
         let _guard = ValueSourceGuard::new(source, true);
         let mut options: Self = toml::from_str(content).map_err(|source| {
-            // A newer ty may support options we don't recognize. If deserialization fails,
-            // we never reach the check on the merged settings. Read just the requirement
-            // so we can explain the mismatch alongside the original error.
-            if let Some(running) = version.and_then(ProgramVersion::version)
-                && let Ok(RequiredVersionOnly {
-                    required_version: Some(required_version),
-                }) = toml::from_str(content)
-                && let Err(mismatch) = required_version.check(running)
+            if let Some(mismatch) =
+                required_version_mismatch(content, version, TomlLayout::TopLevel)
             {
                 TyTomlError::RequiredVersion { mismatch, source }
             } else {
@@ -2720,14 +2716,6 @@ pub enum TyTomlError {
         #[source]
         source: toml::de::Error,
     },
-}
-
-/// The subset of a `ty.toml` read when the full parse fails, to report a `required-version`
-/// mismatch along with errors caused by options this version of ty doesn't know about.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) struct RequiredVersionOnly {
-    pub(crate) required_version: Option<RequiredVersion>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, get_size2::GetSize)]

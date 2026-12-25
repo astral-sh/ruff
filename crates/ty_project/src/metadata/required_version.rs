@@ -2,6 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use pep440_rs::{Version, VersionSpecifier, VersionSpecifiers, VersionSpecifiersParseError};
+use ruff_db::system::ProgramVersion;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ty_combine::Combine;
@@ -11,9 +12,12 @@ use ty_combine::Combine;
 /// A bare version such as `0.0.1` is treated as `==0.0.1`.
 // The type definition and its `TryFrom` and `FromStr` impls are copied from Ruff's
 // `RequiredVersion` in `crates/ruff_linter/src/settings/types.rs`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, get_size2::GetSize)]
 #[serde(try_from = "String")]
-pub struct RequiredVersion(VersionSpecifiers);
+pub struct RequiredVersion(
+    // VersionSpecifiers does not expose its heap allocation.
+    #[get_size(ignore)] VersionSpecifiers,
+);
 
 impl RequiredVersion {
     /// Checks whether the running release satisfies this requirement.
@@ -61,10 +65,6 @@ impl Combine for RequiredVersion {
     fn combine_with(&mut self, _other: Self) {}
 }
 
-// `VersionSpecifiers` doesn't implement `GetSize`. A required version is a handful of
-// specifiers per configuration file, so leaving it out of memory reports doesn't matter.
-impl get_size2::GetSize for RequiredVersion {}
-
 #[cfg(feature = "schemars")]
 impl schemars::JsonSchema for RequiredVersion {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -87,6 +87,55 @@ impl schemars::JsonSchema for RequiredVersion {
 pub struct RequiredVersionError {
     required: RequiredVersion,
     running: Version,
+}
+
+/// Checks `required-version` when the full configuration fails to deserialize.
+///
+/// A newer ty may support options this version doesn't recognize. Read just the
+/// requirement so we can report a mismatch alongside the original error.
+/// Returns `None` if the running release is unknown, the requirement is missing
+/// or invalid, or the running release satisfies it.
+pub(crate) fn required_version_mismatch(
+    content: &str,
+    version: Option<&ProgramVersion>,
+    layout: TomlLayout,
+) -> Option<RequiredVersionError> {
+    let running = version?.version()?;
+    let options = match layout {
+        TomlLayout::TopLevel => toml::from_str::<RequiredVersionOnly>(content).ok()?,
+        TomlLayout::ToolTy => {
+            toml::from_str::<PyProjectRequiredVersionOnly>(content)
+                .ok()?
+                .tool
+                .ty
+        }
+    };
+    options.required_version.check(running).err()
+}
+
+/// Where ty options appear in a TOML document.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum TomlLayout {
+    /// The root of a `ty.toml` file.
+    TopLevel,
+    /// The `[tool.ty]` table in `pyproject.toml` or inline script metadata.
+    ToolTy,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct RequiredVersionOnly {
+    required_version: RequiredVersion,
+}
+
+#[derive(Deserialize)]
+struct PyProjectRequiredVersionOnly {
+    tool: ToolRequiredVersionOnly,
+}
+
+#[derive(Deserialize)]
+struct ToolRequiredVersionOnly {
+    ty: RequiredVersionOnly,
 }
 
 #[cfg(test)]

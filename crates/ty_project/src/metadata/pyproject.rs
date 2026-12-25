@@ -1,6 +1,8 @@
-use crate::metadata::options::{Options, RequiredVersionOnly};
+use crate::metadata::options::Options;
 use crate::metadata::python_version::SupportedPythonVersion;
-use crate::metadata::required_version::RequiredVersionError;
+use crate::metadata::required_version::{
+    RequiredVersionError, TomlLayout, required_version_mismatch,
+};
 use pep440_rs::{Version, VersionSpecifiers, release_specifiers_to_ranges};
 use ruff_db::system::ProgramVersion;
 use ruff_python_ast::PythonVersion;
@@ -34,7 +36,8 @@ impl PyProject {
     ) -> Result<Self, PyProjectError> {
         let _guard = ValueSourceGuard::new(source, true);
         let mut pyproject: Self = toml::from_str(content).map_err(|source| {
-            if let Some(mismatch) = required_version_mismatch(content, version) {
+            if let Some(mismatch) = required_version_mismatch(content, version, TomlLayout::ToolTy)
+            {
                 PyProjectError::RequiredVersion { mismatch, source }
             } else {
                 PyProjectError::TomlSyntax(source)
@@ -61,33 +64,6 @@ pub enum PyProjectError {
         #[source]
         source: toml::de::Error,
     },
-}
-
-/// Checks `version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
-/// inline metadata that doesn't parse as a whole.
-///
-/// Returns `None` if the running release is unknown, the version matches, or
-/// `required-version` is missing or can't be read.
-pub(crate) fn required_version_mismatch(
-    content: &str,
-    version: Option<&ProgramVersion>,
-) -> Option<RequiredVersionError> {
-    let running = version?.version()?;
-    let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
-    let required_version = pyproject.tool?.ty?.required_version?;
-    required_version.check(running).err()
-}
-
-/// The subset of a `pyproject.toml` or a script's inline metadata read when the full parse fails.
-/// See [`RequiredVersionOnly`].
-#[derive(Deserialize)]
-struct PyProjectRequiredVersionOnly {
-    tool: Option<ToolRequiredVersionOnly>,
-}
-
-#[derive(Deserialize)]
-struct ToolRequiredVersionOnly {
-    ty: Option<RequiredVersionOnly>,
 }
 
 /// PEP 621 project metadata (`project`).
