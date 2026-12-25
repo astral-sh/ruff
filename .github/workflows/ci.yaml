@@ -1778,6 +1778,11 @@ jobs:
           # appear to provide much useful insight for our walltime benchmarks right now
           # (see https://github.com/astral-sh/ruff/pull/20419)
           CODSPEED_PERF_ENABLED: false
+          # By default, Rayon uses one worker per available CPU for any
+          # multithreaded ty benchmarks. Fix the worker count so it doesn't
+          # vary with the runner's CPU allocation. Eight matches the default
+          # we observed on two CodSpeed runners in #31902.
+          RAYON_NUM_THREADS: "8"
           # Benchmarks manage any disposable uv environments they create.
           UV_LOCKED: 0
         with:
