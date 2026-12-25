@@ -113,22 +113,20 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         metadata.apply_requires_python(file, &mut script_options, &mut diagnostics);
         let options = merge_script_options(project_metadata, &script_options);
 
-        diagnostics.extend(
-            inline_options
-                .lint_unmerged(db)
-                .into_iter()
-                .map(|diagnostic| diagnostic.to_diagnostic()),
-        );
+        let mut option_diagnostics = inline_options.lint_unmerged(db);
 
         // Check the merged options, so that e.g. `--config` can override the script's requirement.
         // The project already reports a mismatch with its own requirement. The script's requirement
         // can differ even if the script doesn't set one: the script ignores the project's
         // configuration file, so a user-level requirement can apply to the script only.
         if options.required_version.as_ref() != project_metadata.required_version() {
-            let mut errors = Vec::new();
-            options.check_required_version(db, &mut errors);
-            diagnostics.extend(errors.iter().map(OptionDiagnostic::to_diagnostic));
+            options.check_required_version(db, &mut option_diagnostics);
         }
+        diagnostics.extend(
+            option_diagnostics
+                .iter()
+                .map(OptionDiagnostic::to_diagnostic),
+        );
 
         // Report diagnostics for other options that need resolving: e.g. invalid globs.
         if let Some(analysis) = &options.analysis {
