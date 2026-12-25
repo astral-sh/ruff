@@ -1622,7 +1622,7 @@ impl WasmSystem {
     fn new(root: &SystemPath) -> Self {
         Self {
             fs: MemoryFileSystem::with_current_directory(root),
-            program_version: ProgramVersion::DisplayOnly(VERSION.to_owned()),
+            program_version: ProgramVersion::display_only(VERSION.to_owned()),
         }
     }
 }

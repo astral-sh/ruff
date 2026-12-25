@@ -2,7 +2,6 @@ use std::fmt;
 use std::str::FromStr;
 
 use pep440_rs::{Version, VersionSpecifier, VersionSpecifiers, VersionSpecifiersParseError};
-use ruff_db::system::ProgramVersion;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ty_combine::Combine;
@@ -17,18 +16,12 @@ use ty_combine::Combine;
 pub struct RequiredVersion(VersionSpecifiers);
 
 impl RequiredVersion {
-    /// Checks the release version, ignoring build metadata and display-only identifiers.
-    pub(crate) fn check(
-        &self,
-        running: Option<&ProgramVersion>,
-    ) -> Result<(), RequiredVersionError> {
-        if let Some(version) = running.and_then(ProgramVersion::version)
-            && let Ok(running) = Version::from_str(version)
-            && !self.0.contains(&running)
-        {
+    /// Checks whether the running release satisfies this requirement.
+    pub(crate) fn check(&self, running: &Version) -> Result<(), RequiredVersionError> {
+        if !self.0.contains(running) {
             return Err(RequiredVersionError {
                 required: self.clone(),
-                running,
+                running: running.clone(),
             });
         }
         Ok(())
@@ -106,39 +99,26 @@ mod tests {
     #[test]
     fn bare_version_means_equals() {
         let required = RequiredVersion::from_str("0.0.5").unwrap();
-        let matching = ProgramVersion::new("0.0.5");
-        let newer = ProgramVersion::new("0.0.6");
-        assert!(required.check(Some(&matching)).is_ok());
-        assert!(required.check(Some(&newer)).is_err());
+        assert!(required.check(&Version::new([0, 0, 5])).is_ok());
+        assert!(required.check(&Version::new([0, 0, 6])).is_err());
     }
 
     #[test]
     fn specifiers() {
         let required = RequiredVersion::from_str(">=0.0.5,<0.1").unwrap();
-        let first = ProgramVersion::new("0.0.5");
-        let older = ProgramVersion::new("0.0.4");
-        let excluded = ProgramVersion::new("0.1.0");
-        assert!(required.check(Some(&first)).is_ok());
-        assert!(required.check(Some(&older)).is_err());
-        assert!(required.check(Some(&excluded)).is_err());
-    }
-
-    #[test]
-    fn development_build_uses_release_version() {
-        let required = RequiredVersion::from_str("0.0.5").unwrap();
-        let build =
-            ProgramVersion::with_display("0.0.4", "0.0.4+3 (abc1234 2026-01-01)".to_owned());
-        let mismatch = required.check(Some(&build)).unwrap_err();
-        assert_eq!(mismatch.running, Version::new([0, 0, 4]));
+        assert!(required.check(&Version::new([0, 0, 5])).is_ok());
+        assert!(required.check(&Version::new([0, 0, 4])).is_err());
+        assert!(required.check(&Version::new([0, 1, 0])).is_err());
     }
 
     #[test]
     fn unknown_running_version_passes() {
-        let required = RequiredVersion::from_str("==0.0.5").unwrap();
-        // A numeric commit hash must never be treated as a release.
-        let build = ProgramVersion::DisplayOnly("123456789".to_owned());
-        assert!(required.check(None).is_ok());
-        assert!(required.check(Some(&build)).is_ok());
+        let test = ProjectTest::builder()
+            .source("ty.toml", r#"required-version = ">=999""#)
+            .source("main.py", "")
+            .build();
+
+        assert_snapshot!(test.render_diagnostics(), @"");
     }
 
     #[test]

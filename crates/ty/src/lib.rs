@@ -1129,7 +1129,10 @@ fn os_system() -> Result<OsSystem> {
             path.display()
         )
     })?;
-    Ok(OsSystem::new_with_version(cwd, version::version().into()))
+    Ok(OsSystem::new_with_version(
+        cwd,
+        version::version().try_into()?,
+    ))
 }
 
 /// Initializes the global Rayon thread pool. A positive `TY_MAX_PARALLELISM` takes

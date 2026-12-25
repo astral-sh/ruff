@@ -63,13 +63,10 @@ pub(crate) fn required_version_mismatch(
     content: &str,
     version: Option<&ProgramVersion>,
 ) -> Option<RequiredVersionError> {
-    if !matches!(version, Some(ProgramVersion::Release { .. })) {
-        return None;
-    }
-
+    let running = version?.version()?;
     let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
     let required_version = pyproject.tool?.ty?.required_version?;
-    required_version.check(version).err()
+    required_version.check(running).err()
 }
 
 impl PyProject {
@@ -348,6 +345,7 @@ pub(crate) enum InvalidPackageNameError {
 
 #[cfg(test)]
 mod tests {
+    use pep440_rs::Version;
     use ruff_db::system::ProgramVersion;
     use ruff_python_trivia::textwrap::dedent;
     use ruff_ranged_value::ValueSource;
@@ -356,7 +354,7 @@ mod tests {
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
-        let version = ProgramVersion::new("0.0.4");
+        let version = ProgramVersion::new(Version::new([0, 0, 4]));
         let content = dedent(
             r#"
             [tool.ty]
@@ -372,18 +370,22 @@ mod tests {
 
     #[test]
     fn parse_error_without_required_version_mismatch() {
-        let version = ProgramVersion::new("0.0.5");
+        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
+        // A numeric commit hash must never be treated as a release.
+        let build = ProgramVersion::display_only("123456789".to_owned());
         let content = dedent(
             r#"
             [tool.ty]
-            required-version = ">=0.0.5"
+            required-version = "==0.0.5"
             new-option = true
             "#,
         );
-        assert!(matches!(
-            PyProject::from_toml_str(&content, ValueSource::Cli, Some(&version)),
-            Err(PyProjectError::TomlSyntax(_))
-        ));
+        for version in [Some(&matching), Some(&build), None] {
+            assert!(matches!(
+                PyProject::from_toml_str(&content, ValueSource::Cli, version),
+                Err(PyProjectError::TomlSyntax(_))
+            ));
+        }
     }
 
     #[test]

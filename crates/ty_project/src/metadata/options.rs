@@ -207,11 +207,11 @@ impl Options {
             // A newer ty may support options we don't recognize. If deserialization fails,
             // we never reach the check on the merged settings. Read just the requirement
             // so we can explain the mismatch alongside the original error.
-            if matches!(version, Some(ProgramVersion::Release { .. }))
+            if let Some(running) = version.and_then(ProgramVersion::version)
                 && let Ok(RequiredVersionOnly {
                     required_version: Some(required_version),
                 }) = toml::from_str(content)
-                && let Err(mismatch) = required_version.check(version)
+                && let Err(mismatch) = required_version.check(running)
             {
                 TyTomlError::RequiredVersion { mismatch, source }
             } else {
@@ -715,7 +715,11 @@ impl Options {
         diagnostics: &mut Vec<OptionDiagnostic>,
     ) {
         if let Some(required_version) = &self.required_version
-            && let Err(mismatch) = required_version.check(db.system().program_version())
+            && let Some(running) = db
+                .system()
+                .program_version()
+                .and_then(ProgramVersion::version)
+            && let Err(mismatch) = required_version.check(running)
         {
             diagnostics.push(
                 OptionDiagnostic::new(
@@ -1779,9 +1783,9 @@ impl OutputFormat {
                 &resolver,
                 config,
                 db.lint_registry().rule_metadata(),
-                &db.system()
+                db.system()
                     .program_version()
-                    .map_or_else(|| "Unknown".to_owned(), ToString::to_string),
+                    .map_or("Unknown", ProgramVersion::display_str),
             )
             .render(f, diagnostics),
         })
@@ -2889,6 +2893,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use pep440_rs::Version;
     use ruff_db::system::ProgramVersion;
     use ruff_python_trivia::textwrap::dedent;
     use ruff_ranged_value::ValueSource;
@@ -2897,7 +2902,10 @@ mod tests {
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
-        let version = ProgramVersion::new("0.0.4");
+        let version = ProgramVersion::with_display(
+            Version::new([0, 0, 4]),
+            "0.0.4+3 (abc1234 2026-01-01)".to_owned(),
+        );
         let content = dedent(
             r#"
             required-version = ">=0.0.5"
@@ -2905,15 +2913,20 @@ mod tests {
             key = 1
             "#,
         );
-        assert!(matches!(
-            Options::from_toml_str(&content, ValueSource::Cli, Some(&version)),
-            Err(TyTomlError::RequiredVersion { .. })
-        ));
+        let Err(TyTomlError::RequiredVersion { mismatch, .. }) =
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&version))
+        else {
+            panic!("expected a version mismatch");
+        };
+        assert_eq!(
+            mismatch.to_string(),
+            "Required ty version `>=0.0.5` does not match the running version `0.0.4`"
+        );
     }
 
     #[test]
     fn parse_error_without_required_version_mismatch() {
-        let version = ProgramVersion::new("0.0.5");
+        let version = ProgramVersion::new(Version::new([0, 0, 5]));
         let content = dedent(
             r#"
             required-version = ">=0.0.5"
@@ -2929,7 +2942,7 @@ mod tests {
 
     #[test]
     fn invalid_required_version() {
-        let version = ProgramVersion::new("0.0.5");
+        let version = ProgramVersion::new(Version::new([0, 0, 5]));
         assert!(matches!(
             Options::from_toml_str(
                 r#"required-version = "not a version""#,

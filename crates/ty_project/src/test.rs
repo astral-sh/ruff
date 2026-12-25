@@ -68,7 +68,9 @@ impl ProjectTestBuilder {
 
     /// Sets the running version of ty. It's unknown by default.
     pub(crate) fn ty_version(&mut self, version: &str) -> &mut ProjectTestBuilder {
-        self.ty_version = Some(ProgramVersion::new(version));
+        self.ty_version = Some(ProgramVersion::new(
+            version.parse().expect("valid ty version"),
+        ));
         self
     }
 
