@@ -207,9 +207,10 @@ impl Options {
             // A newer ty may support options we don't recognize. If deserialization fails,
             // we never reach the check on the merged settings. Read just the requirement
             // so we can explain the mismatch alongside the original error.
-            if let Ok(RequiredVersionOnly {
-                required_version: Some(required_version),
-            }) = toml::from_str(content)
+            if matches!(version, Some(ProgramVersion::Release { .. }))
+                && let Ok(RequiredVersionOnly {
+                    required_version: Some(required_version),
+                }) = toml::from_str(content)
                 && let Err(mismatch) = required_version.check(version)
             {
                 TyTomlError::RequiredVersion { mismatch, source }

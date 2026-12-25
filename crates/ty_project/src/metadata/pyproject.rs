@@ -57,11 +57,16 @@ struct ToolRequiredVersionOnly {
 /// Checks `version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
 /// inline metadata that doesn't parse as a whole.
 ///
-/// Returns `None` if the version matches or if `required-version` is missing or can't be read.
+/// Returns `None` if the running release is unknown, the version matches, or
+/// `required-version` is missing or can't be read.
 pub(crate) fn required_version_mismatch(
     content: &str,
     version: Option<&ProgramVersion>,
 ) -> Option<RequiredVersionError> {
+    if !matches!(version, Some(ProgramVersion::Release { .. })) {
+        return None;
+    }
+
     let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
     let required_version = pyproject.tool?.ty?.required_version?;
     required_version.check(version).err()
