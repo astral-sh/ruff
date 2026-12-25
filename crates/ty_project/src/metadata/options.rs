@@ -1,6 +1,9 @@
 use crate::glob::{ExcludeFilter, IncludeExcludeFilter, IncludeFilter, PortableGlobKind};
 use crate::metadata::pyproject::{ResolveRequiresPythonError, resolve_requires_python_lower_bound};
 use crate::metadata::python_version::SupportedPythonVersion;
+use crate::metadata::required_version::{
+    RequiredVersion, RequiredVersionError, TomlLayout, required_version_mismatch,
+};
 use crate::metadata::settings::{OverrideSettings, SrcSettings};
 use crate::{Db, UseUv};
 
@@ -18,7 +21,7 @@ use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity, Span, SubDiagnostic,
     SubDiagnosticSeverity,
 };
-use ruff_db::system::{System, SystemPath, SystemPathBuf};
+use ruff_db::system::{ProgramVersion, System, SystemPath, SystemPathBuf};
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_macros::{Combine, OptionsMetadata, RustDoc};
 use ruff_options_metadata::{OptionSet, OptionSetKind, OptionsMetadata, Visit};
@@ -134,6 +137,20 @@ pub struct Options {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[option_group]
     pub overrides: Option<OverridesOptions>,
+
+    /// Enforce a requirement on the version of ty.
+    ///
+    /// If the version of ty does not meet the requirement at runtime, ty reports an error
+    /// and continues checking the project. By default, `ty check` exits with code 1.
+    ///
+    /// Accepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[option(
+        default = r#"null"#,
+        value_type = "str",
+        example = r#"required-version = ">=0.0.1""#
+    )]
+    pub required_version: Option<RangedValue<RequiredVersion>>,
 }
 
 impl Options {
@@ -172,9 +189,23 @@ impl Options {
             .map(|manager| **manager == ScriptProjectManager::Uv)
     }
 
-    pub fn from_toml_str(content: &str, source: ValueSource) -> Result<Self, TyTomlError> {
+    /// Parses ty options. If deserialization fails, use [`System::program_version`]
+    /// to check whether the file requires a different release of ty.
+    pub fn from_toml_str(
+        content: &str,
+        source: ValueSource,
+        version: Option<&ProgramVersion>,
+    ) -> Result<Self, TyTomlError> {
         let _guard = ValueSourceGuard::new(source, true);
-        let mut options: Self = toml::from_str(content)?;
+        let mut options: Self = toml::from_str(content).map_err(|source| {
+            if let Some(mismatch) =
+                required_version_mismatch(content, version, TomlLayout::TopLevel)
+            {
+                TyTomlError::RequiredVersion { mismatch, source }
+            } else {
+                TyTomlError::TomlSyntax(source)
+            }
+        })?;
         options.order_rule_selectors(ty_python_semantic::default_lint_registry());
         Ok(options)
     }
@@ -567,6 +598,8 @@ impl Options {
         strategy: &Strategy,
     ) -> Result<(Settings, Vec<OptionDiagnostic>), Strategy::Error<ToSettingsError>> {
         let mut diagnostics = Vec::new();
+        self.check_required_version(db, &mut diagnostics);
+
         let rules = self.rules.or_default().to_rule_selection(db);
 
         let terminal_options = self.terminal.or_default();
@@ -655,6 +688,40 @@ impl Options {
             }
         }
         diagnostics
+    }
+
+    /// Reports an error if the running version of ty doesn't satisfy `required-version`.
+    ///
+    /// This is a diagnostic rather than a hard error, so that ty still checks the project with
+    /// the configured settings: in an editor, a mismatch shouldn't disable the language server.
+    ///
+    /// Call this on the merged options, so that a source with a higher precedence, such as
+    /// `--config`, can override the requirement of another source.
+    pub(crate) fn check_required_version(
+        &self,
+        db: &dyn Db,
+        diagnostics: &mut Vec<OptionDiagnostic>,
+    ) {
+        if let Some(required_version) = &self.required_version
+            && let Some(running) = db
+                .system()
+                .program_version()
+                .and_then(ProgramVersion::version)
+            && let Err(mismatch) = required_version.check(running)
+        {
+            diagnostics.push(
+                OptionDiagnostic::new(
+                    DiagnosticId::RequiredVersionMismatch,
+                    mismatch.to_string(),
+                    Severity::Error,
+                )
+                .at(db, required_version, None)
+                .sub(SubDiagnostic::new(
+                    SubDiagnosticSeverity::Info,
+                    "Results may differ from a run with a matching version of ty.",
+                )),
+            );
+        }
     }
 
     fn to_overrides_settings(
@@ -1704,7 +1771,9 @@ impl OutputFormat {
                 &resolver,
                 config,
                 db.lint_registry().rule_metadata(),
-                db.system().program_version().unwrap_or("Unknown"),
+                db.system()
+                    .program_version()
+                    .map_or("Unknown", ProgramVersion::display_str),
             )
             .render(f, diagnostics),
         })
@@ -2639,6 +2708,14 @@ mod schema {
 pub enum TyTomlError {
     #[error(transparent)]
     TomlSyntax(#[from] toml::de::Error),
+    /// The configuration doesn't parse, and it requires a different version of ty, which is
+    /// the likely reason why.
+    #[error("{mismatch}")]
+    RequiredVersion {
+        mismatch: RequiredVersionError,
+        #[source]
+        source: toml::de::Error,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, get_size2::GetSize)]
@@ -2799,5 +2876,59 @@ where
             Some(value) => Cow::Borrowed(value),
             None => Cow::Owned(T::default()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pep440_rs::Version;
+    use ruff_db::system::ProgramVersion;
+    use ruff_python_trivia::textwrap::dedent;
+    use ruff_ranged_value::ValueSource;
+
+    use super::{Options, TyTomlError};
+
+    #[test]
+    fn required_version_mismatch_reported_with_parse_error() {
+        let content = dedent(
+            r#"
+            required-version = ">=0.0.5"
+            [new-section]
+            key = 1
+            "#,
+        );
+
+        let older = ProgramVersion::with_display(
+            Version::new([0, 0, 4]),
+            "0.0.4+3 (abc1234 2026-01-01)".to_owned(),
+        );
+        let Err(TyTomlError::RequiredVersion { mismatch, .. }) =
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&older))
+        else {
+            panic!("expected a version mismatch");
+        };
+        assert_eq!(
+            mismatch.to_string(),
+            "Required ty version `>=0.0.5` does not match the running version `0.0.4`"
+        );
+
+        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
+        assert!(matches!(
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&matching)),
+            Err(TyTomlError::TomlSyntax(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_required_version() {
+        let version = ProgramVersion::new(Version::new([0, 0, 5]));
+        assert!(matches!(
+            Options::from_toml_str(
+                r#"required-version = "not a version""#,
+                ValueSource::Cli,
+                Some(&version)
+            ),
+            Err(TyTomlError::TomlSyntax(_))
+        ));
     }
 }

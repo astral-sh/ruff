@@ -9,8 +9,8 @@ use super::walk_directory::{
 };
 use crate::max_parallelism;
 use crate::system::{
-    Command, CommandExecutor, DirectoryEntry, FileType, Metadata, Result, System, SystemPath,
-    SystemPathBuf, SystemVirtualPath, WhichError, WhichResult, WritableSystem,
+    Command, CommandExecutor, DirectoryEntry, FileType, Metadata, ProgramVersion, Result, System,
+    SystemPath, SystemPathBuf, SystemVirtualPath, WhichError, WhichResult, WritableSystem,
 };
 use ruff_notebook::{Notebook, NotebookError};
 use std::num::NonZeroUsize;
@@ -27,7 +27,7 @@ pub struct OsSystem {
 #[derive(Default, Debug)]
 struct OsSystemInner {
     cwd: SystemPathBuf,
-    program_version: Option<String>,
+    program_version: Option<ProgramVersion>,
 
     /// Overrides the user's configuration directory for testing.
     /// This is an `Option<Option<..>>` to allow setting an override of `None`.
@@ -41,11 +41,11 @@ impl OsSystem {
     }
 
     /// Creates a system with the given working directory and program version.
-    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: String) -> Self {
+    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: ProgramVersion) -> Self {
         Self::new_impl(cwd.as_ref(), Some(version))
     }
 
-    fn new_impl(cwd: &SystemPath, program_version: Option<String>) -> Self {
+    fn new_impl(cwd: &SystemPath, program_version: Option<ProgramVersion>) -> Self {
         assert!(cwd.as_utf8_path().is_absolute());
 
         tracing::debug!(
@@ -142,8 +142,8 @@ impl System for OsSystem {
         Some(self)
     }
 
-    fn program_version(&self) -> Option<&str> {
-        self.inner.program_version.as_deref()
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        self.inner.program_version.as_ref()
     }
 
     fn current_directory(&self) -> &SystemPath {

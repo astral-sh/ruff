@@ -7,6 +7,7 @@ pub use os::testing::UserConfigDirectoryOverrideGuard;
 #[cfg(feature = "os")]
 pub use os::OsSystem;
 
+use pep440_rs::Version;
 use ruff_notebook::{Notebook, NotebookError};
 use ruff_python_ast::PySourceType;
 use std::error::Error;
@@ -161,8 +162,8 @@ pub trait System: Debug + Sync + Send {
             .is_ok_and(|metadata| metadata.file_type.is_file())
     }
 
-    /// Returns the version of the running program, including build information if available.
-    fn program_version(&self) -> Option<&str>;
+    /// Returns the running program's version, or `None` if no version information is available.
+    fn program_version(&self) -> Option<&ProgramVersion>;
 
     /// Returns the current working directory
     fn current_directory(&self) -> &SystemPath;
@@ -398,5 +399,58 @@ impl fmt::Display for WhichError {
             WhichError::CannotCanonicalize => write!(f, "cannot canonicalize path"),
             WhichError::NonUtf8Path => write!(f, "non UTF-8 path"),
         }
+    }
+}
+
+/// The version of the running program, as reported by [`System::program_version`].
+#[derive(Clone, Debug)]
+pub struct ProgramVersion {
+    /// The PEP 440 release this build is based on, without the commit count, hash, or date.
+    version: Option<Version>,
+    /// The full text identifying this build, including any build metadata.
+    display: String,
+}
+
+impl ProgramVersion {
+    /// Creates a program version that displays the normalized PEP 440 release.
+    pub fn new(version: Version) -> Self {
+        let display = version.to_string();
+        Self::with_display(version, display)
+    }
+
+    /// Creates a program version with a custom display string.
+    ///
+    /// For example, a development build of `1.5.0` might display
+    /// `1.5.0+3 (abc1234 2026-01-01)`.
+    pub fn with_display(version: Version, display: String) -> Self {
+        Self {
+            version: Some(version),
+            display,
+        }
+    }
+
+    /// Creates a program version from a build identifier with no known release,
+    /// such as a playground commit hash.
+    pub fn display_only(display: String) -> Self {
+        Self {
+            version: None,
+            display,
+        }
+    }
+
+    /// Returns the PEP 440 release version, if known.
+    pub fn version(&self) -> Option<&Version> {
+        self.version.as_ref()
+    }
+
+    /// Returns the full display string, including any build metadata.
+    pub fn display_str(&self) -> &str {
+        &self.display
+    }
+}
+
+impl fmt::Display for ProgramVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.display_str())
     }
 }

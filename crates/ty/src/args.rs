@@ -502,7 +502,7 @@ impl clap::FromArgMatches for ConfigsArg {
             .into_iter()
             .flatten()
             .map(|s| {
-                Options::from_toml_str(s, ValueSource::Cli)
+                Options::from_toml_str(s, ValueSource::Cli, None)
                     .map_err(|err| Error::raw(ErrorKind::InvalidValue, err.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?

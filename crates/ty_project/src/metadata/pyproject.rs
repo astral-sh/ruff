@@ -1,6 +1,10 @@
 use crate::metadata::options::Options;
 use crate::metadata::python_version::SupportedPythonVersion;
+use crate::metadata::required_version::{
+    RequiredVersionError, TomlLayout, required_version_mismatch,
+};
 use pep440_rs::{Version, VersionSpecifiers, release_specifiers_to_ranges};
+use ruff_db::system::ProgramVersion;
 use ruff_python_ast::PythonVersion;
 use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -24,25 +28,21 @@ impl PyProject {
     pub(crate) fn ty(&self) -> Option<&Options> {
         self.tool.as_ref().and_then(|tool| tool.ty.as_ref())
     }
-}
 
-#[derive(Error, Debug)]
-pub enum PyProjectError {
-    #[error(transparent)]
-    TomlSyntax(#[from] toml::de::Error),
-}
-
-impl PyProject {
     pub(crate) fn from_toml_str(
         content: &str,
         source: ValueSource,
+        version: Option<&ProgramVersion>,
     ) -> Result<Self, PyProjectError> {
         let _guard = ValueSourceGuard::new(source, true);
-        Self::deserialize_toml(content)
-    }
-
-    fn deserialize_toml(content: &str) -> Result<Self, PyProjectError> {
-        let mut pyproject: Self = toml::from_str(content).map_err(PyProjectError::TomlSyntax)?;
+        let mut pyproject: Self = toml::from_str(content).map_err(|source| {
+            if let Some(mismatch) = required_version_mismatch(content, version, TomlLayout::ToolTy)
+            {
+                PyProjectError::RequiredVersion { mismatch, source }
+            } else {
+                PyProjectError::TomlSyntax(source)
+            }
+        })?;
         if let Some(tool) = &mut pyproject.tool
             && let Some(ty) = &mut tool.ty
         {
@@ -50,6 +50,20 @@ impl PyProject {
         }
         Ok(pyproject)
     }
+}
+
+#[derive(Error, Debug)]
+pub enum PyProjectError {
+    #[error(transparent)]
+    TomlSyntax(#[from] toml::de::Error),
+    /// The file doesn't parse, and its `[tool.ty]` section requires a different version of ty,
+    /// which is the likely reason why.
+    #[error("{mismatch}")]
+    RequiredVersion {
+        mismatch: RequiredVersionError,
+        #[source]
+        source: toml::de::Error,
+    },
 }
 
 /// PEP 621 project metadata (`project`).
@@ -305,7 +319,45 @@ pub(crate) enum InvalidPackageNameError {
 
 #[cfg(test)]
 mod tests {
-    use super::PackageName;
+    use pep440_rs::Version;
+    use ruff_db::system::ProgramVersion;
+    use ruff_python_trivia::textwrap::dedent;
+    use ruff_ranged_value::ValueSource;
+
+    use super::{PackageName, PyProject, PyProjectError};
+
+    #[test]
+    fn required_version_mismatch_reported_with_parse_error() {
+        let content = dedent(
+            r#"
+            [tool.ty]
+            required-version = "==0.0.5"
+            new-option = true
+            "#,
+        );
+        let parse = |version| PyProject::from_toml_str(&content, ValueSource::Cli, version);
+
+        let older = ProgramVersion::new(Version::new([0, 0, 4]));
+        assert!(matches!(
+            parse(Some(&older)),
+            Err(PyProjectError::RequiredVersion { .. })
+        ));
+
+        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
+        assert!(matches!(
+            parse(Some(&matching)),
+            Err(PyProjectError::TomlSyntax(_))
+        ));
+
+        // A numeric commit hash must never be treated as a release.
+        let build = ProgramVersion::display_only("123456789".to_owned());
+        assert!(matches!(
+            parse(Some(&build)),
+            Err(PyProjectError::TomlSyntax(_))
+        ));
+
+        assert!(matches!(parse(None), Err(PyProjectError::TomlSyntax(_))));
+    }
 
     #[test]
     fn normalize() {

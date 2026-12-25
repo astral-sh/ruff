@@ -1416,6 +1416,7 @@ dependencies = [
  "memchr",
  "path-slash",
  "pathdiff",
+ "pep440_rs",
  "quick-xml",
  "ruff_annotate_snippets",
  "ruff_diagnostics",

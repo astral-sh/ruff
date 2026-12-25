@@ -9,7 +9,7 @@ use ruff_db::files::{File, FilePath, FileRange, system_path_to_file, vendored_pa
 use ruff_db::source::{SourceText, line_index, source_text};
 use ruff_db::system::walk_directory::WalkDirectoryBuilder;
 use ruff_db::system::{
-    DirectoryEntry, MemoryFileSystem, Metadata, System, SystemPath, SystemPathBuf,
+    DirectoryEntry, MemoryFileSystem, Metadata, ProgramVersion, System, SystemPath, SystemPathBuf,
     SystemVirtualPath, WhichError, WhichResult, WritableSystem,
 };
 use ruff_db::vendored::VendoredPath;
@@ -1615,12 +1615,14 @@ impl From<ty_ide::SemanticTokenType> for SemanticTokenKind {
 #[derive(Debug, Clone)]
 struct WasmSystem {
     fs: MemoryFileSystem,
+    program_version: ProgramVersion,
 }
 
 impl WasmSystem {
     fn new(root: &SystemPath) -> Self {
         Self {
             fs: MemoryFileSystem::with_current_directory(root),
+            program_version: ProgramVersion::display_only(VERSION.to_owned()),
         }
     }
 }
@@ -1679,8 +1681,8 @@ impl System for WasmSystem {
         Err(WhichError::CannotFindBinaryPath)
     }
 
-    fn program_version(&self) -> Option<&str> {
-        Some(VERSION)
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        Some(&self.program_version)
     }
 
     fn current_directory(&self) -> &SystemPath {

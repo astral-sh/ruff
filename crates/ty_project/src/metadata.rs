@@ -18,6 +18,7 @@ use crate::metadata::options::{
     ProjectManager, ToProgramSettingsError, ToSettingsError,
 };
 use crate::metadata::pyproject::{Project, PyProject, PyProjectError, ResolveRequiresPythonError};
+use crate::metadata::required_version::RequiredVersion;
 use crate::metadata::settings::Settings;
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{self, UvWorkspace};
@@ -27,6 +28,7 @@ mod configuration_file;
 pub mod options;
 pub mod pyproject;
 pub mod python_version;
+pub mod required_version;
 pub mod settings;
 pub mod value;
 
@@ -268,6 +270,7 @@ impl ProjectMetadata {
             match PyProject::from_toml_str(
                 &pyproject_str,
                 ValueSource::File(Arc::new(pyproject_path.clone())),
+                system.program_version(),
             ) {
                 Ok(pyproject) => Some(pyproject),
                 Err(error) => {
@@ -287,6 +290,7 @@ impl ProjectMetadata {
             let options = match Options::from_toml_str(
                 &ty_str,
                 ValueSource::File(Arc::new(ty_toml_path.clone())),
+                system.program_version(),
             ) {
                 Ok(options) => options,
                 Err(error) => {
@@ -511,6 +515,13 @@ impl ProjectMetadata {
         self.options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
             .find_map(|options| options.environment.as_ref()?.python.as_ref())
             .map(|path| path.absolute(self.root(), system))
+    }
+
+    /// Returns the `required-version` that applies to the project, without resolving the full
+    /// merged options.
+    pub(crate) fn required_version(&self) -> Option<&RangedValue<RequiredVersion>> {
+        self.options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
+            .find_map(|options| options.required_version.as_ref())
     }
 
     /// Loads the lower-precedence options from the user-level configuration file.
@@ -1215,6 +1226,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_environment}'"),
             ValueSource::Cli,
+            None,
         )?);
         let mut db = ProjectDatabase::use_defaults(metadata, system.clone());
         let project = db.project();
@@ -1370,6 +1382,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_link}'"),
             ValueSource::Cli,
+            None,
         )?);
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         let project = db.project();
@@ -1474,6 +1487,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             &format!("[environment]\npython = '{selected_environment}'"),
             ValueSource::Cli,
+            None,
         )?);
         let mut db = ProjectDatabase::fallible(metadata, system)?;
         let project = db.project();
@@ -1510,6 +1524,7 @@ unclosed table, expected `]`
         metadata.set_override_options(Options::from_toml_str(
             "[rules]\nmissing-direct-dependency = 'warn'",
             ValueSource::Cli,
+            None,
         )?);
         let mut db = TestDb::new(metadata);
         let project = db.project();
@@ -1593,6 +1608,7 @@ unclosed table, expected `]`
             python = "/editor-venv"
             "#,
             ValueSource::Editor,
+            None,
         )?);
         project.apply_uv_workspace(&system, workspace)?;
 
@@ -1616,6 +1632,7 @@ unclosed table, expected `]`
             python = "/override-venv"
             "#,
             ValueSource::Cli,
+            None,
         )?);
 
         assert_eq!(

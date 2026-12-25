@@ -50,6 +50,8 @@ pub mod metadata;
 pub mod parallel;
 mod prefetch;
 mod script;
+#[cfg(test)]
+mod test;
 mod uv;
 mod walk;
 pub mod watch;

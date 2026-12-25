@@ -30,6 +30,36 @@ Diagnostic baselines are in preview. The file format may change between ty relea
 
 ---
 
+## `required-version`
+
+Enforce a requirement on the version of ty.
+
+If the version of ty does not meet the requirement at runtime, ty reports an error
+and continues checking the project. By default, `ty check` exits with code 1.
+
+Accepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.
+
+**Default value**: `null`
+
+**Type**: `str`
+
+**Example usage**:
+
+=== "pyproject.toml"
+
+    ```toml
+    [tool.ty]
+    required-version = ">=0.0.1"
+    ```
+
+=== "ty.toml"
+
+    ```toml
+    required-version = ">=0.0.1"
+    ```
+
+---
+
 ## `rules`
 
 Configures the enabled rules and their severity.

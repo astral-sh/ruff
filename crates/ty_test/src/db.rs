@@ -5,8 +5,8 @@ use ruff_db::diagnostic::{Diagnostic, LintName, Severity};
 use ruff_db::files::{File, Files};
 use ruff_db::source::source_text;
 use ruff_db::system::{
-    DbWithWritableSystem, InMemorySystem, OsSystem, System, SystemPath, SystemPathBuf, WhichResult,
-    WritableSystem,
+    DbWithWritableSystem, InMemorySystem, OsSystem, ProgramVersion, System, SystemPath,
+    SystemPathBuf, WhichResult, WritableSystem,
 };
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_notebook::{Notebook, NotebookError};
@@ -573,7 +573,7 @@ impl System for MdtestSystem {
         self.as_system().which(name)
     }
 
-    fn program_version(&self) -> Option<&str> {
+    fn program_version(&self) -> Option<&ProgramVersion> {
         self.as_system().program_version()
     }
 

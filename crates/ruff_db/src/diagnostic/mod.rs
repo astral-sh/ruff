@@ -14,6 +14,7 @@ use self::render::{FullRenderer, Renderer};
 pub use self::stylesheet::{DiagnosticStylesheet, fmt_with_hyperlink};
 use crate::cancellation::CancellationToken;
 use crate::files::File;
+use crate::system::ProgramVersion;
 
 pub mod render;
 mod stylesheet;
@@ -101,7 +102,11 @@ impl Diagnostic {
 
     /// Adds sub diagnostics that tell the user that this is a bug in ty
     /// and asks them to open an issue on GitHub.
-    pub fn add_bug_sub_diagnostics(&mut self, url_encoded_title: &str, version: Option<&str>) {
+    pub fn add_bug_sub_diagnostics(
+        &mut self,
+        url_encoded_title: &str,
+        version: Option<&ProgramVersion>,
+    ) {
         self.sub(SubDiagnostic::new(
             SubDiagnosticSeverity::Info,
             "This indicates a bug in ty.",
@@ -1091,6 +1096,9 @@ pub enum DiagnosticId {
     /// The configured diagnostic baseline is invalid.
     InvalidBaseline,
 
+    /// The running version of ty doesn't satisfy the configured `required-version`.
+    RequiredVersionMismatch,
+
     /// Experimental feature requires preview mode.
     PreviewFeature,
 
@@ -1151,6 +1159,7 @@ impl DiagnosticId {
             DiagnosticId::Unformatted => "unformatted",
             DiagnosticId::InvalidCliOption => "invalid-cli-option",
             DiagnosticId::InvalidBaseline => "invalid-baseline",
+            DiagnosticId::RequiredVersionMismatch => "required-version-mismatch",
             DiagnosticId::PreviewFeature => "preview-feature",
             DiagnosticId::InternalError => "internal-error",
         }

@@ -10,7 +10,7 @@ use lsp_types::{
     ClientCapabilities, InitializeParams, MessageType, Uri, WorkspaceFolders,
     WorkspaceFoldersInitializeParams,
 };
-use ruff_db::system::System;
+use ruff_db::system::{ProgramVersion, System};
 use std::num::NonZeroUsize;
 use std::panic::{PanicHookInfo, RefUnwindSafe};
 use std::sync::Arc;
@@ -102,7 +102,9 @@ impl Server {
         let server_capabilities =
             server_capabilities(position_encoding, resolved_client_capabilities);
 
-        let version = native_system.program_version().unwrap_or("Unknown");
+        let version = native_system
+            .program_version()
+            .map_or("Unknown", ProgramVersion::display_str);
         tracing::info!("Version: {version}");
 
         connection.initialize_finish(

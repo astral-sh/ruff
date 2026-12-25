@@ -12,8 +12,9 @@ use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, UseDef
 use ty_python_semantic::PythonVersionWithSource;
 use ty_python_semantic::dependency::DependencyMetadata;
 
-use crate::metadata::options::{AnalysisOptionsContext, Options, OptionsContext};
+use crate::metadata::options::{AnalysisOptionsContext, OptionDiagnostic, Options, OptionsContext};
 use crate::metadata::pyproject::Tool;
+use crate::metadata::required_version::{TomlLayout, required_version_mismatch};
 use crate::metadata::value::RelativePathBuf;
 use crate::uv::{DependencyMetadataError, UvMetadata, add_uv_setting_info, script_environment};
 use crate::{Db, ProjectMetadata};
@@ -113,11 +114,19 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         metadata.apply_requires_python(file, &mut script_options, &mut diagnostics);
         let options = merge_script_options(project_metadata, &script_options);
 
+        let mut option_diagnostics = inline_options.lint_unmerged(db);
+
+        // Check the merged options, so that e.g. `--config` can override the script's requirement.
+        // The project already reports a mismatch with its own requirement. The script's requirement
+        // can differ even if the script doesn't set one: the script ignores the project's
+        // configuration file, so a user-level requirement can apply to the script only.
+        if options.required_version.as_ref() != project_metadata.required_version() {
+            options.check_required_version(db, &mut option_diagnostics);
+        }
         diagnostics.extend(
-            inline_options
-                .lint_unmerged(db)
-                .into_iter()
-                .map(|diagnostic| diagnostic.to_diagnostic()),
+            option_diagnostics
+                .iter()
+                .map(OptionDiagnostic::to_diagnostic),
         );
 
         // Report diagnostics for other options that need resolving: e.g. invalid globs.
@@ -262,11 +271,18 @@ fn script_metadata(db: &dyn Db, file: File) -> Option<Box<Result<ScriptMetadata,
         Ok(metadata) => metadata,
         Err(error) => {
             let range = tag.source_map().map_toml_span(error.span());
-            return Some(Box::new(Err(invalid_script_metadata_diagnostic(
-                file,
-                error.message(),
-                range,
-            ))));
+            let mut diagnostic = invalid_script_metadata_diagnostic(file, error.message(), range);
+            if let Some(mismatch) = required_version_mismatch(
+                tag.metadata(),
+                db.system().program_version(),
+                TomlLayout::ToolTy,
+            ) {
+                diagnostic.sub(SubDiagnostic::new(
+                    SubDiagnosticSeverity::Info,
+                    mismatch.to_string(),
+                ));
+            }
+            return Some(Box::new(Err(diagnostic)));
         }
     };
 
