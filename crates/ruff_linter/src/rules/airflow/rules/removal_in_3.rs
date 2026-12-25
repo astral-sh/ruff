@@ -12,10 +12,10 @@ use ruff_python_ast::{
     Arguments, Expr, ExprAttribute, ExprCall, ExprContext, ExprName, ExprStringLiteral,
     ExprSubscript, Stmt, StmtClassDef, StmtFunctionDef, name::QualifiedName,
 };
-use ruff_python_semantic::Modules;
-use ruff_python_semantic::ScopeKind;
-use ruff_python_semantic::SemanticModel;
 use ruff_python_semantic::analyze::typing;
+use ruff_python_semantic::{
+    Binding, Modules, ResolvedReference, ScopeId, ScopeKind, SemanticModel,
+};
 use ruff_source_file::LineRanges;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -181,15 +181,135 @@ fn check_function_parameters(checker: &Checker, function_def: &StmtFunctionDef) 
     for param in function_def.parameters.iter_non_variadic() {
         let param_name = param.name();
         if REMOVED_CONTEXT_KEYS.contains(&param_name.as_str()) {
-            checker.report_diagnostic(
-                Airflow3Removal {
-                    deprecated: param_name.to_string(),
-                    replacement: Replacement::None,
-                },
-                param_name.range(),
-            );
+            report_removed_context_key(checker, param_name, param_name.range());
         }
     }
+}
+
+/// AIR301
+///
+/// Wait for all function bodies to be analyzed, since a Dag can use a callable defined
+/// outside it and several operators can share the same callable.
+pub(crate) fn airflow_3_removal_python_callable(
+    checker: &Checker,
+    binding: &Binding,
+    scope_id: ScopeId,
+) {
+    let semantic = checker.semantic();
+    let scope = &semantic.scopes[scope_id];
+    let ScopeKind::Function(function) = scope.kind else {
+        return;
+    };
+    if !function.decorator_list.is_empty() || binding.is_unused() {
+        return;
+    }
+    let Some(kwargs) = function.parameters.last_kwarg() else {
+        return;
+    };
+    let Some(id) = scope.get(&kwargs.name) else {
+        return;
+    };
+    let context = semantic.binding(id);
+    if !context.kind.is_argument() {
+        return;
+    }
+
+    for id in context.references() {
+        let reference = semantic.reference(id);
+        if reference.scope_id() != scope_id {
+            continue;
+        }
+        let Some(key) = context_key_read(semantic, reference) else {
+            continue;
+        };
+        let name = key.value.to_str();
+        if REMOVED_CONTEXT_KEYS.contains(&name)
+            && binding
+                .references()
+                .any(|id| python_operator_uses_context_key(semantic, semantic.reference(id), name))
+        {
+            report_removed_context_key(checker, name, key.range());
+        }
+    }
+}
+
+fn context_key_read<'a>(
+    semantic: &SemanticModel<'a>,
+    reference: &ResolvedReference,
+) -> Option<&'a ExprStringLiteral> {
+    let mut parents = semantic.expressions(reference.expression_id()?).skip(1);
+    match parents.next()? {
+        Expr::Subscript(subscript) if subscript.ctx.is_load() => {
+            subscript.slice.as_string_literal_expr()
+        }
+        Expr::Attribute(attr) if attr.attr.as_str() == "get" => {
+            let call = parents.next()?.as_call_expr()?;
+            if call.func.range() != attr.range() {
+                return None;
+            }
+            call.arguments.find_positional(0)?.as_string_literal_expr()
+        }
+        _ => None,
+    }
+}
+
+fn python_operator_uses_context_key(
+    semantic: &SemanticModel,
+    reference: &ResolvedReference,
+    key: &str,
+) -> bool {
+    let Some(node_id) = reference.expression_id() else {
+        return false;
+    };
+    let Some(Expr::Call(call)) = semantic.expressions(node_id).nth(1) else {
+        return false;
+    };
+    let Some(callable) = call
+        .arguments
+        .find_keyword("python_callable")
+        .and_then(|kw| kw.value.as_name_expr())
+    else {
+        return false;
+    };
+    if callable.range() != reference.range() || semantic.only_binding(callable).is_none() {
+        return false;
+    }
+    let Some(qualified_name) = semantic.resolve_qualified_name(&call.func) else {
+        return false;
+    };
+    if !matches!(
+        qualified_name.segments(),
+        [
+            "airflow",
+            "operators",
+            "python" | "python_operator",
+            "PythonOperator"
+        ] | [
+            "airflow",
+            "providers",
+            "standard",
+            "operators",
+            "python",
+            "PythonOperator"
+        ]
+    ) {
+        return false;
+    }
+
+    // Airflow merges op_kwargs into the context before calling the function.
+    if let Some(kwargs) = call.arguments.find_keyword("op_kwargs") {
+        return match &kwargs.value {
+            Expr::NoneLiteral(_) => true,
+            Expr::Dict(dict) => dict.iter_keys().all(|item| {
+                matches!(item, Some(Expr::StringLiteral(literal)) if literal.value.to_str() != key)
+            }),
+            _ => false,
+        };
+    }
+    call.arguments
+        .keywords
+        .iter()
+        .all(|kw| matches!(kw.arg.as_deref(), Some(arg) if arg != "default_args"))
 }
 
 /// Check whether a removed Airflow argument is passed.
@@ -362,16 +482,20 @@ fn check_deprecated_context_key_value_access(
     false
 }
 
+fn report_removed_context_key(checker: &Checker, key: &str, range: TextRange) {
+    checker.report_diagnostic(
+        Airflow3Removal {
+            deprecated: key.to_string(),
+            replacement: Replacement::None,
+        },
+        range,
+    );
+}
+
 /// Check for deprecated/renamed context key access and report diagnostics.
 fn check_deprecated_context_key(checker: &Checker, key: &str, range: TextRange) {
     if REMOVED_CONTEXT_KEYS.contains(&key) {
-        checker.report_diagnostic(
-            Airflow3Removal {
-                deprecated: key.to_string(),
-                replacement: Replacement::None,
-            },
-            range,
-        );
+        report_removed_context_key(checker, key, range);
         return;
     }
 
