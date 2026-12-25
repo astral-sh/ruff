@@ -298,18 +298,78 @@ fn python_operator_uses_context_key(
 
     // Airflow merges op_kwargs into the context before calling the function.
     if let Some(kwargs) = call.arguments.find_keyword("op_kwargs") {
-        return match &kwargs.value {
-            Expr::NoneLiteral(_) => true,
-            Expr::Dict(dict) => dict.iter_keys().all(|item| {
-                matches!(item, Some(Expr::StringLiteral(literal)) if literal.value.to_str() != key)
-            }),
-            _ => false,
-        };
+        return op_kwargs_omit_key(&kwargs.value, key);
     }
-    call.arguments
-        .keywords
-        .iter()
-        .all(|kw| matches!(kw.arg.as_deref(), Some(arg) if arg != "default_args"))
+    if let Some(uses_context) = default_args_use_context_key(semantic, &call.arguments, key) {
+        return uses_context;
+    }
+
+    // The nearest default_args that sets op_kwargs replaces the entire outer mapping.
+    let contexts = semantic
+        .statements(node_id)
+        .take_while(|stmt| !stmt.is_function_def_stmt())
+        .filter_map(Stmt::as_with_stmt)
+        .flat_map(|stmt| stmt.items.iter().rev())
+        .filter_map(|item| item.context_expr.as_call_expr());
+    for context in contexts {
+        let Some(name) = semantic.resolve_qualified_name(&context.func) else {
+            continue;
+        };
+        match name.segments() {
+            ["airflow", .., "DAG"] => {
+                return default_args_use_context_key(semantic, &context.arguments, key)
+                    .unwrap_or(true);
+            }
+            ["airflow", .., "TaskGroup"]
+                if let Some(uses_context) =
+                    default_args_use_context_key(semantic, &context.arguments, key) =>
+            {
+                return uses_context;
+            }
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Check whether these defaults leave `key` to Airflow. Return `None` to consult outer
+/// defaults and `Some(false)` if the key is supplied or the mapping is unknown.
+fn default_args_use_context_key(
+    semantic: &SemanticModel,
+    arguments: &Arguments,
+    key: &str,
+) -> Option<bool> {
+    if arguments.keywords.iter().any(|kw| kw.arg.is_none()) {
+        return Some(false);
+    }
+    let defaults = &arguments.find_keyword("default_args")?.value;
+    let defaults = match defaults {
+        Expr::Name(name) => semantic
+            .only_binding(name)
+            .and_then(|id| typing::find_binding_value(semantic.binding(id), semantic))
+            .unwrap_or(defaults),
+        _ => defaults,
+    };
+    match defaults {
+        Expr::NoneLiteral(_) => None,
+        Expr::Dict(dict) => dict.iter().rev().find_map(|item| {
+            let Some(Expr::StringLiteral(name)) = &item.key else {
+                return Some(false);
+            };
+            (name.value.to_str() == "op_kwargs").then(|| op_kwargs_omit_key(&item.value, key))
+        }),
+        _ => Some(false),
+    }
+}
+
+fn op_kwargs_omit_key(kwargs: &Expr, key: &str) -> bool {
+    match kwargs {
+        Expr::NoneLiteral(_) => true,
+        Expr::Dict(dict) => dict.iter_keys().all(|item| {
+            matches!(item, Some(Expr::StringLiteral(literal)) if literal.value.to_str() != key)
+        }),
+        _ => false,
+    }
 }
 
 /// Check whether a removed Airflow argument is passed.

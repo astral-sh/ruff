@@ -3335,6 +3335,89 @@ PythonOperator(task_id="unknown", python_callable=run, **options)
 PythonOperator(task_id="defaults", python_callable=run, default_args=defaults)
 ```
 
+## Inherited PythonOperator arguments
+
+Both a Dag and a task group can supply `op_kwargs` through `default_args`. A group that sets
+only `retries` still inherits the Dag's `op_kwargs`.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG, TaskGroup as Group
+
+def run(**context):
+    print(context["execution_date"])
+    print(context.get("prev_ds"))  # error: [airflow3-removal]
+
+defaults = {"op_kwargs": {"execution_date": "today"}}
+
+with DAG("dag_defaults", default_args=defaults):
+    PythonOperator(task_id="direct", python_callable=run)
+    with Group("extract", default_args={"retries": 2}):
+        PythonOperator(task_id="nested", python_callable=run)
+
+with DAG("group_defaults"):
+    with Group("extract", default_args=defaults):
+        PythonOperator(task_id="grouped", python_callable=run)
+```
+
+## PythonOperator override precedence
+
+A nearer `op_kwargs` replaces the entire inherited mapping, including when it is empty.
+
+```py
+from airflow.operators.python import PythonOperator
+from airflow import DAG
+from airflow.utils.task_group import TaskGroup
+
+def grouped(**kw):
+    print(kw["execution_date"])  # error: [airflow3-removal]
+    print(kw["prev_ds"])
+
+def direct(**kw):
+    print(kw["execution_date"])  # error: [airflow3-removal]
+
+with DAG("example", default_args={"op_kwargs": {"execution_date": "today"}}):
+    with TaskGroup("extract", default_args={"op_kwargs": {"prev_ds": "yesterday"}}):
+        PythonOperator(task_id="grouped", python_callable=grouped)
+    PythonOperator(task_id="direct", python_callable=direct, op_kwargs={})
+```
+
+## PythonOperator defaults apply only to the enclosing Dag
+
+Supplying a key in one Dag does not protect a second use of the callable in another Dag.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG
+
+def run(**kw):
+    print(kw["execution_date"])  # error: [airflow3-removal]
+
+with DAG("supplied", default_args={"op_kwargs": {"execution_date": "today"}}):
+    PythonOperator(task_id="first", python_callable=run)
+
+with DAG("missing", default_args={"retries": 2}):
+    PythonOperator(task_id="second", python_callable=run)
+```
+
+## Unknown inherited PythonOperator arguments
+
+An unknown mapping could supply the key.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG
+
+def run(**context):
+    print(context["execution_date"])
+
+with DAG("dynamic", default_args=get_defaults()):
+    PythonOperator(task_id="dynamic", python_callable=run)
+
+with DAG("unpacked", default_args={**options, "retries": 2}):
+    PythonOperator(task_id="unpacked", python_callable=run)
+```
+
 ## PythonOperator callable and parameter bindings
 
 Only reads from the callable's own variadic keyword parameter use the task context.
