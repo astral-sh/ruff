@@ -349,6 +349,7 @@ pub(crate) enum InvalidPackageNameError {
 #[cfg(test)]
 mod tests {
     use ruff_db::system::ProgramVersion;
+    use ruff_python_trivia::textwrap::dedent;
     use ruff_ranged_value::ValueSource;
 
     use super::{PackageName, PyProject, PyProjectError};
@@ -356,9 +357,15 @@ mod tests {
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
         let version = ProgramVersion::new("0.0.4");
-        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
+        let content = dedent(
+            r#"
+            [tool.ty]
+            required-version = ">=0.0.5"
+            new-option = true
+            "#,
+        );
         assert!(matches!(
-            PyProject::from_toml_str(content, ValueSource::Cli, Some(&version)),
+            PyProject::from_toml_str(&content, ValueSource::Cli, Some(&version)),
             Err(PyProjectError::RequiredVersion { .. })
         ));
     }
@@ -366,9 +373,15 @@ mod tests {
     #[test]
     fn parse_error_without_required_version_mismatch() {
         let version = ProgramVersion::new("0.0.5");
-        let content = "[tool.ty]\nrequired-version = \">=0.0.5\"\nnew-option = true\n";
+        let content = dedent(
+            r#"
+            [tool.ty]
+            required-version = ">=0.0.5"
+            new-option = true
+            "#,
+        );
         assert!(matches!(
-            PyProject::from_toml_str(content, ValueSource::Cli, Some(&version)),
+            PyProject::from_toml_str(&content, ValueSource::Cli, Some(&version)),
             Err(PyProjectError::TomlSyntax(_))
         ));
     }

@@ -2890,6 +2890,7 @@ where
 #[cfg(test)]
 mod tests {
     use ruff_db::system::ProgramVersion;
+    use ruff_python_trivia::textwrap::dedent;
     use ruff_ranged_value::ValueSource;
 
     use super::{Options, TyTomlError};
@@ -2897,9 +2898,15 @@ mod tests {
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
         let version = ProgramVersion::new("0.0.4");
-        let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
+        let content = dedent(
+            r#"
+            required-version = ">=0.0.5"
+            [new-section]
+            key = 1
+            "#,
+        );
         assert!(matches!(
-            Options::from_toml_str(content, ValueSource::Cli, Some(&version)),
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&version)),
             Err(TyTomlError::RequiredVersion { .. })
         ));
     }
@@ -2907,9 +2914,15 @@ mod tests {
     #[test]
     fn parse_error_without_required_version_mismatch() {
         let version = ProgramVersion::new("0.0.5");
-        let content = "required-version = \">=0.0.5\"\n[new-section]\nkey = 1\n";
+        let content = dedent(
+            r#"
+            required-version = ">=0.0.5"
+            [new-section]
+            key = 1
+            "#,
+        );
         assert!(matches!(
-            Options::from_toml_str(content, ValueSource::Cli, Some(&version)),
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&version)),
             Err(TyTomlError::TomlSyntax(_))
         ));
     }
@@ -2919,7 +2932,7 @@ mod tests {
         let version = ProgramVersion::new("0.0.5");
         assert!(matches!(
             Options::from_toml_str(
-                "required-version = \"not a version\"",
+                r#"required-version = "not a version""#,
                 ValueSource::Cli,
                 Some(&version)
             ),
