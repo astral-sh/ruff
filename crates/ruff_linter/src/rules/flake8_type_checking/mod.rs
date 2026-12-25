@@ -497,4 +497,62 @@ mod tests {
         );
         assert_diagnostics!(snapshot, diagnostics);
     }
+
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: \"int # comment\" | None = 1\n",
+        "x: (int # comment\n) | None = 1\n";
+        "tc010_single_line_comment"
+    )]
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: (\"int # comment\") | None = 1\n",
+        "x: (int # comment\n) | None = 1\n";
+        "tc010_parenthesized_single_line_comment"
+    )]
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: \"\"\"int |\nstr # comment\"\"\" | None = 1\n",
+        "x: (int |\nstr # comment\n) | None = 1\n";
+        "tc010_multiline_trailing_comment"
+    )]
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: \"\"\"int # comment\n\"\"\" | None = 1\n",
+        "x: (int # comment\n) | None = 1\n";
+        "tc010_multiline_comment_with_newline"
+    )]
+    #[test_case(
+        Rule::QuotedTypeAlias,
+        "from typing import Literal\ntype X = \"Literal['a # b']\"\n",
+        "from typing import Literal\ntype X = Literal['a # b']\n";
+        "tc008_hash_in_literal_string"
+    )]
+    #[test_case(
+        Rule::QuotedTypeAlias,
+        "type X = \"int # comment\" | None\n",
+        "type X = (int # comment\n) | None\n";
+        "tc008_single_line_comment"
+    )]
+    fn unquote_annotation_preserves_comments(rule: Rule, source: &str, expected: &str) {
+        use ruff_diagnostics::Applicability;
+        use ruff_text_size::Ranged;
+
+        let settings = settings::LinterSettings::for_rule(rule)
+            .with_target_version(PythonVersion::PY313)
+            .with_preview_mode();
+        let diagnostics = test_snippet(source, &settings);
+        assert_eq!(diagnostics.len(), 1);
+        let fix = diagnostics[0].fix().expect("expected autofix");
+        assert_eq!(fix.applicability(), Applicability::Safe);
+        assert_eq!(fix.edits().len(), 1);
+        let edit = &fix.edits()[0];
+        let fixed = format!(
+            "{}{}{}",
+            &source[..edit.range().start().to_usize()],
+            edit.content().expect("expected replacement content"),
+            &source[edit.range().end().to_usize()..],
+        );
+        assert_eq!(fixed, expected);
+    }
 }

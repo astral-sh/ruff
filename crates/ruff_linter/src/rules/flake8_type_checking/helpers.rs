@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 use ruff_python_ast::helpers::{map_callable, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::str::Quote;
-use ruff_python_ast::token::parenthesized_range;
+use ruff_python_ast::token::{TokenKind, parenthesized_range};
 use ruff_python_ast::visitor::transformer::{Transformer, walk_expr};
 use ruff_python_ast::{
     self as ast, Decorator, Expr, ExprContext, Operator, PythonVersion, StringLiteralFlags,
@@ -425,7 +425,27 @@ pub(crate) fn unquote_annotation_string(
 ) -> Edit {
     let fix_string = annotation_expr.value.to_string();
 
-    let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
+    let tokens = checker.tokens();
+    let has_comment = tokens
+        .iter()
+        .any(|token| token.kind() == TokenKind::Comment);
+    let ends_with_comment = tokens
+        .iter()
+        .rev()
+        .find(|token| {
+            !matches!(
+                token.kind(),
+                TokenKind::Newline | TokenKind::NonLogicalNewline | TokenKind::EndOfFile
+            )
+        })
+        .is_some_and(|token| token.kind() == TokenKind::Comment);
+    let trailing_newline = if ends_with_comment && !fix_string.ends_with(['\n', '\r']) {
+        checker.stylist().line_ending().as_str()
+    } else {
+        ""
+    };
+
+    let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r') || has_comment)
         && parenthesized_range(
             // Check for parentheses outside the string ("""...""")
             annotation_expr.into(),
@@ -437,11 +457,13 @@ pub(crate) fn unquote_annotation_string(
             // Check for parentheses inside the string """(...)"""
             expr.into(),
             annotation_expr.into(),
-            checker.tokens(),
+            tokens,
         )
         .is_none()
     {
-        format!("({fix_string})")
+        format!("({fix_string}{trailing_newline})")
+    } else if !trailing_newline.is_empty() {
+        format!("{fix_string}{trailing_newline}")
     } else {
         fix_string
     };
