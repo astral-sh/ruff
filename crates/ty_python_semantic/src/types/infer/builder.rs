@@ -78,9 +78,9 @@ use crate::types::diagnostic::{
     INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NON_EXHAUSTIVE_MATCH, NOT_CALLABLE,
-    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL,
-    UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind,
-    add_mismatched_name_fix, autofix_with_notimplementederror,
+    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNREACHABLE_CASE,
+    UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD,
+    UNSUPPORTED_OPERATOR, YieldKind, add_mismatched_name_fix, autofix_with_notimplementederror,
     hint_if_stdlib_attribute_exists_on_other_versions,
     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
@@ -2934,6 +2934,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             self.infer_body(body);
+        }
+
+        if let Some(lint) = self.context.enabled_lint(&UNREACHABLE_CASE)
+            && let Some(mut predicate) = self.index.last_match_pattern(subject)
+        {
+            for case in cases.iter().rev() {
+                if pattern_success_types(db, predicate).has_no_matches()
+                    && let Some(builder) = self.context.report_enabled_lint(lint, &case.pattern)
+                {
+                    let mut diagnostic = builder.into_diagnostic("Case is unreachable");
+                    diagnostic.set_primary_annotation_message(
+                        "This pattern cannot match any remaining value",
+                    );
+                }
+
+                let Some(previous) = predicate.previous_predicate(db) else {
+                    break;
+                };
+                predicate = previous;
+            }
         }
 
         // As a micro-optimization, skip the narrowing query when an unguarded

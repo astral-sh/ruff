@@ -234,10 +234,16 @@ fn all_narrowing_constraints_for_subject_element_pattern<'db>(
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct PatternSuccessTypes<'db> {
     bindings: FrozenMap<ScopedPlaceId, Type<'db>>,
+    matched_subject_ty: Type<'db>,
     missing_binding_ty: Type<'db>,
 }
 
 impl<'db> PatternSuccessTypes<'db> {
+    /// Return whether the complete pattern cannot match its subject.
+    pub(crate) fn has_no_matches(&self) -> bool {
+        self.matched_subject_ty.is_never()
+    }
+
     /// Return the inferred binding type.
     ///
     /// A missing entry is `Never` when the whole pattern cannot match. Otherwise, it is `Unknown`
@@ -255,6 +261,7 @@ impl<'db> PatternSuccessTypes<'db> {
     fn cycle_initial(missing_binding_ty: Type<'db>) -> Self {
         Self {
             bindings: FrozenMap::default(),
+            matched_subject_ty: missing_binding_ty,
             missing_binding_ty,
         }
     }
@@ -266,6 +273,9 @@ impl<'db> PatternSuccessTypes<'db> {
         previous: &Self,
         cycle: &salsa::Cycle,
     ) -> Self {
+        self.matched_subject_ty =
+            self.matched_subject_ty
+                .cycle_normalized(db, env, previous.matched_subject_ty, cycle);
         for (place, ty) in &mut self.bindings {
             *ty = ty.cycle_normalized(db, env, previous.binding_type(*place), cycle);
         }
@@ -510,6 +520,7 @@ pub(crate) fn pattern_success_types<'db>(
             .into_iter()
             .map(|(place, binding)| (place, binding.ty(db, &env)))
             .collect(),
+        matched_subject_ty: result.matched_subject_ty,
         missing_binding_ty: if result.matched_subject_ty.is_never() {
             Type::Never
         } else {
