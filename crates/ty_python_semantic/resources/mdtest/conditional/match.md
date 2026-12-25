@@ -135,7 +135,7 @@ class C: ...
 def _(subject: C):
     y = 1
     match subject:
-        case 2:
+        case 2:  # error: [unreachable-case]
             y = 3
     reveal_type(y)  # revealed: Literal[1]
 ```
@@ -153,7 +153,7 @@ class D: ...
 def _(subject: D):
     y = 1
     match subject:
-        case 2:
+        case 2:  # error: [unreachable-case]
             y = 3
     reveal_type(y)  # revealed: Literal[1]
 ```
@@ -185,11 +185,11 @@ def _(target: FooSub):
     y = 1
 
     match target:
-        case Baz():
+        case Baz():  # error: [unreachable-case]
             y = 2
         case Foo():
             y = 3
-        case Bar():
+        case Bar():  # error: [unreachable-case]
             y = 4
 
     reveal_type(y)  # revealed: Literal[3]
@@ -198,7 +198,7 @@ def _(target: FooSub):
     y = 1
 
     match target:
-        case Baz():
+        case Baz():  # error: [unreachable-case]
             y = 2
         case Bar():
             y = 3
@@ -211,7 +211,7 @@ def _(target: FooSub | str):
     y = 1
 
     match target:
-        case Baz():
+        case Baz():  # error: [unreachable-case]
             y = 2
         case Foo():
             y = 3
@@ -325,7 +325,7 @@ def _(subj: abc.Callable[..., str]) -> None:
     match subj:
         case abc.Callable():
             y = 2
-        case _:
+        case _:  # error: [unreachable-case]
             y = 3
 
     reveal_type(y)  # revealed: Literal[2]
@@ -334,7 +334,7 @@ def _(subj: None) -> None:
     y = 1
 
     match subj:
-        case abc.Callable():
+        case abc.Callable():  # error: [unreachable-case]
             y = 2
 
     reveal_type(y)  # revealed: Literal[1]
@@ -381,7 +381,7 @@ def _(target: Point):
     match target:
         case Point(x, y):  # irrefutable sub-patterns
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(target)
 
 def _(target: Point | Other):
@@ -420,7 +420,7 @@ def _(target: Literal[True, False]):
             y = 2
         case False:
             y = 3
-        case None:
+        case None:  # error: [unreachable-case]
             y = 4
 
     reveal_type(y)  # revealed: Literal[2, 3]
@@ -433,7 +433,7 @@ def _(target: bool):
             y = 2
         case False:
             y = 3
-        case None:
+        case None:  # error: [unreachable-case]
             y = 4
 
     reveal_type(y)  # revealed: Literal[2, 3]
@@ -442,9 +442,9 @@ def _(target: None):
     y = 1
 
     match target:
-        case True:
+        case True:  # error: [unreachable-case]
             y = 2
-        case False:
+        case False:  # error: [unreachable-case]
             y = 3
         case None:
             y = 4
@@ -457,7 +457,7 @@ def _(target: None | Literal[True]):
     match target:
         case True:
             y = 2
-        case False:
+        case False:  # error: [unreachable-case]
             y = 3
         case None:
             y = 4
@@ -473,7 +473,7 @@ def _(target: int):
             y = 2
         case False:
             y = 3
-        case None:
+        case None:  # error: [unreachable-case]
             y = 4
 
     reveal_type(y)  # revealed: Literal[1, 2, 3]
@@ -482,11 +482,11 @@ def _(target: str):
     y = 1
 
     match target:
-        case True:
+        case True:  # error: [unreachable-case]
             y = 2
-        case False:
+        case False:  # error: [unreachable-case]
             y = 3
-        case None:
+        case None:  # error: [unreachable-case]
             y = 4
 
     reveal_type(y)  # revealed: Literal[1]
@@ -570,7 +570,7 @@ def _(target: None):
     match target:
         case None | 3:
             y = 2
-        case "foo" | 4 | True:
+        case "foo" | 4 | True:  # error: [unreachable-case]
             y = 3
 
     reveal_type(y)  # revealed: Literal[2]
@@ -585,7 +585,7 @@ def _(target: int | None | float):
     match target:
         case None | 3:
             y = 2
-        case Baz():
+        case Baz():  # error: [unreachable-case]
             y = 3
 
     reveal_type(y)  # revealed: Literal[1, 2]
@@ -596,7 +596,7 @@ def _(target: None | Foo):
     y = 1
 
     match target:
-        case Baz() | True | False:
+        case Baz() | True | False:  # error: [unreachable-case]
             y = 2
         case int():
             y = 3
@@ -714,7 +714,7 @@ def always_true_guard(value: int | str) -> None:
         # The guard is statically known to be true, so the second case is unreachable.
         case str() if True:
             result = 1
-        case str():
+        case str():  # error: [unreachable-case]
             result = 2
         case _:
             result = 3
@@ -755,7 +755,7 @@ def unreachable_case(value: int | None) -> int:
             return 1
         case _ if missing:
             return 0
-        case None:
+        case None:  # error: [unreachable-case]
             return None  # ok
 ```
 
@@ -828,7 +828,7 @@ def enum_with_always_true_guard(value: Literal[Color.RED, Color.BLUE]) -> None:
         # The guard is statically known to be true, so the second case is unreachable.
         case Color.RED if True:
             result = 1
-        case Color.RED:
+        case Color.RED:  # error: [unreachable-case]
             result = 2
         case _:
             result = 3
@@ -868,7 +868,7 @@ def enum_with_capture_dependent_guard(value: Literal[Color.RED, Color.BLUE]) -> 
         # `red` is always `Color.RED`, so the guard is true and the second case is unreachable.
         case Color.RED as red if red is Color.RED:  # error: [redundant-condition-strict] "always true"
             result = 1
-        case Color.RED:
+        case Color.RED:  # error: [unreachable-case]
             result = 2
         case _:
             result = 3

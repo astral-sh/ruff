@@ -298,7 +298,7 @@ def f(x: Covariant[int]):
     match x:
         case Covariant():
             reveal_type(x)  # revealed: Covariant[int]
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
             assert_never(x)
 ```
@@ -429,7 +429,7 @@ def f(x: Covariant[int]):
     match x:
         case Covariant():
             reveal_type(x)  # revealed: Covariant[int]
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
             assert_never(x)
 ```
@@ -637,14 +637,14 @@ def test_match_capture_in_guard(value: tuple[int]) -> None:
 
 def test_impossible_sequence_capture(value: tuple[str]) -> None:
     match value:
-        case [int() as item]:
+        case [int() as item]:  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 # A pattern only binds names if the complete pattern succeeds. The first element would bind `str`
 # on its own, but the second element makes this pattern impossible.
 def test_later_failure_rejects_earlier_capture(value: tuple[str, str]) -> None:
     match value:
-        case [item, int()]:
+        case [item, int()]:  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 # A nested capture receives the element type from a type variable's bound, rather than the type
@@ -745,7 +745,7 @@ def match_capture_rejects_wrong_tuple_length(
     value: tuple[Literal[1], Literal[2], str],
 ) -> None:
     match value:
-        case [1, item]:
+        case [1, item]:  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
         case [1, 2, item]:
             reveal_type(item)  # revealed: str
@@ -1194,7 +1194,7 @@ class FinalB: ...
 
 def test_match_class_alias_rejects_disjoint_final_class(value: FinalA) -> None:
     match value:
-        case FinalB() as item:
+        case FinalB() as item:  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 ```
 
@@ -1549,7 +1549,7 @@ def test_match_generic_base_capture_preserves_subject_specialization(
 
 def test_match_direct_generic_pattern_preserves_declared_member(value: object) -> None:
     match value:
-        case FinalGenericPatternBox(value=int() as item):
+        case FinalGenericPatternBox(value=int() as item):  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 def test_match_generic_pattern_ignores_typevar_default(value: object) -> None:
@@ -1708,7 +1708,7 @@ def test_match_generic_base_capture_preserves_subject_specialization(
 
 def test_match_direct_generic_pattern_preserves_declared_member(value: object) -> None:
     match value:
-        case FinalGenericPatternBox(value=int() as item):
+        case FinalGenericPatternBox(value=int() as item):  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 def test_match_generic_pattern_ignores_typevar_default(value: object) -> None:
@@ -1905,7 +1905,7 @@ def test_later_class_pattern_failure_rejects_earlier_capture(
     value: ImpossibleClassPattern,
 ) -> None:
     match value:
-        case ImpossibleClassPattern(item, int()):
+        case ImpossibleClassPattern(item, int()):  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 @final
@@ -2019,7 +2019,7 @@ def builtin_positional_pattern_preserves_typevar(value: MatchSelfIntT) -> MatchS
             # revealed: MatchSelfIntT@builtin_positional_pattern_preserves_typevar
             reveal_type(contents)
             return contents
-        case _:
+        case _:  # error: [unreachable-case]
             raise AssertionError
 
 def builtin_positional_pattern_refines_subject_alias(value: bool) -> Literal[True]:
@@ -2075,7 +2075,7 @@ def match_class_capture_intersects_overlapping_member_types(
     value: OverlapMemberA,
 ) -> None:
     match value:
-        case OverlapMemberB(member=item):
+        case OverlapMemberB(member=item):  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 def test_match_class_capture_preserves_compatible_overlapping_member_types(
@@ -2319,7 +2319,7 @@ def test_later_mapping_pattern_failure_rejects_bindings(
     value: Mapping[str, str],
 ) -> None:
     match value:
-        case {"first": item, "second": int(), **rest}:
+        case {"first": item, "second": int(), **rest}:  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
             reveal_type(rest)  # revealed: Never
 ```
@@ -2422,7 +2422,7 @@ def test_match_closed_typed_dict_rejects_non_string_key(
     value: ClosedPayload,
 ) -> None:
     match value:
-        case {1: item}:
+        case {1: item}:  # error: [unreachable-case]
             reveal_type(item)  # revealed: Never
 
 def test_match_closed_typed_dict_rest(value: ClosedIntPayload) -> None:
@@ -3155,7 +3155,7 @@ def mapping_with_any_is_exhaustive(value: Mapping[str, Any] | int) -> None:
             pass
         case int():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 ```
 
@@ -3171,7 +3171,7 @@ def generic_class_with_any_is_exhaustive(value: Box[Any] | int) -> None:
             pass
         case int():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 ```
 
@@ -3200,7 +3200,7 @@ def nested_sequence_pattern_is_exhaustive(
             pass
         case int():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 
 def tuple_with_gradual_element(value: int | tuple[str, list[Any]]) -> None:
@@ -3248,7 +3248,7 @@ def test_match_exact_tuple_sequence_is_exhaustive(value: int | tuple[int, int]) 
             return value
         case (left, right):
             return left + right
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 
 # Matching the element would succeed, but a one-element pattern cannot match a two-element tuple.
@@ -3266,7 +3266,7 @@ def test_match_exact_tuple_element_union_is_exhaustive(x: tuple[int | str]) -> i
             return 42
         case [str()]:
             return 42
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(x)
 
 def test_match_exact_tuple_multiple_negative_constraints(
@@ -4008,7 +4008,7 @@ def _(x: Literal["foo"] | int):
             reveal_type(x)  # revealed: Literal["foo"]
 
     match x:
-        case "bar":
+        case "bar":  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 ```
 
@@ -4187,7 +4187,7 @@ For a known literal-origin string, excluding the same literal makes the value pa
 ```py
 def trusted_value_is_excluded(value: Intersection[LiteralString, Not[Literal["hello"]]]) -> None:
     match value:
-        case "hello":
+        case "hello":  # error: [unreachable-case]
             reveal_type(value)  # revealed: Never
 ```
 
@@ -4222,24 +4222,24 @@ def match_string(value: str):
 
 def test_literal_as_enum(x: Literal["g"]) -> None:
     match x:
-        case Color.RED:
+        case Color.RED:  # error: [unreachable-case]
             assert_never(x)
         case Color.GREEN:
             reveal_type(x)  # revealed: Literal["g"]
-        case Color.BLUE:
+        case Color.BLUE:  # error: [unreachable-case]
             assert_never(x)
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(x)
 
 def test_enum_as_literal(y: Literal[Color.BLUE]) -> None:
     match y:
-        case "r":
+        case "r":  # error: [unreachable-case]
             assert_never(y)
-        case "g":
+        case "g":  # error: [unreachable-case]
             assert_never(y)
         case "b":
             reveal_type(y)  # revealed: Literal[Color.BLUE]
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(y)
 
 class Direction(Enum):
@@ -4634,14 +4634,14 @@ def _(x: A | B | C):
             reveal_type(x)  # revealed: A | B
         case C():
             reveal_type(x)  # revealed: C & ~A & ~B
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 
 def _(x: A | B | C):
     match x:
         case A() | B() | C():
             reveal_type(x)  # revealed: A | B | C
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 
 def _(x: A | B | C):
@@ -4763,7 +4763,7 @@ class Answer(Enum):
             case Answer.NO | Answer.MAYBE:
                 reveal_type(self)  # revealed: Self@is_yes_through_class_member & ~Literal[Answer.YES]
                 return False
-            case _:
+            case _:  # error: [unreachable-case]
                 assert_never(self)  # no error
 
     def is_yes_through_self_member(self) -> bool:
@@ -4774,7 +4774,7 @@ class Answer(Enum):
             case self.NO | self.MAYBE:
                 reveal_type(self)  # revealed: Self@is_yes_through_self_member & ~Literal[Answer.YES]
                 return False
-            case _:
+            case _:  # error: [unreachable-case]
                 assert_never(self)  # no error
 
     @classmethod
@@ -4788,7 +4788,7 @@ class Answer(Enum):
             case cls.NO | cls.MAYBE:
                 reveal_type(answer)  # revealed: Literal[Answer.NO, Answer.MAYBE]
                 return False
-            case _:
+            case _:  # error: [unreachable-case]
                 assert_never(answer)  # no error
 
     def assert_yes(self) -> Self:
@@ -4875,7 +4875,7 @@ def _(x: tuple[Literal["tag1"], A] | tuple[Literal["tag2"], B, C]):
             reveal_type(x)  # revealed: tuple[Literal["tag2"], B, C]
             reveal_type(x[1])  # revealed: B
             reveal_type(x[2])  # revealed: C
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 
 # With int literals
@@ -4885,7 +4885,7 @@ def _(x: tuple[Literal[1], A] | tuple[Literal[2], B]):
             reveal_type(x)  # revealed: tuple[Literal[1], A]
         case 2:
             reveal_type(x)  # revealed: tuple[Literal[2], B]
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 
 # With bytes literals
@@ -4895,7 +4895,7 @@ def _(x: tuple[Literal[b"a"], A] | tuple[Literal[b"b"], B]):
             reveal_type(x)  # revealed: tuple[Literal[b"a"], A]
         case b"b":
             reveal_type(x)  # revealed: tuple[Literal[b"b"], B]
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 
 # Using index 1 instead of 0
@@ -4905,7 +4905,7 @@ def _(x: tuple[A, Literal["tag1"]] | tuple[B, Literal["tag2"]]):
             reveal_type(x)  # revealed: tuple[A, Literal["tag1"]]
         case "tag2":
             reveal_type(x)  # revealed: tuple[B, Literal["tag2"]]
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 ```
 
@@ -4995,7 +4995,7 @@ def _(x: A | B):
         case "b":
             reveal_type(x)  # revealed: B
             reveal_type(x.field_b)  # revealed: str
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 ```
 

@@ -460,11 +460,11 @@ And in `match` statements:
 reveal_type(sys.version_info.minor)  # revealed: Literal[10]
 
 match sys.version_info.minor:
-    case 13:
+    case 13:  # error: [unreachable-case]
         ExceptionGroup
-    case 12:
+    case 12:  # error: [unreachable-case]
         ExceptionGroup
-    case 11:
+    case 11:  # error: [unreachable-case]
         ExceptionGroup
     case _:
         pass

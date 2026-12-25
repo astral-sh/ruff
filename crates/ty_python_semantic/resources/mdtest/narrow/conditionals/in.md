@@ -229,7 +229,7 @@ def _(x: Foo) -> str:
             return "C"
         case "d":
             return "D"
-        case _ as never:
+        case _ as never:  # error: [unreachable-case]
             assert_never(never)
 ```
 

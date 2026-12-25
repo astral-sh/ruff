@@ -4356,7 +4356,7 @@ def color_name(color: Color) -> str:
             return "Green"
         case Color.BLUE:
             return "Blue"
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(color)
 
 def color_name_without_assertion(color: Color) -> str:
@@ -4384,7 +4384,7 @@ def singleton_check(value: Singleton) -> str:
     match value:
         case Singleton.VALUE:
             return "Singleton value"
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 
 class ThreadSubset(IntEnum):
@@ -4398,7 +4398,7 @@ def thread_subset_name(value: Literal[ThreadSubset.WARPGROUP, ThreadSubset.WARP]
             return "Warpgroup"
         case ThreadSubset.WARP:
             return "Warp"
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 
 class CustomEq(Enum):
@@ -4497,7 +4497,7 @@ def color_name(color: Color) -> str:
             return "Green"
         case Color.BLUE:
             return "Blue"
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(color)
 ```
 

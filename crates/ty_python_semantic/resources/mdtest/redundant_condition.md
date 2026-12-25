@@ -1006,13 +1006,13 @@ def catchall(value: object, nonempty: tuple[int, int]):
     match value:
         case _ if nonempty:  # snapshot: redundant-condition
             print("selected")
-        case str():
+        case str():  # error: [unreachable-case]
             pass
-        case int():
+        case int():  # error: [unreachable-case]
             print(
                 "unreachable",
             )
-        case bytes():
+        case bytes():  # error: [unreachable-case]
             print("Also unreachable")
 ```
 
@@ -1023,9 +1023,9 @@ warning[redundant-condition]: A 2-element tuple is always truthy
 3 |           case _ if nonempty:  # snapshot: redundant-condition
   |                     ^^^^^^^^ Inferred type `tuple[int, int]` is always truthy
 4 |               print("selected")
-5 |           case str():
+5 |           case str():  # error: [unreachable-case]
 6 |               pass
-7 | /         case int():
+7 | /         case int():  # error: [unreachable-case]
 8 | |             print(
   | |__________________- This following branch is unreachable
 ```
@@ -1038,7 +1038,7 @@ def capture(value: object, number: int):
     match value:
         case captured if isinstance(number, int):  # snapshot: redundant-condition-strict
             print(captured)
-        case _:
+        case _:  # error: [unreachable-case]
             print("unreachable")
 ```
 
@@ -1049,7 +1049,7 @@ error[redundant-condition-strict]: Condition is always true
 15 |           case captured if isinstance(number, int):  # snapshot: redundant-condition-strict
    |                            ^^^^^^^^^^^^^^^^^^^^^^^ Inferred type is `Literal[True]`
 16 |               print(captured)
-17 | /         case _:
+17 | /         case _:  # error: [unreachable-case]
 18 | |             print("unreachable")
    | |________________________________- This following branch is unreachable
 ```
@@ -5660,7 +5660,7 @@ statement depend on its condition:
 
 ```py
 match sys.platform:
-    case "win32":
+    case "win32":  # error: [unreachable-case]
         marker = ">"
     case _:
         marker = ""

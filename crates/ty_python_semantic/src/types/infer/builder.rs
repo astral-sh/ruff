@@ -2951,8 +2951,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     let unreachable_by_reachability = case
                         .guard
                         .as_deref()
-                        .map(|guard| guard.range())
-                        .or_else(|| case.body.first().map(|statement| statement.range()))
+                        .map(Ranged::range)
+                        .or_else(|| case.body.first().map(Ranged::range))
                         .is_some_and(|range| !self.context.is_range_reachable(range));
                     let pattern_kind = predicate.kind(db);
                     let needs_pattern_analysis = case.pattern.has_bindings()

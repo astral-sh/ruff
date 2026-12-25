@@ -15,7 +15,7 @@ python-version = "3.9"
 
 ```py
 match 2:  # snapshot: invalid-syntax
-    case 1:
+    case 1:  # error: [unreachable-case]
         print("it's one")
 ```
 
@@ -39,6 +39,6 @@ python-version = "3.10"
 
 ```py
 match 2:
-    case 1:
+    case 1:  # error: [unreachable-case]
         print("it's one")
 ```

@@ -49,7 +49,7 @@ def match_exhaustive(x: Literal[0, 1, "a"]):
             pass
         case "a":
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             no_diagnostic_here
 
             assert_never(x)
@@ -233,7 +233,7 @@ def match_exhaustive(x: Color):
             pass
         case Color.BLUE:
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             no_diagnostic_here
 
             assert_never(x)
@@ -244,7 +244,7 @@ def match_exhaustive_2(x: Color):
             pass
         case Color.GREEN | Color.BLUE:
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             no_diagnostic_here
 
             assert_never(x)
@@ -339,7 +339,7 @@ match color:
         pass
     case FallbackColor.BLUE:
         pass
-    case _:
+    case _:  # error: [unreachable-case]
         assert_never(color)
 ```
 
@@ -359,28 +359,28 @@ def match_exhaustive_literal_or_pattern(v: Literal[Color.RED, Color.GREEN, Color
     match v:
         case Color.RED | Color.GREEN | Color.BLUE:
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(v)
 
 def match_exhaustive_literal_or_non_enum_pattern(v: Literal[Color.RED, Color.GREEN, Color.BLUE]) -> None:
     match v:
         case Color.RED | Color.GREEN | Color.BLUE | int():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(v)
 
 def match_exhaustive_literal_grouped_or_pattern(v: Literal[Color.RED, Color.GREEN, Color.BLUE]) -> None:
     match v:
         case (Color.RED | Color.GREEN) | Color.BLUE:
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(v)
 
 def match_exhaustive_literal_or_as_pattern(v: Literal[Color.RED, Color.GREEN]) -> None:
     match v:
         case (Color.RED | Color.GREEN) as selected:
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(v)
 
 def match_overlapping_or_arm_is_reachable(v: Literal[Color.RED, Color.GREEN, Color.BLUE]) -> None:
@@ -492,7 +492,7 @@ def match_exhaustive(x: A | B | C):
             pass
         case C():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             no_diagnostic_here
 
             assert_never(x)
@@ -593,7 +593,7 @@ def match_exhaustive(x: A[D] | B[E] | C[F]):
             pass
         case C():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             no_diagnostic_here
             assert_never(x)
 
@@ -649,7 +649,7 @@ def symbolic(value: Variadic[*Ts]) -> None:
     match value:
         case Variadic():
             reveal_type(value)  # revealed: Variadic[*tuple[*Ts@symbolic]]
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 ```
 
@@ -660,7 +660,7 @@ def empty(value: Variadic[()]) -> None:
     match value:
         case Variadic():
             reveal_type(value)  # revealed: Variadic[()]
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 ```
 
@@ -671,7 +671,7 @@ def nonempty(value: Variadic[int]) -> None:
     match value:
         case Variadic():
             reveal_type(value)  # revealed: Variadic[int]
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(value)
 ```
 
@@ -688,7 +688,7 @@ def as_pattern_exhaustive(subject: int | str):
             pass
         case str() as y:
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             no_diagnostic_here
 
             assert_never(subject)
@@ -803,7 +803,7 @@ Likewise, a case that names the subject's own member doesn't match when `__eq__`
 ```py
 def never_equal(x: Literal[Unmatchable.A]) -> int:
     match x:
-        case Unmatchable.A:
+        case Unmatchable.A:  # error: [unreachable-case]
             return 0
         case _:
             return "unmatched"  # error: [invalid-explicit-return]
@@ -848,7 +848,7 @@ def known_values(x: Literal[Mixed.A]) -> None:
     reveal_type(x == Mixed.C)  # revealed: bool
 
     match x:
-        case Mixed.B:
+        case Mixed.B:  # error: [unreachable-case]
             assert_never(x)
 ```
 
@@ -868,7 +868,7 @@ def f[T: bool](x: T) -> T:
             return x
         case False:
             return x
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
             assert_never(x)
 
@@ -878,7 +878,7 @@ def g[T: Literal["foo", "bar"]](x: T) -> T:
             return x
         case "bar":
             return x
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
             assert_never(x)
 
@@ -897,7 +897,7 @@ def i[T: (int, str)](x: T) -> T:
             pass
         case str():
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(x)
 
     return x
@@ -908,7 +908,7 @@ def eq_narrow_match_constrained[T: (Literal["foo"], Literal["bar"])](x: T) -> T:
             pass
         case "bar":
             pass
-        case _:
+        case _:  # error: [unreachable-case]
             assert_never(x)
 
     return x
