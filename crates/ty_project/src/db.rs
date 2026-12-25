@@ -1052,6 +1052,38 @@ mod tests {
     }
 
     #[test]
+    fn package_configuration_created_after_startup_is_applied() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let package_config = root.join("pkg/ty.toml");
+        let source = root.join("pkg/main.py");
+        fs.write_files_all([
+            (
+                root.join("pyproject.toml"),
+                "[tool.ty.rules]\ninvalid-assignment = 'ignore'\n",
+            ),
+            (source.clone(), "x: int = 's'\n"),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        assert!(db.check().is_empty());
+
+        fs.write_file_all(&package_config, "[rules]\ninvalid-assignment = 'warn'\n")?;
+        db.apply_changes(&[ChangeEvent::Created {
+            path: package_config,
+            kind: CreatedKind::File,
+        }]);
+
+        assert!(
+            db.check()
+                .iter()
+                .any(|diagnostic| diagnostic.id().as_str() == "invalid-assignment")
+        );
+        Ok(())
+    }
+
+    #[test]
     fn force_exclude_respects_globs_for_recreated_files() -> anyhow::Result<()> {
         let system = TestSystem::default();
         let fs = system.memory_file_system().clone();

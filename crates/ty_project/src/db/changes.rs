@@ -145,6 +145,9 @@ impl ProjectDatabase {
         // and created in the same batch, for example when a directory is replaced by a file.
         let mut added_files = Vec::new();
         let mut reload_project = false;
+        // A configuration change may be below the current project root. Preserve its parent as
+        // the rediscovery path so package-local configuration can become active immediately.
+        let mut reload_project_path = None;
         let mut reload_project_files = false;
         let mut refresh_program_settings = false;
         // TODO: This should be removed once the incremental checker is ported
@@ -182,6 +185,7 @@ impl ProjectDatabase {
                 if configuration_paths.is_configuration(path, &project_root) {
                     File::sync_path(self, path);
                     reload_project = true;
+                    reload_project_path = path.parent().map(SystemPath::to_path_buf);
 
                     continue;
                 }
@@ -379,10 +383,12 @@ impl ProjectDatabase {
         if reload_project {
             // The active project root may have been deleted. Start rediscovery from the closest
             // existing ancestor so ty can fall back to an enclosing project.
-            let path = project_root
-                .ancestors()
-                .find(|path| self.system().is_directory(path))
-                .unwrap_or(&project_root);
+            let path = reload_project_path.as_deref().unwrap_or_else(|| {
+                project_root
+                    .ancestors()
+                    .find(|path| self.system().is_directory(path))
+                    .unwrap_or(&project_root)
+            });
             match project
                 .metadata(self)
                 .rediscover(self.system(), path, UvWorkspace::default())
@@ -513,9 +519,12 @@ impl ConfigurationPaths {
         }
 
         self.normal_discovery
-            && path
-                .parent()
-                .is_some_and(|parent| project_root.starts_with(parent))
+            && path.parent().is_some_and(|parent| {
+                // Configuration discovery considers both ancestors and descendants of the
+                // project root. The latter matters when a package-local configuration is
+                // created while the server is running.
+                project_root.starts_with(parent) || parent.starts_with(project_root)
+            })
             && matches!(path.file_name(), Some("ty.toml" | "pyproject.toml"))
     }
 
@@ -531,6 +540,40 @@ impl ConfigurationPaths {
         // Deleting the project root or one of its ancestors can change rediscovery:
         // ty may need to fall back to an enclosing configuration.
         self.normal_discovery && project_root.starts_with(directory)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ConfigurationPaths;
+    use ruff_db::system::SystemPathBuf;
+
+    #[test]
+    fn discovers_configuration_in_project_descendant() {
+        let paths = ConfigurationPaths {
+            normal_discovery: true,
+            extra: Box::default(),
+        };
+        let root = SystemPathBuf::from("/workspace");
+
+        assert!(paths.is_configuration(
+            SystemPathBuf::from("/workspace/pkg/pyproject.toml").as_path(),
+            &root,
+        ));
+    }
+
+    #[test]
+    fn ignores_configuration_outside_project_tree() {
+        let paths = ConfigurationPaths {
+            normal_discovery: true,
+            extra: Box::default(),
+        };
+        let root = SystemPathBuf::from("/workspace");
+
+        assert!(!paths.is_configuration(
+            SystemPathBuf::from("/other/pyproject.toml").as_path(),
+            &root,
+        ));
     }
 }
 
