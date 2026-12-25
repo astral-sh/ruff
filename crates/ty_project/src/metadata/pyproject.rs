@@ -26,50 +26,7 @@ impl PyProject {
     pub(crate) fn ty(&self) -> Option<&Options> {
         self.tool.as_ref().and_then(|tool| tool.ty.as_ref())
     }
-}
 
-#[derive(Error, Debug)]
-pub enum PyProjectError {
-    #[error(transparent)]
-    TomlSyntax(#[from] toml::de::Error),
-    /// The file doesn't parse, and its `[tool.ty]` section requires a different version of ty,
-    /// which is the likely reason why.
-    #[error("{mismatch}")]
-    RequiredVersion {
-        mismatch: RequiredVersionError,
-        #[source]
-        source: toml::de::Error,
-    },
-}
-
-/// The subset of a `pyproject.toml` or a script's inline metadata read when the full parse fails.
-/// See [`RequiredVersionOnly`].
-#[derive(Deserialize)]
-struct PyProjectRequiredVersionOnly {
-    tool: Option<ToolRequiredVersionOnly>,
-}
-
-#[derive(Deserialize)]
-struct ToolRequiredVersionOnly {
-    ty: Option<RequiredVersionOnly>,
-}
-
-/// Checks `version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
-/// inline metadata that doesn't parse as a whole.
-///
-/// Returns `None` if the running release is unknown, the version matches, or
-/// `required-version` is missing or can't be read.
-pub(crate) fn required_version_mismatch(
-    content: &str,
-    version: Option<&ProgramVersion>,
-) -> Option<RequiredVersionError> {
-    let running = version?.version()?;
-    let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
-    let required_version = pyproject.tool?.ty?.required_version?;
-    required_version.check(running).err()
-}
-
-impl PyProject {
     pub(crate) fn from_toml_str(
         content: &str,
         source: ValueSource,
@@ -90,6 +47,47 @@ impl PyProject {
         }
         Ok(pyproject)
     }
+}
+
+#[derive(Error, Debug)]
+pub enum PyProjectError {
+    #[error(transparent)]
+    TomlSyntax(#[from] toml::de::Error),
+    /// The file doesn't parse, and its `[tool.ty]` section requires a different version of ty,
+    /// which is the likely reason why.
+    #[error("{mismatch}")]
+    RequiredVersion {
+        mismatch: RequiredVersionError,
+        #[source]
+        source: toml::de::Error,
+    },
+}
+
+/// Checks `version` against `tool.ty.required-version` in a `pyproject.toml` or a script's
+/// inline metadata that doesn't parse as a whole.
+///
+/// Returns `None` if the running release is unknown, the version matches, or
+/// `required-version` is missing or can't be read.
+pub(crate) fn required_version_mismatch(
+    content: &str,
+    version: Option<&ProgramVersion>,
+) -> Option<RequiredVersionError> {
+    let running = version?.version()?;
+    let pyproject: PyProjectRequiredVersionOnly = toml::from_str(content).ok()?;
+    let required_version = pyproject.tool?.ty?.required_version?;
+    required_version.check(running).err()
+}
+
+/// The subset of a `pyproject.toml` or a script's inline metadata read when the full parse fails.
+/// See [`RequiredVersionOnly`].
+#[derive(Deserialize)]
+struct PyProjectRequiredVersionOnly {
+    tool: Option<ToolRequiredVersionOnly>,
+}
+
+#[derive(Deserialize)]
+struct ToolRequiredVersionOnly {
+    ty: Option<RequiredVersionOnly>,
 }
 
 /// PEP 621 project metadata (`project`).

@@ -151,14 +151,6 @@ pub struct Options {
     pub required_version: Option<RangedValue<RequiredVersion>>,
 }
 
-/// The subset of a `ty.toml` read when the full parse fails, to report a `required-version`
-/// mismatch along with errors caused by options this version of ty doesn't know about.
-#[derive(Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) struct RequiredVersionOnly {
-    pub(crate) required_version: Option<RequiredVersion>,
-}
-
 impl Options {
     /// Translates an explicit uv mode into ty configuration overrides.
     pub fn from_uv_mode(mode: Option<RangedValue<UseUv>>) -> Self {
@@ -2728,6 +2720,14 @@ pub enum TyTomlError {
         #[source]
         source: toml::de::Error,
     },
+}
+
+/// The subset of a `ty.toml` read when the full parse fails, to report a `required-version`
+/// mismatch along with errors caused by options this version of ty doesn't know about.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) struct RequiredVersionOnly {
+    pub(crate) required_version: Option<RequiredVersion>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, get_size2::GetSize)]
