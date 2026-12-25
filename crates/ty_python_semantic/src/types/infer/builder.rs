@@ -6331,7 +6331,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             ))
         };
 
-        let mut wide_matches = Vec::new();
+        let mut wide_matches: Vec<(Type<'db>, Type<'db>)> = Vec::new();
         let mut is_compatible_with_expected_ty = None;
         let mut try_narrow = |target_ty: Type<'db>| {
             // Preserve results that were already inferred directly in a previous round of iteration,
@@ -6433,7 +6433,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 && !is_unrelated_to_target_ty(return_ty)
                 && !return_ty.is_disjoint_from(db, env, target_ty)
             {
-                wide_matches.push(return_ty);
+                wide_matches.push((return_ty, target_ty));
             }
             None
         };
@@ -6478,10 +6478,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             // Inferring a call against multiple members of the declared union can result in the
             // same concrete type for each attempt. As such, we only perform the retry if we
             // discovered new inference evidence from a given narrowing attempt.
-            if wide_matches
-                .into_iter()
-                .any(|ty| !ty.is_redundant_with(db, env, expansion_results))
-            {
+            let is_spurious_wide_evidence = |return_ty: Type<'db>, target_ty: Type<'db>| {
+                if return_ty.has_unspecialized_type_var(db, env) {
+                    return true;
+                }
+                // Union-typed wide matches may expose gradual argument evidence across multiple
+                // members of the declared type. The nominal-instance heuristic below is intended
+                // for recovery types produced by unrelated union members instead.
+                if return_ty.is_union() {
+                    return false;
+                }
+                return_ty.is_assignable_to(db, env, expansion_results)
+                    && !return_ty.is_assignable_to(db, env, target_ty)
+                    && !return_ty.is_subtype_of(db, env, expansion_results)
+            };
+            if wide_matches.into_iter().any(|(return_ty, target_ty)| {
+                !is_spurious_wide_evidence(return_ty, target_ty)
+                    && !return_ty.is_redundant_with(db, env, expansion_results)
+            }) {
                 eligible_union.or(call_expression_tcx.expected_type())
             } else {
                 None
