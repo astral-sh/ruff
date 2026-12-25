@@ -1,5 +1,4 @@
 //! Code for representing Ruff's release version number.
-use anyhow::Context;
 use ruff_db::system::ProgramVersion;
 use serde::Serialize;
 use std::fmt;
@@ -41,15 +40,13 @@ impl fmt::Display for VersionInfo {
     }
 }
 
-impl TryFrom<VersionInfo> for ProgramVersion {
-    type Error = anyhow::Error;
-
-    fn try_from(info: VersionInfo) -> Result<Self, Self::Error> {
-        let version = info
-            .version
-            .parse()
-            .with_context(|| format!("Invalid Ruff release version `{}`", info.version))?;
-        Ok(Self::with_display(version, info.to_string()))
+impl From<VersionInfo> for ProgramVersion {
+    fn from(info: VersionInfo) -> Self {
+        let display = info.to_string();
+        match info.version.parse() {
+            Ok(version) => Self::with_display(version, display),
+            Err(_) => Self::display_only(display),
+        }
     }
 }
 
