@@ -14,6 +14,14 @@ use ty_combine::Combine;
 // `RequiredVersion` in `crates/ruff_linter/src/settings/types.rs`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, get_size2::GetSize)]
 #[serde(try_from = "String")]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(
+        with = "String",
+        description = "A PEP 440 version specifier, e.g. `>=0.0.1` or `==0.0.1`."
+    )
+)]
 pub struct RequiredVersion(
     // VersionSpecifiers does not expose its heap allocation.
     #[get_size(ignore)] VersionSpecifiers,
@@ -63,20 +71,6 @@ impl fmt::Display for RequiredVersion {
 
 impl Combine for RequiredVersion {
     fn combine_with(&mut self, _other: Self) {}
-}
-
-#[cfg(feature = "schemars")]
-impl schemars::JsonSchema for RequiredVersion {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("RequiredVersion")
-    }
-
-    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "string",
-            "description": "A PEP 440 version specifier, e.g. `>=0.0.1` or `==0.0.1`."
-        })
-    }
 }
 
 /// The running version of ty doesn't satisfy the project's `required-version`.
