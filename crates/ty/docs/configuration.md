@@ -32,14 +32,12 @@ Diagnostic baselines are in preview. The file format may change between ty relea
 
 ## `required-version`
 
-The versions of ty this project supports. If the running version of ty doesn't match,
-ty still checks the project with the configured settings, but reports an error, so that
-`ty check` fails.
+Enforce a requirement on the version of ty.
 
-Use it to keep ty consistent across environments, e.g. local installs, pre-commit and CI.
+If the version of ty does not meet the requirement at runtime, ty reports an error
+and continues checking the project. By default, `ty check` exits with code 1.
 
 Accepts a [PEP 440](https://peps.python.org/pep-0440/) specifier, like `==0.0.1` or `>=0.0.1`.
-A bare version such as `0.0.1` is treated as `==0.0.1`.
 
 **Default value**: `null`
 
