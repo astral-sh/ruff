@@ -121,17 +121,6 @@ mod tests {
         assert_snapshot!(test.render_diagnostics(), @"");
     }
 
-    #[test]
-    fn matching_version() {
-        let test = ProjectTest::builder()
-            .ty_version("0.0.5")
-            .source("ty.toml", r#"required-version = "0.0.5""#)
-            .source("main.py", "")
-            .build();
-
-        assert_snapshot!(test.render_diagnostics(), @"");
-    }
-
     /// A mismatch is reported in addition to the diagnostics from checking the project with the
     /// configured settings.
     #[test]

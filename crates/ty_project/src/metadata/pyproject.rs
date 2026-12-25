@@ -352,25 +352,6 @@ mod tests {
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
-        let version = ProgramVersion::new(Version::new([0, 0, 4]));
-        let content = dedent(
-            r#"
-            [tool.ty]
-            required-version = ">=0.0.5"
-            new-option = true
-            "#,
-        );
-        assert!(matches!(
-            PyProject::from_toml_str(&content, ValueSource::Cli, Some(&version)),
-            Err(PyProjectError::RequiredVersion { .. })
-        ));
-    }
-
-    #[test]
-    fn parse_error_without_required_version_mismatch() {
-        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
-        // A numeric commit hash must never be treated as a release.
-        let build = ProgramVersion::display_only("123456789".to_owned());
         let content = dedent(
             r#"
             [tool.ty]
@@ -378,6 +359,16 @@ mod tests {
             new-option = true
             "#,
         );
+
+        let older = ProgramVersion::new(Version::new([0, 0, 4]));
+        assert!(matches!(
+            PyProject::from_toml_str(&content, ValueSource::Cli, Some(&older)),
+            Err(PyProjectError::RequiredVersion { .. })
+        ));
+
+        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
+        // A numeric commit hash must never be treated as a release.
+        let build = ProgramVersion::display_only("123456789".to_owned());
         for version in [Some(&matching), Some(&build), None] {
             assert!(matches!(
                 PyProject::from_toml_str(&content, ValueSource::Cli, version),

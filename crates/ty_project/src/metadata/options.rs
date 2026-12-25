@@ -2902,10 +2902,6 @@ mod tests {
 
     #[test]
     fn required_version_mismatch_reported_with_parse_error() {
-        let version = ProgramVersion::with_display(
-            Version::new([0, 0, 4]),
-            "0.0.4+3 (abc1234 2026-01-01)".to_owned(),
-        );
         let content = dedent(
             r#"
             required-version = ">=0.0.5"
@@ -2913,8 +2909,13 @@ mod tests {
             key = 1
             "#,
         );
+
+        let older = ProgramVersion::with_display(
+            Version::new([0, 0, 4]),
+            "0.0.4+3 (abc1234 2026-01-01)".to_owned(),
+        );
         let Err(TyTomlError::RequiredVersion { mismatch, .. }) =
-            Options::from_toml_str(&content, ValueSource::Cli, Some(&version))
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&older))
         else {
             panic!("expected a version mismatch");
         };
@@ -2922,20 +2923,10 @@ mod tests {
             mismatch.to_string(),
             "Required ty version `>=0.0.5` does not match the running version `0.0.4`"
         );
-    }
 
-    #[test]
-    fn parse_error_without_required_version_mismatch() {
-        let version = ProgramVersion::new(Version::new([0, 0, 5]));
-        let content = dedent(
-            r#"
-            required-version = ">=0.0.5"
-            [new-section]
-            key = 1
-            "#,
-        );
+        let matching = ProgramVersion::new(Version::new([0, 0, 5]));
         assert!(matches!(
-            Options::from_toml_str(&content, ValueSource::Cli, Some(&version)),
+            Options::from_toml_str(&content, ValueSource::Cli, Some(&matching)),
             Err(TyTomlError::TomlSyntax(_))
         ));
     }
