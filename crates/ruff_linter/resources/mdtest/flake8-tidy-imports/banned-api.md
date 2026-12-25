@@ -135,3 +135,88 @@ error[TID251]: `.dict.fromkeys` is banned: Use a dict comprehension instead.
 ```py
 builtins.dict.fromkeys([])
 ```
+
+## Banned methods on annotated receivers
+
+In preview mode, a banned method is also reported when it is called on a value whose type is
+known from a type annotation, whether the annotation is on a parameter or on an assignment.
+`Annotated` wrappers are unwrapped. The class-level call is reported with or without preview.
+
+### Preview enabled
+
+```toml
+target-version = "py315"
+lint.select = ["TID251"]
+lint.preview = true
+
+[lint.flake8-tidy-imports.banned-api]
+"pathlib.Path.unlink".msg = "Use the project cleanup helper."
+"pytest.MonkeyPatch.setattr".msg = "Avoid patching attributes in tests."
+```
+
+```py
+from pathlib import Path
+from typing import Annotated
+
+import pytest
+
+
+def remove(path: Path) -> None:
+    path.unlink()  # error: [banned-api] "`pathlib.Path.unlink` is banned: Use the project cleanup helper."
+    Path.unlink(path)  # error: [banned-api] "`pathlib.Path.unlink` is banned: Use the project cleanup helper."
+
+
+def test_example(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("os.getcwd", lambda: "/")  # error: [banned-api] "`pytest.MonkeyPatch.setattr` is banned: Avoid patching attributes in tests."
+    pytest.MonkeyPatch.setattr(monkeypatch, "os.getcwd", lambda: "/")  # error: [banned-api] "`pytest.MonkeyPatch.setattr` is banned: Avoid patching attributes in tests."
+
+
+def remove_annotated(path: Annotated[Path, "meta"]) -> None:
+    path.unlink()  # error: [banned-api] "`pathlib.Path.unlink` is banned: Use the project cleanup helper."
+
+
+def remove_assigned() -> None:
+    target: Path = Path("file.txt")
+    target.unlink()  # error: [banned-api] "`pathlib.Path.unlink` is banned: Use the project cleanup helper."
+```
+
+Receivers without an annotation, receivers annotated with an unrelated type, and non-banned
+methods on annotated receivers are not reported.
+
+```py
+from pathlib import Path
+
+
+def remove_unannotated(path) -> None:
+    path.unlink()
+
+
+def remove_other(path: str) -> None:
+    path.unlink()
+
+
+def read(path: Path) -> None:
+    path.read_text()
+```
+
+### Preview disabled
+
+Without preview, only the class-level call is reported; calls on annotated receivers are not.
+
+```toml
+target-version = "py315"
+lint.select = ["TID251"]
+lint.preview = false
+
+[lint.flake8-tidy-imports.banned-api]
+"pathlib.Path.unlink".msg = "Use the project cleanup helper."
+```
+
+```py
+from pathlib import Path
+
+
+def remove(path: Path) -> None:
+    path.unlink()
+    Path.unlink(path)  # error: [banned-api] "`pathlib.Path.unlink` is banned: Use the project cleanup helper."
+```
