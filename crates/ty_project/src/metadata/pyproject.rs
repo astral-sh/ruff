@@ -335,22 +335,28 @@ mod tests {
             new-option = true
             "#,
         );
+        let parse = |version| PyProject::from_toml_str(&content, ValueSource::Cli, version);
 
         let older = ProgramVersion::new(Version::new([0, 0, 4]));
         assert!(matches!(
-            PyProject::from_toml_str(&content, ValueSource::Cli, Some(&older)),
+            parse(Some(&older)),
             Err(PyProjectError::RequiredVersion { .. })
         ));
 
         let matching = ProgramVersion::new(Version::new([0, 0, 5]));
+        assert!(matches!(
+            parse(Some(&matching)),
+            Err(PyProjectError::TomlSyntax(_))
+        ));
+
         // A numeric commit hash must never be treated as a release.
         let build = ProgramVersion::display_only("123456789".to_owned());
-        for version in [Some(&matching), Some(&build), None] {
-            assert!(matches!(
-                PyProject::from_toml_str(&content, ValueSource::Cli, version),
-                Err(PyProjectError::TomlSyntax(_))
-            ));
-        }
+        assert!(matches!(
+            parse(Some(&build)),
+            Err(PyProjectError::TomlSyntax(_))
+        ));
+
+        assert!(matches!(parse(None), Err(PyProjectError::TomlSyntax(_))));
     }
 
     #[test]

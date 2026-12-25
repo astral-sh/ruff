@@ -101,6 +101,7 @@ pub(crate) fn version() -> VersionInfo {
 mod tests {
     use insta::{assert_json_snapshot, assert_snapshot};
     use ruff_db::system::ProgramVersion;
+    use test_case::test_case;
 
     use super::{CommitInfo, VersionInfo};
 
@@ -146,16 +147,16 @@ mod tests {
         assert_snapshot!(version, @"0.0.0+24 (53b0f5d92 2023-10-19)");
     }
 
-    #[test]
-    fn unknown_release() {
-        for label in ["unknown", "ruff/v0.0.0", "nightly"] {
-            let version = ProgramVersion::from(VersionInfo {
-                version: label.to_owned(),
-                commit_info: None,
-            });
-            assert!(version.version().is_none());
-            assert_eq!(version.display_str(), label);
-        }
+    #[test_case("unknown")]
+    #[test_case("ruff/v0.0.0")]
+    #[test_case("nightly")]
+    fn unknown_release(label: &str) {
+        let version = ProgramVersion::from(VersionInfo {
+            version: label.to_owned(),
+            commit_info: None,
+        });
+        assert!(version.version().is_none());
+        assert_eq!(version.display_str(), label);
     }
 
     #[test]
