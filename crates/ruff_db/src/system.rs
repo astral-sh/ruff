@@ -406,8 +406,8 @@ impl fmt::Display for WhichError {
 pub enum ProgramVersion {
     /// A known release, optionally with a more specific build identifier.
     Release {
-        /// The release used for version checks. Must be a valid PEP 440 version
-        /// without a build's commit count, hash, or date.
+        /// The PEP 440 version of the release this build is based on,
+        /// without the build's commit count, hash, or date.
         version: String,
         /// The full text to display instead of the release number, if available.
         display: Option<String>,
@@ -417,7 +417,7 @@ pub enum ProgramVersion {
 }
 
 impl ProgramVersion {
-    /// Uses the same PEP 440 version for comparisons and display.
+    /// Creates a program version that displays the PEP 440 release version verbatim.
     pub fn new(version: impl Into<String>) -> Self {
         Self::Release {
             version: version.into(),
@@ -425,10 +425,13 @@ impl ProgramVersion {
         }
     }
 
-    /// Compares the PEP 440 release `version` and displays `display` verbatim.
+    /// Creates a program version with a custom display string.
     ///
-    /// For example, a build that displays `1.5.0+3 (abc1234 2026-01-01)`
-    /// should pass `1.5.0` as its version. The display text is never parsed.
+    /// `version` must be a valid PEP 440 version. [`fmt::Display`] writes `display`
+    /// verbatim, including any additional build information.
+    ///
+    /// For example, a development build of `1.5.0` might display
+    /// `1.5.0+3 (abc1234 2026-01-01)`.
     pub fn with_display(version: impl Into<String>, display: String) -> Self {
         Self::Release {
             version: version.into(),
@@ -436,7 +439,7 @@ impl ProgramVersion {
         }
     }
 
-    /// Returns the PEP 440 release to compare against version requirements, if known.
+    /// Returns the PEP 440 release version, if known.
     pub fn version(&self) -> Option<&str> {
         match self {
             Self::Release { version, .. } => Some(version),
