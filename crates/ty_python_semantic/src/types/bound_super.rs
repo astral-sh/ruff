@@ -934,6 +934,22 @@ impl<'db> BoundSuperType<'db> {
         Ok(Self::build_from_owner(db, pivot_class, owner))
     }
 
+    /// Returns the classes searched by `super(pivot, owner).name`, in MRO order.
+    ///
+    /// Returns `None` when the owner or the pivot isn't a known class (for example, when a
+    /// class has an `Any` base), since the MRO can't be determined.
+    pub(crate) fn mro_after_pivot(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<impl Iterator<Item = ClassBase<'db>>> {
+        let SuperOwnerKind::Resolved(owner) = self.owner(db) else {
+            return None;
+        };
+        self.pivot_class(db).into_class()?;
+        Some(self.skip_until_after_pivot(db, env, owner.lookup_anchor.iter_mro(db)))
+    }
+
     /// Skips elements in the MRO up to and including the pivot class.
     ///
     /// If the pivot class is a dynamic type, its MRO can't be determined,
