@@ -277,6 +277,9 @@ pub enum KnownModule {
     #[strum(serialize = "struct", serialize = "_struct")]
     Struct,
     // Third-party modules
+    /// `annotated_doc.main`
+    #[strum(serialize = "annotated_doc.main")]
+    AnnotatedDocMain,
     Attr,
     Attrs,
     #[strum(serialize = "django.db.models.base")]
@@ -360,6 +363,7 @@ impl KnownModule {
             Self::Templatelib => "string.templatelib",
             Self::Numbers => "numbers",
             Self::Struct => "struct",
+            Self::AnnotatedDocMain => "annotated_doc.main",
             Self::Attr => "attr",
             Self::Attrs => "attrs",
             Self::DjangoDbModelsBase => "django.db.models.base",
@@ -406,7 +410,8 @@ impl KnownModule {
     /// Return `true` if this module is provided by a supported third-party package.
     pub const fn is_third_party(self) -> bool {
         match self {
-            Self::Attr
+            Self::AnnotatedDocMain
+            | Self::Attr
             | Self::Attrs
             | Self::DjangoDbModelsBase
             | Self::DjangoDbModelsFields

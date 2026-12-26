@@ -181,6 +181,8 @@ impl InstanceDictionary {
             | KnownClass::TyExtensionsIterable
             | KnownClass::TyExtensionsIterator
             | KnownClass::UnittestTestCase
+            | KnownClass::AnnotatedDoc
+            | KnownClass::ExtensionsDoc
             | KnownClass::DjangoModel
             | KnownClass::DjangoField
             | KnownClass::DjangoDateField
