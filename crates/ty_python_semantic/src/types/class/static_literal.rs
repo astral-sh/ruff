@@ -2163,18 +2163,45 @@ impl<'db> StaticClassLiteral<'db> {
                         //
                         // We union parameter types across overloads of a single callable, intersect
                         // callable bindings inside an intersection element, and union outer elements.
+                        //
+                        // The descriptor is the receiver of this implicit `__set__` call, so a
+                        // method type variable that the `self` annotation determines is
+                        // specialized for it first, as for an explicit attribute assignment.
+                        // Otherwise `value: list[T]` in
+                        // `def __set__[T](self: Wrapper[Inner[T]], instance, value: list[T])`
+                        // would leave `T` unsolved in the synthesized parameter.
+                        let descriptor_ty = field_ty;
                         field_ty = dunder_set.bindings(db, env).map_types(db, env, |binding| {
                             let mut value_types = UnionBuilder::new(db, env);
                             let mut has_value_type = false;
                             for overload in binding {
-                                if let Some(value_param) =
-                                    overload.signature.parameters().get_positional(2)
+                                let specialized = if overload
+                                    .signature
+                                    .has_receiver_determined_method_typevar(db, env)
                                 {
-                                    value_types = value_types.add(value_param.annotated_type());
-                                    has_value_type = true;
-                                } else if overload.signature.parameters().is_gradual() {
-                                    value_types = value_types.add(Type::unknown());
-                                    has_value_type = true;
+                                    overload.signature.specialize_for_bound_receiver(
+                                        db,
+                                        env,
+                                        descriptor_ty,
+                                        descriptor_ty,
+                                    )
+                                } else {
+                                    None
+                                };
+                                let signatures = specialized.as_ref().map_or_else(
+                                    || std::slice::from_ref(&overload.signature),
+                                    |specialized| specialized.overloads.as_slice(),
+                                );
+                                for signature in signatures {
+                                    if let Some(value_param) =
+                                        signature.parameters().get_positional(2)
+                                    {
+                                        value_types = value_types.add(value_param.annotated_type());
+                                        has_value_type = true;
+                                    } else if signature.parameters().is_gradual() {
+                                        value_types = value_types.add(Type::unknown());
+                                        has_value_type = true;
+                                    }
                                 }
                             }
                             has_value_type.then(|| value_types.build())
