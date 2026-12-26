@@ -243,7 +243,7 @@ struct SpecializationFlowVisitor<'db> {
     env: ProgramEnvironment<'db>,
     visited_types: TypeCollector<'db>,
     edges: RefCell<Vec<FlowEdge<'db>>>,
-    referenced_definitions: RefCell<Vec<RecursiveDefinition<'db>>>,
+    references: RefCell<Vec<DefinitionUse<'db>>>,
     inconclusive: Cell<bool>,
 }
 
@@ -347,6 +347,10 @@ impl<'db> RecursiveDefinition<'db> {
     }
 
     fn may_have_unbounded_specialization(self, db: &'db dyn Db) -> bool {
+        if let Self::TypeAlias(alias) = self {
+            return alias.specialization_flow(db).may_grow;
+        }
+
         #[salsa::tracked(
             returns(copy),
             cycle_initial=|_, _, _, _, ()| true,
@@ -377,7 +381,16 @@ impl<'db> DefinitionUse<'db> {
 
 impl<'db> SpecializationFlowGraph<'db> {
     fn build(db: &'db dyn Db, root: RecursiveDefinition<'db>) -> Self {
+        Self::build_with_recursive_references(db, root, |_| {})
+    }
+
+    fn build_with_recursive_references(
+        db: &'db dyn Db,
+        root: RecursiveDefinition<'db>,
+        mut on_recursive_reference: impl FnMut(Option<Specialization<'db>>),
+    ) -> Self {
         let mut graph = Self::default();
+        let root_definition = root.definition(db);
         let mut pending = vec![root];
         let mut visited = FxHashSet::default();
 
@@ -393,17 +406,21 @@ impl<'db> SpecializationFlowGraph<'db> {
             if !visitor.visit_definition_body(db, source) {
                 graph.inconclusive = true;
             }
-            let (edges, referenced_definitions, inconclusive) = visitor.finish();
+            let (edges, references, inconclusive) = visitor.finish();
             graph.edges.extend(edges);
             if inconclusive {
                 graph.inconclusive_definitions.insert(source_definition);
             }
-            graph.definition_edges.extend(
-                referenced_definitions
-                    .iter()
-                    .map(|target| (source_definition, target.definition(db))),
-            );
-            pending.extend(referenced_definitions);
+            for reference in references {
+                let target_definition = reference.target.definition(db);
+                graph
+                    .definition_edges
+                    .push((source_definition, target_definition));
+                if target_definition == root_definition {
+                    on_recursive_reference(reference.specialization);
+                }
+                pending.push(reference.target);
+            }
         }
         graph
     }
@@ -534,10 +551,6 @@ impl<'db> SpecializationFlowGraph<'db> {
             .is_disjoint(&definitions_reaching_target)
     }
 
-    fn definition_reaches(&self, from: Definition<'db>, to: Definition<'db>) -> bool {
-        self.definitions_reaching(to).contains(&from)
-    }
-
     fn definitions_reaching(&self, target: Definition<'db>) -> FxHashSet<Definition<'db>> {
         let mut incoming = FxHashMap::<Definition, SmallVec<[Definition; 2]>>::default();
         for &(source, target) in &self.definition_edges {
@@ -571,15 +584,15 @@ impl<'db> SpecializationFlowVisitor<'db> {
             env: ProgramEnvironment::from_definition(source.definition(db)),
             visited_types: TypeCollector::default(),
             edges: RefCell::default(),
-            referenced_definitions: RefCell::default(),
+            references: RefCell::default(),
             inconclusive: Cell::default(),
         })
     }
 
-    fn finish(self) -> (Vec<FlowEdge<'db>>, Vec<RecursiveDefinition<'db>>, bool) {
+    fn finish(self) -> (Vec<FlowEdge<'db>>, Vec<DefinitionUse<'db>>, bool) {
         (
             self.edges.into_inner(),
-            self.referenced_definitions.into_inner(),
+            self.references.into_inner(),
             self.inconclusive.get(),
         )
     }
@@ -614,9 +627,7 @@ impl<'db> SpecializationFlowVisitor<'db> {
     }
 
     fn record_reference(&self, db: &'db dyn Db, reference: DefinitionUse<'db>) {
-        self.referenced_definitions
-            .borrow_mut()
-            .push(reference.target);
+        self.references.borrow_mut().push(reference);
 
         let Some(target_context) = reference.target.generic_context(db) else {
             if reference.specialization.is_some() {
@@ -782,13 +793,95 @@ impl<'db> TypeVisitor<'db> for SourceParameterCollector<'_, 'db> {
     }
 }
 
+/// Both cycle detection and free-variable collection inspect the same alias definition graph.
+#[derive(Clone, Debug, Eq, PartialEq, salsa::SalsaValue, get_size2::GetSize)]
+struct AliasSpecializationFlow<'db> {
+    may_grow: bool,
+    recursive_arguments: Box<[Option<Specialization<'db>>]>,
+}
+
 impl<'db> TypeAliasType<'db> {
+    fn specialization_flow(self, db: &'db dyn Db) -> &'db AliasSpecializationFlow<'db> {
+        #[salsa::tracked(
+            returns(ref),
+            // Until the graph is known, assume a growing reference with unknown arguments.
+            cycle_initial=|_, _, _, _, ()| AliasSpecializationFlow {
+                may_grow: true,
+                recursive_arguments: Box::new([None]),
+            },
+            heap_size=ruff_memory_usage::heap_size,
+        )]
+        fn collect<'db>(
+            db: &'db dyn Db,
+            origin: TypeAliasType<'db>,
+            (): (),
+        ) -> AliasSpecializationFlow<'db> {
+            let root = RecursiveDefinition::TypeAlias(origin);
+            let mut references = Vec::new();
+            let graph =
+                SpecializationFlowGraph::build_with_recursive_references(db, root, |arguments| {
+                    references.push(arguments);
+                });
+            AliasSpecializationFlow {
+                may_grow: graph.root_may_have_unbounded_specialization(db, root),
+                recursive_arguments: references.into_boxed_slice(),
+            }
+        }
+
+        collect(db, self.unspecialized(db), ())
+    }
+
+    /// The arguments of each reference that leads back to this alias.
+    pub(super) fn recursive_specializations(
+        self,
+        db: &'db dyn Db,
+    ) -> &'db [Option<Specialization<'db>>] {
+        &self.specialization_flow(db).recursive_arguments
+    }
+
+    /// A long chain of forwarded parameters can exhaust Salsa's iteration limit if we
+    /// discover just one parameter per iteration. For wide aliases, conservatively include
+    /// every parameter that can flow into a used slot along any path in the definition graph.
+    pub(super) fn include_forwarded_parameters(
+        self,
+        db: &'db dyn Db,
+        context: GenericContext<'db>,
+        used: &mut SmallVec<[usize; 4]>,
+    ) {
+        if used.is_empty() || context.len(db) <= Self::MAX_RECURSIVE_STEPS {
+            return;
+        }
+
+        let root = RecursiveDefinition::TypeAlias(self.unspecialized(db));
+        let graph = SpecializationFlowGraph::build(db, root);
+        let mut incoming = FxHashMap::<_, SmallVec<[_; 2]>>::default();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "the caller sorts the resulting indices"
+        )]
+        for edge in graph.edges {
+            incoming.entry(edge.to).or_default().push(edge.from);
+        }
+        let parameters = context.variables(db).collect::<Vec<_>>();
+        let mut pending = used
+            .iter()
+            .map(|&i| parameters[i].identity(db).binder())
+            .collect::<Vec<_>>();
+        while let Some(parameter) = pending.pop() {
+            if let Some(sources) = incoming.remove(&parameter) {
+                used.extend(
+                    sources
+                        .iter()
+                        .filter_map(|&id| context.variable_index(db, id)),
+                );
+                pending.extend(sources);
+            }
+        }
+    }
+
     /// Returns whether this alias can refer back to its own definition.
     pub(crate) fn is_recursive(self, db: &'db dyn Db) -> bool {
-        let root = RecursiveDefinition::TypeAlias(self.unspecialized(db));
-        let root_definition = root.definition(db);
-        SpecializationFlowGraph::build(db, root)
-            .definition_reaches(root_definition, root_definition)
+        !self.recursive_specializations(db).is_empty()
     }
 }
 
