@@ -464,6 +464,27 @@ def _():
         pass
 ```
 
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+from typing import Annotated
+
+type ValidLambda = Annotated[int, lambda value: (walrus := value) + walrus]
+type ValidGeneratorLambda = Annotated[int, lambda: (yield 1)]
+
+def valid_annotation(value: Annotated[int, lambda item: (walrus := item) + walrus]):
+    pass
+
+def valid_generic[T: Annotated[int, lambda item: (walrus := item) + walrus]]():
+    pass
+
+# The lambda's default expression is evaluated in the enclosing type-alias scope.
+type InvalidLambdaDefault = Annotated[int, lambda value=(walrus := 1): value]  # error: [invalid-syntax] "named expression cannot be used within a type alias"
+```
+
 ## `await` outside async function
 
 This error includes `await`, `async for`, `async with`, and `async` comprehensions.
