@@ -3,11 +3,13 @@ use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, StringFlags, StringLike};
 use ruff_python_trivia::{PythonWhitespace, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
+use crate::comments::leading_node_comments;
 use crate::expression::expr_generator::GeneratorExpParentheses;
 use crate::expression::is_expression_huggable;
 use crate::expression::parentheses::{Parentheses, empty_parenthesized, parenthesized};
 use crate::other::commas;
 use crate::prelude::*;
+use crate::preview::is_keep_commented_expressions_together_enabled;
 use crate::string::StringLikeExtensions;
 
 #[derive(Default)]
@@ -88,6 +90,18 @@ impl FormatNodeRule<Arguments> for FormatArguments {
         let comments = f.context().comments().clone();
         let dangling_comments = comments.dangling(item);
 
+        let content = format_with(|f: &mut PyFormatter| {
+            // When a generator shares the call's parentheses, a leading comment
+            // attaches to the generator instead of its first element.
+            if let [Expr::Generator(generator)] = args.as_ref()
+                && !generator.parenthesized
+                && is_keep_commented_expressions_together_enabled(f.context())
+            {
+                leading_node_comments(generator).fmt(f)?;
+            }
+            group(&all_arguments).fmt(f)
+        });
+
         write!(
             f,
             [
@@ -106,7 +120,7 @@ impl FormatNodeRule<Arguments> for FormatArguments {
                 //     hey_this_is_a_very_long_call, it_has_funny_attributes_asdf_asdf, really=True
                 // )
                 // ```
-                parenthesized("(", &group(&all_arguments), ")")
+                parenthesized("(", &content, ")")
                     .with_hugging(is_arguments_huggable(item, f.context()))
                     .with_dangling_comments(dangling_comments)
             ]

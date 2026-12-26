@@ -3,6 +3,7 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::ExprGenerator;
 
 use crate::expression::parentheses::{NeedsParentheses, OptionalParentheses, parenthesized};
+use crate::other::comprehension::group_comprehension;
 use crate::prelude::*;
 
 #[derive(Eq, PartialEq, Debug, Default)]
@@ -65,11 +66,10 @@ impl FormatNodeRule<ExprGenerator> for FormatExprGenerator {
                 f,
                 [parenthesized(
                     "(",
-                    &group(&format_args!(
-                        group(&elt.format()),
-                        soft_line_break_or_space(),
-                        joined
-                    )),
+                    &group_comprehension(
+                        Some(elt),
+                        &format_args!(group(&elt.format()), soft_line_break_or_space(), joined)
+                    ),
                     ")"
                 )
                 .with_dangling_comments(dangling)]
