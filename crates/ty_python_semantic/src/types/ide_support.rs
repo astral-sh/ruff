@@ -25,7 +25,7 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{ImportingFile, Module, ResolverFile};
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::{ProgramFile, attribute_scopes, semantic_index, use_def_map};
+use ty_python_core::{FileScopeId, ProgramFile, attribute_scopes, semantic_index, use_def_map};
 
 mod unreachable_code;
 #[path = "ide_support/unused_bindings.rs"]
@@ -518,6 +518,34 @@ impl<'a> ImplementationsFinder<'a> {
     }
 }
 
+fn method_file_scope_for_definition<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> FileScopeId {
+    if let Some(property) = binding_type(db, definition).as_property_instance() {
+        if let Some((_, function)) = property.accessors_with_functions(db).find(|(_, function)| {
+            function
+                .iter_overloads_and_implementation(db)
+                .filter_map(|overload| overload.signature(db).definition())
+                .any(|accessor_definition| accessor_definition == definition)
+        }) {
+            return function
+                .literal(db)
+                .last_definition
+                .body_scope(db)
+                .file_scope_id(db);
+        }
+    }
+    if let Some(function) = binding_type(db, definition).as_function_literal() {
+        return function
+            .literal(db)
+            .last_definition
+            .body_scope(db)
+            .file_scope_id(db);
+    }
+    definition.file_scope(db)
+}
+
 /// Finds subclasses of `roots` defined in `file`.
 fn class_implementations_for_file<'db>(
     db: &'db dyn Db,
@@ -552,6 +580,75 @@ pub fn static_member_type_for_attribute<'db>(
     lhs_ty
         .static_member(db, &model.program_environment(), attribute.attr.as_str())
         .ignore_possibly_undefined()
+}
+
+/// Whether renaming `member_name` as one of `target_definitions` should also rename the
+/// corresponding entry in `class`'s own `__slots__`.
+///
+/// A class-body slot string names an instance attribute and can implement an inherited abstract
+/// `@property` without a dedicated method definition on the subclass. In that case the rename
+/// target definitions live on a base class, so the ordinary same-class slot check does not apply.
+pub fn rename_should_update_own_slots_entry<'db>(
+    model: &SemanticModel<'db>,
+    class: &ast::StmtClassDef,
+    member_name: &str,
+    target_definitions: impl IntoIterator<Item = ResolvedDefinition<'db>>,
+) -> bool {
+    let db = model.db();
+    let env = model.program_environment();
+    let Some(slots_class_literal) = class
+        .inferred_type(model)
+        .and_then(|ty| extract_class_literal(db, &env, ty))
+    else {
+        return false;
+    };
+    let Some(static_slots_class) = slots_class_literal.as_static() else {
+        return false;
+    };
+    if !static_slots_class
+        .slot_names(db)
+        .is_some_and(|slots| slots.iter().any(|slot| slot == member_name))
+    {
+        return false;
+    }
+
+    target_definitions.into_iter().any(|resolved| {
+        let ResolvedDefinition::Definition(definition) = resolved else {
+            return false;
+        };
+        if !matches!(definition.kind(db), DefinitionKind::Function(_)) {
+            return false;
+        }
+        if definition.name(db).as_deref() != Some(member_name) {
+            return false;
+        }
+        let property_member = binding_type(db, definition)
+            .as_property_instance()
+            .is_some();
+        if !property_member {
+            return false;
+        }
+
+        let index = semantic_index(db, definition.program_file(db));
+        let method_file_scope = method_file_scope_for_definition(db, definition);
+        let Some(base_class_definition) = index.class_definition_of_method(db, method_file_scope)
+        else {
+            return false;
+        };
+        let Some(base_class_literal) =
+            extract_class_literal(db, &env, binding_type(db, base_class_definition))
+        else {
+            return false;
+        };
+        if base_class_literal == slots_class_literal {
+            return false;
+        }
+
+        slots_class_literal.iter_mro(db).any(|base| {
+            base.into_class()
+                .is_some_and(|ancestor| ancestor.class_literal(db) == base_class_literal)
+        })
+    })
 }
 
 /// Finds member implementations contributed by subclasses of `roots` defined in `file`.
@@ -2267,8 +2364,10 @@ pub fn constructor_signature(model: &SemanticModel, call_expr: &ast::ExprCall) -
 #[cfg(test)]
 mod tests {
     use super::{
-        CallArgumentForm, ImportAliasResolution, call_argument_forms, definitions_for_name,
+        CallArgumentForm, ImportAliasResolution, ResolvedDefinition, call_argument_forms,
+        definitions_for_name, rename_should_update_own_slots_entry,
     };
+    use crate::HasDefinition;
     use crate::SemanticModel;
     use crate::db::tests::TestDbBuilder;
     use anyhow::Context;
@@ -2586,6 +2685,71 @@ cast(*args)
             call_argument_forms(&model, call),
             [CallArgumentForm::Unknown]
         );
+
+        Ok(())
+    }
+
+    #[test]
+    fn rename_should_update_own_slots_entry_for_abstract_property() -> anyhow::Result<()> {
+        let db = TestDbBuilder::new()
+            .with_file(
+                "/src/main.py",
+                r#"
+from abc import ABC, abstractmethod
+from typing import final
+
+class Abstract(ABC):
+    @property
+    @abstractmethod
+    def value(self) -> int: ...
+    @value.setter
+    @abstractmethod
+    def value(self, value: int) -> None: ...
+
+@final
+class Concrete(Abstract):
+    __slots__ = ("value",)
+
+Concrete()
+"#,
+            )
+            .build()?;
+
+        let file = system_path_to_file(&db, "/src/main.py").unwrap();
+        let file = ProgramFile::new(&db, file, db.program_environment().program(&db));
+        let parsed = parsed_module(&db, file.python_file(&db)).load(&db);
+        let model = SemanticModel::new(&db, file);
+        let concrete = parsed
+            .suite()
+            .iter()
+            .filter_map(ast::Stmt::as_class_def_stmt)
+            .find(|class| class.name.as_str() == "Concrete")
+            .unwrap();
+        let setter = parsed
+            .suite()
+            .iter()
+            .find_map(|stmt| stmt.as_class_def_stmt())
+            .and_then(|class| {
+                class.body.iter().find_map(|body| {
+                    body.as_function_def_stmt()
+                        .filter(|function| function.name.as_str() == "value")
+                        .filter(|function| {
+                            function.decorator_list.iter().any(|decorator| {
+                                decorator
+                                    .expression
+                                    .as_attribute_expr()
+                                    .is_some_and(|attr| attr.attr.as_str() == "setter")
+                            })
+                        })
+                })
+            })
+            .unwrap();
+        let setter_definition = setter.definition(&model);
+        let targets = [ResolvedDefinition::Definition(setter_definition)];
+
+        assert!(rename_should_update_own_slots_entry(
+            &model, concrete, "value", targets,
+        ));
 
         Ok(())
     }
