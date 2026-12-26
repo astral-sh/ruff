@@ -256,32 +256,6 @@ impl<'a> Printer<'a> {
                 stack.pop(TagKind::BestFitParenthesize)?;
             }
 
-            FormatElement::Tag(StartConditionalGroup(group)) => {
-                let condition = group.condition();
-                let expected_mode = match condition.group_id {
-                    None => args.mode(),
-                    Some(id) => self.state.group_modes.get_print_mode(id)?,
-                };
-
-                if expected_mode == condition.mode {
-                    let print_mode = match group.mode() {
-                        GroupMode::Expand | GroupMode::Propagated => PrintMode::Expanded,
-                        GroupMode::Flat => self.flat_group_print_mode(
-                            TagKind::ConditionalGroup,
-                            None,
-                            args,
-                            queue,
-                            stack,
-                        )?,
-                    };
-
-                    stack.push(TagKind::ConditionalGroup, args.with_print_mode(print_mode));
-                } else {
-                    // Condition isn't met, render as normal content
-                    stack.push(TagKind::ConditionalGroup, args);
-                }
-            }
-
             FormatElement::Tag(StartFill) => {
                 self.print_fill_entries(queue, stack)?;
             }
@@ -382,7 +356,6 @@ impl<'a> Printer<'a> {
                 tag @ (EndLabelled
                 | EndEntry
                 | EndGroup
-                | EndConditionalGroup
                 | EndIndent
                 | EndDedent
                 | EndAlign
@@ -1295,7 +1268,24 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
             }
 
             FormatElement::Tag(StartGroup(group)) => {
-                return Ok(self.fits_group(TagKind::Group, group.mode(), group.id(), args));
+                let mode = group.mode();
+                if self.must_be_flat && !mode.is_flat() {
+                    return Ok(Fits::No);
+                }
+
+                // A forced group can expand while measuring a best-fitting variant.
+                let print_mode = if mode.is_flat() {
+                    args.mode()
+                } else {
+                    PrintMode::Expanded
+                };
+
+                self.stack
+                    .push(TagKind::Group, args.with_print_mode(print_mode));
+
+                if let Some(id) = group.id() {
+                    self.group_modes_mut().insert_print_mode(id, print_mode);
+                }
             }
 
             FormatElement::Tag(StartBestFitParenthesize { id }) => {
@@ -1328,25 +1318,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 }
 
                 self.stack.pop(TagKind::BestFitParenthesize)?;
-            }
-
-            FormatElement::Tag(StartConditionalGroup(group)) => {
-                let condition = group.condition();
-
-                let print_mode = match condition.group_id {
-                    None => args.mode(),
-                    Some(group_id) => self.group_modes().get_print_mode(group_id)?,
-                };
-
-                if condition.mode == print_mode {
-                    return Ok(self.fits_group(
-                        TagKind::ConditionalGroup,
-                        group.mode(),
-                        None,
-                        args,
-                    ));
-                }
-                self.stack.push(TagKind::ConditionalGroup, args);
             }
 
             FormatElement::Tag(StartConditionalContent(condition)) => {
@@ -1450,7 +1421,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
                 // A group measured while flushing a suffix can reach its synthetic end tag.
                 | EndLineSuffix
                 | EndGroup
-                | EndConditionalGroup
                 | EndIndentIfGroupBreaks
                 | EndConditionalContent
                 | EndAlign
@@ -1464,34 +1434,6 @@ impl<'a, 'print> FitsMeasurer<'a, 'print> {
         }
 
         Ok(Fits::Maybe)
-    }
-
-    fn fits_group(
-        &mut self,
-        kind: TagKind,
-        group_mode: GroupMode,
-        id: Option<GroupId>,
-        args: PrintElementArgs,
-    ) -> Fits {
-        if self.must_be_flat && !group_mode.is_flat() {
-            return Fits::No;
-        }
-
-        // Continue printing groups in expanded mode if measuring a `best_fitting` element where
-        // a group expands.
-        let print_mode = if group_mode.is_flat() {
-            args.mode()
-        } else {
-            PrintMode::Expanded
-        };
-
-        self.stack.push(kind, args.with_print_mode(print_mode));
-
-        if let Some(id) = id {
-            self.group_modes_mut().insert_print_mode(id, print_mode);
-        }
-
-        Fits::Maybe
     }
 
     fn fits_text(&mut self, text: Text, args: PrintElementArgs) -> Fits {

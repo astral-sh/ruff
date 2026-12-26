@@ -1675,137 +1675,6 @@ impl<Context> std::fmt::Debug for BestFitParenthesize<'_, Context> {
     }
 }
 
-/// Sets the `condition` for the group. The element will behave as a regular group if `condition` is met,
-/// and as *ungrouped* content if the condition is not met.
-///
-/// ## Examples
-///
-/// Only expand before operators if the parentheses are necessary.
-///
-/// ```
-/// # use ruff_formatter::prelude::*;
-/// # use ruff_formatter::{format, format_args, LineWidth, SimpleFormatOptions};
-///
-/// # fn main() -> FormatResult<()> {
-/// use ruff_formatter::Formatted;
-/// let content = format_with(|f| {
-///     let parentheses_id = f.group_id("parentheses");
-///     group(&format_args![
-///         if_group_breaks(&token("(")),
-///         indent_if_group_breaks(&format_args![
-///             soft_line_break(),
-///             conditional_group(&format_args![
-///                 token("'aaaaaaa'"),
-///                 soft_line_break_or_space(),
-///                 token("+"),
-///                 space(),
-///                 fits_expanded(&conditional_group(&format_args![
-///                     token("["),
-///                     soft_block_indent(&format_args![
-///                         token("'Good morning!',"),
-///                         soft_line_break_or_space(),
-///                         token("'How are you?'"),
-///                     ]),
-///                     token("]"),
-///                 ], tag::Condition::if_group_fits_on_line(parentheses_id))),
-///                 soft_line_break_or_space(),
-///                 token("+"),
-///                 space(),
-///                 conditional_group(&format_args![
-///                     token("'bbbb'"),
-///                     soft_line_break_or_space(),
-///                     token("and"),
-///                     space(),
-///                     token("'c'")
-///                 ], tag::Condition::if_group_fits_on_line(parentheses_id))
-///             ], tag::Condition::if_breaks()),
-///         ], parentheses_id),
-///         soft_line_break(),
-///         if_group_breaks(&token(")"))
-///     ])
-///     .with_id(Some(parentheses_id))
-///     .fmt(f)
-/// });
-///
-/// let formatted = format!(SimpleFormatContext::default(), [content])?;
-/// let document = formatted.into_document();
-///
-/// // All content fits
-/// let all_fits = Formatted::new(document.clone(), SimpleFormatContext::new(SimpleFormatOptions {
-///     line_width: LineWidth::try_from(65).unwrap(),
-///     ..SimpleFormatOptions::default()
-/// }));
-///
-/// assert_eq!(
-///     "'aaaaaaa' + ['Good morning!', 'How are you?'] + 'bbbb' and 'c'",
-///     all_fits.print()?.as_code()
-/// );
-///
-/// // The parentheses group fits, because it can expand the list,
-/// let list_expanded = Formatted::new(document.clone(), SimpleFormatContext::new(SimpleFormatOptions {
-///     line_width: LineWidth::try_from(21).unwrap(),
-///     ..SimpleFormatOptions::default()
-/// }));
-///
-/// assert_eq!(
-///     "'aaaaaaa' + [\n\t'Good morning!',\n\t'How are you?'\n] + 'bbbb' and 'c'",
-///     list_expanded.print()?.as_code()
-/// );
-///
-/// // It is necessary to split all groups to fit the content
-/// let all_expanded = Formatted::new(document, SimpleFormatContext::new(SimpleFormatOptions {
-///     line_width: LineWidth::try_from(11).unwrap(),
-///     ..SimpleFormatOptions::default()
-/// }));
-///
-/// assert_eq!(
-///     "(\n\t'aaaaaaa'\n\t+ [\n\t\t'Good morning!',\n\t\t'How are you?'\n\t]\n\t+ 'bbbb'\n\tand 'c'\n)",
-///     all_expanded.print()?.as_code()
-/// );
-/// # Ok(())
-/// # }
-/// ```
-#[inline]
-pub fn conditional_group<Content, Context>(
-    content: &Content,
-    condition: Condition,
-) -> ConditionalGroup<'_, Context>
-where
-    Content: Format<Context>,
-{
-    ConditionalGroup {
-        content: Argument::new(content),
-        condition,
-    }
-}
-
-#[derive(Clone)]
-pub struct ConditionalGroup<'content, Context> {
-    content: Argument<'content, Context>,
-    condition: Condition,
-}
-
-impl<Context> Format<Context> for ConditionalGroup<'_, Context> {
-    fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
-        f.write_element(FormatElement::Tag(StartConditionalGroup(
-            tag::ConditionalGroup::new(self.condition),
-        )));
-        f.write_fmt(Arguments::from(&self.content))?;
-        f.write_element(FormatElement::Tag(EndConditionalGroup));
-
-        Ok(())
-    }
-}
-
-impl<Context> std::fmt::Debug for ConditionalGroup<'_, Context> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ConditionalGroup")
-            .field("condition", &self.condition)
-            .field("content", &"{{content}}")
-            .finish()
-    }
-}
-
 /// IR element that forces the parent group to print in expanded mode.
 ///
 /// Has no effect if used outside of a group or element that introduce implicit groups (fill element).
@@ -1936,8 +1805,7 @@ where
 {
     IfGroupBreaks {
         content: Argument::new(content),
-        group_id: None,
-        mode: PrintMode::Expanded,
+        condition: Condition::new(PrintMode::Expanded, None),
     }
 }
 
@@ -2016,8 +1884,7 @@ where
     Content: Format<Context>,
 {
     IfGroupBreaks {
-        mode: PrintMode::Flat,
-        group_id: None,
+        condition: Condition::new(PrintMode::Flat, None),
         content: Argument::new(flat_content),
     }
 }
@@ -2025,8 +1892,7 @@ where
 #[derive(Copy, Clone)]
 pub struct IfGroupBreaks<'a, Context> {
     content: Argument<'a, Context>,
-    group_id: Option<GroupId>,
-    mode: PrintMode,
+    condition: Condition,
 }
 
 impl<Context> IfGroupBreaks<'_, Context> {
@@ -2085,16 +1951,14 @@ impl<Context> IfGroupBreaks<'_, Context> {
     /// ```
     #[must_use]
     pub fn with_group_id(mut self, group_id: Option<GroupId>) -> Self {
-        self.group_id = group_id;
+        self.condition.group_id = group_id;
         self
     }
 }
 
 impl<Context> Format<Context> for IfGroupBreaks<'_, Context> {
     fn fmt(&self, f: &mut Formatter<Context>) -> FormatResult<()> {
-        f.write_element(FormatElement::Tag(StartConditionalContent(
-            Condition::new(self.mode).with_group_id(self.group_id),
-        )));
+        f.write_element(FormatElement::Tag(StartConditionalContent(self.condition)));
         Arguments::from(&self.content).fmt(f)?;
         f.write_element(FormatElement::Tag(EndConditionalContent));
 
@@ -2104,13 +1968,13 @@ impl<Context> Format<Context> for IfGroupBreaks<'_, Context> {
 
 impl<Context> std::fmt::Debug for IfGroupBreaks<'_, Context> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self.mode {
+        let name = match self.condition.mode {
             PrintMode::Flat => "IfGroupFitsOnLine",
             PrintMode::Expanded => "IfGroupBreaks",
         };
 
         f.debug_struct(name)
-            .field("group_id", &self.group_id)
+            .field("group_id", &self.condition.group_id)
             .field("content", &"{{content}}")
             .finish()
     }
@@ -2239,10 +2103,9 @@ impl<Context> std::fmt::Debug for IndentIfGroupBreaks<'_, Context> {
 /// the content inside of the [`fits_expanded`] to exceed the configured line width. The content
 /// coming before and after [`fits_expanded`] must fit into the configured line width.
 ///
-/// The [`fits_expanded`] acts as a expands boundary similar to best fitting,
-/// meaning that a [`hard_line_break`] will not cause the parent group to expand.
+/// A [`hard_line_break`] inside [`fits_expanded`] doesn't force the parent group to expand.
 ///
-/// Useful in conjunction with a group with a condition.
+/// Use [`FitsExpanded::with_condition`] to apply this behavior only when the condition holds.
 ///
 /// ## Examples
 /// The outer group with the binary expression remains *flat* regardless of the array expression that
@@ -2254,8 +2117,6 @@ impl<Context> std::fmt::Debug for IndentIfGroupBreaks<'_, Context> {
 ///
 /// # fn main() -> FormatResult<()> {
 /// let content = format_with(|f| {
-///     let group_id = f.group_id("header");
-///
 ///     write!(f, [
 ///         group(&format_args![
 ///             token("a"),

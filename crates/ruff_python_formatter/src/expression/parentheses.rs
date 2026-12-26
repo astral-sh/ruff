@@ -179,11 +179,10 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
             if let NodeLevel::Expression(Some(group_id)) = current_level {
                 // Use fits expanded if there's an enclosing group that adds the optional parentheses.
                 // This ensures that expanding this parenthesized expression does not expand the optional parentheses group.
-                write!(
-                    f,
-                    [fits_expanded(&indented)
-                        .with_condition(Some(Condition::if_group_fits_on_line(group_id)))]
-                )
+                let condition = Condition::new(PrintMode::Flat, Some(group_id));
+                fits_expanded(&indented)
+                    .with_condition(Some(condition))
+                    .fmt(f)
             } else {
                 // It's not necessary to wrap the content if it is not inside of an optional_parentheses group.
                 indented.fmt(f)
@@ -215,8 +214,6 @@ pub(crate) struct FormatOptionalParentheses<'content, 'ast> {
 
 impl<'ast> Format<PyFormatContext<'ast>> for FormatOptionalParentheses<'_, 'ast> {
     fn fmt(&self, f: &mut Formatter<PyFormatContext<'ast>>) -> FormatResult<()> {
-        // The group id is used as a condition in [`in_parentheses_only_group`] to create a
-        // conditional group that is only active if the optional parentheses group expands.
         let parens_id = f.group_id("optional_parentheses");
 
         let mut f = WithNodeLevel::new(NodeLevel::Expression(Some(parens_id)), f);
@@ -268,20 +265,7 @@ impl<'ast> Format<PyFormatContext<'ast>> for InParenthesesOnlyLineBreak {
                     InParenthesesOnlyLineBreak::SoftLineBreakOrSpace => space().fmt(f),
                 }
             }
-            NodeLevel::Expression(Some(parentheses_id)) => match self {
-                InParenthesesOnlyLineBreak::SoftLineBreak => if_group_breaks(&soft_line_break())
-                    .with_group_id(Some(parentheses_id))
-                    .fmt(f),
-                InParenthesesOnlyLineBreak::SoftLineBreakOrSpace => write!(
-                    f,
-                    [
-                        if_group_breaks(&soft_line_break_or_space())
-                            .with_group_id(Some(parentheses_id)),
-                        if_group_fits_on_line(&space()).with_group_id(Some(parentheses_id))
-                    ]
-                ),
-            },
-            NodeLevel::ParenthesizedExpression => {
+            NodeLevel::Expression(Some(_)) | NodeLevel::ParenthesizedExpression => {
                 f.write_element(FormatElement::Line(match self {
                     InParenthesesOnlyLineBreak::SoftLineBreak => LineMode::Soft,
                     InParenthesesOnlyLineBreak::SoftLineBreakOrSpace => LineMode::SoftOrSpace,
@@ -292,8 +276,8 @@ impl<'ast> Format<PyFormatContext<'ast>> for InParenthesesOnlyLineBreak {
     }
 }
 
-/// Makes `content` a group, but only if the outer expression is parenthesized (a list, parenthesized expression, dict, ...)
-/// or if the expression gets parenthesized because it expands over multiple lines.
+/// Groups the content inside explicit or optional parentheses. When optional
+/// parentheses stay flat, the soft lines in this group must stay flat too.
 pub(crate) fn in_parentheses_only_group<'content, 'ast, Content>(
     content: &'content Content,
 ) -> FormatInParenthesesOnlyGroup<'content, 'ast>
@@ -319,34 +303,14 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatInParenthesesOnlyGroup<'_, 'a
 }
 
 pub(super) fn write_in_parentheses_only_group_start_tag(f: &mut PyFormatter) {
-    match f.context().node_level() {
-        NodeLevel::Expression(Some(parentheses_id)) => {
-            f.write_element(FormatElement::Tag(tag::Tag::StartConditionalGroup(
-                tag::ConditionalGroup::new(Condition::if_group_breaks(parentheses_id)),
-            )));
-        }
-        NodeLevel::ParenthesizedExpression => {
-            // Unconditionally group the content if it is not enclosed by an optional parentheses group.
-            f.write_element(FormatElement::Tag(tag::Tag::StartGroup(tag::Group::new())));
-        }
-        NodeLevel::Expression(None) | NodeLevel::TopLevel(_) | NodeLevel::CompoundStatement => {
-            // No group
-        }
+    if f.context().node_level().is_parenthesized() {
+        f.write_element(FormatElement::Tag(tag::Tag::StartGroup(tag::Group::new())));
     }
 }
 
 pub(super) fn write_in_parentheses_only_group_end_tag(f: &mut PyFormatter) {
-    match f.context().node_level() {
-        NodeLevel::Expression(Some(_)) => {
-            f.write_element(FormatElement::Tag(tag::Tag::EndConditionalGroup));
-        }
-        NodeLevel::ParenthesizedExpression => {
-            // Unconditionally group the content if it is not enclosed by an optional parentheses group.
-            f.write_element(FormatElement::Tag(tag::Tag::EndGroup));
-        }
-        NodeLevel::Expression(None) | NodeLevel::TopLevel(_) | NodeLevel::CompoundStatement => {
-            // No group
-        }
+    if f.context().node_level().is_parenthesized() {
+        f.write_element(FormatElement::Tag(tag::Tag::EndGroup));
     }
 }
 
