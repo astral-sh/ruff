@@ -12,11 +12,18 @@ use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
 use crate::rules::refurb::helpers::parenthesize_loop_iter_if_necessary;
 
 /// ## What it does
-/// Checks for the use of `IOBase.write` in a for loop.
+/// Checks for `for` loops whose body is a single call to `IOBase.write`.
+///
+/// Consecutive `write` calls outside a loop are not flagged.
+/// [`IOBase.writelines`](https://docs.python.org/3/library/io.html#io.IOBase.writelines)
+/// itself calls `write` once per element, so collecting such calls into a list just to pass it
+/// to `writelines` gains nothing.
 ///
 /// ## Why is this bad?
-/// When writing a batch of elements, it's more idiomatic to use a single method call to
-/// `IOBase.writelines`, rather than write elements one by one.
+/// When writing each element of an iterable, it's more idiomatic to pass the iterable (or a
+/// generator expression over it) to a single
+/// [`IOBase.writelines`](https://docs.python.org/3/library/io.html#io.IOBase.writelines) call,
+/// rather than loop and write elements one by one.
 ///
 /// ## Example
 /// ```python
@@ -40,6 +47,42 @@ use crate::rules::refurb::helpers::parenthesize_loop_iter_if_necessary;
 ///
 /// with Path("file").open("wb") as f_b:
 ///     f_b.writelines(line_b.encode() for line_b in lines_b)
+/// ```
+///
+/// When the loop iterates over a literal collection, every value is known up front. Unrolling
+/// the loop can then be clearer than either the loop or `writelines`:
+/// ```python
+/// from pathlib import Path
+///
+/// with Path("file").open("w") as f:
+///     for subtitle, suffix in (
+///         ("Overviews", "_overview"),
+///         ("Modules", "_modules"),
+///         ("Objects", "_objects"),
+///     ):
+///         f.write(f"{suffix} {subtitle}\n")
+/// ```
+///
+/// For example, with consecutive `write` calls, which this rule does not flag:
+/// ```python
+/// from pathlib import Path
+///
+/// with Path("file").open("w") as f:
+///     f.write("_overview Overviews\n")
+///     f.write("_modules Modules\n")
+///     f.write("_objects Objects\n")
+/// ```
+///
+/// Or with a single multiline string:
+/// ```python
+/// from pathlib import Path
+///
+/// with Path("file").open("w") as f:
+///     f.write("""\
+/// _overview Overviews
+/// _modules Modules
+/// _objects Objects
+/// """)
 /// ```
 ///
 /// ## Fix safety
