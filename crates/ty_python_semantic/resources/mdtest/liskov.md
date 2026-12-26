@@ -2994,10 +2994,10 @@ class BadChild(Base):
     def method(self, x: int, /, **kwargs: int) -> None: ...  # error: [incompatible-method-override]
 ```
 
-## Incompatible returns in an overloaded override
+## Incompatible overloaded overrides
 
-The overloads accept both argument types from the base method, but only one returns a string. The
-diagnostic identifies the incompatible return type.
+`Base.get` promises a `str` for both `int` and `bytes` arguments. `Child.get` accepts both, but
+returns `bytes` for an `int` argument.
 
 ```pyi
 from typing import overload
@@ -3024,6 +3024,102 @@ error[incompatible-method-override]: Invalid override of method `get`
  4 |     def get(self, x: int | bytes) -> str: ...
    |         -------------------------------- `Base.get` defined here
 info: element `bytes` of union `bytes | str` is not assignable to `str`
+info: This violates the Liskov Substitution Principle
+```
+
+`AcceptsPositional.get` allows `obj.get(1, y=2)` because `1` binds to `x` and `**kwargs` collects
+`y=2`. The first overload of `MismatchedParameters.get` requires `x` to be passed by keyword. The
+second binds `1` to `y`, so `y=2` would supply it twice. Allowing a positional `x` in the first
+overload or renaming `y` to `x` in the second would let that overload accept every call allowed by
+the base method.
+
+```pyi
+class AcceptsPositional:
+    def get(self, x: int, **kwargs: int) -> str: ...
+
+class MismatchedParameters(AcceptsPositional):
+    @overload
+    def get(self, *, x: int, **kwargs: int) -> str: ...
+    @overload
+    def get(self, y: int, **kwargs: int) -> str: ...  # snapshot: incompatible-method-override
+```
+
+```snapshot
+error[incompatible-method-override]: Invalid override of method `get`
+  --> src/mdtest_snippet.pyi:18:9
+   |
+18 |     def get(self, y: int, **kwargs: int) -> str: ...  # snapshot: incompatible-method-override
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `AcceptsPositional.get`
+   |
+  ::: src/mdtest_snippet.pyi:12:9
+   |
+12 |     def get(self, x: int, **kwargs: int) -> str: ...
+   |         --------------------------------------- `AcceptsPositional.get` defined here
+info: no overload on the override matches the superclass method
+info: ├── in overload 1, parameter `x` is keyword-only but must also accept positional arguments
+info: └── in overload 2, the parameter named `y` does not match `x` (and can be used as a keyword parameter)
+info: This violates the Liskov Substitution Principle
+```
+
+`AcceptsBoth.get` allows `obj.get(1, x=2)` and promises a `str`. In `WithKwargs.get`, `1` fills the
+positional-only parameter `x` and `**kwargs` collects `x=2`. The first overload accepts the call but
+returns `bytes`. The second returns `str` but requires `y`. We explain both mismatches without
+suggesting a default for `y`, since that suggestion would apply only to the second overload.
+
+```pyi
+class AcceptsBoth:
+    def get(self, key: int, /, *, x: int) -> str: ...
+
+class WithKwargs(AcceptsBoth):
+    @overload
+    def get(self, x: int, /, **kwargs: int) -> bytes: ...
+    @overload
+    def get(self, x: int, /, *, y: bytes, **kwargs: int) -> str: ...  # snapshot: incompatible-method-override
+```
+
+```snapshot
+error[incompatible-method-override]: Invalid override of method `get`
+  --> src/mdtest_snippet.pyi:26:9
+   |
+26 |     def get(self, x: int, /, *, y: bytes, **kwargs: int) -> str: ...  # snapshot: incompatible-method-override
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `AcceptsBoth.get`
+   |
+  ::: src/mdtest_snippet.pyi:20:9
+   |
+20 |     def get(self, key: int, /, *, x: int) -> str: ...
+   |         ---------------------------------------- `AcceptsBoth.get` defined here
+info: no overload on the override matches the superclass method
+info: ├── in overload 1, incompatible return types: `bytes` is not assignable to `str`
+info: └── in overload 2, unexpected extra parameter `y`
+info: This violates the Liskov Substitution Principle
+```
+
+`OptionalArgument.get` allows callers to omit `x`. Only the first overload would match if it
+supplied a default. The second overload also takes and returns `bytes`.
+
+```pyi
+class OptionalArgument:
+    def get(self, x: int = 0) -> str: ...
+
+class RequiredArgument(OptionalArgument):
+    @overload
+    def get(self, x: int) -> str: ...
+    @overload
+    def get(self, x: bytes) -> bytes: ...  # snapshot: incompatible-method-override
+```
+
+```snapshot
+error[incompatible-method-override]: Invalid override of method `get`
+  --> src/mdtest_snippet.pyi:34:9
+   |
+34 |     def get(self, x: bytes) -> bytes: ...  # snapshot: incompatible-method-override
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `OptionalArgument.get`
+   |
+  ::: src/mdtest_snippet.pyi:28:9
+   |
+28 |     def get(self, x: int = 0) -> str: ...
+   |         ---------------------------- `OptionalArgument.get` defined here
+info: in overload 1, parameter `x` must have a default value
 info: This violates the Liskov Substitution Principle
 ```
 

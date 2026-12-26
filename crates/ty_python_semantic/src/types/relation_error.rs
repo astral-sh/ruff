@@ -171,6 +171,13 @@ pub(crate) enum ErrorContext<'db> {
         source: TypedDictType<'db>,
         target: Type<'db>,
     },
+    NoMatchingOverload {
+        is_override_error: bool,
+    },
+    OverloadMismatch {
+        index: usize,
+        reason: Box<Self>,
+    },
     IncompatibleReturnTypes {
         source: Type<'db>,
         target: Type<'db>,
@@ -248,6 +255,16 @@ pub(crate) enum ErrorContext<'db> {
 }
 
 impl<'db> ErrorContext<'db> {
+    /// Returns the keyword name the target accepts but the source method or overload rejects.
+    fn mismatched_keyword(&self) -> Option<&Name> {
+        match self {
+            Self::ParameterNameMismatch { target_name, .. }
+            | Self::ParameterMustAcceptKeywordArguments { target_name, .. } => Some(target_name),
+            Self::OverloadMismatch { reason, .. } => reason.mismatched_keyword(),
+            _ => None,
+        }
+    }
+
     fn render(
         &self,
         db: &'db dyn Db,
@@ -531,6 +548,17 @@ impl<'db> ErrorContext<'db> {
                     relation = relation.description(),
                     target = target.display(db, env)
                 )
+            }
+            Self::NoMatchingOverload { is_override_error } => {
+                if *is_override_error {
+                    "no overload on the override matches the superclass method".to_string()
+                } else {
+                    "no overload matches".to_string()
+                }
+            }
+            Self::OverloadMismatch { index, reason } => {
+                let message = reason.render(db, env, relation, help_messages)?;
+                format!("in overload {}, {message}", index + 1)
             }
             Self::IncompatibleReturnTypes {
                 source,
@@ -852,7 +880,7 @@ impl<'db> ErrorContextNode<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         output_lines: &mut Vec<String>,
-        help_messages: &mut FxOrderSet<(ErrorRelation, HelpMessages<'db>)>,
+        help_messages: &mut Option<&mut FxOrderSet<(ErrorRelation, HelpMessages<'db>)>>,
         prefix: &str,
         continuation: &str,
     ) {
@@ -869,9 +897,7 @@ impl<'db> ErrorContextNode<'db> {
             && let [single_child] = self.children.as_slice()
             && let ErrorContext::ProtocolMemberIncompatible { member_name } = &single_child.context
             && let [single_grandchild] = single_child.children.as_slice()
-            && let ErrorContext::ParameterNameMismatch { target_name, .. }
-            | ErrorContext::ParameterMustAcceptKeywordArguments { target_name, .. } =
-                &single_grandchild.context
+            && let Some(target_name) = single_grandchild.context.mismatched_keyword()
             && let Some(protocol_member) =
                 proto_instance.interface(db).member_by_name(db, member_name)
             && let Some(definition) = protocol_member.definition()
@@ -890,11 +916,21 @@ impl<'db> ErrorContextNode<'db> {
             });
         }
 
-        help_messages.extend(
-            node_help_messages
-                .into_iter()
-                .map(|message| (self.relation, message)),
-        );
+        if let Some(messages) = help_messages {
+            messages.extend(
+                node_help_messages
+                    .into_iter()
+                    .map(|message| (self.relation, message)),
+            );
+        }
+
+        // Help is displayed for the whole diagnostic. Discard advice that may apply
+        // to only one of several overloads.
+        let help_messages = if matches!(self.context, ErrorContext::NoMatchingOverload { .. }) {
+            &mut None
+        } else {
+            help_messages
+        };
 
         let num_children = self.children.len();
         for (index, child) in self.children.iter().enumerate() {
@@ -970,6 +1006,11 @@ impl<'db> ErrorContextTree<'db> {
         self.root.borrow().is_empty()
     }
 
+    /// Takes the immediate reason for the failure, leaving an empty tree.
+    pub(super) fn take_root_context(&self) -> ErrorContext<'db> {
+        self.root.take().context
+    }
+
     /// Push a new error context node, making the existing tree a child of the new context.
     pub(crate) fn push(&self, context: ErrorContext<'db>) {
         if !self.is_enabled() {
@@ -1020,6 +1061,17 @@ impl<'db> ErrorContextTree<'db> {
         }
     }
 
+    /// Clarifies that the unmatched overloads belong to the overriding method. Leave nested
+    /// messages unchanged because they can refer to callables in parameter or return types.
+    pub(super) fn for_method_override(self) -> Self {
+        if let ErrorContext::NoMatchingOverload { is_override_error } =
+            &mut self.root.borrow_mut().context
+        {
+            *is_override_error = true;
+        }
+        self
+    }
+
     /// Render the error context tree as info sub-diagnostics on `diag`.
     pub(in crate::types) fn attach_to(
         &self,
@@ -1029,9 +1081,14 @@ impl<'db> ErrorContextTree<'db> {
     ) {
         let mut output_lines = Vec::new();
         let mut help_messages = FxOrderSet::default();
-        self.root
-            .borrow()
-            .render_tree(db, env, &mut output_lines, &mut help_messages, "", "");
+        self.root.borrow().render_tree(
+            db,
+            env,
+            &mut output_lines,
+            &mut Some(&mut help_messages),
+            "",
+            "",
+        );
         for line in output_lines {
             diag.info(line);
         }

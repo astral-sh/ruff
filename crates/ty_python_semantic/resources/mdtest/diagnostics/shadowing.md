@@ -57,4 +57,5 @@ error[invalid-assignment]: Object of type `<class 'str'>` is not assignable to a
 4 | config.optionxform = str  # snapshot: invalid-assignment
   | ^^^^^^^^^^^^^^^^^^
 info: type `<class 'str'>` has inferred callable type `Overload[(object: object = "") -> str, (object: Buffer, encoding: str = "utf-8", errors: str = "strict") -> str]`
+info: └── the parameter named `object` does not match `optionstr` (and can be used as a keyword parameter)
 ```
