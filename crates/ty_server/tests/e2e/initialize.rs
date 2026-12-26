@@ -1,14 +1,15 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use lsp_types::{
-    Code, HoverParams, HoverRequest, Position, PublishDiagnosticsNotification, RegistrationRequest,
-    ShowMessageNotification, TextDocumentIdentifier, TextDocumentPositionParams,
-    WorkDoneProgressParams,
+    Code, DiagnosticSeverity, HoverParams, HoverRequest, Position, PublishDiagnosticsNotification,
+    RegistrationRequest, ShowMessageNotification, TextDocumentIdentifier,
+    TextDocumentPositionParams, WorkDoneProgressParams, WorkspaceDocumentDiagnosticReport,
 };
 use ruff_db::system::SystemPath;
+use ruff_python_trivia::textwrap::dedent;
 use serde_json::{Value, json};
 use ty_server::{ClientOptions, DiagnosticMode};
 
-use crate::TestServerBuilder;
+use crate::{TestContext, TestServerBuilder};
 
 #[test]
 #[should_panic(expected = "Invalid initialization options: Invalid `untrustedWorkspace` setting")]
@@ -97,6 +98,58 @@ fn empty_workspace_folders() -> Result<()> {
     let initialization_result = server.initialization_result().unwrap();
 
     insta::assert_json_snapshot!("initialization", initialization_result);
+
+    Ok(())
+}
+
+#[test]
+fn folderless_startup_checks_only_eligible_open_files() -> Result<()> {
+    let external = TestContext::new()?;
+    let eligible_path = external.root().join("main.py");
+    let source = "missing";
+    let mut server = TestServerBuilder::new()?
+        .with_files([
+            (
+                SystemPath::new("ty.toml"),
+                dedent(
+                    r#"
+                    [rules]
+                    unresolved-reference = "warn"
+
+                    [src]
+                    exclude = ["generated/"]
+                    "#,
+                )
+                .as_ref(),
+            ),
+            (SystemPath::new("closed.py"), "also_missing"),
+            (SystemPath::new("generated/excluded.py"), "ignored_missing"),
+            (eligible_path.as_path(), source),
+        ])?
+        .with_initialization_options(
+            &ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace),
+        )
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document("generated/excluded.py", "ignored_missing", 1);
+    server.open_text_document(&eligible_path, source, 1);
+    let diagnostics = server.workspace_diagnostic_request(None, None);
+
+    let [WorkspaceDocumentDiagnosticReport::WorkspaceFullDocumentDiagnosticReport(report)] =
+        diagnostics.items.as_slice()
+    else {
+        bail!("Expected one full diagnostic report, got {diagnostics:?}");
+    };
+    assert_eq!(report.uri, server.file_uri(&eligible_path));
+    let [diagnostic] = report.full_document_diagnostic_report.items.as_slice() else {
+        bail!("Expected one diagnostic, got {report:?}");
+    };
+    assert_eq!(diagnostic.severity, Some(DiagnosticSeverity::Warning));
+    assert_eq!(
+        diagnostic.code,
+        Some(Code::String("unresolved-reference".to_string()))
+    );
 
     Ok(())
 }
