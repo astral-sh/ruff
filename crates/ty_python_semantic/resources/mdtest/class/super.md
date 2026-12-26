@@ -437,6 +437,8 @@ class MetaBase(type):
         return self
 
 class Meta(MetaBase):
+    # XXX: The receiver check requires `object <= _TMeta`, losing the metaclass restriction.
+    # error: [incompatible-method-override]
     def __call__(cls: type[_TMeta], *args: Any, **kwargs: Any) -> _TMeta:
         reveal_type(super(Meta, cls).meta_base_value)  # revealed: int
         reveal_type(super(Meta, cls).plain())  # revealed: type[_TMeta@__call__]
@@ -466,9 +468,9 @@ super(Meta, OtherBase)  # snapshot: invalid-super-argument
 
 ```snapshot
 error[invalid-super-argument]: `<class 'OtherBase'>` is not an instance or subclass of `<class 'Meta'>` in `super(<class 'Meta'>, <class 'OtherBase'>)` call
-  --> src/mdtest_snippet.py:33:1
+  --> src/mdtest_snippet.py:35:1
    |
-33 | super(Meta, OtherBase)  # snapshot: invalid-super-argument
+35 | super(Meta, OtherBase)  # snapshot: invalid-super-argument
    | ^^^^^^^^^^^^^^^^^^^^^^
 ```
 
@@ -476,15 +478,17 @@ error[invalid-super-argument]: `<class 'OtherBase'>` is not an instance or subcl
 T = TypeVar("T", bound=int)
 
 class BoundIntMeta(type):
+    # XXX: The receiver check requires `object <= T`, losing the metaclass restriction.
+    # error: [incompatible-method-override]
     def __call__(cls: type[T]) -> T:
         return super(BoundIntMeta, cls).__call__()  # snapshot: invalid-super-argument
 ```
 
 ```snapshot
 error[invalid-super-argument]: `type[T@__call__]` is not an instance or subclass of `<class 'BoundIntMeta'>` in `super(<class 'BoundIntMeta'>, type[T@__call__])` call
-  --> src/mdtest_snippet.py:38:16
+  --> src/mdtest_snippet.py:42:16
    |
-38 |         return super(BoundIntMeta, cls).__call__()  # snapshot: invalid-super-argument
+42 |         return super(BoundIntMeta, cls).__call__()  # snapshot: invalid-super-argument
    |                ^^^^^^^^^^^^^^^^^^^^^^^^
 info: Type variable `T` has upper bound `int`
 info: `type[int]` is not an instance or subclass of `<class 'BoundIntMeta'>`

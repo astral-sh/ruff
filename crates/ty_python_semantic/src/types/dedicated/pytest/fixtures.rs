@@ -152,7 +152,7 @@ fn fixture_value_type<'db>(db: &'db dyn Db, declaration: FixtureDeclaration<'db>
     // We may implement fixture specialization in the future, but a survey of the projects
     // in our ecosystem test suite at time of writing suggests that it would not have much
     // effect in practice.
-    if value.free_typevars(db, &env).0 != TypeVarSet::None {
+    if value.free_typevars(db, &env).occurrences != TypeVarSet::None {
         return Type::unknown();
     }
 

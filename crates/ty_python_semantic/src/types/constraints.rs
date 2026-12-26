@@ -92,6 +92,7 @@
 use std::borrow::Cow;
 use std::cell::{Cell, LazyCell, RefCell};
 use std::cmp::Ordering;
+use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
@@ -101,6 +102,7 @@ use std::ops::{ControlFlow, Range};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
+use itertools::Itertools;
 use ruff_index::{Idx, IndexVec, newtype_index};
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
@@ -109,17 +111,19 @@ use ty_python_core::rank::RankBitBox;
 use ty_static::EnvVars;
 
 use crate::types::constraints::projection::{ProjectionError, SolutionBudget};
-use crate::types::constraints::support::{Support, SupportId};
+use crate::types::constraints::support::{ConstraintSupports, Support, SupportId};
 use crate::types::generics::{GenericContext, Specialization};
 use crate::types::relation::TypeVarEvaluation;
-use crate::types::typevar::{BoundTypeVarIdentity, TypeVarConstraints, TypeVarDomain, TypeVarSet};
+use crate::types::typevar::{
+    BoundTypeVarIdentity, TypeVarConstraints, TypeVarDomain, TypeVarNonce, TypeVarSet,
+};
 use crate::types::visitor::{
     NonAtomicType, TypeKind, TypeVisitor, any_over_type_expanding_aliases,
     may_contain_typevar_matching, walk_non_atomic_type,
 };
 use crate::types::{
-    BoundTypeVarInstance, IntersectionType, Type, TypeVarBoundOrConstraints, TypeVarVariance,
-    UnionType,
+    ApplyTypeMappingVisitor, BoundTypeVarInstance, IntersectionType, Type,
+    TypeVarBoundOrConstraints, TypeVarVariance, UnionType,
 };
 use crate::{Db, FxIndexMap, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 
@@ -136,7 +140,7 @@ use owned::OwnedConstraintSetBuilder;
 use paths::PathAssignments;
 use solutions::{Polarity, SolutionWalker};
 pub(crate) use variables::ConstraintProvenance;
-use variables::{AtomicConstraint, Constraint, UnspecializedTypeVarPolicy};
+use variables::{AtomicConstraint, Constraint, ExistentialBound, UnspecializedTypeVarPolicy};
 
 impl<'db> TypeVarSet<'db> {
     /// Returns the binders brought into scope by each `ParamSpec` in this set. A captured
@@ -399,7 +403,7 @@ struct OwnedConstraintSetInner<'db> {
     nodes: Box<[InteriorNodeData]>,
     node_supports: Box<[SupportId]>,
     node_indices: RankBitBox,
-    supports: Box<[Support]>,
+    supports: Box<[ConstraintSupports]>,
     support_indices: RankBitBox,
     /// A dense, canonical source-order tree whose IDs are independent of sidecar construction
     /// history.
@@ -428,7 +432,10 @@ impl<'db> OwnedConstraintSet<'db> {
 
     fn atom(&self, id: ConstraintId) -> AtomicConstraint<'db> {
         let inner = self.nonterminal();
-        let Constraint::Atomic(atom) = inner.constraints[inner.retained_constraint_index(id)];
+        let Constraint::Atomic(atom) = inner.constraints[inner.retained_constraint_index(id)]
+        else {
+            panic!("constraint should be atomic");
+        };
         atom
     }
 
@@ -459,6 +466,22 @@ impl<'db> OwnedConstraintSet<'db> {
 }
 
 impl OwnedConstraintSetInner<'_> {
+    fn node_supports(&self, node: NodeId) -> &ConstraintSupports {
+        let support = self.node_supports[self.retained_node_index(node)];
+        &self.supports[self.retained_support_index(support)]
+    }
+
+    fn referenced_typevars(&self) -> Support {
+        let mut referenced_typevars = Support::default();
+        for support in &self.constraint_supports {
+            let supports = &self.supports[self.retained_support_index(*support)];
+            referenced_typevars |= &supports.occurrences;
+            referenced_typevars |= &supports.validation;
+            referenced_typevars |= &supports.quantified;
+        }
+        referenced_typevars
+    }
+
     fn retained_node_index(&self, id: NodeId) -> usize {
         let index = id.index();
         debug_assert_eq!(
@@ -943,8 +966,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         let diagram = self.diagram().expect("completed relation");
         let storage = diagram.builder.storage.borrow();
         let constraints = diagram.node.atomic_constraints(&storage);
-        let captures = inferable.captured_typevars(db, &storage, || constraints.iter().copied());
-        let scope = inferable.merge(db, captures);
+        let scope = inferable.merge(db, diagram.node.quantified_typevars(db, &storage));
         constraints.iter().all(|&id| {
             storage
                 .atomic_constraint_data(id)
@@ -968,10 +990,49 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         })
     }
 
+    /// A local from either operand can have the same identity as a free variable in the
+    /// other. Keep the free variable visible when the two diagrams share a solution path.
+    fn avoid_capture(
+        self,
+        db: &'db dyn Db,
+        other: Self,
+        budget: &ConstructionBudget,
+    ) -> (Self, Self) {
+        let (Self::Valid(lhs), Self::Valid(rhs)) = (self, other) else {
+            return (self, other);
+        };
+        if lhs.node.is_terminal() || rhs.node.is_terminal() {
+            return (self, other);
+        }
+        let storage = lhs.builder.storage.borrow();
+        let (Some(left), Some(right)) = (
+            storage.node_supports(lhs.node),
+            storage.node_supports(rhs.node),
+        ) else {
+            return (self, other);
+        };
+        let freshen_left = left.quantified.overlaps_with(&right.free);
+        let freshen_right = right.quantified.overlaps_with(&left.free);
+        drop(storage);
+        (
+            if freshen_left {
+                self.freshen_quantified_typevars(db, budget)
+            } else {
+                self
+            },
+            if freshen_right {
+                other.freshen_quantified_typevars(db, budget)
+            } else {
+                other
+            },
+        )
+    }
+
     /// Both inputs have already been evaluated. Propagate exhaustion even when
     /// the other operand is a terminal that would have short-circuited a lazy operation.
     fn combine(
         self,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
         identity: Option<NodeId>,
@@ -984,14 +1045,15 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     ) -> Self {
         self.verify_builder(build.builder);
         other.verify_builder(build.builder);
-        let (Self::Valid(left), Self::Valid(right)) = (self, other) else {
+        let (Self::Valid(left), Self::Valid(right)) = self.avoid_capture(db, other, build.budget)
+        else {
             return Self::BudgetExceeded;
         };
         if Some(left.node) == identity && left.source_order.is_none() {
-            return other;
+            return Self::Valid(right);
         }
         if Some(right.node) == identity && right.source_order.is_none() {
-            return self;
+            return Self::Valid(left);
         }
         let mut storage = build.builder.storage.borrow_mut();
         let Ok(node) = apply(left.node, &mut storage, right.node, build.budget) else {
@@ -1006,11 +1068,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn union(
         &mut self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
-        *self = self.combine(build, other, Some(ALWAYS_FALSE), NodeId::or);
+        *self = self.combine(db, build, other, Some(ALWAYS_FALSE), NodeId::or);
         *self
     }
 
@@ -1019,11 +1081,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn intersect(
         &mut self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
-        *self = self.combine(build, other, Some(ALWAYS_TRUE), NodeId::and);
+        *self = self.combine(db, build, other, Some(ALWAYS_TRUE), NodeId::and);
         *self
     }
 
@@ -1104,11 +1166,11 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     /// In the result's source order, `self` will appear before `other`.
     pub(crate) fn iff(
         self,
-        _db: &'db dyn Db,
+        db: &'db dyn Db,
         build: Construction<'_, 'c, 'db>,
         other: Self,
     ) -> Self {
-        self.combine(build, other, None, NodeId::iff)
+        self.combine(db, build, other, None, NodeId::iff)
     }
 
     /// Returns whether the two constraint sets hold for exactly the same assignments.
@@ -1133,44 +1195,47 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         Ok(left.node == right.node || (is_subset(self, other)? && is_subset(other, self)?))
     }
 
-    /// Projects out callable-local typevars that the outer solve cannot recover from a captured
-    /// `ParamSpec`. A failed prefix check or a relation between two `ParamSpec` variables can
-    /// produce constraints without a captured signature.
-    pub(super) fn reduce_uncaptured_typevars(
-        mut self,
+    /// Gives each existential binder a fresh identity while preserving the free typevars.
+    ///
+    /// Reusing a cached relation can put its quantifiers in several independently checked scopes.
+    /// Their witnesses must not constrain each other through a shared bound-typevar identity.
+    pub(super) fn freshen_quantified_typevars(
+        self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        outer: TypeVarSet<'db>,
-        mut candidates: TypeVarSet<'db>,
         budget: &ConstructionBudget,
     ) -> Self {
-        // A local can occur free in another captured parameter list. Projecting it out
-        // removes that capture too, so check which binders the caller can still reach.
-        while let Self::Valid(diagram) = self
-            && !diagram.node.is_terminal()
-            && candidates != outer
-        {
-            let retained = outer.merge(db, diagram.captured_typevars(db, outer));
-            let unreachable = candidates.difference(db, retained);
-            if unreachable == TypeVarSet::None {
-                break;
-            }
-
-            // Project a ParamSpec before its binders so its signature can transfer to a
-            // surviving ParamSpec. If every unreachable variable is itself captured,
-            // there is a cycle and we project the whole unreachable set together.
-            let captured = diagram.captured_typevars(db, candidates);
-            let roots = unreachable.difference(db, captured);
-            let to_remove = if roots == TypeVarSet::None {
-                unreachable
-            } else {
-                roots
-            };
-            let body_scope = candidates.merge(db, captured);
-            (self, candidates) = diagram.project_typevars(db, env, to_remove, body_scope, budget);
-            candidates = candidates.difference(db, to_remove);
+        let Self::Valid(diagram) = self else {
+            return self;
+        };
+        if diagram.node.is_terminal() {
+            return self;
         }
-        self
+        let storage = diagram.builder.storage.borrow();
+        let Some(supports) = storage.node_supports(diagram.node) else {
+            return self;
+        };
+        let locals = &supports.quantified;
+        let variables = || locals.iter().map(|id| storage.typevar_data(id));
+        let Some(var) = variables().next() else {
+            return self;
+        };
+        let env = ProgramEnvironment::from_program(var.binding_context(db).program(db));
+        let Some(delta) = storage.freshening_delta(db, variables(), None) else {
+            return self;
+        };
+        let generic_context = GenericContext::from_typevar_instances(db, &env, variables());
+        drop(storage);
+        Self::from_result(
+            diagram.builder,
+            diagram.freshen_quantified_typevars_impl(
+                db,
+                generic_context,
+                delta,
+                &ApplyTypeMappingVisitor::new(&env),
+                &mut FxHashMap::default(),
+                budget,
+            ),
+        )
     }
 
     /// Reduces the set of inferable typevars for this constraint set. You provide the typevars that
@@ -1193,16 +1258,178 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
         if to_remove == TypeVarSet::None {
             return self;
         }
-        let scope = inferable.merge(db, diagram.captured_typevars(db, inferable));
-        let (projected, candidates) =
-            diagram.project_typevars(db, env, to_remove, scope, build.budget);
-        // Once we know which captures survive projection, eliminate any binders
-        // that are no longer in scope through a surviving ParamSpec.
-        projected.reduce_uncaptured_typevars(db, env, inferable, candidates, build.budget)
+        diagram.project_typevars(db, env, to_remove, inferable, build.budget)
     }
 }
 
 impl<'db, 'c> ConstraintDiagram<'db, 'c> {
+    fn evaluate_closed(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        locals: TypeVarSet<'db>,
+        support: &Support,
+        budget: &ConstructionBudget,
+    ) -> Result<Option<bool>, ProjectionError> {
+        let mut storage = self.builder.storage.borrow_mut();
+        // A closed body cannot constrain the surrounding BDD. Declared-domain dependencies
+        // are included in free support when the constraints are constructed.
+        if storage.node_supports(self.node).is_none_or(|supports| {
+            !supports.free.is_complete() || supports.free.contains_more_than(support)
+        }) {
+            return Ok(None);
+        }
+        let cache = SolutionCache::default();
+        let context = SolutionContext::bounded(SolutionBudget::default(), budget, &cache);
+        let source_orders = storage.calculate_source_orders(self.source_order);
+        let (mut walker, mut path) = SolutionWalker::for_node(
+            db,
+            env,
+            &mut storage,
+            source_orders,
+            locals,
+            context,
+            self.node,
+        );
+        // Incomplete solving is not evidence for either terminal.
+        match walker.has_valid_solution(db, env, &mut storage, Polarity::Positive, &mut path) {
+            ControlFlow::Continue(satisfied) => Ok(Some(satisfied)),
+            ControlFlow::Break(ProjectionError::ConstructionBudgetExceeded) => {
+                Err(ProjectionError::ConstructionBudgetExceeded)
+            }
+            ControlFlow::Break(_) => Ok(None),
+        }
+    }
+
+    fn freshen_quantified_typevars_impl(
+        self,
+        db: &'db dyn Db,
+        generic_context: GenericContext<'db>,
+        delta: u32,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+        mapped_constraints: &mut FxHashMap<ConstraintId, (NodeId, Option<SourceOrderId>)>,
+        budget: &ConstructionBudget,
+    ) -> Result<(NodeId, Option<SourceOrderId>), ProjectionError> {
+        fn rebuild_node(
+            storage: &mut ConstraintSetStorage<'_>,
+            old_node: NodeId,
+            mapped_constraints: &FxHashMap<ConstraintId, (NodeId, Option<SourceOrderId>)>,
+            mapped_nodes: &mut FxHashMap<NodeId, NodeId>,
+            budget: &ConstructionBudget,
+        ) -> Result<NodeId, ProjectionError> {
+            if old_node.is_terminal() {
+                return Ok(old_node);
+            }
+            if let Some(mapped) = mapped_nodes.get(&old_node) {
+                return Ok(*mapped);
+            }
+            let old_interior = storage.interior_node_data(old_node);
+            let (condition, _) = mapped_constraints[&old_interior.constraint];
+            let mut rebuild =
+                |node| rebuild_node(storage, node, mapped_constraints, mapped_nodes, budget);
+            let if_true = rebuild(old_interior.if_true)?;
+            let if_uncertain = rebuild(old_interior.if_uncertain)?;
+            let if_false = rebuild(old_interior.if_false)?;
+            let mapped =
+                condition.ite_uncertain(storage, if_true, if_uncertain, if_false, budget)?;
+            mapped_nodes.insert(old_node, mapped);
+            Ok(mapped)
+        }
+
+        let env = visitor.env;
+        // We have to collect this into a temporary vec since we can't hold an open borrow on the
+        // storage during the recursive calls below, since they also need to borrow the storage.
+        let storage = self.builder.storage.borrow();
+        let mut constraints = SmallVec::<[_; 8]>::new();
+        self.node
+            .for_each_unique_constraint(&storage, &mut |constraint_id| {
+                constraints.push(constraint_id);
+            });
+        // Intern fresh copies in their originals' arena order. Reordering them by source
+        // position can exponentially expand the TDD during reconstruction. Source order is
+        // retained separately when rebuilding the sidecar below.
+        let source_orders = storage.calculate_source_orders(self.source_order);
+        constraints.sort_unstable_by_key(|constraint| constraint.index());
+        drop(storage);
+
+        // Source-order entries refer to atomic constraints, including those inside existential
+        // bodies. Share their mappings with recursive calls so rebuilding the outer source order
+        // preserves those entries, even when the atoms only occur inside a quantifier.
+        for constraint_id in constraints {
+            if mapped_constraints.contains_key(&constraint_id) {
+                continue;
+            }
+            let storage = self.builder.storage.borrow();
+            let constraint = storage.constraint_data(constraint_id).clone();
+            drop(storage);
+            let mapped =
+                match constraint {
+                    Constraint::Atomic(atomic) => Constraint::Atomic(
+                        atomic.freshen_bound_typevars(db, generic_context, delta, visitor),
+                    )
+                    .new_node(db, env, &mut self.builder.storage.borrow_mut()),
+                    Constraint::Existential(existential) => {
+                        let (body, source_order) = Self {
+                            node: existential.body,
+                            source_order: existential.source_order,
+                            ..self
+                        }
+                        .freshen_quantified_typevars_impl(
+                            db,
+                            generic_context,
+                            delta,
+                            visitor,
+                            mapped_constraints,
+                            budget,
+                        )?;
+                        let mut storage = self.builder.storage.borrow_mut();
+                        let locals = Support::from_typevars(existential.locals.iter().map(|id| {
+                            let var = storage.typevar_data(id).freshen_bound_typevars(
+                                db,
+                                generic_context,
+                                delta,
+                                visitor,
+                            );
+                            storage.intern_typevar(db, var)
+                        }));
+                        match ExistentialBound::new(
+                            &storage,
+                            existential.provenance,
+                            locals,
+                            body,
+                            source_order,
+                        ) {
+                            Some(bound) => {
+                                Constraint::Existential(bound).new_node(db, env, &mut storage)
+                            }
+                            None => (body, source_order),
+                        }
+                    }
+                };
+            mapped_constraints.insert(constraint_id, mapped);
+        }
+
+        let mut storage = self.builder.storage.borrow_mut();
+        let source_order = source_orders
+            .into_iter()
+            .fold(None, |source_order, constraint| {
+                mapped_constraints.get(&constraint.into_inner()).map_or(
+                    source_order,
+                    |(_, mapped_source_order)| {
+                        storage.ordered_source_order(source_order, *mapped_source_order)
+                    },
+                )
+            });
+        let node = rebuild_node(
+            &mut storage,
+            self.node,
+            mapped_constraints,
+            &mut FxHashMap::default(),
+            budget,
+        )?;
+        Ok((node, source_order))
+    }
+
     /// Returns whether this constraint set mentions the given type-variable identity.
     pub(super) fn mentions_typevar(self, typevar: BoundTypeVarInstance<'db>) -> bool {
         let storage = self.builder.storage.borrow();
@@ -1211,14 +1438,6 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             .is_some_and(|support| support.iter().any(|id| storage.typevar_data(id) == typevar))
     }
 
-    fn captured_typevars(self, db: &'db dyn Db, inferable: TypeVarSet<'db>) -> TypeVarSet<'db> {
-        let storage = self.builder.storage.borrow();
-        let constraints = LazyCell::new(|| self.node.atomic_constraints(&storage));
-        inferable.captured_typevars(db, &storage, || constraints.iter().copied())
-    }
-
-    /// Returns the projection and the variables in scope during it, including any
-    /// binders introduced while deriving constraints.
     fn project_typevars(
         self,
         db: &'db dyn Db,
@@ -1226,7 +1445,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
         to_remove: TypeVarSet<'db>,
         inferable: TypeVarSet<'db>,
         budget: &ConstructionBudget,
-    ) -> (ConstraintSet<'db, 'c>, TypeVarSet<'db>) {
+    ) -> ConstraintSet<'db, 'c> {
         let builder = self.builder;
         let mut storage = builder.storage.borrow_mut();
         // A quantified body is false if no assignment to its locals or free variables can
@@ -1248,14 +1467,49 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
                     &SolutionCache::default(),
                 ),
             ) {
-                Ok(true) => return (ConstraintSet::never(builder), inferable),
+                Ok(true) => return ConstraintSet::never(builder),
                 Err(ProjectionError::ConstructionBudgetExceeded) => {
-                    return (ConstraintSet::BudgetExceeded, inferable);
+                    return ConstraintSet::BudgetExceeded;
                 }
                 // An inconclusive satisfiability check still permits projection.
                 _ => {}
             }
         }
+        let to_remove_support = Support::from_typevar_set(db, &mut storage, to_remove);
+        drop(storage);
+        match self.evaluate_closed(db, env, to_remove, &to_remove_support, budget) {
+            Ok(Some(satisfied)) => {
+                return ConstraintSet::from_bool(builder, satisfied);
+            }
+            Err(_) => return ConstraintSet::BudgetExceeded,
+            Ok(None) => {}
+        }
+        let mut storage = builder.storage.borrow_mut();
+        let Some(existential) = ExistentialBound::new(
+            &storage,
+            ConstraintProvenance::INFERRED,
+            to_remove_support,
+            self.node,
+            self.source_order,
+        ) else {
+            return ConstraintSet::from_node(builder, self.node, self.source_order);
+        };
+        let (node, source_order) =
+            Constraint::Existential(existential).new_node(db, env, &mut storage);
+        ConstraintSet::from_node(builder, node, source_order)
+    }
+
+    #[expect(dead_code, reason = "XXX: to be removed")]
+    fn old_project_typevars(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        to_remove: TypeVarSet<'db>,
+        inferable: TypeVarSet<'db>,
+        budget: &ConstructionBudget,
+    ) -> ConstraintSet<'db, 'c> {
+        let builder = self.builder;
+        let mut storage = builder.storage.borrow_mut();
         let Ok(projection) = self.node.exists(
             db,
             env,
@@ -1265,7 +1519,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             self.source_order,
             budget,
         ) else {
-            return (ConstraintSet::BudgetExceeded, inferable);
+            return ConstraintSet::BudgetExceeded;
         };
         // The eliminated typevars must also leave the source-order history. Otherwise recursive
         // relations can re-import each other's quantified constraints after their live graphs have
@@ -1286,10 +1540,7 @@ impl<'db, 'c> ConstraintDiagram<'db, 'c> {
             });
         let source_order =
             storage.ordered_source_order(source_order, projection.derived_source_order);
-        (
-            ConstraintSet::from_node(builder, projection.node, source_order),
-            projection.scope,
-        )
+        ConstraintSet::from_node(builder, projection.node, source_order)
     }
 }
 
@@ -1405,11 +1656,9 @@ type ExistsCacheKey<'db> = (
 );
 
 #[derive(Clone, Copy, Debug)]
-struct Projection<'db> {
+struct Projection {
     node: NodeId,
     derived_source_order: Option<SourceOrderId>,
-    /// Includes binders from intermediate captures that may still occur in `node`.
-    scope: TypeVarSet<'db>,
 }
 
 /// Interns entries by the part of each entry that determines its identity. Small arenas
@@ -1510,7 +1759,7 @@ struct ConstraintSetStorage<'db> {
     /// The BDD nodes that appear in any of the constraint sets constructed in this builder.
     nodes: InternedArena<NodeId, InteriorNodeData, BuilderNode>,
 
-    supports: IndexVec<SupportId, Support>,
+    supports: IndexVec<SupportId, ConstraintSupports>,
     constraint_supports: IndexVec<ConstraintId, SupportId>,
 
     /// The fewest atoms that must be true to satisfy each node, computed lazily for coverage
@@ -1525,6 +1774,11 @@ struct ConstraintSetStorage<'db> {
     /// This is encoded as an interned binary DAG over [`ConstraintId`]s. The first occurrence of
     /// each constraint in a left-first traversal defines the ordering.
     source_orders: InternedArena<SourceOrderId, SourceOrder>,
+
+    /// These identities are in scope but might not have contributed any constraints yet.
+    /// Interning them early would change the order of typevars in the resulting solutions.
+    reserved_typevars: FxHashSet<BoundTypeVarIdentity<'db>>,
+    max_reserved_freshness: Cell<Option<TypeVarNonce>>,
 
     // Everything below are the memoization tables for the arenas and for our BDD operations.
     typevar_cache: FxHashMap<BoundTypeVarIdentity<'db>, TypeVarId>,
@@ -1551,7 +1805,7 @@ struct ConstraintSetStorage<'db> {
     and_cache: FxHashMap<(NodeId, NodeId), NodeId>,
     /// Existential abstraction derives new constraints in source order and returns their
     /// source-order sidecar, so distinct orderings of the same BDD must not share a cache entry.
-    exists_cache: FxHashMap<ExistsCacheKey<'db>, Projection<'db>>,
+    exists_cache: FxHashMap<ExistsCacheKey<'db>, Projection>,
 }
 
 impl<'db> ConstraintSetStorage<'db> {
@@ -1645,6 +1899,31 @@ impl<'db> ConstraintSetBuilder<'db> {
     #[cfg(test)]
     pub(super) fn allocated_nodes(&self) -> usize {
         self.storage.borrow().nodes.local.len()
+    }
+
+    pub(super) fn reserved_freshness(&self) -> Option<TypeVarNonce> {
+        LazyCell::get(&self.storage)?
+            .borrow()
+            .max_reserved_freshness
+            .get()
+    }
+
+    pub(super) fn reserve_freshness(&self, freshness: Option<TypeVarNonce>) {
+        if freshness.is_none() {
+            return;
+        }
+        let storage = self.storage.borrow();
+        storage
+            .max_reserved_freshness
+            .update(|old| old.max(freshness));
+    }
+
+    pub(super) fn reserve_typevar(&self, db: &'db dyn Db, var: BoundTypeVarInstance<'db>) {
+        let mut storage = self.storage.borrow_mut();
+        storage.reserved_typevars.insert(var.identity(db));
+        storage
+            .max_reserved_freshness
+            .update(|old| old.max(Some(var.freshness(db))));
     }
 
     pub(super) fn with_budget<'a, 'c>(
@@ -1741,7 +2020,8 @@ pub(crate) struct Construction<'a, 'c, 'db> {
 }
 
 impl<'c, 'db> Construction<'_, 'c, 'db> {
-    /// Loads an [`OwnedConstraintSet`] into this builder.
+    /// Loads an [`OwnedConstraintSet`] into this builder, freshening its existential binders
+    /// if their identities are already in use.
     ///
     /// The BDD structure inside a builder depends on the ordering of constraints and typevars in
     /// the builder's arenas. (The constraint ordering defines the BDD variable ordering, while the
@@ -1809,52 +2089,68 @@ impl<'db> ConstraintSetStorage<'db> {
         id
     }
 
-    /// Interns the free type variables in a constraint bound in a stable order.
-    fn intern_mentioned_typevars_in_type(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        support: &mut Support,
-    ) {
-        let (typevars, skipped_lazy) = ty.free_typevars(db, env);
-        *support |= &Support::from_typevar_set(db, self, typevars);
-        if skipped_lazy {
-            support.mark_incomplete();
-        }
-    }
-
-    /// Interns all of the typevars mentioned in a constraint in a stable order.
+    /// Collects occurrence, validation, and free-variable supports for a constraint.
     fn intern_constraint_typevars(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         constraint: &Constraint<'db>,
-    ) -> Support {
-        let mut support = Support::default();
-        match constraint {
-            Constraint::Atomic(AtomicConstraint::ConcreteLower(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.typevar));
-                self.intern_mentioned_typevars_in_type(db, env, constraint.bound, &mut support);
+    ) -> ConstraintSupports {
+        let types = match constraint {
+            Constraint::Atomic(atomic) => match atomic {
+                AtomicConstraint::ConcreteLower(bound) => {
+                    [Type::TypeVar(bound.typevar), bound.bound]
+                }
+                AtomicConstraint::ConcreteUpper(bound) => {
+                    [Type::TypeVar(bound.typevar), bound.bound]
+                }
+                AtomicConstraint::ConcreteEquivalence(bound) => {
+                    [Type::TypeVar(bound.typevar), bound.bound]
+                }
+                AtomicConstraint::TypeVarRange(bound) => {
+                    [Type::TypeVar(bound.left), Type::TypeVar(bound.right)]
+                }
+                AtomicConstraint::TypeVarEquivalence(bound) => {
+                    [Type::TypeVar(bound.left), Type::TypeVar(bound.right)]
+                }
+            },
+            Constraint::Existential(existential) => {
+                let mut supports = self
+                    .node_supports(existential.body)
+                    .cloned()
+                    .unwrap_or_default();
+                supports.quantified |= &existential.locals;
+                supports.free = &supports.free - &existential.locals;
+                return supports;
             }
-            Constraint::Atomic(AtomicConstraint::ConcreteUpper(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.typevar));
-                self.intern_mentioned_typevars_in_type(db, env, constraint.bound, &mut support);
-            }
-            Constraint::Atomic(AtomicConstraint::ConcreteEquivalence(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.typevar));
-                self.intern_mentioned_typevars_in_type(db, env, constraint.bound, &mut support);
-            }
-            Constraint::Atomic(AtomicConstraint::TypeVarRange(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.left));
-                support.insert(self.intern_typevar(db, constraint.right));
-            }
-            Constraint::Atomic(AtomicConstraint::TypeVarEquivalence(constraint)) => {
-                support.insert(self.intern_typevar(db, constraint.left));
-                support.insert(self.intern_typevar(db, constraint.right));
+        };
+        let mut supports = ConstraintSupports::default();
+        for ty in types {
+            let collected = ty.free_typevars(db, env);
+            for (result, variables, incomplete) in [
+                (
+                    &mut supports.occurrences,
+                    collected.occurrences,
+                    collected.occurrences_incomplete,
+                ),
+                (
+                    &mut supports.validation,
+                    collected.validation,
+                    collected.validation_incomplete,
+                ),
+                (
+                    &mut supports.free,
+                    collected.free,
+                    collected.free_incomplete,
+                ),
+            ] {
+                *result |= &Support::from_typevar_set(db, self, variables);
+                if incomplete {
+                    result.mark_incomplete();
+                }
             }
         }
-        support
+        supports
     }
 
     fn intern_constraint(
@@ -1899,11 +2195,12 @@ impl<'db> ConstraintSetStorage<'db> {
             return id;
         }
 
-        let mut support = Support::default();
-        support |= self.constraint_support(data.constraint);
-        support |= self.node_support(data.if_true);
-        support |= self.node_support(data.if_uncertain);
-        support |= self.node_support(data.if_false);
+        let mut support = self
+            .support_data(self.constraint_support_id(data.constraint))
+            .clone();
+        support |= self.node_supports(data.if_true);
+        support |= self.node_supports(data.if_uncertain);
+        support |= self.node_supports(data.if_false);
         let support = self.intern_support(support);
 
         self.nodes.insert(BuilderNode { data, support })
@@ -1947,20 +2244,26 @@ impl<'db> ConstraintSetStorage<'db> {
         minima.len() >= end && minima[left] < minima[right]
     }
 
-    fn typevar_id(&mut self, db: &'db dyn Db, typevar: BoundTypeVarInstance<'db>) -> TypeVarId {
+    fn lookup_typevar_id(
+        &mut self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarInstance<'db>,
+    ) -> Option<TypeVarId> {
         if self.compacted.is_none()
             && self.typevar_cache.is_empty()
             && let Some(&first) = self.typevars.first()
             && (first == typevar || first.identity(db) == typevar.identity(db))
         {
-            return TypeVarId::from_usize(0);
+            return Some(TypeVarId::from_usize(0));
         }
         let identity = typevar.identity(db);
         self.ensure_overlay_identity_caches();
         self.ensure_overlay_typevar_identity_cache(db);
-        self.typevar_cache
-            .get(&identity)
-            .copied()
+        self.typevar_cache.get(&identity).copied()
+    }
+
+    fn typevar_id(&mut self, db: &'db dyn Db, typevar: BoundTypeVarInstance<'db>) -> TypeVarId {
+        self.lookup_typevar_id(db, typevar)
             .expect("typevar should be interned before ordering")
     }
 
@@ -1978,7 +2281,6 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     fn atomic_constraint_data(&self, constraint: AtomicConstraintId) -> AtomicConstraint<'db> {
-        #[expect(irrefutable_let_patterns)]
         let Constraint::Atomic(atomic) = self.constraint_data(constraint.into_inner()) else {
             panic!("atomic constraint should be atomic");
         };
@@ -2045,12 +2347,13 @@ impl<'db> ConstraintSetStorage<'db> {
         }
     }
 
-    fn constraint_source_order(&mut self, constraint: ConstraintId) -> SourceOrderId {
+    fn constraint_source_order(&mut self, constraint: ConstraintId) -> Option<SourceOrderId> {
         let constraint_data = self.constraint_data(constraint);
         match constraint_data {
-            Constraint::Atomic(_) => self.intern_source_order(SourceOrder::AtomicConstraint(
+            Constraint::Atomic(_) => Some(self.intern_source_order(SourceOrder::AtomicConstraint(
                 AtomicConstraintId(constraint),
-            )),
+            ))),
+            Constraint::Existential(existential) => existential.source_order,
         }
     }
 
@@ -2095,7 +2398,7 @@ impl<'db> ConstraintSetStorage<'db> {
         result
     }
 
-    fn intern_support(&mut self, data: Support) -> SupportId {
+    fn intern_support(&mut self, data: ConstraintSupports) -> SupportId {
         let id = self.supports.push(data);
         self.adjusted_support_id(id)
     }
@@ -2112,7 +2415,7 @@ impl<'db> ConstraintSetStorage<'db> {
         self.typevars[typevar]
     }
 
-    fn support_data(&self, support: SupportId) -> &Support {
+    fn support_data(&self, support: SupportId) -> &ConstraintSupports {
         if let Some(compacted) = &self.compacted {
             let index = support.index();
             let split = compacted.support_indices.len();
@@ -2139,7 +2442,9 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     fn constraint_support(&self, constraint: ConstraintId) -> &Support {
-        self.support_data(self.constraint_support_id(constraint))
+        &self
+            .support_data(self.constraint_support_id(constraint))
+            .occurrences
     }
 
     fn support_mentions_typevars(
@@ -2170,8 +2475,35 @@ impl<'db> ConstraintSetStorage<'db> {
     }
 
     fn node_support(&self, node: NodeId) -> Option<&Support> {
+        self.node_supports(node)
+            .map(|supports| &supports.occurrences)
+    }
+
+    fn node_supports(&self, node: NodeId) -> Option<&ConstraintSupports> {
         self.node_support_id(node)
             .map(|support| self.support_data(support))
+    }
+
+    /// Shift the least-fresh local just past the occupied range. Adding the maximum nonce
+    /// directly would double the nonce of a single witness on repeated loads.
+    fn freshening_delta(
+        &self,
+        db: &'db dyn Db,
+        locals: impl Iterator<Item = BoundTypeVarInstance<'db>>,
+        incoming_max: Option<TypeVarNonce>,
+    ) -> Option<u32> {
+        let (min, max) = locals.map(|var| var.freshness(db)).minmax().into_option()?;
+        let ceiling = self
+            .typevars
+            .iter()
+            .chain(self.compacted.iter().flat_map(|inner| &inner.typevars))
+            .map(|var| var.freshness(db))
+            .chain(self.max_reserved_freshness.get())
+            .chain(incoming_max)
+            .fold(max, TypeVarNonce::max);
+        let delta = ceiling.increment().value() - min.value();
+        self.max_reserved_freshness.set(Some(max.add(delta)));
+        Some(delta)
     }
 
     /// Loads an [`OwnedConstraintSet`] into this storage.
@@ -2183,21 +2515,6 @@ impl<'db> ConstraintSetStorage<'db> {
         budget: &ConstructionBudget,
     ) -> Result<(NodeId, Option<SourceOrderId>), ProjectionError> {
         self.load_with_provenance(db, env, other, None, budget)
-    }
-
-    fn load_typevars(&mut self, db: &'db dyn Db, inner: &OwnedConstraintSetInner<'db>) {
-        // Restore the saved order of referenced typevars before rebuilding constraints. A stored
-        // `T <= U` can have `U` as its subject and `T` as its lower bound. Interning that subject
-        // first would reverse the original typevar order, causing successive loads to alternate
-        // between equivalent representations and preventing recursive Salsa queries from converging.
-        // Keep existing destination IDs, and omit typevars used only by discarded constraints.
-        let mut referenced_typevars = Support::default();
-        for support in &inner.constraint_supports {
-            referenced_typevars |= &inner.supports[inner.retained_support_index(*support)];
-        }
-        for typevar in referenced_typevars.iter() {
-            self.intern_typevar(db, inner.typevars[typevar]);
-        }
     }
 
     /// Choose a common variable order before importing any of the clauses. Keep
@@ -2216,7 +2533,9 @@ impl<'db> ConstraintSetStorage<'db> {
     ) {
         let diagrams = clauses.iter().filter_map(|clause| clause.inner.as_deref());
         for inner in diagrams.clone() {
-            self.load_typevars(db, inner);
+            for typevar in inner.referenced_typevars().iter() {
+                self.intern_typevar(db, inner.typevars[typevar]);
+            }
         }
 
         // `next` represents a linked list, with `None` as the head. Each clause starts
@@ -2226,6 +2545,11 @@ impl<'db> ConstraintSetStorage<'db> {
         for inner in diagrams.rev() {
             let mut previous = None;
             for atom in &inner.constraints {
+                // An existential's body and locals use IDs from its own diagram. Only
+                // loading that diagram can give them IDs in this builder.
+                if matches!(atom, Constraint::Existential(_)) {
+                    continue;
+                }
                 if !next.contains_key(&Some(atom)) {
                     let successor = next.entry(previous).or_default().replace(atom);
                     next.insert(Some(atom), successor);
@@ -2248,12 +2572,20 @@ impl<'db> ConstraintSetStorage<'db> {
         provenance: Option<ConstraintProvenance>,
         budget: &ConstructionBudget,
     ) -> Result<(NodeId, Option<SourceOrderId>), ProjectionError> {
+        type RemappedConstraint = Option<(NodeId, Option<SourceOrderId>)>;
+
+        #[expect(clippy::too_many_arguments)]
         fn rebuild_node<'db>(
+            db: &'db dyn Db,
+            env: &ProgramEnvironment<'db>,
             storage: &mut ConstraintSetStorage<'db>,
             inner: &OwnedConstraintSetInner<'db>,
-            constraints: &[(NodeId, Option<SourceOrderId>)],
+            constraints: &mut [RemappedConstraint],
+            source_orders: &[Option<SourceOrderId>],
             cache: &mut FxHashMap<NodeId, NodeId>,
             old_node: NodeId,
+            typevar: &dyn Fn(TypeVarId) -> BoundTypeVarInstance<'db>,
+            provenance: Option<ConstraintProvenance>,
             budget: &ConstructionBudget,
         ) -> Result<NodeId, ProjectionError> {
             if old_node.is_terminal() {
@@ -2265,12 +2597,69 @@ impl<'db> ConstraintSetStorage<'db> {
 
             let old_node_index = inner.retained_node_index(old_node);
             let old_interior = inner.nodes[old_node_index];
-            let mut rebuild = |node| rebuild_node(storage, inner, constraints, cache, node, budget);
+            let mut rebuild = |node| {
+                rebuild_node(
+                    db,
+                    env,
+                    storage,
+                    inner,
+                    constraints,
+                    source_orders,
+                    cache,
+                    node,
+                    typevar,
+                    provenance,
+                    budget,
+                )
+            };
             let if_true = rebuild(old_interior.if_true)?;
             let if_uncertain = rebuild(old_interior.if_uncertain)?;
             let if_false = rebuild(old_interior.if_false)?;
             let old_constraint_index = inner.retained_constraint_index(old_interior.constraint);
-            let (condition, _) = constraints[old_constraint_index];
+            let (condition, _) = if let Some(mapped) = constraints[old_constraint_index] {
+                mapped
+            } else {
+                let Constraint::Existential(existential) = &inner.constraints[old_constraint_index]
+                else {
+                    unreachable!("atomic constraints should have already been rebuilt");
+                };
+                let body = rebuild_node(
+                    db,
+                    env,
+                    storage,
+                    inner,
+                    constraints,
+                    source_orders,
+                    cache,
+                    existential.body,
+                    typevar,
+                    provenance,
+                    budget,
+                )?;
+                let source_order = existential
+                    .source_order
+                    .and_then(|order| source_orders[order.index()]);
+                // Typevar IDs are local to each builder, which can encounter typevars
+                // in a different order. Preserve which typevars are quantified away.
+                let locals = Support::from_typevars(
+                    existential
+                        .locals
+                        .iter()
+                        .map(|id| storage.intern_typevar(db, typevar(id))),
+                );
+                let mapped = match ExistentialBound::new(
+                    storage,
+                    provenance.unwrap_or(existential.provenance),
+                    locals,
+                    body,
+                    source_order,
+                ) {
+                    Some(bound) => Constraint::Existential(bound).new_node(db, env, storage),
+                    None => (body, source_order),
+                };
+                constraints[old_constraint_index] = Some(mapped);
+                mapped
+            };
             let remapped =
                 condition.ite_uncertain(storage, if_true, if_uncertain, if_false, budget)?;
 
@@ -2286,17 +2675,65 @@ impl<'db> ConstraintSetStorage<'db> {
             .as_ref()
             .expect("storage-free owned constraint sets must have terminal roots");
 
-        self.load_typevars(db, inner);
+        // Restore the saved order of referenced typevars before rebuilding constraints. A stored
+        // `T <= U` can have `U` as its subject and `T` as its lower bound. Interning that subject
+        // first would reverse the original typevar order, causing successive loads to alternate
+        // between equivalent representations and preventing recursive Salsa queries from converging.
+        // Keep existing destination IDs, and omit typevars used only by discarded constraints.
+        let referenced_typevars = inner.referenced_typevars();
+        let quantified = &inner.node_supports(other.node).quantified;
+        let locals = || quantified.iter().map(|id| inner.typevars[id]);
+        let collision = locals().any(|var| {
+            self.lookup_typevar_id(db, var).is_some()
+                || self.reserved_typevars.contains(&var.identity(db))
+        });
+        let freshening = if collision {
+            let incoming_max = referenced_typevars
+                .iter()
+                .map(|id| inner.typevars[id].freshness(db))
+                .max();
+            self.freshening_delta(db, locals(), incoming_max)
+                .map(|delta| {
+                    (
+                        GenericContext::from_typevar_instances(db, env, locals()),
+                        delta,
+                        ApplyTypeMappingVisitor::new(env),
+                    )
+                })
+        } else {
+            let max = locals().map(|var| var.freshness(db)).max();
+            self.max_reserved_freshness.update(|old| old.max(max));
+            None
+        };
+        let typevar = |id: TypeVarId| {
+            let var = inner.typevars[id];
+            freshening
+                .as_ref()
+                .map_or(var, |(context, delta, visitor)| {
+                    var.freshen_bound_typevars(db, *context, *delta, visitor)
+                })
+        };
+        for id in referenced_typevars.iter() {
+            self.intern_typevar(db, typevar(id));
+        }
 
-        // Rebuild constraints in their saved order, using the destination's typevar ordering.
-        let constraints: Box<[_]> = inner
+        // Rebuild atomic constraints in their saved order, using the destination's typevar
+        // ordering. Existential constraints are rebuilt lazily after their bodies.
+        let mut constraints: Box<[RemappedConstraint]> = inner
             .constraints
             .iter()
-            .map(|old_constraint| {
-                let Constraint::Atomic(atomic) = old_constraint;
-                let atomic =
-                    provenance.map_or(*atomic, |provenance| atomic.with_provenance(provenance));
-                Constraint::Atomic(atomic).new_node(db, env, self)
+            .map(|old_constraint| match old_constraint {
+                Constraint::Atomic(atomic) => {
+                    let atomic =
+                        provenance.map_or(*atomic, |provenance| atomic.with_provenance(provenance));
+                    let atomic = freshening
+                        .as_ref()
+                        .map_or(atomic, |(context, delta, visitor)| {
+                            atomic.freshen_bound_typevars(db, *context, *delta, visitor)
+                        });
+                    Some(Constraint::Atomic(atomic).new_node(db, env, self))
+                }
+                Constraint::Existential(_) => None,
             })
             .collect();
 
@@ -2311,7 +2748,8 @@ impl<'db> ConstraintSetStorage<'db> {
                 SourceOrder::AtomicConstraint(old_constraint) => {
                     let old_constraint_index =
                         inner.retained_constraint_index(old_constraint.into_inner());
-                    let (_, constraint_source_order) = constraints[old_constraint_index];
+                    let (_, constraint_source_order) = constraints[old_constraint_index]
+                        .expect("every source-order constraint should have a retained node");
                     source_orders[i] = constraint_source_order;
                 }
             }
@@ -2319,7 +2757,19 @@ impl<'db> ConstraintSetStorage<'db> {
 
         // Maps NodeIds in the OwnedConstraintSet to the corresponding NodeIds in this builder.
         let mut cache = FxHashMap::default();
-        let node = rebuild_node(self, inner, &constraints, &mut cache, other.node, budget)?;
+        let node = rebuild_node(
+            db,
+            env,
+            self,
+            inner,
+            &mut constraints,
+            &source_orders,
+            &mut cache,
+            other.node,
+            &typevar,
+            provenance,
+            budget,
+        )?;
         let old_source_order = other
             .source_order
             .expect("non-terminal constraint set should have a source_order");
@@ -2400,18 +2850,18 @@ pub struct ConstraintId;
 
 impl ConstraintId {
     fn as_atomic(self, storage: &ConstraintSetStorage<'_>) -> Option<AtomicConstraintId> {
+        #[expect(clippy::match_wildcard_for_single_variants)]
         match storage.constraint_data(self) {
             Constraint::Atomic(_) => Some(AtomicConstraintId(self)),
-            #[expect(unreachable_patterns)]
             _ => None,
         }
     }
 
     #[track_caller]
     fn expect_atomic(self, storage: &ConstraintSetStorage<'_>) -> AtomicConstraintId {
+        #[expect(clippy::match_wildcard_for_single_variants)]
         match storage.constraint_data(self) {
             Constraint::Atomic(_) => AtomicConstraintId(self),
-            #[expect(unreachable_patterns)]
             _ => panic!("constraint should be atomic"),
         }
     }
@@ -2689,7 +3139,12 @@ impl<'db> UpperBound<'db> {
         }
         if !saw_variable
             || fixed_members.iter().any(|&element| {
-                may_contain_typevar_matching(db, env, element, is_unbounded_variable)
+                // A protocol method can bind the same typevar we're trying to specialize.
+                // Only free occurrences make the proposed witness depend on our choice.
+                let support = element.free_typevars(db, env);
+                support.free.iter(db).any(is_unbounded_variable)
+                    || (support.free_incomplete
+                        && may_contain_typevar_matching(db, env, element, is_unbounded_variable))
             })
         {
             return Ok(false);
@@ -2707,7 +3162,7 @@ impl<'db> UpperBound<'db> {
             // R implements SupportsMul[R, R], setting T = U = R proves
             // R | T ≤ SupportsMul[T, U]. Solving this relation recursively can
             // keep nesting SupportsMul in its own result type.
-            let (variables, _) = clause.free_typevars(db, env);
+            let variables = clause.free_typevars(db, env).occurrences;
             if let Some(context) = GenericContext::try_from_typevar_instances(
                 db,
                 env,
@@ -3155,7 +3610,7 @@ impl Node {
     ) -> (NodeId, Option<SourceOrderId>) {
         (
             NodeId::with_uncertain(storage, constraint, ALWAYS_TRUE, ALWAYS_FALSE, ALWAYS_FALSE),
-            Some(storage.constraint_source_order(constraint)),
+            storage.constraint_source_order(constraint),
         )
     }
 
@@ -3184,7 +3639,7 @@ impl Node {
                 NodeId::with_uncertain(storage, constraint, ALWAYS_FALSE, ALWAYS_TRUE, ALWAYS_FALSE)
             }
         };
-        (node, Some(storage.constraint_source_order(constraint_id)))
+        (node, storage.constraint_source_order(constraint_id))
     }
 }
 
@@ -3219,6 +3674,7 @@ impl NodeId {
         Some(interior.constraint)
     }
 
+    /// Returns the atoms of a single conjunction of positive or negative constraints with no quantifiers.
     // TODO(#29027): Once projection goes away, we only need to recognize conjunctions of
     // positive atoms for direct propagation. We can stop at the first negative atom.
     fn single_conjunction(
@@ -3302,7 +3758,6 @@ impl NodeId {
                         }
 
                         let constraint = storage.constraint_data(interior.constraint);
-                        #[expect(irrefutable_let_patterns)]
                         let Constraint::Atomic(constraint) = constraint else {
                             return Ok(false);
                         };
@@ -3607,11 +4062,10 @@ impl NodeId {
         bound_typevars: TypeVarSet<'db>,
         source_order: Option<SourceOrderId>,
         construction: &ConstructionBudget,
-    ) -> Result<Projection<'db>, ProjectionError> {
+    ) -> Result<Projection, ProjectionError> {
         let unchanged = Projection {
             node: self,
             derived_source_order: None,
-            scope: inferable,
         };
         if bound_typevars == TypeVarSet::None {
             return Ok(unchanged);
@@ -3640,16 +4094,29 @@ impl NodeId {
         Ok(result)
     }
 
+    fn quantified_typevars<'db>(
+        self,
+        db: &'db dyn Db,
+        storage: &ConstraintSetStorage<'db>,
+    ) -> TypeVarSet<'db> {
+        let Some(supports) = storage.node_supports(self) else {
+            return TypeVarSet::None;
+        };
+        TypeVarSet::from_typevars(
+            db,
+            supports
+                .quantified
+                .iter()
+                .map(|id| storage.typevar_data(id)),
+        )
+    }
+
     fn atomic_constraints(
         self,
         storage: &ConstraintSetStorage<'_>,
     ) -> SmallVec<[AtomicConstraintId; 8]> {
         let mut constraints = SmallVec::new();
-        self.for_each_unique_constraint(storage, &mut |id| {
-            if let Some(atomic) = id.as_atomic(storage) {
-                constraints.push(atomic);
-            }
-        });
+        self.for_each_atomic_constraint(storage, |id| constraints.push(id));
         constraints
     }
 
@@ -3663,16 +4130,34 @@ impl NodeId {
         // constraint once at its source position. `PathAssignments` needs this order
         // when constructing non-commutative sequent pairs.
         let mut constraints: SmallVec<[_; 8]> = SmallVec::from_elem(None, source_orders.len());
-        self.for_each_unique_constraint(storage, &mut |constraint| {
-            if let Some(constraint) = constraint.as_atomic(storage) {
-                let index = source_orders
-                    .get_index_of(&constraint)
-                    .expect("every BDD constraint should have a source-order entry");
-                constraints[index] = Some(constraint);
-            }
+        self.for_each_atomic_constraint(storage, |constraint| {
+            let index = source_orders
+                .get_index_of(&constraint)
+                .expect("every BDD constraint should have a source-order entry");
+            constraints[index] = Some(constraint);
         });
 
         constraints.into_iter().flatten()
+    }
+
+    fn for_each_atomic_constraint(
+        self,
+        storage: &ConstraintSetStorage<'_>,
+        mut visit: impl FnMut(AtomicConstraintId),
+    ) {
+        let mut seen = FxHashSet::from_iter([self]);
+        let mut queue = VecDeque::from([self]);
+        while let Some(node) = queue.pop_front() {
+            node.for_each_unique_constraint(storage, &mut |constraint| {
+                if let Some(constraint) = constraint.as_atomic(storage) {
+                    visit(constraint);
+                } else if let Constraint::Existential(bound) = storage.constraint_data(constraint)
+                    && seen.insert(bound.body)
+                {
+                    queue.push_back(bound.body);
+                }
+            });
+        }
     }
 
     /// Invokes a closure for each unique BDD node that appears anywhere in a BDD.
@@ -3936,6 +4421,7 @@ impl std::borrow::Borrow<InteriorNodeData> for BuilderNode {
 struct CandidateTypeVarSolver<'db> {
     lower: LowerBound<'db>,
     upper: UpperBound<'db>,
+    equivalence: Option<(ConstraintProvenance, Type<'db>)>,
     has_declared_evidence: bool,
     has_declared_lower_evidence: bool,
     has_original_evidence: bool,
@@ -3959,6 +4445,8 @@ impl<'db> CandidateTypeVarSolver<'db> {
             }
             AtomicConstraint::ConcreteEquivalence(equivalence) => {
                 debug_assert!(bound_typevar.is_same_typevar_as(db, equivalence.typevar));
+                self.equivalence
+                    .get_or_insert((equivalence.provenance, equivalence.bound));
                 self.add_lower(equivalence.provenance, equivalence.bound);
                 self.add_upper(equivalence.provenance, equivalence.bound);
             }
@@ -4033,6 +4521,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
         let Self {
             lower,
             mut upper,
+            equivalence,
             has_declared_evidence,
             has_declared_lower_evidence,
             ..
@@ -4081,15 +4570,17 @@ impl<'db> CandidateTypeVarSolver<'db> {
         CandidateTypeVarSolution {
             bound_typevar,
             // A projected candidate can be checked again after its path walk has ended.
-            // Retain any binders introduced by captured generic callables for those checks.
+            // Keep the typevars that were inferable on that path for those checks.
             inferable,
             evidence_lower,
             inferred_lower,
             declared_lower,
             validity_lower,
             upper,
+            equivalence,
             has_declared_evidence,
             has_only_non_concrete_evidence,
+            is_witness: false,
             declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
@@ -4186,10 +4677,14 @@ pub(crate) struct CandidateTypeVarSolution<'db> {
     declared_lower: Option<Type<'db>>,
     validity_lower: Type<'db>,
     upper: UpperBound<'db>,
+    // Retain an explicit equivalence even if derived lower bounds widen its syntactic union.
+    equivalence: Option<(ConstraintProvenance, Type<'db>)>,
     /// Whether any bound originates from declared evidence.
     has_declared_evidence: bool,
     /// Whether all evidence is gradual or from type variables eligible for a family solution.
     has_only_non_concrete_evidence: Option<bool>,
+    /// An existential witness participates in selection but has no binding in the result.
+    is_witness: bool,
     /// How validation handled the declared choices for this typevar.
     declared_constraint: DeclaredConstraintSolution<'db>,
 }
@@ -4208,8 +4703,10 @@ impl<'db> CandidateTypeVarSolution<'db> {
             declared_lower: None,
             validity_lower: Type::Never,
             upper: UpperBound::from_clause(ty),
+            equivalence: Some((ConstraintProvenance::INFERRED, ty)),
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
+            is_witness: false,
             declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
@@ -4607,8 +5104,27 @@ impl<'db> CandidateSolution<'db> {
             solver.add_upper(provenance, ty);
         }
         let mut bounds = solver.into_range(db, env, original.bound_typevar, original.inferable);
+        bounds.is_witness = original.is_witness;
         bounds.declared_constraint = original.declared_constraint;
         Cow::Owned(bounds)
+    }
+
+    fn independent(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        variables: TypeVarSet<'db>,
+    ) -> bool {
+        if variables == TypeVarSet::None {
+            return true;
+        }
+        let support = ty.free_typevars(db, env);
+        !support
+            .occurrences
+            .iter(db)
+            .any(|v| v.is_inferable(db, variables))
+            && (!support.occurrences_incomplete
+                || ty.is_independent_of_typevars(db, env, variables))
     }
 
     /// For `T ≤ int ∧ T ≤ R ∧ str ≤ R`, choosing T and R independently can give T = int
@@ -4640,13 +5156,7 @@ impl<'db> CandidateSolution<'db> {
                 continue;
             }
             let bounds = self.bounds_for_choice(db, env, i, selected, true);
-            let independent = |ty: Type<'db>| {
-                let (free, skipped) = ty.free_typevars(db, env);
-                // The cached free typevars omit alias bodies. If we haven't already found a
-                // dependency, look through those aliases before deferring the choice.
-                !free.iter(db).any(|v| v.is_inferable(db, bounds.inferable))
-                    && (!skipped || ty.is_independent_of_typevars(db, env, bounds.inferable))
-            };
+            let independent = |ty| Self::independent(db, env, ty, bounds.inferable);
             let has_lower = bounds.has_lower_inference();
             if !(has_lower || bounds.has_upper_inference())
                 || !independent(bounds.effective_lower(db, env, EvidenceSource::All))
@@ -4904,7 +5414,9 @@ impl<'db> CandidateSolutions<'db> {
         let mut walker = walker
             .with_unspecialized_type_var_policy(unspecialized_type_var_policy)
             .with_search(search);
-        let node_support = storage.node_support(node).cloned();
+        let node_support = storage
+            .node_supports(node)
+            .map(|supports| supports.validation.clone());
         walker
             .visit_node(
                 db,
@@ -5291,6 +5803,17 @@ impl<'db> CandidateSolutions<'db> {
         {
             return Ok(None);
         }
+        // A captured signature can bind a symbolic witness, but cannot carry a lower
+        // bound imposed by a previous argument. If selection didn't propagate that
+        // choice into a dependent type, leave the latter unsolved.
+        let needs_substitution = TypeVarSet::from_typevars(
+            db,
+            candidate
+                .typevars
+                .iter()
+                .filter(|bounds| bounds.is_witness && bounds.has_lower_inference())
+                .map(|bounds| bounds.bound_typevar),
+        );
         // Return bindings in source order, even when we chose them in dependency order.
         for (index, original) in candidate.typevars.iter().enumerate() {
             if original.declared_constraint == DeclaredConstraintSolution::Preserve {
@@ -5311,7 +5834,10 @@ impl<'db> CandidateSolutions<'db> {
                     fallback
                 }
             };
-            if let Some(ty) = ty {
+            if let Some(ty) = ty
+                && !original.is_witness
+                && CandidateSolution::independent(db, env, ty, needs_substitution)
+            {
                 solved_typevars.push(TypeVarSolution {
                     bound_typevar: original.bound_typevar,
                     solution: ty,
@@ -5478,6 +6004,25 @@ impl<'db> CandidateSolutions<'db> {
         // should only be used as a fallback when no concrete type was inferred.
         if path_bound.lower_bound(source).is_some() {
             let lower = path_bound.effective_lower(db, env, source);
+            // An explicit static equivalence fixes the candidate. Choosing the aggregate lower
+            // bound instead can introduce redundant alternatives containing other inferable
+            // typevars, which can then be promoted independently of those typevars' solutions.
+            // Preserve gradual evidence rather than replacing it with a static equivalence.
+            if let Some((provenance, exact)) = path_bound.equivalence
+                && source.includes(provenance)
+                && exact != lower
+                && exact.is_fully_static(db, env)
+                && lower.is_fully_static(db, env)
+                && path_bound.try_accepts_candidate(
+                    db,
+                    env,
+                    ConstraintSetBuilder::new().with_budget(context.limits.construction),
+                    exact,
+                    context.cache,
+                )?
+            {
+                return Ok(PathBoundSolution::Solved(exact));
+            }
             return if path_bound.upper.permits_lower_bound(
                 db,
                 env,
@@ -5695,7 +6240,7 @@ impl InteriorNode {
         bound_typevars: TypeVarSet<'db>,
         source_order: Option<SourceOrderId>,
         construction: &ConstructionBudget,
-    ) -> Result<Projection<'db>, ProjectionError> {
+    ) -> Result<Projection, ProjectionError> {
         self.abstract_inner(
             db,
             env,
@@ -5724,7 +6269,7 @@ impl InteriorNode {
         source_order: Option<SourceOrderId>,
         construction: &ConstructionBudget,
         should_remove: F,
-    ) -> ControlFlow<ProjectionError, Projection<'db>>
+    ) -> ControlFlow<ProjectionError, Projection>
     where
         F: FnMut(&ConstraintSetStorage<'_>, &Support) -> bool,
     {
@@ -5933,38 +6478,9 @@ impl InteriorNode {
         )?;
         let derived_source_order =
             path.projection_source_order(storage, source_order, derived_source_order);
-        // Comparing lower and upper callable bounds can capture a generic signature in
-        // a ParamSpec being projected out. Other derived facts can still refer to its
-        // binders, so include these intermediate captures when checking what left scope.
-        //
-        // TODO: We shouldn't have to inspect the sequent map to figure out which
-        // type variables are local to a callable comparison.
-        //
-        // For example, suppose we're trying to eliminate a ParamSpec `P`. While
-        // comparing its bounds, we encounter a generic callback `[T](x: T) -> T`.
-        // We can infer both that `P` captures `(x: T)` and that `T <= R`, where `R`
-        // is the expected return type. When we eliminate `P`, we can lose the capture
-        // but keep `T <= R`. The outer solver then sees a bound on `T` with no way
-        // to tell that `T` belonged to the callback. We look through the sequents
-        // here to find the lost capture so we know to eliminate `T` too.
-        //
-        // With scoped existentials [1], we'll keep the constraints from the callback
-        // comparison under a BDD node that says “there exists a T such that ...”.
-        // Quantifying over P will add another existential node. The capture and
-        // `T <= R` will both still be there, under the node that binds T. At that
-        // point, we won't need this search for lost captures.
-        //
-        // [1] https://github.com/astral-sh/ruff/pull/29027
-        let scope = if derived_source_order.is_some() {
-            let captured = inferable.captured_typevars(db, storage, || path.implied_constraints());
-            inferable.merge(db, captured)
-        } else {
-            inferable
-        };
         ControlFlow::Continue(Projection {
             node,
             derived_source_order,
-            scope,
         })
     }
 
@@ -6157,7 +6673,7 @@ impl Assignment<ConstraintId> {
 
         std::fmt::from_fn(move |f| {
             let constraint_data = storage.constraint_data(self.constraint());
-            constraint_data.display(db, env, holds).fmt(f)
+            constraint_data.display(db, env, storage, holds).fmt(f)
         })
     }
 }
@@ -6546,13 +7062,26 @@ mod tests {
         let build = builder.unlimited();
         let set = create_constraint(db, build, t, KnownClass::Int);
         let remove = TypeVarSet::from_typevars(db, [t]);
-        let project = |build| set.reduce_inferable(db, &env, build, remove, remove);
+        // Exercise projection directly. Quantifying this closed body can skip projection
+        // altogether by checking whether it has a solution.
+        let diagram = set.diagram().unwrap();
+        let project = |budget: &ConstructionBudget| {
+            diagram.node.exists(
+                db,
+                &env,
+                &mut builder.storage.borrow_mut(),
+                remove,
+                remove,
+                diagram.source_order,
+                budget,
+            )
+        };
         let budget = ConstructionBudget::Limited(Cell::new(1));
         assert_matches!(
-            project(builder.with_budget(&budget)),
-            ConstraintSet::BudgetExceeded
+            project(&budget),
+            Err(ProjectionError::ConstructionBudgetExceeded)
         );
-        assert!(project(build).is_trivially_always_satisfied());
+        assert_eq!(project(build.budget).unwrap().node, ALWAYS_TRUE);
     }
 
     #[test]
@@ -6753,7 +7282,9 @@ mod tests {
             t,
             actual_bound,
         ));
-        let support = storage.intern_constraint_typevars(db, &env, &data.into());
+        let support = storage
+            .intern_constraint_typevars(db, &env, &data.into())
+            .occurrences;
         let mentioned = support
             .iter()
             .map(|typevar| storage.typevar_data(typevar))
@@ -6811,7 +7342,9 @@ mod tests {
                 t,
                 u,
             ));
-            let support = storage.intern_constraint_typevars(db, &env, &data.into());
+            let support = storage
+                .intern_constraint_typevars(db, &env, &data.into())
+                .occurrences;
             let mentioned = support
                 .iter()
                 .map(|typevar| storage.typevar_data(typevar))
@@ -6825,7 +7358,7 @@ mod tests {
     #[test]
     fn validity_closes_over_typevars_in_declared_upper_bounds() {
         // Both evidence paths violate `T ≤ U ≤ int`. `U` occurs only in `T`'s declared upper bound,
-        // so rejecting them requires validity traversal to add `U` to its worklist.
+        // so rejecting them requires including the transitive declaration dependency on `U`.
         let db = setup_db();
         let db = &db;
         let env = db.program_environment();
@@ -7190,8 +7723,10 @@ mod tests {
             declared_lower: None,
             validity_lower: Type::Never,
             upper: UpperBound::unconstrained(),
+            equivalence: None,
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
+            is_witness: false,
             declared_constraint: DeclaredConstraintSolution::Unrestricted,
         };
 
@@ -8613,6 +9148,48 @@ class E: ...
     }
 
     #[test]
+    fn repeatedly_loading_an_existential_preserves_its_free_typevar() {
+        let db = setup_db();
+        let db = &db;
+        let env = db.program_environment();
+        let x = create_typevar(db, "X");
+        let a = create_typevar(db, "A");
+        let lower = Some(KnownClass::Int.to_instance(db, &env));
+        let upper = Some(Type::TypeVar(a));
+        // ∃X. int ≤ X ≤ A
+        let mut relation = ConstraintSetBuilder::new().into_owned(|builder| {
+            create_constraint_set_with_bounds(db, &env, builder, x, lower, upper).reduce_inferable(
+                db,
+                &env,
+                builder,
+                TypeVarSet::from_typevars(db, [x]),
+                TypeVarSet::from_typevars(db, [x, a]),
+            )
+        });
+
+        // A single witness can be loaded more times than there are bits in a freshness nonce.
+        for _ in 0..=u32::BITS {
+            relation =
+                ConstraintSetBuilder::new().into_owned(|builder| builder.load(db, &env, &relation));
+        }
+        relation.query(|builder, relation| {
+            let builder = builder.unlimited();
+            let inferable = TypeVarSet::from_typevars(db, [a]);
+            for (specialization, expected_unsat) in
+                [(KnownClass::Int, false), (KnownClass::Str, true)]
+            {
+                let constrained = relation.and(db, builder, || {
+                    create_constraint(db, builder, a, specialization)
+                });
+                assert_eq!(
+                    constrained.is_never_satisfied(db, &env, inferable),
+                    expected_unsat
+                );
+            }
+        });
+    }
+
+    #[test]
     fn owned_constraint_set_load_discards_unreferenced_typevars() {
         let db = setup_db();
         let db = &db;
@@ -8767,38 +9344,96 @@ class E: ...
     }
 
     #[test]
-    fn owned_constraint_set_discards_unrelated_quantified_constraints() {
+    fn owned_constraint_set_load_preserves_quantified_solutions() {
         let db = setup_db();
         let db = &db;
         let env = db.program_environment();
         let t = create_typevar(db, "T");
         let u = create_typevar(db, "U");
+        let inferable = TypeVarSet::from_typevars(db, [t, u]);
+        let expected = Ok(Solutions::Constrained(SolutionPaths::Complete(vec![
+            solution([TypeVarSolution {
+                bound_typevar: u,
+                solution: known_instance(db, KnownClass::Str),
+            }]),
+        ])));
 
-        let owned = ConstraintSetBuilder::new().into_owned(|build| {
-            let t_int = create_constraint(db, build, t, KnownClass::Int);
-            let u_str = create_constraint(db, build, u, KnownClass::Str);
-            t_int.and(db, build, || u_str).reduce_inferable(
+        // ∃ T • (T = int ∧ U = str) constrains U, but must not return a binding for T.
+        let source = ConstraintSetBuilder::new().into_owned(|builder| {
+            let t_int = create_constraint(db, builder, t, KnownClass::Int);
+            let u_str = create_constraint(db, builder, u, KnownClass::Str);
+            t_int.and(db, builder, || u_str).reduce_inferable(
+                db,
+                &env,
+                builder,
+                TypeVarSet::from_typevars(db, [t]),
+                inferable,
+            )
+        });
+        source.query(|_, constraints| {
+            assert_eq!(constraints.solutions(db, &env, inferable), expected);
+        });
+
+        // Encounter U first in the destination. Loading must still quantify T rather than U.
+        let destination = ConstraintSetBuilder::new();
+        let _u_str = create_constraint(db, destination.unlimited(), u, KnownClass::Str);
+        let loaded = destination.unlimited().load(db, &env, &source);
+        assert_eq!(loaded.solutions(db, &env, inferable), expected);
+    }
+
+    #[test]
+    fn freshening_preserves_existential_satisfiability() {
+        // Keep U free so that construction cannot evaluate the existential eagerly.
+        let db = setup_db();
+        let db = &db;
+        let env = db.program_environment();
+        let t = create_typevar(db, "T");
+        let v = create_typevar(db, "V");
+        let u = create_typevar(db, "U");
+        let builder = ConstraintSetBuilder::new();
+        let build = builder.unlimited();
+        let body = create_constraint(db, build, t, KnownClass::Int)
+            .and(db, build, || {
+                create_constraint(db, build, v, KnownClass::Str)
+            })
+            .and(db, build, || {
+                create_constraint(db, build, u, KnownClass::Bytes)
+            });
+
+        let quantified = body.reduce_inferable(
+            db,
+            &env,
+            build,
+            TypeVarSet::from_typevars(db, [t, v]),
+            TypeVarSet::All,
+        );
+        let nested = body
+            .reduce_inferable(
                 db,
                 &env,
                 build,
                 TypeVarSet::from_typevars(db, [t]),
                 TypeVarSet::All,
             )
-        });
-
-        assert_eq!(
-            owned.query(|_, constraints| constraints.solutions(db, &env, TypeVarSet::All)),
-            Ok(Solutions::Constrained(SolutionPaths::Complete(vec![
-                solution([TypeVarSolution {
-                    bound_typevar: u,
-                    solution: known_instance(db, KnownClass::Str),
-                },])
-            ]))),
-        );
-        assert_eq!(
-            owned.inner.as_ref().map(|inner| inner.source_orders.len()),
-            Some(1),
-        );
+            .reduce_inferable(
+                db,
+                &env,
+                build,
+                TypeVarSet::from_typevars(db, [v]),
+                TypeVarSet::All,
+            );
+        for constraints in [quantified, nested] {
+            let mapped = constraints.freshen_quantified_typevars(db, build.budget);
+            assert_eq!(
+                mapped.solutions(db, &env, TypeVarSet::All),
+                Ok(Solutions::Constrained(SolutionPaths::Complete(vec![
+                    solution([TypeVarSolution {
+                        bound_typevar: u,
+                        solution: known_instance(db, KnownClass::Bytes)
+                    }])
+                ])))
+            );
+        }
     }
 
     #[test]
@@ -8812,11 +9447,11 @@ class E: ...
         let expected = Ok(Solutions::Constrained(SolutionPaths::Complete(vec![
             solution([TypeVarSolution {
                 bound_typevar: u,
-                solution: known_instance(db, KnownClass::Int),
+                solution: known_instance(db, KnownClass::Str),
             }]),
             solution([TypeVarSolution {
                 bound_typevar: u,
-                solution: known_instance(db, KnownClass::Str),
+                solution: known_instance(db, KnownClass::Int),
             }]),
         ])));
 
@@ -8833,7 +9468,7 @@ class E: ...
             let t_str = create_constraint(db, build, t, KnownClass::Str);
             let u_int = create_constraint(db, build, u, KnownClass::Int);
 
-            // Eliminating T leaves a derived U = str alternative alongside the direct U = int.
+            // The derived U = str inherits U = T's source order, before the direct U = int.
             let projected = u_t
                 .and(db, build, || t_str)
                 .or(db, build, || u_int)

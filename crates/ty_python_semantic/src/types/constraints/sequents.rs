@@ -25,7 +25,8 @@ use crate::types::variance::VarianceInferable;
 use crate::types::visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard};
 use crate::types::{
     ApplySpecialization, ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassType,
-    IntersectionType, Type, TypeContext, TypeMapping, TypeVarVariance, UnionType,
+    IntersectionType, MaterializationKind, Type, TypeContext, TypeMapping, TypeVarVariance,
+    UnionType,
 };
 use crate::{Db, Program, ProgramEnvironment};
 
@@ -604,12 +605,12 @@ impl<'db> AtomicConstraint<'db> {
             // assignable, their bounds on T admit different specializations.
             (Self::ConcreteLower(ante), Self::ConcreteLower(post)) => post
                 .bound
-                .bottom_materialization(db, env)
-                .is_constraint_set_subtype_of(db, env, ante.bound.bottom_materialization(db, env)),
+                .sequent_bottom(db, env)
+                .is_constraint_set_subtype_of(db, env, ante.bound.sequent_bottom(db, env)),
             (Self::ConcreteUpper(ante), Self::ConcreteUpper(post)) => ante
                 .bound
-                .top_materialization(db, env)
-                .is_constraint_set_subtype_of(db, env, post.bound.top_materialization(db, env)),
+                .sequent_top(db, env)
+                .is_constraint_set_subtype_of(db, env, post.bound.sequent_top(db, env)),
 
             // This requires a static equivalence bound. `T = Any` permits `T = str`, so
             // assignability of `int` to `Any` does not imply `int ≤ T`.
@@ -1640,8 +1641,8 @@ impl<'db> ConcreteLowerBound<'db> {
         // because callable types with different return types can represent the same parameter list.
         // (We don't need to add the projection implication `(T = α) ⇒ (α ≤ T)`, since anything we
         // can derive from `α ≤ T` we can also derive from `T = α`.)
-        let lower = self.bound.bottom_materialization(db, env);
-        let upper = other.bound.top_materialization(db, env);
+        let lower = self.bound.sequent_bottom(db, env);
+        let upper = other.bound.sequent_top(db, env);
         if lower == upper
             || (self.typevar.is_paramspec(db)
                 && lower.is_constraint_set_equivalent_to(db, env, upper))
@@ -2155,6 +2156,17 @@ impl<'db> TypeVarEquivalenceBound<'db> {
 }
 
 impl<'db> Type<'db> {
+    // Both materializations treat typevars as opaque symbolic atoms, just like
+    // `is_static_sequent_eligible`. Materializing their declarations could make identical
+    // lower and upper bounds compare unequal.
+    fn sequent_bottom(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        self.materialization_impl(db, env, MaterializationKind::Bottom, false)
+    }
+
+    fn sequent_top(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        self.materialization_impl(db, env, MaterializationKind::Top, false)
+    }
+
     /// Returns whether this type can participate in a transitive sequent proof.
     ///
     /// Gradual assignability is not transitive, so constraints with dynamic bounds are ineligible.

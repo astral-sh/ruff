@@ -635,6 +635,21 @@ def _[T, U: Any, V]() -> None:
     static_assert(not ~symbolic_match)
 ```
 
+### Matching bounds containing a type variable
+
+The same `U` occurs in both bounds on `T`. Even when `U` has a gradual declared bound, the two
+occurrences stand for the same specialization.
+
+```py
+from typing import Any
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+def matching[T, U: Any]() -> None:
+    bounds = ConstraintSet.lower_bound(tuple[U], T) & ConstraintSet.upper_bound(T, tuple[U])
+    static_assert(bounds.satisfies(ConstraintSet.equality(T, tuple[U])))
+```
+
 ### Intersection of a range and a negated range
 
 The bounds of the range constraint provide a range of types that should be included; the bounds of
