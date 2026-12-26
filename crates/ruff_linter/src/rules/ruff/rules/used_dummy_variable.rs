@@ -28,7 +28,8 @@ use crate::{
 /// keywords. However, [PEP 8] recommends to use trailing underscores for this rather than leading underscores.
 ///
 /// Dunder variables are ignored by this rule, as are variables named `_`.
-/// Only local variables in function scopes are flagged by the rule.
+/// Only local variables in function scopes are flagged by the rule, including
+/// names bound by `class`, `def`, and `import` statements.
 ///
 /// ## Example
 /// ```python
@@ -136,18 +137,18 @@ pub(crate) fn used_dummy_variable(checker: &Checker, binding: &Binding, binding_
         | BindingKind::LoopVar
         | BindingKind::WithItemVar
         | BindingKind::BoundException
-        | BindingKind::UnboundException(_) => {}
+        | BindingKind::UnboundException(_)
+        | BindingKind::ClassDefinition(_)
+        | BindingKind::FunctionDefinition(_)
+        | BindingKind::Import(_)
+        | BindingKind::FromImport(_) => {}
 
         BindingKind::TypeParam
         | BindingKind::Global(_)
         | BindingKind::Nonlocal(_, _)
         | BindingKind::Builtin
-        | BindingKind::ClassDefinition(_)
-        | BindingKind::FunctionDefinition(_)
         | BindingKind::Export(_)
         | BindingKind::FutureImport
-        | BindingKind::Import(_)
-        | BindingKind::FromImport(_)
         | BindingKind::SubmoduleImport(_)
         | BindingKind::Deletion
         | BindingKind::DunderClassCell => return,
