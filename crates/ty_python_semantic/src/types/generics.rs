@@ -2299,34 +2299,48 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             self.materialization_visitor,
         );
 
-        let is_subtype_of = |source, target| self.check_type_pair(db, source, target);
+        let is_subtype_of = |left, right, left_top, right_bottom| {
+            // A bottom materialization's implicit lower bound of `Never` or top materialization's
+            // upper bound of `object` should not contribute inference evidence.
+            if (left == Type::Never && left != left_top)
+                || (right == Type::object() && right != right_bottom)
+            {
+                return self.always();
+            }
+
+            self.check_type_pair(db, left, right)
+        };
+
+        let check_forward = |left, right| is_subtype_of(left, right, source_top, target_bottom);
+        let check_reverse = |left, right| is_subtype_of(left, right, target_top, source_bottom);
+
         match (source_materialization, target_materialization) {
             // `source` is a subtype of `target` if the range of materializations covered by `source`
             // is a subset of the range covered by `target`.
             (MaterializationKind::Top, MaterializationKind::Top) => {
-                is_subtype_of(target_bottom, source_bottom).and(db, self.constraints, || {
-                    is_subtype_of(source_top, target_top)
+                check_reverse(target_bottom, source_bottom).and(db, self.constraints, || {
+                    check_forward(source_top, target_top)
                 })
             }
             // One bottom is a subtype of another if it covers a strictly larger set of materializations.
             (MaterializationKind::Bottom, MaterializationKind::Bottom) => {
-                is_subtype_of(source_bottom, target_bottom).and(db, self.constraints, || {
-                    is_subtype_of(target_top, source_top)
+                check_forward(source_bottom, target_bottom).and(db, self.constraints, || {
+                    check_reverse(target_top, source_top)
                 })
             }
             // The ranges overlap when each lower bound is a subtype of the other upper bound.
             // Their common materialization can lie strictly inside both ranges: neither the
             // lower bounds nor the upper bounds need to be comparable to each other.
             (MaterializationKind::Bottom, MaterializationKind::Top) => {
-                is_subtype_of(source_bottom, target_top).and(db, self.constraints, || {
-                    is_subtype_of(target_bottom, source_top)
+                check_forward(source_bottom, target_top).and(db, self.constraints, || {
+                    check_reverse(target_bottom, source_top)
                 })
             }
             // A top materialization is a subtype of a bottom materialization only if both original
             // un-materialized types are the same fully static type.
             (MaterializationKind::Top, MaterializationKind::Bottom) => {
-                is_subtype_of(source_top, target_bottom).and(db, self.constraints, || {
-                    is_subtype_of(target_top, source_bottom)
+                check_forward(source_top, target_bottom).and(db, self.constraints, || {
+                    check_reverse(target_top, source_bottom)
                 })
             }
         }
