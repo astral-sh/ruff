@@ -5,7 +5,7 @@ use ruff_text_size::{Ranged, TextRange};
 
 use crate::Locator;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Comment<'a> {
     pub(crate) value: Cow<'a, str>,
     pub(crate) range: TextRange,

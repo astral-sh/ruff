@@ -61,6 +61,9 @@ pub(crate) enum AnnotatedImport<'a> {
         inline: Vec<Comment<'a>>,
         trailing: Vec<Comment<'a>>,
         trailing_comma: TrailingComma,
+        /// Whether all aliases lie on the same line as the `from` keyword
+        /// (with more than one alias), e.g. `from foo import a, b  # noqa: F401`.
+        single_line: bool,
     },
 }
 
@@ -385,6 +388,42 @@ mod tests {
             "expected no diagnostics after applying fixes, found:\n{diagnostics:#?}"
         );
         Ok(())
+    }
+
+    /// Fixing I001 must preserve `# noqa: F401` across all aliases sharing a line so F401
+    /// does not start flagging the other aliases after wrapping or merging (issue #28857).
+    #[test]
+    fn no_unused_import_after_multi_alias_pragma_fix() {
+        let source = "\
+from ldap._ldap import (
+    __version__, __license__, __author__,  # noqa: F401
+)
+from slapdtest._slapdtest import SlapdObject, SlapdTestCase  # noqa: F401
+from slapdtest._slapdtest import requires_ldapi, requires_sasl, requires_tls  # noqa: F401
+from slapdtest._slapdtest import requires_init_fd  # noqa: F401
+from slapdtest._slapdtest import skip_unless_ci  # noqa: F401
+";
+        let path = Path::new("multi_alias_pragma.py");
+        let source_kind = SourceKind::Python {
+            code: source.to_string(),
+            is_stub: false,
+        };
+        let settings = LinterSettings {
+            src: vec![],
+            ..LinterSettings::for_rules([Rule::UnsortedImports, Rule::UnusedImport])
+        };
+
+        let (_, transformed) = test_contents(&source_kind, path, &settings);
+        let (diagnostics, _) = test_contents(&transformed, path, &settings);
+        assert!(
+            diagnostics.is_empty(),
+            "expected no diagnostics after applying fixes, found:\n{diagnostics:#?}"
+        );
+        assert!(
+            !transformed
+                .source_code()
+                .contains("# noqa: F401  # noqa: F401")
+        );
     }
 
     fn pattern(pattern: &str) -> IdentifierPattern {

@@ -2048,6 +2048,163 @@ help: Organize imports
   |
 ```
 
+### Multi-alias line pragma comments
+
+Pragma comments on a line with multiple aliases stay scoped to those aliases when wrapped or merged, without duplicating pragmas on headers or aliases.
+
+`multi_alias_line_pragma.py`:
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unsorted-imports
+from ldap._ldap import (
+    __version__, __license__, __author__,  # noqa: F401
+)
+
+from bar import (
+    beta, alpha,  # noqa: F401
+    delta, gamma,  # type: ignore
+)
+
+from baz import (
+    beta, alpha,  # keep me next to the names I describe
+)
+
+from foo import (
+    beta, alpha,  # noqa: F401
+    delta, gamma,
+)
+
+from mixed import beta, alpha  # explain  # noqa: F401
+from mixed import gamma
+
+from quux import a, b  # noqa: F401
+from quux import a, c  # noqa: F401
+
+from qux import a, b  # noqa: F401
+from qux import c
+
+from slapdtest._slapdtest import SlapdObject, SlapdTestCase  # noqa: F401
+from slapdtest._slapdtest import requires_ldapi, requires_sasl, requires_tls  # noqa: F401
+from slapdtest._slapdtest import requires_init_fd  # noqa: F401
+from slapdtest._slapdtest import skip_unless_ci  # noqa: F401
+```
+
+<!-- fmt:on -->
+
+```snapshot
+error[I001]: Import block is un-sorted or un-formatted
+  --> src/multi_alias_line_pragma.py:2:1
+   |
+ 2 | / from ldap._ldap import (
+ 3 | |     __version__, __license__, __author__,  # noqa: F401
+ 4 | | )
+ 5 | |
+ 6 | | from bar import (
+ 7 | |     beta, alpha,  # noqa: F401
+ 8 | |     delta, gamma,  # type: ignore
+ 9 | | )
+10 | |
+11 | | from baz import (
+12 | |     beta, alpha,  # keep me next to the names I describe
+13 | | )
+14 | |
+15 | | from foo import (
+16 | |     beta, alpha,  # noqa: F401
+17 | |     delta, gamma,
+18 | | )
+19 | |
+20 | | from mixed import beta, alpha  # explain  # noqa: F401
+21 | | from mixed import gamma
+22 | |
+23 | | from quux import a, b  # noqa: F401
+24 | | from quux import a, c  # noqa: F401
+25 | |
+26 | | from qux import a, b  # noqa: F401
+27 | | from qux import c
+28 | |
+29 | | from slapdtest._slapdtest import SlapdObject, SlapdTestCase  # noqa: F401
+30 | | from slapdtest._slapdtest import requires_ldapi, requires_sasl, requires_tls  # noqa: F401
+31 | | from slapdtest._slapdtest import requires_init_fd  # noqa: F401
+32 | | from slapdtest._slapdtest import skip_unless_ci  # noqa: F401
+   | |_______________________________________________^
+help: Organize imports
+   |
+1  | # snapshot: unsorted-imports
+   - from ldap._ldap import (
+   -     __version__, __license__, __author__,  # noqa: F401
+   - )
+   -
+2  | from bar import (
+   -     beta, alpha,  # noqa: F401
+   -     delta, gamma,  # type: ignore
+3  +     alpha,  # noqa: F401
+4  +     beta,  # noqa: F401
+5  +     delta,  # type: ignore
+6  +     gamma,  # type: ignore
+7  | )
+   -
+8  | from baz import (
+   -     beta, alpha,  # keep me next to the names I describe
+9  +     alpha,
+10 +     beta,  # keep me next to the names I describe
+11 | )
+   -
+12 | from foo import (
+   -     beta, alpha,  # noqa: F401
+   -     delta, gamma,
+13 +     alpha,  # noqa: F401
+14 +     beta,  # noqa: F401
+15 +     delta,
+16 +     gamma,
+17 + )
+18 + from ldap._ldap import (
+19 +     __author__,  # noqa: F401
+20 +     __license__,  # noqa: F401
+21 +     __version__,  # noqa: F401
+22 + )
+23 + from mixed import (
+24 +     alpha,  # explain  # noqa: F401
+25 +     beta,  # explain  # noqa: F401
+26 +     gamma,
+27 + )
+28 + from quux import (
+29 +     a,  # noqa: F401
+30 +     b,  # noqa: F401
+31 +     c,  # noqa: F401
+32 + )
+33 + from qux import (
+34 +     a,  # noqa: F401
+35 +     b,  # noqa: F401
+36 +     c,
+37 + )
+38 + from slapdtest._slapdtest import (
+39 +     SlapdObject,  # noqa: F401
+40 +     SlapdTestCase,  # noqa: F401
+41 +     requires_init_fd,  # noqa: F401
+42 +     requires_ldapi,  # noqa: F401
+43 +     requires_sasl,  # noqa: F401
+44 +     requires_tls,  # noqa: F401
+45 +     skip_unless_ci,  # noqa: F401
+46 | )
+   -
+   - from mixed import beta, alpha  # explain  # noqa: F401
+   - from mixed import gamma
+   -
+   - from quux import a, b  # noqa: F401
+   - from quux import a, c  # noqa: F401
+   -
+   - from qux import a, b  # noqa: F401
+   - from qux import c
+   -
+   - from slapdtest._slapdtest import SlapdObject, SlapdTestCase  # noqa: F401
+   - from slapdtest._slapdtest import requires_ldapi, requires_sasl, requires_tls  # noqa: F401
+   - from slapdtest._slapdtest import requires_init_fd  # noqa: F401
+   - from slapdtest._slapdtest import skip_unless_ci  # noqa: F401
+   |
+```
+
 ### Noqa width
 
 A trailing `noqa` directive is excluded from the width check, and remains attached when another import needs wrapping.
