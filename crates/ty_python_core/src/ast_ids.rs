@@ -62,6 +62,19 @@ fn root_index(node: ast::NodeIndex) -> usize {
         .expect("expected an indexed node from the root AST") as usize
 }
 
+/// Decodes the place recorded by [`AstIdsBuilder::record_place_use`]. Zero means no place was
+/// recorded. The expression kind determines whether the ordinal indexes symbols or members.
+fn decode_place(expr: ast::ExprRef<'_>, place_plus_one: u32) -> Option<ScopedPlaceId> {
+    let ordinal = place_plus_one.checked_sub(1)?;
+    match expr {
+        ast::ExprRef::Name(_) => Some(ScopedPlaceId::Symbol(ScopedSymbolId::from_u32(ordinal))),
+        ast::ExprRef::Attribute(_) | ast::ExprRef::Subscript(_) => {
+            Some(ScopedPlaceId::Member(ScopedMemberId::from_u32(ordinal)))
+        }
+        _ => None,
+    }
+}
+
 impl<'db> AstIdsBuilder<'db> {
     /// Associates a node with a single definition, returning any previous definition.
     pub(super) fn record_single_definition(
@@ -152,6 +165,19 @@ impl<'db> AstIdsBuilder<'db> {
         let node = key.into().index();
         let row = &self.root[root_index(node)];
         row.use_id.filter(|_| row.scope == Some(scope))
+    }
+
+    /// Returns the place read by `expr` if it was recorded in `scope`.
+    pub(super) fn try_scoped_place(
+        &self,
+        scope: FileScopeId,
+        expr: &ast::Expr,
+    ) -> Option<ScopedPlaceId> {
+        let row = &self.root[root_index(ExpressionNodeKey::from(expr).index())];
+        if row.scope != Some(scope) {
+            return None;
+        }
+        decode_place(expr.into(), row.place_plus_one)
     }
 
     /// Packs definitions, use IDs and their lexical places in node-index order.
@@ -328,18 +354,10 @@ impl<'db> AstIds<'db> {
     pub(super) fn place_use(&self, expr: ast::ExprRef<'_>) -> Option<PlaceUse> {
         let node = ExpressionNodeKey::from(expr).index();
         let index = self.use_index(node)?;
-        let ordinal = self.places_plus_one.get(index).checked_sub(1)?;
-        let place = match expr {
-            ast::ExprRef::Name(_) => ScopedPlaceId::Symbol(ScopedSymbolId::from_u32(ordinal)),
-            ast::ExprRef::Attribute(_) | ast::ExprRef::Subscript(_) => {
-                ScopedPlaceId::Member(ScopedMemberId::from_u32(ordinal))
-            }
-            _ => return None,
-        };
         Some(PlaceUse {
             scope: self.scope_at(node)?,
             use_id: self.use_ids.get(index),
-            place,
+            place: decode_place(expr, self.places_plus_one.get(index))?,
         })
     }
 

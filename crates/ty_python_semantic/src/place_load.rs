@@ -19,7 +19,7 @@ use ty_python_core::scope::{NodeWithScopeKind, ScopeId, ScopeKind};
 use ty_python_core::symbol::{ScopedSymbolId, Symbol};
 use ty_python_core::{
     AncestorScope, BindingWithConstraintsIterator, BindingsSnapshotId, EnclosingSnapshotResult,
-    FileScopeId, ProgramFile, SemanticIndex, use_def_map,
+    FileScopeId, LoopHeaderId, ProgramFile, SemanticIndex, UseDefMap, use_def_map,
 };
 
 use crate::Db;
@@ -284,6 +284,10 @@ pub(crate) enum PlaceLoadMode<'ast> {
     /// For example, a caller resolving `value` in `print(value)` uses this mode so that only
     /// bindings that reach that occurrence are considered.
     AtExpression(ast::ExprRef<'ast>),
+    /// Resolve a place and each of its prefixes on the first evaluation of a `while` condition.
+    /// In a class body, a prefix first bound inside the loop doesn't yet shadow an enclosing
+    /// binding.
+    AtLoopEntry(ast::ExprRef<'ast>, LoopHeaderId),
     /// Resolve a plain name using bindings and constraints retained at an earlier point in
     /// the same scope. Enclosing-scope resolution still follows the name's lexical scope.
     AtNameSnapshot(BindingsSnapshotId),
@@ -1157,7 +1161,7 @@ impl<'db> PlaceExprPrefixLoads<'db> {
 
         self.loads.iter().any(|&prefix| {
             let bindings = match prefix {
-                PlaceExprPrefixLoad::AtUse(id) => use_def.bindings_at_use(id),
+                PlaceExprPrefixLoad::AtSnapshot(snapshot) => use_def.bindings_at_snapshot(snapshot),
                 PlaceExprPrefixLoad::AllReachable(id) => use_def.reachable_bindings(id),
                 PlaceExprPrefixLoad::DefinitelyBound => return true,
             };
@@ -1169,8 +1173,8 @@ impl<'db> PlaceExprPrefixLoads<'db> {
 /// Describes how a consumer can evaluate one prefix of a place expression.
 #[derive(Clone, Copy)]
 enum PlaceExprPrefixLoad {
-    /// Use the bindings that reach this expression occurrence.
-    AtUse(ScopedUseId),
+    /// Use the bindings that reach the prefix at the selected point in control flow.
+    AtSnapshot(BindingsSnapshotId),
     /// Use every binding reachable for this place in its scope.
     AllReachable(ScopedPlaceId),
     /// The syntax itself guarantees that the prefix is bound.
@@ -1239,8 +1243,21 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
     fn uses_enclosing_snapshots(self) -> bool {
         matches!(
             self.mode,
-            PlaceLoadMode::AtExpression(_) | PlaceLoadMode::AtNameSnapshot(_)
+            PlaceLoadMode::AtExpression(_)
+                | PlaceLoadMode::AtLoopEntry(..)
+                | PlaceLoadMode::AtNameSnapshot(_)
         )
+    }
+
+    /// Selects the snapshot for a local read, including a read of a member prefix. On the first
+    /// `while` test we use the bindings visible on entry. Otherwise we use the bindings recorded
+    /// at the expression.
+    fn snapshot_for_use(self, use_def: &UseDefMap<'db>, use_id: ScopedUseId) -> BindingsSnapshotId {
+        if let PlaceLoadMode::AtLoopEntry(_, header) = self.mode {
+            use_def.loop_entry_for_use(self.db, use_id, header)
+        } else {
+            use_def.snapshot_at_use(use_id)
+        }
     }
 
     fn local_source(
@@ -1254,8 +1271,8 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         let table = self.index.place_table(scope);
         let use_def = self.index.use_def_map(self.db, scope);
 
-        match self.mode {
-            PlaceLoadMode::AtExpression(expr_ref) => {
+        let snapshot = match self.mode {
+            PlaceLoadMode::AtExpression(expr_ref) | PlaceLoadMode::AtLoopEntry(expr_ref, _) => {
                 if expr_ref
                     .as_name_expr()
                     .is_some_and(|name| name.is_invalid())
@@ -1267,15 +1284,9 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
                     || expr_ref.scoped_use_id(self.db, self.file),
                     |operand| operand.use_id,
                 );
-                Some((
-                    use_def.bindings_at_use(use_id),
-                    Some((scope, ConstraintKey::UseId(use_id))),
-                ))
+                self.snapshot_for_use(use_def, use_id)
             }
-            PlaceLoadMode::AtNameSnapshot(snapshot) => Some((
-                use_def.bindings_at_snapshot(snapshot),
-                Some((scope, ConstraintKey::Snapshot(snapshot))),
-            )),
+            PlaceLoadMode::AtNameSnapshot(snapshot) => snapshot,
             PlaceLoadMode::Deferred | PlaceLoadMode::StringAnnotation => {
                 let source = self
                     .local_operand
@@ -1286,9 +1297,13 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
                     source.is_some() || matches!(self.mode, PlaceLoadMode::StringAnnotation),
                     "Expected the place table to create a place for every valid PlaceExpr node"
                 );
-                source.map(|source| (source, None))
+                return source.map(|source| (source, None));
             }
-        }
+        };
+        Some((
+            use_def.bindings_at_snapshot(snapshot),
+            Some((scope, ConstraintKey::Snapshot(snapshot))),
+        ))
     }
 
     /// Could an enclosing scope supply a binding or narrowing constraint for a member?
@@ -1324,7 +1339,8 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
                     PlaceLoadMode::Deferred | PlaceLoadMode::StringAnnotation => {
                         Some(PlaceExprPrefixLoad::AllReachable(prefix_id))
                     }
-                    PlaceLoadMode::AtExpression(mut prefix_expr_ref) => {
+                    PlaceLoadMode::AtExpression(mut prefix_expr_ref)
+                    | PlaceLoadMode::AtLoopEntry(mut prefix_expr_ref, _) => {
                         let prefix = table.place(prefix_id);
                         for _ in
                             0..(place_expr.num_member_segments() - prefix.num_member_segments())
@@ -1354,8 +1370,10 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
                                 .then_some(PlaceExprPrefixLoad::DefinitelyBound);
                         }
 
-                        Some(PlaceExprPrefixLoad::AtUse(
-                            prefix_expr_ref.scoped_use_id(self.db, self.file),
+                        let use_id = prefix_expr_ref.scoped_use_id(self.db, self.file);
+                        let use_def = self.index.use_def_map(self.db, self.scope);
+                        Some(PlaceExprPrefixLoad::AtSnapshot(
+                            self.snapshot_for_use(use_def, use_id),
                         ))
                     }
                 }),

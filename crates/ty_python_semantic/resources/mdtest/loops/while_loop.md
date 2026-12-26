@@ -710,6 +710,38 @@ def invalid_second_test():
         x = "bad"
 ```
 
+### Comparing an attribute and a subscript on the first test
+
+The attribute and the dictionary entry are both `None` on the first test, so the loop runs at least
+once.
+
+```py
+class Box:
+    value: int | None
+
+def distinct_pair(box: Box, data: dict[str, int | None]):
+    box.value = None
+    data["value"] = None
+    while box.value == data["value"]:
+        box.value = 1
+        data["value"] = 2
+    reveal_type((box.value, data["value"]))  # revealed: tuple[Literal[1], Literal[2]]
+```
+
+### Replacing the container in the loop
+
+The first test reads the original tuple's element even though the loop assigns a new tuple to
+`flags`.
+
+```py
+def replace_tuple():
+    flags = (True,)
+    while flags[0]:
+        started = True
+        flags = (False,)
+    reveal_type(started)  # revealed: Literal[True]
+```
+
 ### A loop condition that reads a global name in a class body
 
 The class has no binding for `ready` on the first test. The lookup falls back to the module's
@@ -724,6 +756,38 @@ class C:
         result = 1
         ready = True
     reveal_type(result)  # revealed: Literal[0]
+```
+
+### Attribute lookup in a class body on the first test
+
+`LocalBox` has its own `box` when the loop starts, so the assignment to the global object's `ready`
+attribute doesn't guarantee that the loop runs. `GlobalBox` first binds `box` inside the loop, so
+its first test reads the global object's attribute.
+
+```py
+from random import choice
+
+class Box:
+    ready = choice([True, False])
+
+box = Box()
+box.ready = True
+
+class LocalBox:
+    box = Box()
+    result = 0
+    while box.ready:
+        result = 1
+        box.ready = False
+    reveal_type(result)  # revealed: Literal[0, 1]
+
+class GlobalBox:
+    result = 0
+    while box.ready:
+        result = 1
+        box = Box()
+        box.ready = False
+    reveal_type(result)  # revealed: Literal[1]
 ```
 
 ### Chained comparisons
@@ -1253,8 +1317,8 @@ def f(box: Box, replacement: Box, repeat: bool):
 
 ### Rebinding a member resets nested attribute narrowing
 
-Replacing `wrapper.box` invalidates narrowing of `wrapper.box.value` on subsequent iterations, even
-though the outer `wrapper` object is unchanged.
+The guard guarantees that the first test succeeds. Replacing `wrapper.box` invalidates narrowing of
+`wrapper.box.value` on subsequent iterations, even though the outer `wrapper` object is unchanged.
 
 ```py
 class Box:
@@ -1268,8 +1332,10 @@ def f(wrapper: Wrapper, replacement: Box):
         return
 
     while not wrapper.box.value:
+        started = True
         wrapper.box = replacement
 
+    reveal_type(started)  # revealed: Literal[True]
     reveal_type(wrapper.box.value)  # revealed: Literal[True]
 ```
 
