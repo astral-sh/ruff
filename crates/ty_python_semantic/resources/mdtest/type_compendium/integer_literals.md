@@ -164,6 +164,41 @@ static_assert(not is_disjoint_from(Literal[0], Literal[0]))
 static_assert(not is_disjoint_from(Literal[54165], Literal[54165]))
 ```
 
+## Large integer literals
+
+Even when an integer takes more than 128 bits to represent, its literal type is a subtype of `int`
+and is disjoint from the literal type of every other integer.
+
+```py
+from typing import Literal
+from ty_extensions import static_assert
+from ty_extensions._internal import is_assignable_to, is_disjoint_from, is_equivalent_to, is_subtype_of
+
+Nines = Literal[999999999999999999999999999999999999999]
+Ones = Literal[1111111111111111111111111111111111111111]
+
+static_assert(is_subtype_of(Nines, int))
+static_assert(is_subtype_of(Nines, Nines))
+static_assert(is_assignable_to(Nines, Nines))
+static_assert(is_equivalent_to(Nines, Nines))
+static_assert(not is_disjoint_from(Nines, Nines))
+
+static_assert(is_disjoint_from(Nines, Ones))
+static_assert(not is_subtype_of(Nines, Ones))
+static_assert(not is_assignable_to(Nines, Ones))
+static_assert(not is_equivalent_to(Nines, Ones))
+```
+
+The union of `Nines` and `Ones` contains each value once. Adding `int` to the union makes both
+literals redundant, regardless of order.
+
+```py
+def _(values: Nines | Ones | Nines, literals_first: Nines | Ones | int, int_first: int | Nines | Ones):
+    reveal_type(values)  # revealed: Literal[999999999999999999999999999999999999999, 1111111111111111111111111111111111111111]
+    reveal_type(literals_first)  # revealed: int
+    reveal_type(int_first)  # revealed: int
+```
+
 ## Integer literal math
 
 ```toml

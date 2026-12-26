@@ -117,6 +117,7 @@ use crate::types::infer::{
     TypeAndRange, TypeContextKind, TypeExpressionFlags, infer_statement_types,
     nearest_enclosing_class, nearest_enclosing_function, original_class_type,
 };
+use crate::types::literal::IntLiteralType;
 use crate::types::match_pattern::{ClassPatternPositionalResult, class_pattern_positional_result};
 use crate::types::member::{class_body_declaration_from_bases, inherited_class_body_declaration};
 use crate::types::narrow::NarrowingEvaluatorExtension;
@@ -7833,9 +7834,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             value,
         } = literal;
         match value {
-            ast::Number::Int(n) => n
-                .as_i64()
-                .map(Type::int_literal)
+            ast::Number::Int(n) => IntLiteralType::from_ast(db, n)
+                .map(IntLiteralType::into_type)
                 .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
             ast::Number::Float(_) => KnownClass::Float.to_instance(db, env),
             ast::Number::Complex { .. } => KnownClass::Complex.to_instance(db, env),
@@ -9309,17 +9309,20 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
 
         let is_non_empty = match arguments.args.len() {
-            1 => int_literal(0)? > 0,
-            2 => int_literal(0)? < int_literal(1)?,
+            1 => int_literal(0)?.is_positive(self.db()),
+            2 => int_literal(0)?.cmp(self.db(), int_literal(1)?).is_lt(),
             3 => {
                 let start = int_literal(0)?;
                 let stop = int_literal(1)?;
                 let step = int_literal(2)?;
 
-                match step.cmp(&0) {
-                    std::cmp::Ordering::Greater => start < stop,
-                    std::cmp::Ordering::Less => start > stop,
-                    std::cmp::Ordering::Equal => return None,
+                if step.is_zero() {
+                    return None;
+                }
+                if step.is_negative(self.db()) {
+                    start.cmp(self.db(), stop).is_gt()
+                } else {
+                    start.cmp(self.db(), stop).is_lt()
                 }
             }
             _ => return None,
@@ -11413,20 +11416,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 // `float` return  annotation on `float.__pos__` and `float.__neg__`, for example,
                 // would also admit `int`.
                 ast::UnaryOp::UAdd => return operand_type,
-                ast::UnaryOp::USub => {
-                    return match &literal.value {
-                        ast::Number::Float(_) | ast::Number::Complex { .. } => operand_type,
-                        ast::Number::Int(int) => int
-                            .as_u64()
-                            .and_then(|n| 0_i64.checked_sub_unsigned(n))
-                            .map(Type::int_literal)
-                            .unwrap_or_else(|| {
-                                KnownClass::Int.to_instance(self.db(), self.program_environment())
-                            }),
-                    };
-                }
+                ast::UnaryOp::USub if !literal.value.is_int() => return operand_type,
                 ast::UnaryOp::Not => return Type::bool_literal(literal.value.is_equal_to_zero()),
-                ast::UnaryOp::Invert => {}
+                ast::UnaryOp::USub | ast::UnaryOp::Invert => {}
             }
         }
 
@@ -11484,23 +11476,22 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             (ast::UnaryOp::UAdd, Type::LiteralValue(literal)) => match literal.kind() {
-                LiteralValueTypeKind::Int(value) => Type::int_literal(value.as_i64()),
+                LiteralValueTypeKind::Int(value) => value.into_type(),
                 LiteralValueTypeKind::Bool(value) => Type::int_literal(i64::from(value)),
                 _ => fallback_unary_expression_type(),
             },
 
             (ast::UnaryOp::USub, Type::LiteralValue(literal)) => match literal.kind() {
-                LiteralValueTypeKind::Int(value) => value
-                    .as_i64()
-                    .checked_neg()
-                    .map(Type::int_literal)
-                    .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
+                LiteralValueTypeKind::Int(value) => value.negated(db).into_type(),
                 LiteralValueTypeKind::Bool(value) => Type::int_literal(-i64::from(value)),
                 _ => fallback_unary_expression_type(),
             },
 
             (ast::UnaryOp::Invert, Type::LiteralValue(literal)) => match literal.kind() {
-                LiteralValueTypeKind::Int(value) => Type::int_literal(!value.as_i64()),
+                LiteralValueTypeKind::Int(value) => value
+                    .as_i64()
+                    .map(|n| Type::int_literal(!n))
+                    .unwrap_or_else(|| KnownClass::Int.to_instance(db, env)),
                 LiteralValueTypeKind::Bool(value) => {
                     // `~bool` is currently deprecated in typeshed. Technically we should
                     // similarly check for deprecation of dunder methods on all our literal

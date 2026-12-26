@@ -2733,6 +2733,35 @@ help: Add a `case` branch for the remaining value
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
 
+## Large integers in suggested patterns
+
+The diagnostic abbreviates the missing integer, but the suggested `case` pattern needs its exact
+value.
+
+```py
+from typing import Literal
+
+def describe(value: Literal[0, -0x10000000000000000000100000000000000000001]) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case 0:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: value `-14615016…07249153 (49 digits)` is not covered
+ --> src/mdtest_snippet.py:4:11
+  |
+4 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Literal[0, -14615016…07249153 (49 digits)]`
+help: Add a `case` branch for the remaining value
+  |
+6 |             pass
+7 +         case -1461501637330902918203686041642102634285107249153:
+8 +             raise NotImplementedError("TODO")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
 ## Referring to enum members in suggested patterns
 
 A suggested pattern in an autofix needs a name that refers to the enum at runtime. A name that works

@@ -40,19 +40,34 @@ def both(x: int):
     reveal_type(x / x)  # revealed: float
     reveal_type(x % x)  # revealed: int
 
-# Edge case: the runtime value is 9223372036854775808,
-# which doesn't fit into an i64
-reveal_type(-(-9223372036854775807 - 1))  # revealed: int
+# The subtraction gives i64::MIN. Negating that result still gives an exact literal,
+# even though it exceeds i64::MAX.
+reveal_type(-(-9223372036854775807 - 1))  # revealed: Literal[9223372036854775808]
+```
+
+When an operand exceeds the signed 64-bit range, we usually infer the result type without computing
+the exact value, even if the result might theoretically fit. This avoids potentially expensive
+arithmetic on large integers.
+
+```py
+large = 9223372036854775808
+reveal_type(large - 1)  # revealed: int
+reveal_type(large * large)  # revealed: int
+reveal_type(large / 2)  # revealed: float*
+reveal_type(2**-9223372036854775809)  # revealed: float*
 ```
 
 ## Power
 
-For power if the result fits in the int literal type it will be a Literal type. Otherwise the
-outcome is int.
+When both operands are integer literals, we infer `Literal[1]` for a zero exponent even if the base
+falls outside the signed 64-bit range. For positive exponents, we infer a literal when the exponent
+fits in a `u32` and the base and result both fit in an `i64`. If any of these bounds is exceeded, we
+infer `int`.
 
 ```py
 largest_u32 = 4_294_967_295
 reveal_type(2**2)  # revealed: Literal[4]
+reveal_type(999999999999999999999999999999999999999**0)  # revealed: Literal[1]
 reveal_type(1 ** (largest_u32 + 1))  # revealed: int
 reveal_type(2**largest_u32)  # revealed: int
 
@@ -160,10 +175,9 @@ reveal_type(1 >> 5000000000)  # revealed: Literal[0]
 reveal_type(-1 >> 5000000000)  # revealed: Literal[-1]
 ```
 
-If the result of a left shift overflows the `int` literal type, it becomes `int`. This includes
-cases where a bit is shifted into the sign bit position, since Python integers have arbitrary
-precision and `1 << 63` is a large positive number, not a negative one. Right shifts do not
-overflow:
+If the result of a left shift overflows an `i64`, it becomes `int`. This includes cases where a bit
+is shifted into the sign bit position, since Python integers have arbitrary precision and `1 << 63`
+is a large positive number, not a negative one. Right shifts do not overflow:
 
 ```py
 # For `0` specifically, we know that any right-shift

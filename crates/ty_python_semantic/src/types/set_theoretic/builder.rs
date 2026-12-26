@@ -50,6 +50,7 @@ use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_
 use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
 use crate::types::function::FunctionLiteral;
+use crate::types::literal::IntLiteralType;
 use crate::types::set_theoretic::expand_intersection_typevars_and_newtypes;
 use crate::types::visitor::any_over_type;
 use crate::types::{
@@ -663,7 +664,7 @@ enum UnionElement<'db> {
     //
     // Note that an unpromotable literal takes higher precedence than the identical literal
     // in its promotable form.
-    IntLiterals(FxOrderMap<i64, bool>),
+    IntLiterals(FxOrderMap<IntLiteralType<'db>, bool>),
     StringLiterals(FxOrderMap<StringLiteralType<'db>, bool>),
     BytesLiterals(FxOrderMap<BytesLiteralType<'db>, bool>),
     EnumLiterals {
@@ -1338,7 +1339,7 @@ impl<'db> UnionBuilder<'db> {
                     values.entry(value).or_insert(promotable)
                 }
                 (UnionElement::IntLiterals(values), LiteralValueTypeKind::Int(value)) => {
-                    values.entry(value.as_i64()).or_insert(promotable)
+                    values.entry(value).or_insert(promotable)
                 }
                 _ => unreachable!("group matches the incoming literal kind"),
             };
@@ -1352,7 +1353,7 @@ impl<'db> UnionBuilder<'db> {
                     UnionElement::BytesLiterals(FxOrderMap::from_iter([(value, promotable)]))
                 }
                 LiteralValueTypeKind::Int(value) => {
-                    UnionElement::IntLiterals(FxOrderMap::from_iter([(value.as_i64(), promotable)]))
+                    UnionElement::IntLiterals(FxOrderMap::from_iter([(value, promotable)]))
                 }
                 _ => unreachable!("only built-in literal groups are handled here"),
             });

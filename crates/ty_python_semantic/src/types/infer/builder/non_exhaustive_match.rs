@@ -412,7 +412,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     Either::Right(value.display_literal_value_with(
                         db,
                         env,
-                        display_settings.clone(),
+                        display_settings.clone().preserve_long_unions_and_literals(),
                     ))
                 };
                 patterns.push(pattern);

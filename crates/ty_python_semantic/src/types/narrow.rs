@@ -55,7 +55,7 @@ use super::equality::{
     ComparisonSoundnessPolicy, equality_exclusion_constraint, equality_truthiness,
     evaluate_type_equality, evaluate_type_inequality,
 };
-use super::literal::{LiteralComparisonKind, WideLiteralComparison};
+use super::literal::{IntLiteralType, LiteralComparisonKind, WideLiteralComparison};
 use super::match_pattern::is_typed_dict_runtime_domain;
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
@@ -1726,13 +1726,13 @@ impl LengthComparison {
         self.ordering == Ordering::Equal && self.is_positive
     }
 
-    fn matches(self, actual: i128, expected: i64) -> bool {
-        (actual.cmp(&i128::from(expected)) == self.ordering) == self.is_positive
+    fn matches(self, ordering: Ordering) -> bool {
+        (ordering == self.ordering) == self.is_positive
     }
 
     fn matches_tuple_length(self, actual: TupleLength, expected: i64) -> bool {
         match actual {
-            TupleLength::Fixed(actual) => self.matches(actual as i128, expected),
+            TupleLength::Fixed(actual) => self.matches((actual as i128).cmp(&i128::from(expected))),
             TupleLength::Variable(..) => {
                 let minimum = actual.minimum() as i128;
                 let expected = i128::from(expected);
@@ -3784,9 +3784,9 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 } else {
                     let tuple_length = resolved.tuple_instance_spec(db, env).map(|spec| spec.len());
                     let satisfies_comparison = |length_type: Type<'db>| {
-                        length_type
-                            .as_int_literal()
-                            .is_some_and(|actual| comparison.matches(i128::from(actual), length))
+                        length_type.as_int_literal().is_some_and(|actual| {
+                            comparison.matches(actual.cmp(db, IntLiteralType::from_i64(length)))
+                        })
                     };
                     let comparison_possible = resolved
                         .len(db, env)
@@ -4226,6 +4226,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             && let Some(index) = inference
                 .expression_type(&*subscript.slice)
                 .as_int_literal()
+            && let Some(index) = index.as_i64()
             && let Ok(index) = i32::try_from(index)
             && let rhs_ty = inference.expression_type(right)
         {
@@ -5494,7 +5495,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         };
 
         // The subscript index must be an integer literal.
-        let index = i32::try_from(subscript_index_type.as_int_literal()?).ok()?;
+        let index = i32::try_from(subscript_index_type.as_int_literal()?.as_i64()?).ok()?;
 
         let subscript_place_expr = PlaceExpr::try_from_expr(subscript_value_expr)?;
         // Skip narrowing if any tuple in the union has an out-of-bounds index.

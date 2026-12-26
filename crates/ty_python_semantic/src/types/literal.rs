@@ -1,6 +1,9 @@
+use std::cmp::Ordering;
+use std::fmt;
+
 use crate::ProgramEnvironment;
 use bitflags::bitflags;
-use compact_str::CompactString;
+use compact_str::{CompactString, ToCompactString};
 use itertools::Itertools;
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashSet;
@@ -12,6 +15,8 @@ use crate::types::{ClassLiteral, KnownClass, Truthiness, Type, UnionType};
 use ty_python_core::definition::Definition;
 use ty_python_core::{place_table, use_def_map};
 
+mod bigint;
+
 /// A literal value. See [`LiteralValueTypeKind`] for details.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub struct LiteralValueType<'db>(LiteralValueTypeInner<'db>);
@@ -22,7 +27,8 @@ pub struct LiteralValueType<'db>(LiteralValueTypeInner<'db>);
 /// stays at 12 bytes, the same as the original flagless representation.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 enum LiteralValueTypeInner<'db> {
-    Int(IntLiteralType, LiteralFlags),
+    Int(SmallInt, LiteralFlags),
+    BigInt(BigIntLiteral<'db>, LiteralFlags),
     Bool(bool, LiteralFlags),
     String(StringLiteralType<'db>, LiteralFlags),
     Enum(EnumLiteralType<'db>, LiteralFlags),
@@ -78,7 +84,7 @@ impl LiteralFlags {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum LiteralValueTypeKind<'db> {
     /// An integer literal
-    Int(IntLiteralType),
+    Int(IntLiteralType<'db>),
     /// A boolean literal, either `True` or `False`.
     Bool(bool),
     /// A string literal whose value is known
@@ -109,16 +115,14 @@ impl<'db> LiteralValueType<'db> {
         kind: impl Into<LiteralValueTypeKind<'db>>,
         is_promotable: bool,
     ) -> LiteralValueType<'db> {
-        if is_promotable {
-            Self::promotable(kind.into())
-        } else {
-            Self::unpromotable(kind.into())
-        }
+        let flags = LiteralFlags::new(is_promotable, RecursivelyDefined::No);
+        Self::from_kind(kind.into(), flags)
     }
 
     pub(super) fn flags(self) -> LiteralFlags {
         match self.0 {
             LiteralValueTypeInner::Int(_, f)
+            | LiteralValueTypeInner::BigInt(_, f)
             | LiteralValueTypeInner::Bool(_, f)
             | LiteralValueTypeInner::String(_, f)
             | LiteralValueTypeInner::Enum(_, f)
@@ -128,24 +132,11 @@ impl<'db> LiteralValueType<'db> {
     }
 
     pub(super) fn with_flags(self, flags: LiteralFlags) -> Self {
-        self.map_flags(|_| flags)
-    }
-
-    fn map_flags(self, func: impl FnOnce(LiteralFlags) -> LiteralFlags) -> Self {
-        Self(match self.0 {
-            LiteralValueTypeInner::Int(v, f) => LiteralValueTypeInner::Int(v, func(f)),
-            LiteralValueTypeInner::Bool(v, f) => LiteralValueTypeInner::Bool(v, func(f)),
-            LiteralValueTypeInner::String(v, f) => LiteralValueTypeInner::String(v, func(f)),
-            LiteralValueTypeInner::Enum(v, f) => LiteralValueTypeInner::Enum(v, func(f)),
-            LiteralValueTypeInner::Bytes(v, f) => LiteralValueTypeInner::Bytes(v, func(f)),
-            LiteralValueTypeInner::LiteralString(f) => {
-                LiteralValueTypeInner::LiteralString(func(f))
-            }
-        })
+        Self::from_kind(self.kind(), flags)
     }
 
     pub(crate) fn with_recursively_defined(self, value: RecursivelyDefined) -> Self {
-        self.map_flags(|f| f.with_recursively_defined(value))
+        self.with_flags(self.flags().with_recursively_defined(value))
     }
 
     pub(crate) fn recursively_defined(self) -> RecursivelyDefined {
@@ -154,24 +145,24 @@ impl<'db> LiteralValueType<'db> {
 
     /// Creates a literal value that may be promoted.
     pub(crate) fn promotable(kind: impl Into<LiteralValueTypeKind<'db>>) -> LiteralValueType<'db> {
-        let flags = LiteralFlags::new(true, RecursivelyDefined::No);
-        Self(match kind.into() {
-            LiteralValueTypeKind::Int(v) => LiteralValueTypeInner::Int(v, flags),
-            LiteralValueTypeKind::Bool(v) => LiteralValueTypeInner::Bool(v, flags),
-            LiteralValueTypeKind::String(v) => LiteralValueTypeInner::String(v, flags),
-            LiteralValueTypeKind::Enum(v) => LiteralValueTypeInner::Enum(v, flags),
-            LiteralValueTypeKind::Bytes(v) => LiteralValueTypeInner::Bytes(v, flags),
-            LiteralValueTypeKind::LiteralString => LiteralValueTypeInner::LiteralString(flags),
-        })
+        Self::new(kind, true)
     }
 
     /// Creates a literal value that should not be promoted.
     pub(crate) fn unpromotable(
         kind: impl Into<LiteralValueTypeKind<'db>>,
     ) -> LiteralValueType<'db> {
-        let flags = LiteralFlags::new(false, RecursivelyDefined::No);
-        Self(match kind.into() {
-            LiteralValueTypeKind::Int(v) => LiteralValueTypeInner::Int(v, flags),
+        Self::new(kind, false)
+    }
+
+    fn from_kind(kind: LiteralValueTypeKind<'db>, flags: LiteralFlags) -> Self {
+        Self(match kind {
+            LiteralValueTypeKind::Int(IntLiteralType::Small(v)) => {
+                LiteralValueTypeInner::Int(v, flags)
+            }
+            LiteralValueTypeKind::Int(IntLiteralType::Big(v)) => {
+                LiteralValueTypeInner::BigInt(v, flags)
+            }
             LiteralValueTypeKind::Bool(v) => LiteralValueTypeInner::Bool(v, flags),
             LiteralValueTypeKind::String(v) => LiteralValueTypeInner::String(v, flags),
             LiteralValueTypeKind::Enum(v) => LiteralValueTypeInner::Enum(v, flags),
@@ -183,7 +174,7 @@ impl<'db> LiteralValueType<'db> {
     /// Returns the unpromotable form of this literal value.
     #[must_use]
     pub(crate) fn to_unpromotable(self) -> Self {
-        self.map_flags(|f| f.with_promotable(false))
+        self.with_flags(self.flags().with_promotable(false))
     }
 
     /// Returns `true` if this literal value should be eagerly promoted to its instance type.
@@ -193,7 +184,10 @@ impl<'db> LiteralValueType<'db> {
 
     pub(crate) const fn kind(self) -> LiteralValueTypeKind<'db> {
         match self.0 {
-            LiteralValueTypeInner::Int(v, _) => LiteralValueTypeKind::Int(v),
+            LiteralValueTypeInner::Int(v, _) => LiteralValueTypeKind::Int(IntLiteralType::Small(v)),
+            LiteralValueTypeInner::BigInt(v, _) => {
+                LiteralValueTypeKind::Int(IntLiteralType::Big(v))
+            }
             LiteralValueTypeInner::Bool(v, _) => LiteralValueTypeKind::Bool(v),
             LiteralValueTypeInner::String(v, _) => LiteralValueTypeKind::String(v),
             LiteralValueTypeInner::Enum(v, _) => LiteralValueTypeKind::Enum(v),
@@ -249,9 +243,9 @@ impl<'db> LiteralValueType<'db> {
         }
     }
 
-    pub(crate) fn as_int(self) -> Option<i64> {
+    pub(crate) const fn as_int(self) -> Option<IntLiteralType<'db>> {
         if let LiteralValueTypeKind::Int(v) = self.kind() {
-            Some(v.as_i64())
+            Some(v)
         } else {
             None
         }
@@ -268,8 +262,8 @@ impl<'db> LiteralValueType<'db> {
         )
     }
 
-    pub(crate) fn is_int(self) -> bool {
-        matches!(self.kind(), LiteralValueTypeKind::Int(..))
+    pub(crate) const fn is_int(self) -> bool {
+        self.as_int().is_some()
     }
 
     pub(crate) fn is_bool(self) -> bool {
@@ -315,6 +309,12 @@ impl From<i64> for LiteralValueTypeKind<'_> {
     }
 }
 
+impl<'db> From<IntLiteralType<'db>> for LiteralValueTypeKind<'db> {
+    fn from(value: IntLiteralType<'db>) -> Self {
+        Self::Int(value)
+    }
+}
+
 impl From<bool> for LiteralValueTypeKind<'_> {
     fn from(v: bool) -> Self {
         Self::Bool(v)
@@ -345,21 +345,140 @@ impl<'db> From<LiteralValueType<'db>> for Type<'db> {
     }
 }
 
-// This type has the same alignment as `salsa::Id`, allowing `LiteralValueType` to use a smaller
-// discriminant.
+/// An integer literal. Every value that fits in an `i64` is stored inline. All other
+/// values are interned, so equality and hashing never need to look up the value.
+/// The [`bigint`] module adapts `num-bigint`'s base conversion routines to our
+/// decimal representation of large integers.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+pub(crate) enum IntLiteralType<'db> {
+    Small(SmallInt),
+    Big(BigIntLiteral<'db>),
+}
+
+impl<'db> IntLiteralType<'db> {
+    pub(super) const fn from_i64(value: i64) -> Self {
+        Self::Small(SmallInt::from_i64(value))
+    }
+
+    /// Infers an integer literal type, or returns `None` if the magnitude exceeds
+    /// our decimal digit limit.
+    pub(super) fn from_ast(db: &'db dyn Db, int: &ruff_python_ast::Int) -> Option<Self> {
+        let decimal = if let Some(value) = int.as_u64() {
+            if let Ok(value) = i64::try_from(value) {
+                return Some(Self::from_i64(value));
+            }
+            value.to_compact_string()
+        } else {
+            bigint::decimal(int.as_big_literal()?)?
+        };
+        Some(Self::Big(BigIntLiteral::new(db, decimal)))
+    }
+
+    pub(super) const fn as_i64(self) -> Option<i64> {
+        match self {
+            Self::Small(value) => Some(value.as_i64()),
+            Self::Big(_) => None,
+        }
+    }
+
+    pub(super) const fn is_zero(self) -> bool {
+        matches!(self.as_i64(), Some(0))
+    }
+
+    pub(super) fn is_positive(self, db: &'db dyn Db) -> bool {
+        !self.is_zero() && !self.is_negative(db)
+    }
+
+    pub(super) fn is_negative(self, db: &'db dyn Db) -> bool {
+        match self {
+            Self::Small(value) => value.as_i64().is_negative(),
+            // Even for huge integers this is cheap. Salsa returns a borrowed string
+            // by ID and we only inspect the first byte.
+            Self::Big(value) => value.decimal(db).starts_with('-'),
+        }
+    }
+
+    pub(super) fn negated(self, db: &'db dyn Db) -> Self {
+        let decimal = match self {
+            Self::Small(value) => match value.as_i64().checked_neg() {
+                Some(negated) => return Self::from_i64(negated),
+                None => i64::MIN.unsigned_abs().to_compact_string(),
+            },
+            // We store the sign in the decimal string, so negation copies the digits
+            // and adds or removes the leading minus sign. `num-bigint` also copies
+            // the magnitude when negating a borrowed `BigInt`, but it copies binary
+            // digits and flips a separate sign field. Salsa hashes our string when
+            // interning the result. Copying and hashing both take linear time, but
+            // we expect them to be cheap even at our limit of 4,300 digits.
+            Self::Big(value) => {
+                let decimal = value.decimal(db);
+                if let Some(positive) = decimal.strip_prefix('-') {
+                    CompactString::new(positive)
+                } else {
+                    let negative = compact_str::format_compact!("-{decimal}");
+                    // The negative range of `i64` has one extra value, so negating
+                    // the magnitude of `i64::MIN` brings it back into the inline
+                    // range. We detect this by parsing the signed decimal string.
+                    // `num-bigint` checks the binary magnitude directly.
+                    if let Ok(value) = negative.parse::<i64>() {
+                        return Self::from_i64(value);
+                    }
+                    negative
+                }
+            }
+        };
+        Self::Big(BigIntLiteral::new(db, decimal))
+    }
+
+    /// Compares the numeric values, including when only one fits in an `i64`.
+    pub(super) fn cmp(self, db: &'db dyn Db, other: Self) -> Ordering {
+        match (self, other) {
+            (Self::Small(a), Self::Small(b)) => a.as_i64().cmp(&b.as_i64()),
+            (Self::Big(a), Self::Big(b)) => a.cmp(db, b),
+            // A big integer lies outside the entire range of small integers,
+            // so its sign alone determines the ordering.
+            (Self::Big(_), Self::Small(_)) => {
+                if self.is_negative(db) {
+                    Ordering::Less
+                } else {
+                    Ordering::Greater
+                }
+            }
+            (Self::Small(_), Self::Big(_)) => other.cmp(db, self).reverse(),
+        }
+    }
+
+    /// Creates a promotable literal type for this integer.
+    pub(super) fn into_type(self) -> Type<'db> {
+        Type::LiteralValue(LiteralValueType::promotable(self))
+    }
+
+    /// Returns the type of Python's decimal string representation of this integer.
+    /// We infer an exact string literal for values that fit in an `i64` and `LiteralString`
+    /// otherwise.
+    pub(super) fn repr(self, db: &'db dyn Db) -> Type<'db> {
+        match self {
+            Self::Small(value) => Type::string_literal(db, value.as_i64().to_compact_string()),
+            Self::Big(_) => Type::literal_string(),
+        }
+    }
+}
+
+/// An inline `i64`. Storing the two halves separately keeps the payload four-byte
+/// aligned so that `LiteralValueType` stays at 12 bytes.
 #[derive(Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
-pub(crate) struct IntLiteralType {
+pub(crate) struct SmallInt {
     high: u32,
     low: u32,
 }
 
-impl IntLiteralType {
-    pub(crate) fn as_i64(self) -> i64 {
-        (i64::from(self.high) << 32) | i64::from(self.low)
+impl SmallInt {
+    pub(super) const fn as_i64(self) -> i64 {
+        ((self.high as i64) << 32) | self.low as i64
     }
 
     #[expect(clippy::cast_possible_truncation)]
-    pub(crate) fn from_i64(value: i64) -> Self {
+    const fn from_i64(value: i64) -> Self {
         let value = value.cast_unsigned();
 
         Self {
@@ -369,27 +488,78 @@ impl IntLiteralType {
     }
 }
 
-impl std::fmt::Display for IntLiteralType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.as_i64(), f)
+impl fmt::Debug for SmallInt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.as_i64(), f)
     }
 }
 
-impl std::fmt::Debug for IntLiteralType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.as_i64(), f)
+/// An integer outside the range of an `i64`. We intern the signed decimal spelling
+/// without leading zeros so all spellings of the same value share one ID. Equality
+/// and hashing then use that ID. `num-bigint` compares and hashes the sign and
+/// binary magnitude directly.
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+pub(crate) struct BigIntLiteral<'db> {
+    #[returns(deref)]
+    pub(super) decimal: CompactString,
+}
+
+impl<'db> BigIntLiteral<'db> {
+    fn cmp(self, db: &'db dyn Db, other: Self) -> Ordering {
+        let a = self.decimal(db);
+        let b = other.decimal(db);
+        // With matching signs and no leading zeros, a longer string means a
+        // larger magnitude. We break ties lexicographically because the most
+        // significant digit comes first. `num-bigint` uses the same ordering
+        // but reads its binary words in reverse.
+        let magnitude = || a.len().cmp(&b.len()).then_with(|| a.cmp(b));
+        match (a.starts_with('-'), b.starts_with('-')) {
+            (false, false) => magnitude(),
+            (true, true) => magnitude().reverse(),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        }
+    }
+
+    /// Abbreviates integers longer than 40 decimal digits for display in diagnostics.
+    pub(super) fn abbreviation(self, db: &'db dyn Db) -> Option<AbbreviatedInt<'db>> {
+        let decimal = self.decimal(db);
+        let digits = decimal.trim_start_matches('-');
+        if digits.len() <= 40 {
+            return None;
+        }
+
+        Some(AbbreviatedInt {
+            negative: decimal.starts_with('-'),
+            leading: &digits[..8],
+            trailing: &digits[digits.len() - 8..],
+            digits: digits.len(),
+        })
     }
 }
 
-impl std::cmp::Ord for IntLiteralType {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.as_i64().cmp(&other.as_i64())
-    }
+impl get_size2::GetSize for BigIntLiteral<'_> {}
+
+/// The parts of an integer visible in its abbreviated display. Distinct integers with
+/// the same abbreviation need to be displayed in full when they occur together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub(super) struct AbbreviatedInt<'db> {
+    negative: bool,
+    leading: &'db str,
+    trailing: &'db str,
+    digits: usize,
 }
 
-impl std::cmp::PartialOrd for IntLiteralType {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
+impl fmt::Display for AbbreviatedInt<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.negative {
+            f.write_str("-")?;
+        }
+        write!(
+            f,
+            "{}…{} ({} digits)",
+            self.leading, self.trailing, self.digits
+        )
     }
 }
 

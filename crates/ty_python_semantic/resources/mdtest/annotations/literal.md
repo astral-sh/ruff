@@ -71,6 +71,76 @@ a_list: list[int] = [1, 2, 3]
 invalid6: Literal[a_list[0]]
 ```
 
+## Large integers
+
+Even for integers larger than 64 bits, a function parameter annotated with `Literal[...]` accepts
+only the specified value, up to 4,300 decimal digits. ty stores large integer literals as decimal
+strings so it can recognize equivalent spellings across bases.
+
+Converting integers from other bases to decimal can take quadratic time in the number of digits. To
+bound that cost, ty infers `int` for both integer expressions and `Literal[...]` annotations above
+the limit. Silently widening an explicit annotation to `int` can hide type errors because ty then
+accepts any integer in place of the one specified. However, we don't expect this to matter in
+practice because integers this large are exceedingly unlikely to appear in `Literal[...]`
+annotations.
+
+```py
+from typing import Literal
+
+def f(x: Literal[18446744073709551616]) -> None: ...
+
+f(0x_1_0000_0000_0000_0000)  # ok
+f(18446744073709551617)  # error: [invalid-argument-type]
+f(0)  # error: [invalid-argument-type]
+```
+
+An integer written in both decimal and hexadecimal appears only once in a union. An equality check
+can narrow the union to that value.
+
+```py
+def g(x: Literal[-340282366920938463463374607431768211456, 0, -0x100000000000000000000000000000000]):
+    reveal_type(x)  # revealed: Literal[-340282366920938463463374607431768211456, 0]
+    if x == -340282366920938463463374607431768211456:
+        reveal_type(x)  # revealed: Literal[-340282366920938463463374607431768211456]
+```
+
+In diagnostics, ty normally abbreviates integers longer than 40 decimal digits, showing the first
+and last eight digits and the total digit count. `reveal_type` shows the full value.
+
+```py
+def h(x: Literal[99999999999999999999999999999999999999999999999999999999999999]):
+    reveal_type(x)  # revealed: Literal[99999999999999999999999999999999999999999999999999999999999999]
+
+# error: [invalid-argument-type] "Expected `Literal[99999999…99999999 (62 digits)]`, found `Literal[-1111111111111111111111111111111111111111]`"
+h(-1111111111111111111111111111111111111111)
+```
+
+`reveal_type` also shows the full value when passed the annotation itself.
+
+```py
+First = Literal[10000000000000000000100000000000000000001]
+reveal_type(First)  # revealed: <special-form 'Literal[10000000000000000000100000000000000000001]'>
+```
+
+The integers in `First` and `Second` differ only in the omitted digits, so ty displays both in full.
+
+```py
+Second = Literal[10000000000000000000200000000000000000001]
+
+def incompatible(value: First):
+    other: Second = value  # snapshot: invalid-assignment
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Literal[10000000000000000000100000000000000000001]` is not assignable to `Literal[10000000000000000000200000000000000000001]`
+  --> src/mdtest_snippet.py:22:21
+   |
+22 |     other: Second = value  # snapshot: invalid-assignment
+   |            ------   ^^^^^ Incompatible value of type `Literal[10000000000000000000100000000000000000001]`
+   |            |
+   |            Declared type
+```
+
 ## Parameterizing with a type alias
 
 `typing.Literal` can also be parameterized with a type alias for any literal type or union of

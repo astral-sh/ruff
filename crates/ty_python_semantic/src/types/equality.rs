@@ -1069,8 +1069,8 @@ fn builtin_literals_equal_to<'db>(
     let builder = match literal {
         LiteralValueTypeKind::Int(value) => {
             let mut builder = UnionBuilder::new(db, env).add(literal_type);
-            if matches!(value.as_i64(), 0 | 1) {
-                builder = builder.add(Type::bool_literal(value.as_i64() == 1));
+            if let Some(value @ (0 | 1)) = value.as_i64() {
+                builder = builder.add(Type::bool_literal(value == 1));
             }
             builder
         }
@@ -2250,15 +2250,13 @@ fn known_literal_equality<'db>(
     }
 
     match (left, right) {
-        (LiteralValueTypeKind::Int(left), LiteralValueTypeKind::Int(right)) => {
-            Some(left.as_i64() == right.as_i64())
-        }
+        (LiteralValueTypeKind::Int(left), LiteralValueTypeKind::Int(right)) => Some(left == right),
         (LiteralValueTypeKind::Bool(left), LiteralValueTypeKind::Bool(right)) => {
             Some(left == right)
         }
         (LiteralValueTypeKind::Int(left), LiteralValueTypeKind::Bool(right))
         | (LiteralValueTypeKind::Bool(right), LiteralValueTypeKind::Int(left)) => {
-            Some(left.as_i64() == i64::from(right))
+            Some(left.as_i64() == Some(i64::from(right)))
         }
         (LiteralValueTypeKind::String(left), LiteralValueTypeKind::String(right)) => {
             Some(left.value(db) == right.value(db))

@@ -832,7 +832,8 @@ impl<'db> Type<'db> {
 
             // Ex) Given `("a", "b", "c", "d")[1]`, return `"b"`
             (Type::NominalInstance(nominal), Type::LiteralValue(literal))
-                if let Some(i64_int) = literal.as_int()
+                if let Some(int) = literal.as_int()
+                    && let Some(i64_int) = int.as_i64()
                     && let Some(tuple) = nominal.tuple_spec(db, env)
                     && let Ok(i32_int) = i32::try_from(i64_int) =>
             {
@@ -876,7 +877,8 @@ impl<'db> Type<'db> {
             // Ex) Given `"value"[1]`, return `"a"`
             (Type::LiteralValue(lhs_literal), Type::LiteralValue(rhs_literal))
                 if let Some(literal_ty) = lhs_literal.as_string()
-                    && let Some(i64_int) = rhs_literal.as_int()
+                    && let Some(int) = rhs_literal.as_int()
+                    && let Some(i64_int) = int.as_i64()
                     && let Ok(i32_int) = i32::try_from(i64_int) =>
             {
                 let literal_value = literal_ty.value(db);
@@ -935,7 +937,8 @@ impl<'db> Type<'db> {
             // Ex) Given `b"value"[1]`, return `97` (i.e., `ord(b"a")`)
             (Type::LiteralValue(lhs_literal), Type::LiteralValue(rhs_literal))
                 if let Some(literal_ty) = lhs_literal.as_bytes()
-                    && let Some(i64_int) = rhs_literal.as_int()
+                    && let Some(int) = rhs_literal.as_int()
+                    && let Some(i64_int) = int.as_i64()
                     && let Ok(i32_int) = i32::try_from(i64_int) =>
             {
                 let literal_value = literal_ty.value(db);

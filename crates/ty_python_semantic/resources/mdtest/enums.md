@@ -4092,7 +4092,8 @@ reveal_type(Perm.EXECUTE.value)  # revealed: Literal[4]
 
 ### Large start value (overflow guard)
 
-Values that would overflow `i64` should gracefully widen to `int`.
+We preserve the explicit start value, even outside the signed 64-bit range. We widen generated
+values to `int` when computing them would overflow an `i64`.
 
 ```py
 from enum import Enum, Flag
@@ -4102,10 +4103,26 @@ Big = Enum("Big", "A B", start=9223372036854775807)
 reveal_type(Big.A.value)  # revealed: Literal[9223372036854775807]
 reveal_type(Big.B.value)  # revealed: int
 
+Huge = Enum("Huge", "A B", start=18446744073709551616)
+
+reveal_type(Huge.A.value)  # revealed: Literal[18446744073709551616]
+reveal_type(Huge.B.value)  # revealed: int
+
 BigFlag = Flag("BigFlag", "X Y", start=4611686018427387904)
 
 reveal_type(BigFlag.X.value)  # revealed: Literal[4611686018427387904]
 reveal_type(BigFlag.Y.value)  # revealed: int
+```
+
+With the same start value as `Huge` and `type=str`, we infer `LiteralString` for the first member
+because the start value is outside the signed 64-bit range. The second member's value has already
+widened to `int`, so converting it gives `str`.
+
+```py
+HugeStr = Enum("HugeStr", "A B", start=18446744073709551616, type=str)
+
+reveal_type(HugeStr.A.value)  # revealed: LiteralString
+reveal_type(HugeStr.B.value)  # revealed: str
 ```
 
 ### Accessing members from instances

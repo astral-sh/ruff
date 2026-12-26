@@ -1,4 +1,3 @@
-use compact_str::ToCompactString;
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::{self as ast, PythonVersion};
@@ -225,11 +224,12 @@ fn enum_members_from_names<'db>(
 
 /// Converts generated functional-enum member values through a known builtin `type=` mixin.
 ///
-/// This preserves exact `str` literals when the generated auto-values are known integer literals,
-/// otherwise preserving at least the builtin result type for `str`, `bytes`, and `float`.
+/// For `type=str`, integer literals that fit in an `i64` give exact string literals, and other
+/// integer literals give `LiteralString`. A plain `int` gives `str`. For `bytes` and `float`, we
+/// preserve the builtin result type.
 ///
-/// Returns `None` when the mixin is not a supported builtin or when the generated values are not
-/// compatible with the corresponding builtin conversion.
+/// Returns `None` when the mixin is not a supported builtin or any generated value is not
+/// assignable to `int`.
 fn apply_generated_type_mixin_member_values<'db>(
     context: &InferContext<'db, '_>,
     mixin_type: Type<'_>,
@@ -257,7 +257,7 @@ fn apply_generated_type_mixin_member_values<'db>(
             let value = if mixin_class == KnownClass::Str
                 && let Some(literal) = value.as_int_literal()
             {
-                Type::string_literal(db, literal.to_compact_string())
+                literal.repr(db)
             } else {
                 mixin_class.to_instance(db, env)
             };
@@ -465,7 +465,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let db = self.db();
         let ty = self.expression_type(value);
         if let Some(literal) = ty.as_int_literal() {
-            return Type::int_literal(literal);
+            return literal.into_type();
         }
 
         let env = self.program_environment();
