@@ -1,0 +1,56 @@
+name: Cache Rust dependencies for ty reports
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ty-report-cache.yaml"
+      - ".cargo/config.toml"
+      - "rust-toolchain.toml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "crates/*/Cargo.toml"
+  # Check daily because a runner image update can change the installed Rust
+  # toolchains, and thus the cache key, without changing any of the files above.
+  schedule:
+    - cron: "37 4 * * *"
+
+concurrency:
+  group: ty-report-cache
+  cancel-in-progress: true
+
+# rust-cache includes these variables in the cache key. Keep their values in sync
+# with ty-ecosystem-analyzer.yaml and memory_report.yaml so both read-only
+# workflows can reuse the dependencies built here.
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+  RUSTUP_MAX_RETRIES: 10
+  RUST_BACKTRACE: 1
+  CARGO_PROFILE_PROFILING_DEBUG: line-tables-only
+
+jobs:
+  cache:
+    if: github.repository == 'astral-sh/ruff'
+    runs-on: github-ubuntu-24.04-x86_64-32
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        with:
+          shared-key: ty-profiling
+          # We only need to know whether the exact key exists. Skip the download
+          # and let rust-cache save the dependencies after a successful build.
+          lookup-only: true
+
+      - name: Build ty
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --locked --package ty --profile profiling

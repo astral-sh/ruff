@@ -56,7 +56,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ruff
           persist-credentials: false
 
       # Faster to do this separately than to use `fetch-depth: 0` with `actions/checkout`
@@ -65,11 +64,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh auth setup-git
-          git -C ruff fetch --no-tags --filter=blob:none --unshallow origin
+          git fetch --no-tags --filter=blob:none --unshallow origin
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "ruff"
+          shared-key: ty-profiling
           save-if: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -93,8 +92,6 @@ jobs:
         run: |
           # Build the executable for the old and new commit
           (
-            cd ruff
-
             echo "new commit"
             git rev-list --format=%s --max-count=1 "$GITHUB_SHA"
             cargo build --package ty --profile profiling
@@ -111,14 +108,12 @@ jobs:
 
           (
             echo "Creating comment with memory comparison"
-            cd ruff
             git switch - --detach
 
             python "./scripts/memory_report.py" run \
               --old-ty "./ty-old" \
               --new-ty "./ty-new" \
-              --projects-dir "${GITHUB_WORKSPACE}/memory_projects" \
-              --output ../memory_report_diff.md
+              --output memory_report_diff.md
           )
 
       - name: Write job summary
