@@ -1,4 +1,4 @@
-use ruff_python_ast::{self as ast, name::Name};
+use ruff_python_ast::{self as ast, TypeParamKind};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::diagnostic::format_enumeration;
@@ -9,8 +9,8 @@ use crate::types::{
 
 #[derive(Clone, Copy)]
 pub(crate) enum TypeParameterOwner<'a> {
-    GenericClass(&'a Name),
-    TypeAlias(&'a Name),
+    GenericClass(&'a str),
+    TypeAlias(&'a str),
 }
 
 /// Check that a PEP 695 class or type alias parameter list contains at most one `TypeVarTuple`.
@@ -20,17 +20,16 @@ pub(crate) enum TypeParameterOwner<'a> {
 /// specialized and intentionally do not use this validation.
 pub(crate) fn check_single_typevar_tuple_pep695(
     context: &InferContext<'_, '_>,
-    type_params: &ast::TypeParams,
+    type_params: ast::TypeParams<'_>,
     owner: TypeParameterOwner<'_>,
 ) {
     let (owner_kind, owner_name) = match owner {
         TypeParameterOwner::GenericClass(name) => ("Generic class", name),
         TypeParameterOwner::TypeAlias(name) => ("Type alias", name),
     };
-    let mut first_typevar_tuple: Option<&ast::TypeParam> = None;
-
+    let mut first_typevar_tuple: Option<ast::TypeParam<'_>> = None;
     for typevar_tuple in type_params {
-        if typevar_tuple.kind != ast::TypeParamKind::TypeVarTuple {
+        if typevar_tuple.kind() != TypeParamKind::TypeVarTuple {
             continue;
         }
 
@@ -49,12 +48,12 @@ pub(crate) fn check_single_typevar_tuple_pep695(
 
         diagnostic.set_primary_annotation_message(format_args!(
             "`{}` is an additional TypeVarTuple",
-            typevar_tuple.name
+            typevar_tuple.name()
         ));
 
         diagnostic.annotate(context.secondary(first_typevar_tuple).message(format_args!(
             "`{}` is the first TypeVarTuple",
-            first_typevar_tuple.name
+            first_typevar_tuple.name()
         )));
 
         diagnostic.info(
@@ -67,18 +66,18 @@ pub(crate) fn check_single_typevar_tuple_pep695(
 
 pub(crate) fn check_no_default_after_typevar_tuple_pep695(
     context: &InferContext<'_, '_>,
-    type_params: &ast::TypeParams,
+    type_params: ast::TypeParams<'_>,
 ) {
     check_no_default_after_typevar_tuple(
         context,
         type_params.iter(),
         |param| {
-            (param.kind == ast::TypeParamKind::TypeVarTuple)
-                .then_some((&param.name.id, param.range()))
+            (param.kind() == TypeParamKind::TypeVarTuple)
+                .then_some((param.name().id(), param.range()))
         },
         |param| {
-            (param.kind == ast::TypeParamKind::TypeVar && param.default.is_some())
-                .then_some((&param.name.id, param.range()))
+            (param.kind() == TypeParamKind::TypeVar && param.default().is_some())
+                .then_some((param.name().id(), param.range()))
         },
     );
 }
@@ -88,8 +87,8 @@ pub(crate) fn check_no_default_after_typevar_tuple_pep695(
 pub(in crate::types::infer::builder) fn check_no_default_after_typevar_tuple<'a, P>(
     context: &InferContext<'_, '_>,
     mut parameters: impl Iterator<Item = P>,
-    as_pack: impl FnMut(P) -> Option<(&'a Name, TextRange)>,
-    as_defaulted_typevar: impl FnMut(P) -> Option<(&'a Name, TextRange)>,
+    as_pack: impl FnMut(P) -> Option<(&'a str, TextRange)>,
+    as_defaulted_typevar: impl FnMut(P) -> Option<(&'a str, TextRange)>,
 ) {
     let Some(lint) = context.enabled_lint(&INVALID_TYPE_VARIABLE_DEFAULT) else {
         return;

@@ -2,12 +2,12 @@
 //! [`non_pep695_generic_class`] (UP046), and [`non_pep695_generic_function`]
 //! (UP047)
 
+use ruff_python_ast::{ExprKind, StmtKind};
 use std::fmt::Display;
 
 use itertools::Itertools;
 use ruff_python_ast::{
-    Arguments, Expr, ExprCall, ExprName, ExprSubscript, PythonVersion, Stmt, StmtAssign, TypeParam,
-    TypeParamKind,
+    self as ast, Expr, ExprName, ExprSubscript, PythonVersion, TypeParam, TypeParamKind,
     visitor::{self, Visitor},
 };
 use ruff_python_semantic::SemanticModel;
@@ -29,9 +29,9 @@ mod private_type_parameter;
 #[derive(Debug)]
 pub(crate) enum TypeVarRestriction<'a> {
     /// A type variable with a bound, e.g., `TypeVar("T", bound=int)`.
-    Bound(&'a Expr),
+    Bound(Expr<'a>),
     /// A type variable with constraints, e.g., `TypeVar("T", int, str)`.
-    Constraint(Vec<&'a Expr>),
+    Constraint(Vec<Expr<'a>>),
     /// `AnyStr` is a special case: the only public `TypeVar` defined in the standard library,
     /// and thus the only one that we recognise when imported from another module.
     AnyStr,
@@ -42,7 +42,7 @@ pub(crate) struct TypeVar<'a> {
     pub(crate) name: &'a str,
     pub(crate) restriction: Option<TypeVarRestriction<'a>>,
     pub(crate) kind: TypeParamKind,
-    pub(crate) default: Option<&'a Expr>,
+    pub(crate) default: Option<Expr<'a>>,
 }
 
 /// Wrapper for formatting a sequence of [`TypeVar`]s for use as a generic type parameter (e.g. `[T,
@@ -138,18 +138,17 @@ impl Display for DisplayTypeVar<'_> {
     }
 }
 
-impl<'a> From<&'a TypeParam> for TypeVar<'a> {
-    fn from(param: &'a TypeParam) -> Self {
-        let restriction = param.bound().map(|bound| match bound {
-            Expr::Tuple(constraints) => {
-                TypeVarRestriction::Constraint(constraints.elts.iter().collect())
+impl<'a> From<TypeParam<'a>> for TypeVar<'a> {
+    fn from(param: TypeParam<'a>) -> Self {
+        let restriction = param.bound().map(|bound| match bound.classify() {
+            ExprKind::Tuple(constraints) => {
+                TypeVarRestriction::Constraint(constraints.elts().iter().collect())
             }
-            bound => TypeVarRestriction::Bound(bound),
+            _ => TypeVarRestriction::Bound(bound),
         });
-
         Self {
-            name: param.name(),
-            kind: param.kind,
+            name: param.name().as_str(),
+            kind: param.kind(),
             restriction,
             default: param.default(),
         }
@@ -178,7 +177,7 @@ impl<'a> TypeVarReferenceVisitor<'a> {
 
 /// Recursively collects the names of type variable references present in an expression.
 impl<'a> Visitor<'a> for TypeVarReferenceVisitor<'a> {
-    fn visit_expr(&mut self, expr: &'a Expr) {
+    fn visit_expr(&mut self, expr: Expr<'a>) {
         let Some(vars) = &mut self.vars else {
             return;
         };
@@ -209,15 +208,15 @@ impl<'a> Visitor<'a> for TypeVarReferenceVisitor<'a> {
             return;
         }
 
-        match expr {
-            Expr::Name(name) if name.ctx.is_load() => {
+        match expr.classify() {
+            ExprKind::Name(name) if name.ctx().is_load() => {
                 match expr_name_to_type_var(self.semantic, name) {
                     TypeVarLookup::Resolved(var) => vars.push(var),
                     TypeVarLookup::Unresolved => self.any_skipped = true,
                     TypeVarLookup::UnpackedKwargs => self.vars = None,
                 }
             }
-            _ => visitor::walk_expr(self, expr),
+            kind => visitor::walk_expr(self, kind),
         }
     }
 }
@@ -261,33 +260,33 @@ pub(crate) enum TypeVarLookup<'a> {
 
 pub(crate) fn expr_name_to_type_var<'a>(
     semantic: &'a SemanticModel,
-    name: &'a ExprName,
+    name: ExprName<'a>,
 ) -> TypeVarLookup<'a> {
-    let Some(StmtAssign { value, .. }) = semantic
-        .lookup_symbol(name.id.as_str())
+    let Some(stmt_assign) = semantic
+        .lookup_symbol(name.id())
         .binding_id()
         .and_then(|binding_id| semantic.binding(binding_id).source)
         .map(|node_id| semantic.statement(node_id))
-        .and_then(Stmt::as_assign_stmt)
+        .and_then(ast::Stmt::as_assign_stmt)
     else {
         return TypeVarLookup::Unresolved;
     };
 
-    match value.as_ref() {
-        Expr::Subscript(ExprSubscript {
-            value: subscript_value,
-            ..
-        }) if semantic.match_typing_expr(subscript_value, "TypeVar") => {
+    match stmt_assign.value().classify() {
+        ExprKind::Subscript(expr_subscript)
+            if semantic.match_typing_expr(expr_subscript.value(), "TypeVar") =>
+        {
             return TypeVarLookup::Resolved(TypeVar {
-                name: &name.id,
+                name: name.id(),
                 restriction: None,
                 kind: TypeParamKind::TypeVar,
                 default: None,
             });
         }
-        Expr::Call(ExprCall {
-            func, arguments, ..
-        }) => {
+        ExprKind::Call(expr_call) => {
+            let func = expr_call.func();
+            let arguments = expr_call.arguments();
+
             let kind = if semantic.match_typing_expr(func, "TypeVar") {
                 TypeParamKind::TypeVar
             } else if semantic.match_typing_expr(func, "TypeVarTuple") {
@@ -303,18 +302,14 @@ pub(crate) fn expr_name_to_type_var<'a>(
             // ```python
             // T = TypeVar(**{"name": "T", "default": int})
             // ```
-            if arguments
-                .keywords
-                .iter()
-                .any(|keyword| keyword.arg.is_none())
-            {
+            if arguments.keywords().iter().any(ast::Keyword::is_variadic) {
                 return TypeVarLookup::UnpackedKwargs;
             }
 
             if arguments
-                .args
+                .args()
                 .first()
-                .is_some_and(Expr::is_string_literal_expr)
+                .is_some_and(ast::Expr::is_string_literal_expr)
             {
                 // `default` was added in PEP 696 and Python 3.13. We now support converting
                 // TypeVars with defaults to PEP 695 type parameters.
@@ -329,21 +324,19 @@ pub(crate) fn expr_name_to_type_var<'a>(
                 // ```python
                 // class slice[T: str = Any]: ...
                 // ```
-                let default = arguments
-                    .find_keyword("default")
-                    .map(|default| &default.value);
+                let default = arguments.find_keyword("default").map(ast::Keyword::value);
                 let restriction = if let Some(bound) = arguments.find_keyword("bound") {
-                    Some(TypeVarRestriction::Bound(&bound.value))
-                } else if arguments.args.len() > 1 {
+                    Some(TypeVarRestriction::Bound(bound.value()))
+                } else if arguments.args().get(1).is_some() {
                     Some(TypeVarRestriction::Constraint(
-                        arguments.args.iter().skip(1).collect(),
+                        arguments.args().iter().skip(1).collect(),
                     ))
                 } else {
                     None
                 };
 
                 return TypeVarLookup::Resolved(TypeVar {
-                    name: &name.id,
+                    name: name.id(),
                     restriction,
                     kind,
                     default,
@@ -361,7 +354,12 @@ fn in_nested_context(checker: &Checker) -> bool {
         .semantic()
         .current_statements()
         .skip(1) // skip the immediate parent, we only call this within a class or function
-        .any(|stmt| matches!(stmt, Stmt::ClassDef(_) | Stmt::FunctionDef(_)))
+        .any(|stmt| {
+            matches!(
+                stmt.classify(),
+                StmtKind::ClassDef(_) | StmtKind::FunctionDef(_)
+            )
+        })
 }
 
 /// Returns `true` if a type variable without a default follows a type variable with a default.
@@ -412,14 +410,14 @@ fn check_type_vars<'a>(vars: Vec<TypeVar<'a>>, checker: &Checker) -> Option<Vec<
 /// Search `class_bases` for a `typing.Generic` base class. Returns the `Generic` expression (if
 /// any), along with its index in the class's bases tuple.
 pub(crate) fn find_generic<'a>(
-    class_bases: &'a Arguments,
+    mut class_bases: impl Iterator<Item = Expr<'a>>,
     semantic: &SemanticModel,
-) -> Option<(usize, &'a ExprSubscript)> {
-    class_bases.args.iter().enumerate().find_map(|(idx, expr)| {
+) -> Option<ExprSubscript<'a>> {
+    class_bases.find_map(|expr| {
         expr.as_subscript_expr().and_then(|sub_expr| {
             semantic
-                .match_typing_expr(&sub_expr.value, "Generic")
-                .then_some((idx, sub_expr))
+                .match_typing_expr(sub_expr.value(), "Generic")
+                .then_some(sub_expr)
         })
     })
 }

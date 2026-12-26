@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast};
+use ruff_python_ast::{self as ast, StmtKind};
 use ruff_python_semantic::analyze::visibility::{self, Visibility::Public};
 use ruff_text_size::Ranged;
 
@@ -46,39 +46,42 @@ impl Violation for ClassAsDataStructure {
 }
 
 /// B903
-pub(crate) fn class_as_data_structure(checker: &Checker, class_def: &ast::StmtClassDef) {
+pub(crate) fn class_as_data_structure(checker: &Checker, class_def: ast::StmtClassDef<'_>) {
     // skip stub files
     if checker.source_type.is_stub() {
         return;
     }
 
     // allow decorated classes
-    if !class_def.decorator_list.is_empty() {
+    if !class_def.decorator_list().is_empty() {
         return;
     }
 
     // allow classes with base classes
-    if class_def.arguments.is_some() {
+    if class_def.arguments().is_some() {
         return;
     }
 
     let mut public_methods = 0;
     let mut has_dunder_init = false;
 
-    for stmt in &class_def.body {
+    for stmt in class_def.body() {
         if public_methods > 1 && has_dunder_init {
             // we're good to break here
             break;
         }
-        match stmt {
-            ast::Stmt::FunctionDef(func_def) => {
+        match stmt.classify() {
+            StmtKind::FunctionDef(func_def) => {
                 if !has_dunder_init
-                    && func_def.name.to_string() == "__init__"
-                    && has_dataclass_parameters(&func_def.parameters, checker.target_version())
+                    && func_def.name() == "__init__"
+                    && has_dataclass_parameters(func_def.parameters(), checker.target_version())
                     && (
                         // `__init__` should not have complicated logic in it
                         // only assignments
-                        func_def.body.iter().all(is_simple_assignment_to_attribute)
+                        func_def
+                            .body()
+                            .iter()
+                            .all(is_simple_assignment_to_attribute)
                     )
                 {
                     has_dunder_init = true;
@@ -88,9 +91,9 @@ pub(crate) fn class_as_data_structure(checker: &Checker, class_def: &ast::StmtCl
                 }
             }
             // Ignore class variables
-            ast::Stmt::Assign(_) | ast::Stmt::AnnAssign(_) => {}
+            StmtKind::Assign(_) | StmtKind::AnnAssign(_) => {}
             // Ignore expressions (e.g. string literals)
-            ast::Stmt::Expr(_) => {}
+            StmtKind::Expr(_) => {}
             _ => {
                 // Bail for anything else - e.g. nested classes
                 // or conditional methods.
@@ -104,7 +107,7 @@ pub(crate) fn class_as_data_structure(checker: &Checker, class_def: &ast::StmtCl
     }
 }
 
-fn has_dataclass_parameters(parameters: &ast::Parameters, target: PythonVersion) -> bool {
+fn has_dataclass_parameters(parameters: ast::Parameters<'_>, target: PythonVersion) -> bool {
     parameters.iter().enumerate().all(|(index, parameter)| {
         // Dataclasses support keyword-only fields starting in Python 3.10.
         if target < PythonVersion::PY310 && parameter.is_keyword_only() {
@@ -117,16 +120,22 @@ fn has_dataclass_parameters(parameters: &ast::Parameters, target: PythonVersion)
 
 // Checks whether a statement is a, possibly augmented,
 // assignment of a name to an attribute.
-fn is_simple_assignment_to_attribute(stmt: &ast::Stmt) -> bool {
-    match stmt {
-        ast::Stmt::Assign(ast::StmtAssign { targets, value, .. }) => {
-            let [target] = targets.as_slice() else {
+fn is_simple_assignment_to_attribute(stmt: ast::Stmt<'_>) -> bool {
+    match stmt.classify() {
+        StmtKind::Assign(stmt_assign) => {
+            let targets = stmt_assign.targets();
+            let value = stmt_assign.value();
+
+            let Some([target]) = targets.as_array() else {
                 return false;
             };
             target.is_attribute_expr() && value.is_name_expr()
         }
-        ast::Stmt::AnnAssign(ast::StmtAnnAssign { target, value, .. }) => {
-            target.is_attribute_expr() && value.as_ref().is_some_and(|val| val.is_name_expr())
+        StmtKind::AnnAssign(stmt_ann_assign) => {
+            let target = stmt_ann_assign.target();
+            let value = stmt_ann_assign.value();
+
+            target.is_attribute_expr() && value.is_some_and(ast::Expr::is_name_expr)
         }
         _ => false,
     }

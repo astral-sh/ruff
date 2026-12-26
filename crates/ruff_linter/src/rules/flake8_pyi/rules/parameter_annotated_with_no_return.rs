@@ -56,7 +56,10 @@ impl Violation for ParameterAnnotatedWithNoReturn {
 }
 
 /// PYI050
-pub(crate) fn parameter_annotated_with_no_return(checker: &Checker, parameters: &ast::Parameters) {
+pub(crate) fn parameter_annotated_with_no_return(
+    checker: &Checker,
+    parameters: ast::Parameters<'_>,
+) {
     // Ex) def func(arg: NoReturn): ...
     // Ex) def func(arg: NoReturn, /): ...
     // Ex) def func(*, arg: NoReturn): ...
@@ -78,7 +81,7 @@ pub(crate) fn parameter_annotated_with_no_return(checker: &Checker, parameters: 
     }
 }
 
-fn is_no_return(expr: &ast::Expr, checker: &Checker) -> bool {
+fn is_no_return(expr: ast::Expr<'_>, checker: &Checker) -> bool {
     checker.match_maybe_stringized_annotation(expr, |expr| {
         checker.semantic().match_typing_expr(expr, "NoReturn")
     })

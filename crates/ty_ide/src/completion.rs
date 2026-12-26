@@ -11,7 +11,10 @@ use ruff_python_ast::find_node::{CoveringNode, covering_node};
 use ruff_python_ast::name::{Name, UnqualifiedName};
 use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
-use ruff_python_ast::{self as ast, AnyNodeRef, StringFlags};
+use ruff_python_ast::{
+    self as ast, AnyNode, AstNode, Expr, ExprAttribute, ExprStringLiteral, ExprSubscript,
+    Identifier, StmtClassDef, StmtImport, StmtImportFrom, StringFlags, SyntaxNode,
+};
 use ruff_python_literal::escape::{Escape, UnicodeEscape};
 use ruff_python_trivia::PythonWhitespace;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -52,7 +55,7 @@ pub fn completion<'db>(
     let model = SemanticModel::new(db, program_file);
 
     if !matches!(context.kind, ContextKind::Keywords(_)) && context.cursor.is_in_string() {
-        let Some(string_expr) = context.cursor.enclosing_string_literal_expr() else {
+        let Some((string_expr, subscript)) = context.cursor.enclosing_string_literal_expr() else {
             return vec![];
         };
 
@@ -66,7 +69,7 @@ pub fn completion<'db>(
         add_string_literal_completions(
             &model,
             string_expr,
-            context.cursor.subscript_for_string(string_expr),
+            subscript,
             context.cursor.string_quote_style(),
             &mut completions,
         );
@@ -837,7 +840,7 @@ impl<'m> Context<'m> {
                     // same scope (in which case the bases refer to the prior
                     // definition).
                     if !model.is_class_name_reassigned(class_def) {
-                        bases.insert(CompactString::new(&class_def.name.id));
+                        bases.insert(CompactString::new(class_def.name().id()));
                     }
                     bases
                 });
@@ -1018,35 +1021,17 @@ impl<'m> ContextCursor<'m> {
         })
     }
 
-    /// Returns the string literal expression that the cursor is positioned within, if any.
-    fn enclosing_string_literal_expr(&self) -> Option<&'m ast::ExprStringLiteral> {
-        match self.covering_node.parent() {
-            Some(ast::AnyNodeRef::ExprStringLiteral(string_expr)) => Some(string_expr),
-            _ => None,
-        }
-    }
-
-    /// Returns the subscript whose complete slice is this string.
-    fn subscript_for_string(
+    /// Returns the enclosing string literal and the subscript, if the string is its complete slice.
+    fn enclosing_string_literal_expr(
         &self,
-        string_expr: &ast::ExprStringLiteral,
-    ) -> Option<&'m ast::ExprSubscript> {
-        let parent = self
-            .covering_node
-            .ancestors()
-            .skip_while(|node| {
-                !matches!(
-                    node,
-                    ast::AnyNodeRef::ExprStringLiteral(expr)
-                        if expr.range() == string_expr.range()
-                )
-            })
-            .nth(1)?;
-        let ast::AnyNodeRef::ExprSubscript(subscript) = parent else {
-            return None;
-        };
-
-        (subscript.slice.range() == string_expr.range()).then_some(subscript)
+    ) -> Option<(ExprStringLiteral<'m>, Option<ExprSubscript<'m>>)> {
+        let mut ancestors = self.covering_node.ancestors().skip(1);
+        let string = ancestors.next()?.cast::<ExprStringLiteral>()?;
+        let subscript = ancestors
+            .next()
+            .and_then(AstNode::cast::<ExprSubscript>)
+            .filter(|subscript| subscript.slice().is_same_node(string));
+        Some((string, subscript))
     }
 
     /// Returns the quote style of the string literal that the cursor is positioned within, if any.
@@ -1078,14 +1063,16 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn is_completing_callee(&self, target: &CompletionTargetAst<'_>) -> bool {
-        self.covering_node.ancestors().any(|node| match node {
-            ast::AnyNodeRef::ExprCall(call) => self.is_completing_name_of(&call.func, target),
-            // Treat the class name in `case Point(x, y)` like the name in a call.
-            ast::AnyNodeRef::PatternMatchClass(pattern) => {
-                self.is_completing_name_of(&pattern.cls, target)
-            }
-            _ => false,
-        })
+        self.covering_node
+            .ancestors()
+            .any(|node| match node.classify() {
+                AnyNode::ExprCall(call) => self.is_completing_name_of(call.func(), target),
+                // Treat the class name in `case Point(x, y)` like the name in a call.
+                AnyNode::PatternMatchClass(pattern) => {
+                    self.is_completing_name_of(pattern.cls(), target)
+                }
+                _ => false,
+            })
     }
 
     /// Returns whether we're completing the final identifier of `expr`.
@@ -1095,21 +1082,21 @@ impl<'m> ContextCursor<'m> {
     /// but not `inp<CURSOR>ut.strip()`. The existing parentheses belong to
     /// `strip`, so completing the built-in function `input` should produce
     /// `input().strip()`.
-    fn is_completing_name_of(&self, expr: &ast::Expr, target: &CompletionTargetAst<'_>) -> bool {
-        let name_range = match expr {
-            ast::Expr::Name(name) => name.range(),
-            ast::Expr::Attribute(attribute) => attribute.attr.range(),
+    fn is_completing_name_of(&self, expr: Expr<'_>, target: &CompletionTargetAst<'_>) -> bool {
+        let name_range = match expr.classify() {
+            ast::ExprKind::Name(name) => name.range(),
+            ast::ExprKind::Attribute(attribute) => attribute.attr().range(),
             _ => return false,
         };
 
         let target_range = match target {
             CompletionTargetAst::ObjectDot { expr }
-                if self.range.is_empty() && !expr.attr.is_valid() =>
+                if self.range.is_empty() && !expr.attr().is_valid() =>
             {
                 // Use the range of the missing attribute name instead of the empty range
                 // at the cursor. In `label. <CURSOR>()`, the parser places the missing name
                 // immediately after the dot, one space before the cursor.
-                expr.attr.range()
+                expr.attr().range()
             }
             _ => self.range,
         };
@@ -1123,9 +1110,9 @@ impl<'m> ContextCursor<'m> {
             // We bail if we're specifying arguments as we don't want
             // to suppress suggestions there.
             .take_while(|node| {
-                !matches!(node, ast::AnyNodeRef::Arguments(_)) && !node.is_statement()
+                !matches!(node.classify(), AnyNode::Arguments(_)) && !node.is_statement()
             })
-            .any(|node| matches!(node, ast::AnyNodeRef::Decorator(_)))
+            .any(|node| matches!(node.classify(), AnyNode::Decorator(_)))
     }
 
     fn next_token_is_open_parenthesis(&self) -> bool {
@@ -1142,18 +1129,20 @@ impl<'m> ContextCursor<'m> {
         target: &CompletionTargetAst<'_>,
     ) -> bool {
         is_in_annotation_expression(model, &self.covering_node, self.range)
-            || self.covering_node.ancestors().any(|node| match node {
-                ast::AnyNodeRef::ExceptHandler(handler) => handler
-                    .type_
-                    .as_deref()
-                    .is_some_and(|expr| expr.range().contains_range(self.range)),
-                // Suppress `()` when completing the class being subscripted because
-                // the subscript may supply type arguments, as in `list[int]`.
-                ast::AnyNodeRef::ExprSubscript(subscript) => {
-                    self.is_completing_name_of(&subscript.value, target)
-                }
-                _ => false,
-            })
+            || self
+                .covering_node
+                .ancestors()
+                .any(|node| match node.classify() {
+                    AnyNode::ExceptHandler(handler) => handler
+                        .type_()
+                        .is_some_and(|expr| expr.range().contains_range(self.range)),
+                    // Suppress `()` when completing the class being subscripted because
+                    // the subscript may supply type arguments, as in `list[int]`.
+                    AnyNode::ExprSubscript(subscript) => {
+                        self.is_completing_name_of(subscript.value(), target)
+                    }
+                    _ => false,
+                })
     }
 
     /// Returns true when the tokens indicate that the definition of a new
@@ -1194,42 +1183,41 @@ impl<'m> ContextCursor<'m> {
     /// Returns true when the cursor sits on a binding statement.
     /// E.g. naming a parameter, type parameter, or `for` `<name>`).
     fn is_in_variable_binding(&self) -> bool {
-        self.covering_node.ancestors().any(|node| match node {
-            ast::AnyNodeRef::Alias(alias) => alias
-                .asname
-                .as_ref()
-                .is_some_and(|name| name.range.contains_range(self.range)),
-            ast::AnyNodeRef::Parameter(param) => param.name.range.contains_range(self.range),
-            ast::AnyNodeRef::TypeParam(type_param) => {
-                type_param.name.range.contains_range(self.range)
-            }
-            ast::AnyNodeRef::StmtFor(stmt_for) => {
-                stmt_for.target.range().contains_range(self.range)
-            }
-            // The AST does not produce `ast::AnyNodeRef::Parameter` nodes for keywords
-            // or otherwise invalid syntax. Rather they are captured in a
-            // `ast::AnyNodeRef::Parameters` node as "empty space". To ensure
-            // we still suppress suggestions even when the syntax is technically
-            // invalid we extract the token under the self and check if it makes
-            // up that "empty space" inside the Parameters Node. If it does, we know
-            // that we are still binding variables, just that the current state is
-            // syntactically invalid. Hence we suppress autocomplete suggestions
-            // also in those cases.
-            ast::AnyNodeRef::Parameters(params) => {
-                if !params.range.contains_range(self.range) {
-                    return false;
+        self.covering_node
+            .ancestors()
+            .any(|node| match node.classify() {
+                AnyNode::Alias(alias) => alias
+                    .asname()
+                    .is_some_and(|name| name.range().contains_range(self.range)),
+                AnyNode::Parameter(param) => param.name().range().contains_range(self.range),
+                AnyNode::TypeParam(type_param) => {
+                    type_param.name().range().contains_range(self.range)
                 }
-                params.parameter_containing(self.range).is_none()
-            }
-            _ => false,
-        })
+                AnyNode::StmtFor(stmt_for) => stmt_for.target().range().contains_range(self.range),
+                // The AST does not produce `ruff_python_ast::SyntaxNode::Parameter` nodes for keywords
+                // or otherwise invalid syntax. Rather they are captured in a
+                // `ruff_python_ast::SyntaxNode::Parameters` node as "empty space". To ensure
+                // we still suppress suggestions even when the syntax is technically
+                // invalid we extract the token under the self and check if it makes
+                // up that "empty space" inside the Parameters Node. If it does, we know
+                // that we are still binding variables, just that the current state is
+                // syntactically invalid. Hence we suppress autocomplete suggestions
+                // also in those cases.
+                AnyNode::Parameters(params) => {
+                    if !params.range().contains_range(self.range) {
+                        return false;
+                    }
+                    params.parameter_containing(self.range).is_none()
+                }
+                _ => false,
+            })
     }
 
     /// Returns the paired closing parentheses surrounding `range`, from innermost to outermost.
     fn closing_parentheses(
         &self,
         range: TextRange,
-        parent: AnyNodeRef,
+        parent: SyntaxNode,
     ) -> impl Iterator<Item = &Token> {
         let right_parentheses = self
             .tokens
@@ -1254,7 +1242,7 @@ impl<'m> ContextCursor<'m> {
     fn range_end_position(
         &self,
         range: TextRange,
-        parent: AnyNodeRef,
+        parent: SyntaxNode,
         token: &Token,
     ) -> Option<RangeEndPosition> {
         let range_ends_at_token = range.contains_range(token.range()) && range.end() == token.end();
@@ -1365,35 +1353,40 @@ impl<'m> ContextCursor<'m> {
 
         // Loop and comprehension targets can only be followed by `in`.
         if matches_in
-            && let Some(keywords) = covering_node.ancestors().find_map(|node| match node {
-                ast::AnyNodeRef::StmtFor(stmt) => self
-                    .range_end_position(stmt.target.range(), node, token)
-                    .map(|position| position.select_keywords(IN, NONE)),
-                ast::AnyNodeRef::Comprehension(comprehension) => self
-                    .range_end_position(comprehension.target.range(), node, token)
-                    .map(|position| position.select_keywords(IN, NONE)),
-                _ => None,
-            })
+            && let Some(keywords) =
+                covering_node
+                    .ancestors()
+                    .find_map(|node| match node.classify() {
+                        AnyNode::StmtFor(stmt) => self
+                            .range_end_position(stmt.target().range(), node, token)
+                            .map(|position| position.select_keywords(IN, NONE)),
+                        AnyNode::Comprehension(comprehension) => self
+                            .range_end_position(comprehension.target().range(), node, token)
+                            .map(|position| position.select_keywords(IN, NONE)),
+                        _ => None,
+                    })
         {
             return Some(self.before_already_present(keywords));
         }
 
         // Context managers and exception types can be followed by `as`.
         if matches_as
-            && let Some(keywords) = covering_node.ancestors().find_map(|node| match node {
-                ast::AnyNodeRef::StmtWith(stmt) => stmt.items.iter().find_map(|item| {
-                    let range = item.context_expr.range();
-                    self.range_end_position(range, item.into(), token)
-                        .map(|position| position.select_keywords(AS, NONE))
-                        .or_else(|| self.range_end_position(range, node, token).map(|_| AS))
-                }),
-                ast::AnyNodeRef::ExceptHandler(handler) => handler
-                    .type_
-                    .as_deref()
-                    .and_then(|type_| self.range_end_position(type_.range(), node, token))
-                    .map(|position| position.select_keywords(AS, NONE)),
-                _ => None,
-            })
+            && let Some(keywords) =
+                covering_node
+                    .ancestors()
+                    .find_map(|node| match node.classify() {
+                        AnyNode::StmtWith(stmt) => stmt.items().iter().find_map(|item| {
+                            let range = item.context_expr().range();
+                            self.range_end_position(range, item.into(), token)
+                                .map(|position| position.select_keywords(AS, NONE))
+                                .or_else(|| self.range_end_position(range, node, token).map(|_| AS))
+                        }),
+                        AnyNode::ExceptHandler(handler) => handler
+                            .type_()
+                            .and_then(|type_| self.range_end_position(type_.range(), node, token))
+                            .map(|position| position.select_keywords(AS, NONE)),
+                        _ => None,
+                    })
         {
             return Some(self.before_already_present(keywords));
         }
@@ -1402,18 +1395,18 @@ impl<'m> ContextCursor<'m> {
         // followed by `if`.
         if (matches_as || matches_if)
             && let Some(keywords) = covering_node.ancestors().find_map(|node| {
-                let ast::AnyNodeRef::MatchCase(case) = node else {
+                let AnyNode::MatchCase(case) = node.classify() else {
                     return None;
                 };
-                match &case.pattern {
-                    ast::Pattern::MatchAs(ast::PatternMatchAs {
+                match case.pattern().fields() {
+                    ast::PatternFields::MatchAs(ast::PatternMatchAsFields {
                         pattern: Some(pattern),
                         name: Some(name),
                         ..
                     }) => {
                         if name.is_valid()
                             && let Some(position) =
-                                self.range_end_position(case.pattern.range(), node, token)
+                                self.range_end_position(case.pattern().range(), node, token)
                         {
                             Some(position.select_keywords(IF, NONE))
                         } else {
@@ -1422,7 +1415,7 @@ impl<'m> ContextCursor<'m> {
                         }
                     }
                     pattern => self
-                        .range_end_position(pattern.range(), node, token)
+                        .range_end_position(pattern.view().range(), node, token)
                         .map(|position| position.select_keywords(MATCH, AS)),
                 }
             })
@@ -1457,20 +1450,18 @@ impl<'m> ContextCursor<'m> {
             ],
         );
 
-        let contains = |expr: &ast::Expr| expr.range().contains_range(self.range);
+        let contains = |expr: Expr<'_>| expr.range().contains_range(self.range);
 
         for node in self.covering_node.ancestors() {
-            match node {
-                ast::AnyNodeRef::StmtRaise(stmt) => {
-                    if stmt.exc.as_deref().is_some_and(contains) {
+            match node.classify() {
+                AnyNode::StmtRaise(stmt) => {
+                    if stmt.exc().is_some_and(contains) {
                         return Some(raise_ty);
-                    } else if stmt.cause.as_deref().is_some_and(contains) {
+                    } else if stmt.cause().is_some_and(contains) {
                         return Some(cause_ty);
                     }
                 }
-                ast::AnyNodeRef::ExceptHandler(handler)
-                    if handler.type_.as_deref().is_some_and(contains) =>
-                {
+                AnyNode::ExceptHandler(handler) if handler.type_().is_some_and(contains) => {
                     return Some(except_ty);
                 }
                 _ => {}
@@ -1486,13 +1477,12 @@ impl<'m> ContextCursor<'m> {
     /// arguments node.
     ///
     /// E.g. `class Foo(Bar<CURSOR>)`
-    fn enclosing_class_def(&self) -> Option<&'m ast::StmtClassDef> {
+    fn enclosing_class_def(&self) -> Option<StmtClassDef<'m>> {
         for node in self.covering_node.ancestors() {
-            if let ast::AnyNodeRef::StmtClassDef(class_def) = node {
+            if let AnyNode::StmtClassDef(class_def) = node.classify() {
                 return class_def
-                    .arguments
-                    .as_ref()
-                    .is_some_and(|args| args.range.contains_range(self.range))
+                    .arguments()
+                    .is_some_and(|args| args.range().contains_range(self.range))
                     .then_some(class_def);
             }
             if node.is_statement() {
@@ -1530,80 +1520,74 @@ impl<'m> ContextCursor<'m> {
     ///
     /// `node` should be the smallest AST node fully covering the
     /// typed text.
-    fn is_expecting_expression(&self, node: ast::AnyNodeRef) -> bool {
-        let contains = |expr: &ast::Expr| expr.range().contains_range(self.range);
+    fn is_expecting_expression(&self, node: ruff_python_ast::SyntaxNode) -> bool {
+        let contains = |expr: Expr<'_>| expr.range().contains_range(self.range);
 
-        match node {
+        match node.classify() {
             // All checks here are intended to find cases where
             // the python grammar disallows anything but expressions.
 
             // if_stmt := 'if' named_expression ':' block elif_stmt
-            ast::AnyNodeRef::StmtIf(stmt) => {
-                contains(&stmt.test)
+            AnyNode::StmtIf(stmt) => {
+                contains(stmt.test())
                     || stmt
-                        .elif_else_clauses
+                        .elif_else_clauses()
                         .iter()
-                        .any(|clause| clause.test.as_ref().is_some_and(contains))
+                        .any(|clause| clause.test().is_some_and(contains))
             }
             // while_stmt := 'while' named_expression ':' block [else_block]
-            ast::AnyNodeRef::StmtWhile(stmt) => contains(&stmt.test),
+            AnyNode::StmtWhile(stmt) => contains(stmt.test()),
 
             // for_stmt := 'for' star_targets 'in' ~ star_expressions ':' [TYPE_COMMENT] block [else_block]
-            ast::AnyNodeRef::StmtFor(stmt) => contains(&stmt.iter),
+            AnyNode::StmtFor(stmt) => contains(stmt.iter()),
             // with_item := expression
-            ast::AnyNodeRef::StmtWith(stmt) => {
-                stmt.items.iter().any(|item| contains(&item.context_expr))
-            }
+            AnyNode::StmtWith(stmt) => stmt
+                .items()
+                .iter()
+                .any(|item| contains(item.context_expr())),
             // match_stmt := "match" subject_expr ':' NEWLINE INDENT case_block+ DEDENT
-            ast::AnyNodeRef::StmtMatch(stmt) => contains(&stmt.subject),
+            AnyNode::StmtMatch(stmt) => contains(stmt.subject()),
             // case_guard := 'if' named_expression
-            ast::AnyNodeRef::MatchCase(case) => {
-                case.guard.as_deref().is_some_and(contains)
-                    || case.pattern.range().contains_range(self.range)
+            AnyNode::MatchCase(case) => {
+                case.guard().is_some_and(contains)
+                    || case.pattern().range().contains_range(self.range)
             }
             // assert_stmt := 'assert' expression [',' expression ]
-            ast::AnyNodeRef::StmtAssert(stmt) => {
-                contains(&stmt.test) || stmt.msg.as_deref().is_some_and(contains)
-            }
+            AnyNode::StmtAssert(stmt) => contains(stmt.test()) || stmt.msg().is_some_and(contains),
             // raise_stmt := 'raise' expression ['from' expression ]
-            ast::AnyNodeRef::StmtRaise(stmt) => {
-                stmt.exc.as_deref().is_some_and(contains)
-                    || stmt.cause.as_deref().is_some_and(contains)
+            AnyNode::StmtRaise(stmt) => {
+                stmt.exc().is_some_and(contains) || stmt.cause().is_some_and(contains)
             }
             // return_stmt := 'return' [star_expressions]
-            ast::AnyNodeRef::StmtReturn(stmt) => stmt.value.as_deref().is_some_and(contains),
+            AnyNode::StmtReturn(stmt) => stmt.value().is_some_and(contains),
 
-            ast::AnyNodeRef::StmtAssign(stmt) => contains(&stmt.value),
-            ast::AnyNodeRef::StmtAugAssign(stmt) => contains(&stmt.value),
-            ast::AnyNodeRef::StmtAnnAssign(stmt) => {
-                contains(&stmt.annotation) || stmt.value.as_deref().is_some_and(contains)
+            AnyNode::StmtAssign(stmt) => contains(stmt.value()),
+            AnyNode::StmtAugAssign(stmt) => contains(stmt.value()),
+            AnyNode::StmtAnnAssign(stmt) => {
+                contains(stmt.annotation()) || stmt.value().is_some_and(contains)
             }
             // type_alias := "type" NAME [type_params] '=' expression
-            ast::AnyNodeRef::StmtTypeAlias(stmt) => contains(&stmt.value),
+            AnyNode::StmtTypeAlias(stmt) => contains(stmt.value()),
             // except_clause := 'except' expression ':' block
-            ast::AnyNodeRef::ExceptHandler(handler) => {
-                handler.type_.as_deref().is_some_and(contains)
-            }
+            AnyNode::ExceptHandler(handler) => handler.type_().is_some_and(contains),
 
-            ast::AnyNodeRef::ExprList(expr) => expr.elts.iter().any(contains),
-            ast::AnyNodeRef::ExprTuple(expr) => expr.elts.iter().any(contains),
-            ast::AnyNodeRef::ExprSet(expr) => expr.elts.iter().any(contains),
-            ast::AnyNodeRef::ExprDict(expr) => expr
-                .items
+            AnyNode::ExprList(expr) => expr.elts().iter().any(contains),
+            AnyNode::ExprTuple(expr) => expr.elts().iter().any(contains),
+            AnyNode::ExprSet(expr) => expr.elts().iter().any(contains),
+            AnyNode::ExprDict(dict) => dict
+                .items()
                 .iter()
                 .any(|item| item.range().contains_range(self.range)),
 
             // with_item := expression
-            ast::AnyNodeRef::WithItem(item) => contains(&item.context_expr),
+            AnyNode::WithItem(item) => contains(item.context_expr()),
 
             // lambdef := 'lambda' [lambda_params] ':' expression
-            ast::AnyNodeRef::ExprLambda(expr) => contains(&expr.body),
+            AnyNode::ExprLambda(expr) => contains(expr.body()),
 
             // arguments := (positional arguments | keyword arguments | "*" expression | "**" expression)*
-            ast::AnyNodeRef::Arguments(args) => {
-                args.args.iter().any(contains) || args.keywords.iter().any(|kw| contains(&kw.value))
-            }
-            ast::AnyNodeRef::Parameter(param) => {
+            AnyNode::Arguments(args) => args.iter_source_order().any(|arg| contains(arg.value())),
+            AnyNode::Parameter(param) => {
                 param.annotation().is_some_and(contains) || param.default().is_some_and(contains)
             }
             _ => false,
@@ -1615,16 +1599,16 @@ impl<'m> ContextCursor<'m> {
     ///
     /// `node` should be the smallest AST node fully covering the
     /// typed text.
-    fn is_in_for_statement_iterable(&self, node: AnyNodeRef) -> bool {
-        match node {
-            ast::AnyNodeRef::StmtFor(stmt_for) => stmt_for.iter.range().contains_range(self.range),
+    fn is_in_for_statement_iterable(&self, node: SyntaxNode) -> bool {
+        match node.classify() {
+            AnyNode::StmtFor(stmt_for) => stmt_for.iter().range().contains_range(self.range),
             // Detects `for x in <CURSOR>` statements inside comprehensions.
             // E.g. `[for x in <CURSOR>]`
-            ast::AnyNodeRef::Comprehension(comprehension) => {
-                comprehension.target.range().contains_range(self.range)
-                    || comprehension.iter.range().contains_range(self.range)
+            AnyNode::Comprehension(comprehension) => {
+                comprehension.target().range().contains_range(self.range)
+                    || comprehension.iter().range().contains_range(self.range)
                     || comprehension
-                        .ifs
+                        .ifs()
                         .iter()
                         .any(|expr| expr.range().contains_range(self.range))
             }
@@ -1710,10 +1694,10 @@ impl TypeCheckingBlock {
             covering_node(parsed.syntax().into(), self.range)
                 .ancestors()
                 .find_map(|node| {
-                    let ast::AnyNodeRef::StmtIf(statement) = node else {
+                    let AnyNode::StmtIf(statement) = node.classify() else {
                         return None;
                     };
-                    index.try_expression_scope_id(statement.test.as_ref())
+                    index.try_expression_scope_id(&statement.test())
                 })
                 .is_some_and(|scope| index.is_in_type_checking_block(scope, self.range))
         })
@@ -1822,7 +1806,7 @@ impl<'db> CollectionContext<'db> {
 ///
 /// For simple name references (e.g., `Foo`), returns the name as-is.
 /// For attribute accesses (e.g., `mod.Foo`), returns the full dotted path.
-fn extract_base_class_names(class_def: &ast::StmtClassDef) -> FxHashSet<CompactString> {
+fn extract_base_class_names(class_def: StmtClassDef<'_>) -> FxHashSet<CompactString> {
     class_def
         .bases()
         .iter()
@@ -2129,25 +2113,25 @@ fn add_argument_completions<'db>(
 ) {
     let mut in_arguments = false;
     for node in cursor.covering_node.ancestors() {
-        match node {
+        match node.classify() {
             // Do not suggest argument completions in value positions for
             // keyword arguments
-            ast::AnyNodeRef::Keyword(kw) => {
-                if kw.value.range().contains_range(cursor.range) {
+            AnyNode::Keyword(kw) => {
+                if kw.value().range().contains_range(cursor.range) {
                     return;
                 }
             }
-            ast::AnyNodeRef::Arguments(_) => {
+            AnyNode::Arguments(_) => {
                 in_arguments = true;
             }
-            ast::AnyNodeRef::ExprCall(_) => {
+            AnyNode::ExprCall(_) => {
                 if in_arguments {
                     add_function_arg_completions(db, file, cursor, completions);
                 }
                 return;
             }
-            ast::AnyNodeRef::StmtClassDef(class_def) => {
-                if let Some(arguments) = class_def.arguments.as_deref()
+            AnyNode::StmtClassDef(class_def) => {
+                if let Some(arguments) = class_def.arguments()
                     && arguments.range().contains_range(cursor.range)
                 {
                     add_class_arg_completions(model, class_def, completions);
@@ -2155,7 +2139,7 @@ fn add_argument_completions<'db>(
                 return;
             }
             node => {
-                if node.is_statement() {
+                if node.syntax_node().is_statement() {
                     return;
                 }
             }
@@ -2171,14 +2155,13 @@ fn add_argument_completions<'db>(
 /// `TypedDict` specific keywords like `total`.
 fn add_class_arg_completions<'db>(
     model: &SemanticModel<'db>,
-    class_def: &ast::StmtClassDef,
+    class_def: StmtClassDef<'_>,
     completions: &mut Completions<'db>,
 ) {
     let db = model.db();
     let is_set = |name| {
         class_def
-            .arguments
-            .as_ref()
+            .arguments()
             .is_some_and(|args| args.find_keyword(name).is_some())
     };
     let env = model.program_environment();
@@ -2219,7 +2202,7 @@ fn add_function_arg_completions<'db>(
             .covering_node
             .ancestors()
             .take_while(|node| !node.is_statement())
-            .any(|node| node.is_arguments()),
+            .any(ruff_python_ast::SyntaxNode::is_arguments),
         "Should only be called if we're already certain we're in an arguments node to avoid \
         adding completions for something like `(<CURSOR>)(arg1, arg2)`-style expressions"
     );
@@ -2270,14 +2253,14 @@ fn detect_set_function_args<'m>(cursor: &ContextCursor<'m>) -> FxHashSet<&'m str
     cursor
         .covering_node
         .parent()
-        .and_then(|node| match node {
-            ast::AnyNodeRef::Arguments(args) => Some(args),
+        .and_then(|node| match node.classify() {
+            AnyNode::Arguments(args) => Some(args),
             _ => None,
         })
         .map_or_default(|args| {
-            args.keywords
+            args.keywords()
                 .iter()
-                .filter_map(|kw| kw.arg.as_ref().map(|ident| ident.id.as_str()))
+                .filter_map(|kw| kw.arg().map(Identifier::id))
                 .collect()
         })
 }
@@ -2293,7 +2276,7 @@ pub(crate) fn unresolved_fixes<'db>(
     file: ProgramFile<'db>,
     parsed: &ParsedModuleRef,
     symbol: &str,
-    node: AnyNodeRef,
+    node: SyntaxNode,
 ) -> Vec<ImportEdit> {
     let query = UserQuery::exactly(symbol);
     let mut imports = Completions::new(db, file, CollectionContext::none(), query.clone());
@@ -2352,8 +2335,8 @@ fn add_keyword_completions<'db>(
 
 fn add_string_literal_completions<'db>(
     model: &SemanticModel<'db>,
-    string_expr: &ast::ExprStringLiteral,
-    subscript: Option<&ast::ExprSubscript>,
+    string_expr: ExprStringLiteral<'_>,
+    subscript: Option<ExprSubscript<'_>>,
     quote_style: Option<Quote>,
     completions: &mut Completions<'db>,
 ) {
@@ -2545,10 +2528,8 @@ impl<'t> CompletionTargetTokens<'t> {
     fn ast(&self, cursor: &ContextCursor<'t>) -> Option<CompletionTargetAst<'t>> {
         match *self {
             CompletionTargetTokens::PossibleObjectDot { dot } => {
-                match cursor.covering_node(dot.range()).node() {
-                    ast::AnyNodeRef::ExprAttribute(expr) => {
-                        Some(CompletionTargetAst::ObjectDot { expr })
-                    }
+                match cursor.covering_node(dot.range()).node().classify() {
+                    AnyNode::ExprAttribute(expr) => Some(CompletionTargetAst::ObjectDot { expr }),
                     _ => None,
                 }
             }
@@ -2568,7 +2549,7 @@ impl<'t> CompletionTargetTokens<'t> {
 enum CompletionTargetAst<'t> {
     /// A `object.attribute` scenario, where we want to
     /// list attributes on `object` for completions.
-    ObjectDot { expr: &'t ast::ExprAttribute },
+    ObjectDot { expr: ExprAttribute<'t> },
     /// A scoped scenario, where we want to list all items available in
     /// the most narrow scope containing the giving AST node.
     Scoped(ScopedTarget<'t>),
@@ -2578,7 +2559,7 @@ enum CompletionTargetAst<'t> {
 struct ScopedTarget<'t> {
     /// The node with the smallest range that fully covers
     /// the token under the cursor.
-    node: ast::AnyNodeRef<'t>,
+    node: ruff_python_ast::SyntaxNode<'t>,
 }
 
 /// A representation of the completion context for a possibly incomplete import
@@ -2594,7 +2575,7 @@ enum ImportStatement<'a> {
 /// `from ... import ...` statement.
 #[derive(Clone, Debug)]
 struct FromImport<'a> {
-    ast: &'a ast::StmtImportFrom,
+    ast: StmtImportFrom<'a>,
     kind: FromImportKind,
 }
 
@@ -2626,7 +2607,7 @@ enum FromImportKind {
 #[derive(Clone, Debug)]
 struct Import<'a> {
     #[expect(dead_code)]
-    ast: &'a ast::StmtImport,
+    ast: StmtImport<'a>,
     kind: ImportKind,
 }
 
@@ -3060,7 +3041,7 @@ impl<'a> ImportStatement<'a> {
                             let parent = to_complete_without_leading_dots
                                 .rsplit_once('.')
                                 .map(|(parent, _)| parent);
-                            ModuleName::from_identifier_parts(db, file, parent, ast.level).ok()?
+                            ModuleName::from_identifier_parts(db, file, parent, ast.level()).ok()?
                         };
                         FromImportKind::Relative {
                             parent,
@@ -3121,7 +3102,7 @@ impl<'a> ImportStatement<'a> {
                 }
                 FromImportKind::Attribute => {
                     let module_dependency_kind = model
-                        .resolve_module(ast.module.as_ref().map(ast::Identifier::as_str), ast.level)
+                        .resolve_module(ast.module().map(Identifier::as_str), ast.level())
                         .map(|module| ModuleDependencyKind::from_module(db, module));
                     add_import_completions_with_module_dependency_kind(
                         db,
@@ -3206,11 +3187,11 @@ fn add_import_completions_impl<'db>(
 fn find_ast_for_from_import<'p>(
     parsed: &'p ParsedModuleRef,
     token: &Token,
-) -> Option<&'p ast::StmtImportFrom> {
+) -> Option<StmtImportFrom<'p>> {
     let covering_node = covering_node(parsed.syntax().into(), token.range())
-        .find_first(|node| node.is_stmt_import_from())
+        .find_first(ruff_python_ast::SyntaxNode::is_stmt_import_from)
         .ok()?;
-    let ast::AnyNodeRef::StmtImportFrom(from_import) = covering_node.node() else {
+    let AnyNode::StmtImportFrom(from_import) = covering_node.node().classify() else {
         return None;
     };
     Some(from_import)
@@ -3220,14 +3201,11 @@ fn find_ast_for_from_import<'p>(
 /// token.
 ///
 /// This always returns `None` when the `token` is not a `import` token.
-fn find_ast_for_import<'p>(
-    parsed: &'p ParsedModuleRef,
-    token: &Token,
-) -> Option<&'p ast::StmtImport> {
+fn find_ast_for_import<'p>(parsed: &'p ParsedModuleRef, token: &Token) -> Option<StmtImport<'p>> {
     let covering_node = covering_node(parsed.syntax().into(), token.range())
-        .find_first(|node| node.is_stmt_import())
+        .find_first(ruff_python_ast::SyntaxNode::is_stmt_import)
         .ok()?;
-    let ast::AnyNodeRef::StmtImport(import) = covering_node.node() else {
+    let AnyNode::StmtImport(import) = covering_node.node().classify() else {
         return None;
     };
     Some(import)

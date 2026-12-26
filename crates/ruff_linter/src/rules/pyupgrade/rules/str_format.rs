@@ -7,7 +7,7 @@ use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::contains_effect;
 use ruff_python_ast::str::{leading_quote, trailing_quote};
 use ruff_python_ast::token::TokenKind;
-use ruff_python_ast::{self as ast, Expr, Keyword, StringFlags};
+use ruff_python_ast::{self as ast, Expr, ExprCallFields, ExprKind, Number, StringFlags};
 use ruff_python_literal::format::{
     FieldName, FieldNamePart, FieldType, FormatPart, FormatString, FromTemplate,
 };
@@ -64,37 +64,32 @@ impl Violation for StrFormat {
 /// respectively.
 #[derive(Debug)]
 struct FormatSummaryValues<'a> {
-    args: Vec<&'a Expr>,
-    kwargs: FxHashMap<&'a str, &'a Expr>,
+    args: Vec<Expr<'a>>,
+    kwargs: FxHashMap<&'a str, Expr<'a>>,
     auto_index: usize,
 }
 
 impl<'a> FormatSummaryValues<'a> {
-    fn try_from_call(call: &'a ast::ExprCall, locator: &'a Locator) -> Option<Self> {
-        let mut extracted_args: Vec<&Expr> = Vec::new();
-        let mut extracted_kwargs: FxHashMap<&str, &Expr> = FxHashMap::default();
+    fn try_from_arguments(arguments: ast::Arguments<'a>, locator: &'a Locator) -> Option<Self> {
+        let mut extracted_args: Vec<Expr<'_>> = Vec::new();
+        let mut extracted_kwargs: FxHashMap<&str, Expr<'_>> = FxHashMap::default();
 
-        for arg in &*call.arguments.args {
-            if matches!(arg, Expr::Starred(..))
-                || contains_quotes(locator.slice(arg))
-                || locator.contains_line_break(arg.range())
-            {
-                return None;
-            }
-            extracted_args.push(arg);
-        }
-        for keyword in &*call.arguments.keywords {
-            let Keyword {
-                arg,
-                value,
-                range: _,
-                node_index: _,
-            } = keyword;
-            let key = arg.as_ref()?;
+        for item in arguments.iter_source_order() {
+            let (name, value) = match item {
+                ast::ArgOrKeyword::Arg(arg) if arg.is_starred_expr() => return None,
+                ast::ArgOrKeyword::Arg(arg) => (None, arg),
+                ast::ArgOrKeyword::Keyword(keyword) => {
+                    (Some(keyword.arg()?.as_str()), keyword.value())
+                }
+            };
             if contains_quotes(locator.slice(value)) || locator.contains_line_break(value.range()) {
                 return None;
             }
-            extracted_kwargs.insert(key, value);
+            if let Some(name) = name {
+                extracted_kwargs.insert(name, value);
+            } else {
+                extracted_args.push(value);
+            }
         }
 
         if extracted_args.is_empty() && extracted_kwargs.is_empty() {
@@ -116,12 +111,12 @@ impl<'a> FormatSummaryValues<'a> {
     }
 
     /// Return the positional argument at the given index.
-    fn arg_positional(&self, index: usize) -> Option<&Expr> {
+    fn arg_positional(&self, index: usize) -> Option<Expr<'_>> {
         self.args.get(index).copied()
     }
 
     /// Return the keyword argument with the given name.
-    fn arg_keyword(&self, key: &str) -> Option<&Expr> {
+    fn arg_keyword(&self, key: &str) -> Option<Expr<'_>> {
         self.kwargs.get(key).copied()
     }
 }
@@ -140,7 +135,7 @@ enum FormatContext {
 }
 
 /// Returns `true` if the expression should be parenthesized when used in an f-string.
-fn parenthesize(expr: &Expr, text: &str, context: FormatContext) -> bool {
+fn parenthesize(expr: Expr<'_>, text: &str, context: FormatContext) -> bool {
     // An f-string reads `{{` as an escaped brace, so `{} | {}` can't directly follow the opening
     // brace of a replacement field. This is a property of the source text rather than of the
     // expression kind: `{1: 2}.keys()` is a call, but it still starts with `{`.
@@ -148,14 +143,14 @@ fn parenthesize(expr: &Expr, text: &str, context: FormatContext) -> bool {
         return true;
     }
 
-    match (context, expr) {
+    match (context, expr.fields()) {
         // A generator can omit its parentheses when it's the only argument to `format`.
-        (_, Expr::Generator(generator)) => !generator.parenthesized,
+        (_, ast::ExprFields::Generator(generator)) => !generator.parenthesized,
         // E.g., `12` should be parenthesized in `f"{(12).real}"`.
         (
             FormatContext::Accessed,
-            Expr::NumberLiteral(ast::ExprNumberLiteral {
-                value: ast::Number::Int(..),
+            ast::ExprFields::NumberLiteral(ast::ExprNumberLiteralFields {
+                value: Number::Int(..),
                 ..
             }),
         ) => text
@@ -171,7 +166,11 @@ fn parenthesize(expr: &Expr, text: &str, context: FormatContext) -> bool {
 }
 
 /// Given an [`Expr`], format it for use in a formatted expression within an f-string.
-fn formatted_expr<'a>(expr: &Expr, context: FormatContext, locator: &Locator<'a>) -> Cow<'a, str> {
+fn formatted_expr<'a>(
+    expr: Expr<'_>,
+    context: FormatContext,
+    locator: &Locator<'a>,
+) -> Cow<'a, str> {
     let text = locator.slice(expr);
     if parenthesize(expr, text, context) && !(text.starts_with('(') && text.ends_with(')')) {
         Cow::Owned(format!("({text})"))
@@ -380,7 +379,7 @@ impl FStringConversion {
 }
 
 /// UP032
-pub(crate) fn str_format(checker: &Checker, call: &ast::ExprCall, summary: &FormatSummary) {
+pub(crate) fn str_format(checker: &Checker, call: &ExprCallFields<'_>, summary: &FormatSummary) {
     if summary.has_nested_parts {
         return;
     }
@@ -390,15 +389,18 @@ pub(crate) fn str_format(checker: &Checker, call: &ast::ExprCall, summary: &Form
         return;
     }
 
-    let Expr::Attribute(ast::ExprAttribute { value, .. }) = call.func.as_ref() else {
+    let ExprKind::Attribute(attribute_node) = call.func.classify() else {
+        return;
+    };
+    let value = attribute_node.value();
+
+    let ExprKind::StringLiteral(literal) = value.classify() else {
         return;
     };
 
-    let Expr::StringLiteral(literal) = &**value else {
-        return;
-    };
-
-    let Some(mut summary) = FormatSummaryValues::try_from_call(call, checker.locator()) else {
+    let Some(mut summary) =
+        FormatSummaryValues::try_from_arguments(call.arguments, checker.locator())
+    else {
         return;
     };
 
@@ -443,8 +445,8 @@ pub(crate) fn str_format(checker: &Checker, call: &ast::ExprCall, summary: &Form
         return;
     }
 
-    let mut contents = String::with_capacity(checker.locator().slice(call).len());
-    let mut prev_end = call.start();
+    let mut contents = String::with_capacity(checker.locator().slice(call.range()).len());
+    let mut prev_end = call.range().start();
     for (range, conversion) in patches {
         let fstring = match conversion {
             FStringConversion::Convert(fstring) => fstring,
@@ -475,7 +477,9 @@ pub(crate) fn str_format(checker: &Checker, call: &ast::ExprCall, summary: &Form
 
     // If necessary, add a space between any leading keyword (`return`, `yield`, `assert`, etc.)
     // and the string. For example, `return"foo"` is valid, but `returnf"foo"` is not.
-    let existing = checker.locator().slice(TextRange::up_to(call.start()));
+    let existing = checker
+        .locator()
+        .slice(TextRange::up_to(call.range().start()));
     if existing
         .chars()
         .last()
@@ -491,7 +495,7 @@ pub(crate) fn str_format(checker: &Checker, call: &ast::ExprCall, summary: &Form
         expr.as_call_expr().is_some_and(|call| {
             checker
                 .semantic()
-                .resolve_qualified_name(call.func.as_ref())
+                .resolve_qualified_name(call.func())
                 .is_some_and(|qualified_name| {
                     matches!(
                         qualified_name.segments(),

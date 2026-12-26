@@ -9,15 +9,15 @@ use crate::prelude::*;
 #[derive(Default)]
 pub struct FormatPatternArguments;
 
-impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
-    fn fmt_fields(&self, arguments: &PatternArguments, f: &mut PyFormatter) -> FormatResult<()> {
+impl FormatNodeRule<ruff_python_ast::kind::PatternArguments> for FormatPatternArguments {
+    fn fmt_fields(&self, arguments: PatternArguments<'_>, f: &mut PyFormatter) -> FormatResult<()> {
         // If there are no arguments, all comments are dangling:
         // ```python
         // case Point2D(  # dangling
         //     # dangling
         // )
         // ```
-        if arguments.items.is_empty() {
+        if arguments.items().is_empty() {
             let comments = f.context().comments().clone();
             let dangling = comments.dangling(arguments);
             return write!(f, [empty_parenthesized("(", dangling, ")")]);
@@ -26,8 +26,8 @@ impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
         let all_arguments = format_with(|f: &mut PyFormatter| {
             let source = f.context().source();
             let mut joiner = f.join_comma_separated(arguments.end());
-            match arguments.items.as_ref() {
-                [PatternOrKeyword::Pattern(pattern)] => {
+            match arguments.items().as_array() {
+                Some([PatternOrKeyword::Pattern(pattern)]) => {
                     let parentheses =
                         if is_single_argument_parenthesized(pattern, arguments.end(), source) {
                             Parentheses::Always
@@ -37,19 +37,19 @@ impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
                             // parenthesized.
                             Parentheses::Never
                         };
-                    joiner.entry(pattern, &pattern.format().with_options(parentheses));
+                    joiner.entry(&pattern, &pattern.format().with_options(parentheses));
                 }
-                items => {
-                    for item in items {
-                        match item {
+                _ => {
+                    for argument in arguments.items() {
+                        match argument {
                             PatternOrKeyword::Pattern(pattern) => {
                                 joiner.entry(
-                                    pattern,
+                                    &pattern,
                                     &pattern.format().with_options(Parentheses::Preserve),
                                 );
                             }
                             PatternOrKeyword::Keyword(keyword) => {
-                                joiner.entry(keyword, &keyword.format());
+                                joiner.entry(&keyword, &keyword.format());
                             }
                         }
                     }
@@ -83,7 +83,11 @@ impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
 /// ```python
 /// case Point2D(x): ...
 /// ```
-fn is_single_argument_parenthesized(pattern: &Pattern, call_end: TextSize, source: &str) -> bool {
+fn is_single_argument_parenthesized(
+    pattern: Pattern<'_>,
+    call_end: TextSize,
+    source: &str,
+) -> bool {
     let mut has_seen_r_paren = false;
     for token in SimpleTokenizer::new(source, TextRange::new(pattern.end(), call_end)).skip_trivia()
     {

@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use ruff_python_ast::{Decorator, ParameterKind, Parameters, Stmt};
+use ruff_python_ast::{NodeList, Parameter, ParameterKind, Parameters, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier::Identifier;
@@ -139,10 +139,10 @@ impl Violation for UnexpectedSpecialMethodSignature {
 /// PLE0302
 pub(crate) fn unexpected_special_method_signature(
     checker: &Checker,
-    stmt: &Stmt,
+    stmt: Stmt<'_>,
     name: &str,
-    decorator_list: &[Decorator],
-    parameters: &Parameters,
+    decorator_list: NodeList<'_, ruff_python_ast::kind::Decorator>,
+    parameters: Parameters<'_>,
 ) {
     if !checker.semantic().current_scope().kind.is_class() {
         return;
@@ -152,14 +152,15 @@ pub(crate) fn unexpected_special_method_signature(
     // Since these are the only parameters allowed after `*args`,
     // we only need to inspect the last parameter.
     // Methods with no parameters are caught by method-without-parameters (PLE0211).
-    let has_vararg = match parameters.items.last().map(|p| p.kind) {
+    let has_vararg = match parameters.items().last().map(Parameter::kind) {
         Some(ParameterKind::Vararg) => true,
         Some(ParameterKind::PositionalOrKeyword) => false,
         _ => return,
     };
     let actual_params = parameters.len() - usize::from(has_vararg);
-    let mandatory_params = parameters.items[..actual_params]
+    let mandatory_params = parameters
         .iter()
+        .take(actual_params)
         .take_while(|arg| !arg.has_default())
         .count();
 
