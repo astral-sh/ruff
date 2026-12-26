@@ -346,8 +346,7 @@ A constructor can also return to the same generic class with the same specializa
 class C[T]:
     __new__: type["C[T]"]
 
-# TODO: Default unsolved class type variables in gradual constructor signatures to `Unknown`.
-reveal_type(C())  # revealed: C[T@C]
+reveal_type(C())  # revealed: C[Unknown]
 reveal_type(C[int]())  # revealed: C[int]
 ```
 

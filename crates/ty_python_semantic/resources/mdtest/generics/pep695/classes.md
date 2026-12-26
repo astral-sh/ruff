@@ -1265,6 +1265,51 @@ reveal_type(generic_context(into_regular_callable(C)))
 reveal_type(C((1, 2)))  # revealed: C[Literal[1], Literal[2]]
 ```
 
+### Generic class inherits `__new__` or `__init__` from an unknown base class
+
+A `__new__` or `__init__` inherited from an unknown base class accepts any arguments, so the
+arguments of a call cannot solve the class's type variables. The type context can; without one, `T`
+falls back to `Unknown`, since it has no default:
+
+```py
+from unresolvable_module import UnknownBase  # error: [import-not-found]
+
+class C[T](UnknownBase): ...
+
+reveal_type(C(1))  # revealed: C[Unknown]
+
+x: C[int] | None = C()
+reveal_type(x)  # revealed: C[int]
+```
+
+A type variable with a default takes that default:
+
+```py
+class D[T = int](UnknownBase): ...
+
+reveal_type(D())  # revealed: D[int]
+```
+
+The class's own `__new__` solves its type variables even though `__init__` comes from the unknown
+base:
+
+```py
+class E[T](UnknownBase):
+    def __new__(cls, x: T):
+        return super().__new__(cls)
+
+reveal_type(E(1))  # revealed: E[Literal[1]]
+```
+
+So does the class's own `__init__` when `__new__` comes from the unknown base:
+
+```py
+class F[T](UnknownBase):
+    def __init__(self, x: T) -> None: ...
+
+reveal_type(F(1))  # revealed: F[Literal[1]]
+```
+
 ### Upcasting a `tuple` to its `Sequence` supertype
 
 This test is taken from the

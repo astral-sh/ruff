@@ -323,6 +323,25 @@ reveal_type(generic_context(outside_callable(int_identity)))
 outside_callable(int_identity)("string")
 ```
 
+## Calling a generic `Callable` with gradual parameters
+
+A returned `Callable[..., list[T]]` accepts any arguments, so the arguments of a call cannot solve
+`T`. The type context can; without one, `T` falls back to `Unknown`, since it has no default:
+
+```py
+from typing import Callable, TypeVar
+
+T = TypeVar("T")
+
+def make_factory() -> Callable[..., list[T]]:
+    raise NotImplementedError
+
+reveal_type(make_factory()(1))  # revealed: list[Unknown]
+
+x: list[int] | None = make_factory()()
+reveal_type(x)  # revealed: list[int]
+```
+
 ## Inference from bottom callable signatures
 
 A callable that accepts every argument list and returns `Never` can satisfy any callable signature.
