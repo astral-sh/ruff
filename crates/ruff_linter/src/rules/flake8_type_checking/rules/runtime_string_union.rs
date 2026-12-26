@@ -8,7 +8,7 @@ use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::preview::is_fix_runtime_string_union_enabled;
 use crate::rules::flake8_type_checking::helpers::{
-    quote_annotation, quotes_are_unremovable, unquote_annotation_string,
+    contains_escape, quote_annotation, quotes_are_unremovable, unquote_annotation_string,
 };
 use crate::{Fix, FixAvailability, Violation};
 
@@ -59,6 +59,10 @@ use crate::{Fix, FixAvailability, Violation};
 /// ## Fix safety
 /// This fix is safe as long as the fix doesn't remove a comment, which can happen
 /// when the union spans multiple lines.
+///
+/// The fix is display-only when extending the quotes leaves an escape sequence in the
+/// annotation, since tools like ty can't analyze forward references that contain escape
+/// sequences.
 ///
 /// ## References
 /// - [PEP 563 - Postponed Evaluation of Annotations](https://peps.python.org/pep-0563/)
@@ -135,7 +139,9 @@ pub(crate) fn runtime_string_union(
         Strategy::RemoveQuotes => unquote_annotation_string(expr, annotation_expr, checker),
     };
 
-    let applicability = if checker.comment_ranges().intersects(edit.range()) {
+    let applicability = if strategy == Strategy::ExtendQuotes && contains_escape(&edit) {
+        Applicability::DisplayOnly
+    } else if checker.comment_ranges().intersects(edit.range()) {
         Applicability::Unsafe
     } else {
         Applicability::Safe

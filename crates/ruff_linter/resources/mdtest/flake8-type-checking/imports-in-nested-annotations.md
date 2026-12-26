@@ -637,7 +637,7 @@ help: Move into type-checking block
 11 +         self, type1: "Type[Literal[\"'\"]]", type2: "Type[Literal[\"'\"]]"
 12 |     ):
    |
-note: This is an unsafe fix and may change runtime behavior
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
 
 We double the backslash in `\n` so that parsing the outer string leaves a newline escape in
@@ -683,5 +683,5 @@ help: Move into type-checking block
 21 +         self, type1: "Type[Literal['\\n']]", type2: "Type[Literal['\"']]"
 22 |     ):
    |
-note: This is an unsafe fix and may change runtime behavior
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
