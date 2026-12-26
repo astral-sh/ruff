@@ -415,6 +415,36 @@ func(value=42)
     }
 
     #[test]
+    fn rename_base_method_updates_super_call() {
+        let test = cursor_test(
+            r#"
+class Base:
+    def des<CURSOR>cribe(self, *, prefix: str = "") -> str:
+        return prefix
+
+class Child(Base):
+    def describe(self, *, prefix: str = "") -> str:
+        return super().describe(prefix=prefix)
+
+print(Child().describe(prefix="x"))
+"#,
+        );
+
+        assert_snapshot!(test.rename("describe_v25a"), @r#"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:3:9
+          |
+        3 |     def describe(self, *, prefix: str = "") -> str:
+          |         ^^^^^^^^
+          |
+         ::: main.py:8:24
+          |
+        8 |         return super().describe(prefix=prefix)
+          |                        --------
+        "#);
+    }
+
+    #[test]
     fn rename_function() {
         let test = cursor_test(
             "

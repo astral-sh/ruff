@@ -24,8 +24,10 @@ use ty_python_core::{
     ProgramFile, global_scope, place_table, receiver_attribute_places, semantic_index, use_def_map,
 };
 
-use crate::place::implicit_builtins_symbol_scope;
-use crate::types::{ClassBase, ClassLiteral, ClassType, SubclassOfInner, Type, binding_type};
+use crate::place::{Place, implicit_builtins_symbol_scope};
+use crate::types::{
+    ClassBase, ClassLiteral, ClassType, MemberLookupPolicy, SubclassOfInner, Type, binding_type,
+};
 use crate::{Db, FxIndexSet, ProgramEnvironment, module_docstring};
 
 /// Controls whether local import aliases should be resolved to their targets or returned as-is.
@@ -405,8 +407,24 @@ pub(crate) fn definitions_for_attribute<'db>(
             continue;
         }
 
-        // Prevent lookup on BoundSuper proxy object
-        if matches!(ty, Type::BoundSuper(_)) {
+        if let Type::BoundSuper(bound_super) = ty {
+            let member = bound_super.find_name_in_mro_after_pivot(
+                db,
+                env,
+                name_str,
+                MemberLookupPolicy::default(),
+            );
+            if let Place::Defined(defined) = member.place
+                && let Some(definition) = defined.provenance.definition()
+            {
+                resolved.extend(resolve_definition(
+                    db,
+                    env,
+                    definition,
+                    Some(name_str),
+                    ImportAliasResolution::ResolveAliases,
+                ));
+            }
             continue;
         }
 
