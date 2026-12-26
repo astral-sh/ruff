@@ -55,6 +55,7 @@ use itertools::{EitherOrBoth, Itertools};
 use ruff_index::newtype_index;
 use thin_vec::{ThinVec, thin_vec};
 
+use super::ClassNamePaths;
 use crate::ReachabilityConstraintsBuilder;
 use crate::narrowing_constraints::{NarrowingConstraintsBuilder, ScopedNarrowingConstraint};
 use crate::predicate::ScopedPredicateId;
@@ -365,10 +366,8 @@ impl Declarations {
 }
 
 /// A snapshot of a place state that can be used to resolve a reference in a nested scope.
-/// If there are bindings in a (non-class) scope, they are stored in `Bindings`.
-/// Even if it's a class scope (class variables are not visible to nested scopes) or there are no
-/// bindings, the current narrowing constraint is necessary for narrowing, so it's stored in
-/// `Constraint`.
+/// When a nested scope skips a class namespace, only the outer name's narrowing
+/// survives, but writes to the outer object's members remain visible.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub(super) enum EnclosingSnapshot {
     Constraint(ScopedNarrowingConstraint),
@@ -617,6 +616,15 @@ impl Bindings {
             };
         }
 
+        self.merge_live_bindings(b, narrowing_constraints, reachability_constraints);
+    }
+
+    fn merge_live_bindings(
+        &mut self,
+        b: &Self,
+        narrowing_constraints: &mut NarrowingConstraintsBuilder,
+        reachability_constraints: &mut ReachabilityConstraintsBuilder,
+    ) {
         merge_definitions(
             &mut self.live_bindings,
             b.live_bindings.as_slice(),
@@ -637,6 +645,10 @@ impl Bindings {
 pub(crate) struct PlaceState {
     declarations: Declarations,
     bindings: Bindings,
+    /// Bindings of the original object's member on paths where the class has
+    /// shadowed its name. On other paths, `bindings` continues to track changes
+    /// to the original object, including narrowing by subsequent predicates.
+    shadowed_member: Option<Box<Bindings>>,
 }
 
 impl PlaceState {
@@ -645,7 +657,63 @@ impl PlaceState {
         Self {
             declarations: Declarations::undeclared(reachability),
             bindings: Bindings::unbound(reachability),
+            shadowed_member: None,
         }
+    }
+
+    /// Saves the outer object's member before a class assignment hides it.
+    pub(super) fn shadow_member(&mut self, outer: Bindings) {
+        self.shadowed_member = Some(Box::new(outer));
+    }
+
+    /// Makes the outer object's member live again when the class deletes its local name.
+    pub(super) fn restore_member(&mut self, outer: Bindings) {
+        self.shadowed_member = None;
+        self.bindings = outer;
+    }
+
+    /// Returns the bindings of the original object's member across all paths.
+    /// `paths` describes the member's root name. `class_local` lists the definitions
+    /// to exclude from the result, sorted by definition ID.
+    pub(super) fn outer_member_bindings(
+        &self,
+        paths: &ClassNamePaths,
+        class_local: &[ScopedDefinitionId],
+        narrowing: &mut NarrowingConstraintsBuilder,
+        reachability: &mut ReachabilityConstraintsBuilder,
+    ) -> Bindings {
+        let mut outer = self.shadowed_member.as_deref().cloned().unwrap_or_default();
+        // Filter unreachable bindings from both sets before merging. Otherwise
+        // ORing the narrowing constraints for the same definition ID can erase
+        // the narrowing of a reachable binding.
+        outer.live_bindings.retain(|binding| {
+            binding.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+        });
+
+        // The class can bind the name before it first mentions this member. On
+        // those paths the original member has no definition in the class.
+        let mut saved = ScopedReachabilityConstraintId::ALWAYS_FALSE;
+        for binding in outer.iter() {
+            saved = reachability.add_or_constraint(saved, binding.reachability_constraint);
+        }
+        if paths.bound != saved {
+            let unsaved = reachability.add_not_constraint(saved);
+            let missing = reachability.add_and_constraint(paths.bound, unsaved);
+            if missing != ScopedReachabilityConstraintId::ALWAYS_FALSE {
+                outer.merge_live_bindings(&Bindings::unbound(missing), narrowing, reachability);
+            }
+        }
+
+        if paths.unbound != ScopedReachabilityConstraintId::ALWAYS_FALSE {
+            let mut live = self.bindings.clone();
+            live.record_reachability_constraint(reachability, paths.unbound);
+            live.live_bindings.retain(|binding| {
+                binding.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+                    && class_local.binary_search(&binding.binding()).is_err()
+            });
+            outer.merge_live_bindings(&live, narrowing, reachability);
+        }
+        outer
     }
 
     /// Record a newly-encountered binding for this place.
@@ -733,13 +801,17 @@ impl PlaceState {
         self.declarations.live_declarations.retain(|declaration| {
             declaration.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
         });
-        for binding in self.bindings.live_bindings.as_mut_slice() {
-            binding.reachability_constraint = reachability(binding.reachability_constraint);
-            binding.narrowing_constraint = narrowing(binding.narrowing_constraint);
+        for bindings in
+            std::iter::once(&mut self.bindings).chain(self.shadowed_member.as_deref_mut())
+        {
+            for binding in bindings.live_bindings.as_mut_slice() {
+                binding.reachability_constraint = reachability(binding.reachability_constraint);
+                binding.narrowing_constraint = narrowing(binding.narrowing_constraint);
+            }
+            bindings.live_bindings.retain(|binding| {
+                binding.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+            });
         }
-        self.bindings.live_bindings.retain(|binding| {
-            binding.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
-        });
         self.bindings.shadowed_narrowing = self.bindings.shadowed_narrowing.map(narrowing);
         // If only the unbound path survives, subsequent checks can narrow it directly.
         if self.bindings.shadowed_narrowing == Some(ScopedNarrowingConstraint::ALWAYS_FALSE)
@@ -773,6 +845,9 @@ impl PlaceState {
     ) {
         self.bindings
             .record_reachability_constraint(reachability_constraints, constraint);
+        if let Some(outer) = &mut self.shadowed_member {
+            outer.record_reachability_constraint(reachability_constraints, constraint);
+        }
         self.declarations
             .record_reachability_constraint(reachability_constraints, constraint);
     }
@@ -815,6 +890,14 @@ impl PlaceState {
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
+        if let Some(incoming) = &b.shadowed_member {
+            self.shadowed_member.get_or_insert_with(Box::default).merge(
+                incoming,
+                alternative,
+                narrowing_constraints,
+                reachability_constraints,
+            );
+        }
         self.bindings.merge(
             &b.bindings,
             alternative,
@@ -825,7 +908,8 @@ impl PlaceState {
             .merge(&b.declarations, reachability_constraints);
     }
 
-    /// Updates reachability if every live binding and declaration starts at `previous`.
+    /// Updates reachability if every live binding and declaration starts at `previous`
+    /// and the place has no separate bindings for a shadowed member.
     pub(super) fn try_replace_reachability(
         &mut self,
         previous: ScopedReachabilityConstraintId,
@@ -833,9 +917,10 @@ impl PlaceState {
     ) -> bool {
         let bindings = self.bindings.live_bindings.as_mut_slice();
         let declarations = self.declarations.live_declarations.as_mut_slice();
-        if bindings
-            .iter()
-            .any(|b| b.reachability_constraint != previous)
+        if self.shadowed_member.is_some()
+            || bindings
+                .iter()
+                .any(|b| b.reachability_constraint != previous)
             || declarations
                 .iter()
                 .any(|d| d.reachability_constraint != previous)
@@ -852,8 +937,8 @@ impl PlaceState {
         true
     }
 
-    /// Return the sole binding and declaration if they share a reachability constraint and the
-    /// place has no separate narrowing constraint for an unbound name.
+    /// Return the sole binding and declaration if they share a reachability constraint
+    /// and the place has no separate state for a shadowed name or member.
     fn singleton(&self) -> Option<(&LiveBinding, &LiveDeclaration)> {
         let [binding] = self.bindings.live_bindings.as_slice() else {
             return None;
@@ -861,7 +946,8 @@ impl PlaceState {
         let [declaration] = self.declarations.live_declarations.as_slice() else {
             return None;
         };
-        (self.bindings.shadowed_narrowing.is_none()
+        (self.shadowed_member.is_none()
+            && self.bindings.shadowed_narrowing.is_none()
             && binding.reachability_constraint == declaration.reachability_constraint)
             .then_some((binding, declaration))
     }
