@@ -400,6 +400,118 @@ error[F821]: Undefined name `x`
   |         ^
 ```
 
+## Deletion after a deferred reference
+
+Function bodies, lambdas, and postponed annotations are resolved after the enclosing scope has
+been fully traversed. A `del` that runs after those references still leaves the earlier uses
+defined. A use that appears after the `del` remains undefined.
+
+### Recursive inner function deleted after the call
+
+This is the pattern from [#9349](https://github.com/astral-sh/ruff/issues/9349). The recursive
+call runs while `load` is still bound.
+
+```py
+class Dog:
+    def f(self, a):
+        c = a
+
+        def load(b):
+            b += 1
+            if b < c + 10:
+                return load(b)  # ok
+            return b
+
+        d = load(a)
+        del load
+        return d
+```
+
+### Recursive function deleted after the call
+
+```py
+def func(x: int):
+    if x > 0:
+        func(x - 1)  # ok
+    print(x)
+
+
+func(1)
+del func
+```
+
+### Nested function reads an enclosing name before deletion
+
+```py
+def outer():
+    x = 1
+
+    def inner():
+        print(x)  # ok
+
+    inner()
+    del x
+```
+
+### Lambda reads a name before deletion
+
+```py
+def main() -> None:
+    def consume(fn) -> None:
+        fn()
+
+    x = 1
+    consume(lambda: x)  # ok
+    del x
+```
+
+### Postponed annotation before deletion
+
+```py
+from __future__ import annotations
+
+class MyClass: ...
+
+def f(x: MyClass):  # ok
+    pass
+
+del MyClass
+```
+
+### Nested function defined after deletion
+
+```py
+def outer():
+    x = 1
+    del x
+
+    def inner():
+        # error: 15 [undefined-name] "Undefined name `x`"
+        print(x)
+```
+
+### Read after deletion in the same scope
+
+```py
+def f():
+    x = 1
+    del x
+    # error: 11 [undefined-name] "Undefined name `x`"
+    print(x)
+```
+
+### Call after deleting a recursive function
+
+```py
+def func():
+    func()  # ok
+
+
+del func
+# error: 1 [undefined-name] "Undefined name `func`"
+func()
+```
+
 ## Exception handlers
 
 An explicit `NameError` handler exempts a missing-name probe. Bare or broader handlers do not
