@@ -387,6 +387,8 @@ fn mdtest_rule_selection(rules: Option<&Rules>, required_rule: Option<&str>) -> 
         // `experimental-syntax` is also an exception: we make use of `&` and `~` for intersection and
         // negation types in our tests for better readability.
         "experimental-syntax",
+        // Many multi-file examples import names through another module for convenience.
+        "implicit-reexport-usage",
         // The `unsound-*` rules and `redundant-condition-strict` are also exceptions because they
         // are very strict, would result in lots of additional diagnostics in mdtests, and are not
         // the default behaviour we'll show to our users.

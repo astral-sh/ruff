@@ -29,6 +29,7 @@ use ty_python_core::reachability_constraints::{
 };
 use ty_python_core::scope::ScopeId;
 use ty_python_core::static_dunder_all::{ModuleGetAttr, static_dunder_all};
+use ty_python_core::symbol::{ScopedSymbolId, Symbol};
 use ty_python_core::{
     BindingKind, BindingWithConstraints, BindingWithConstraintsIterator, BoundnessAnalysis,
     DeclarationSources, DeclarationWithConstraint, DeclarationsIterator, FileScopeId,
@@ -199,6 +200,25 @@ impl<'db> DefinedPlace<'db> {
         match self.public_type_policy {
             PublicTypePolicy::Raw => self.ty,
             PublicTypePolicy::Promote => self.ty.promote_for_attribute(db, env),
+        }
+    }
+
+    /// Checks whether this module member could be an implicit re-export without resolving
+    /// individual bindings or evaluating `__all__`.
+    pub(crate) fn implicit_reexport_candidate(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<ImplicitReexportCandidate<'db>> {
+        // A declaration on every path supplies the public type independently of the imports.
+        if self.origin.is_declared() {
+            return None;
+        }
+        match self.provenance {
+            // Submodules and names supplied by `__getattr__` have no source binding.
+            Provenance::Unknown => None,
+            Provenance::SingleDefinition(definition) => (!definition.is_reexported(db))
+                .then_some(ImplicitReexportCandidate::Import(definition)),
+            Provenance::MultipleDefinitions => Some(ImplicitReexportCandidate::MultipleDefinitions),
         }
     }
 }
@@ -2405,6 +2425,70 @@ fn is_non_exported<'db>(
     requires_explicit_reexport: RequiresExplicitReExport,
 ) -> bool {
     requires_explicit_reexport.is_yes() && !is_reexported(db, declaration)
+}
+
+/// A module member whose bindings may include an implicit re-export.
+pub(crate) enum ImplicitReexportCandidate<'db> {
+    Import(Definition<'db>),
+    MultipleDefinitions,
+}
+
+impl<'db> ImplicitReexportCandidate<'db> {
+    /// Returns an import that implicitly re-exports `name` from the runtime module `file`.
+    ///
+    /// Both branches below contribute to the type of `User`. The second import
+    /// alone is enough to trigger the diagnostic.
+    ///
+    /// ```python
+    /// if use_v2:
+    ///     from v2 import User as User
+    /// else:
+    ///     from v1 import User
+    /// ```
+    pub(crate) fn resolve(
+        self,
+        db: &'db dyn Db,
+        file: ProgramFile<'db>,
+        name: &str,
+    ) -> Option<Definition<'db>> {
+        let scope = global_scope(db, file);
+        let table = place_table(db, scope);
+        let import = match self {
+            Self::Import(import) => import,
+            Self::MultipleDefinitions => {
+                implicit_import_from_bindings(db, scope, table.symbol_id(name)?)?
+            }
+        };
+
+        if !table
+            .symbol_by_name("__all__")
+            .is_some_and(Symbol::is_bound)
+        {
+            return Some(import);
+        }
+
+        // If we can't determine the contents of `__all__`, the module may explicitly export `name`.
+        let exports = dunder_all_names(db, file)?;
+        (!exports.contains(name)).then_some(import)
+    }
+}
+
+/// Returns the first import without a redundant alias among the symbol's bindings.
+///
+/// Resolving multiple bindings reads each definition's AST-backed `kind` field.
+/// Keep that dependency here so the importer can reuse an unchanged result.
+#[salsa::tracked(returns(copy), cycle_initial = |_, _, _, _, _| None, heap_size = ruff_memory_usage::heap_size)]
+fn implicit_import_from_bindings<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+    symbol: ScopedSymbolId,
+) -> Option<Definition<'db>> {
+    let bindings = use_def_map(db, scope).end_of_scope_symbol_bindings(symbol);
+    definitions::DefinitionResolution::from_bindings(db, bindings)
+        .definitions()
+        .iter()
+        .copied()
+        .find(|definition| !definition.is_reexported(db))
 }
 
 // Returns `true` if the `definition` is re-exported.

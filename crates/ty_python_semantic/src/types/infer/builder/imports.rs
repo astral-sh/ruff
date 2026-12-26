@@ -1,11 +1,15 @@
+use ruff_db::PythonFile;
+use ruff_db::diagnostic::{Annotation, Span};
+use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
-    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, resolve_module, search_paths,
+    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, SearchPath, resolve_module,
+    search_paths,
 };
 
 use crate::{
-    TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
+    Db, TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
     dependency::{DependencyProjectKind, missing_direct_dependency},
     diagnostic::LintEnabled,
     place::{
@@ -16,8 +20,9 @@ use crate::{
     types::{
         DeclaredType, ModuleLiteralType, ModuleMemberLookup, Type,
         diagnostic::{
-            IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
-            POSSIBLY_MISSING_IMPORT, hint_if_stdlib_attribute_exists_on_other_versions,
+            IMPLICIT_REEXPORT_USAGE, IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY,
+            MISSING_MODULE_MEMBER, POSSIBLY_MISSING_IMPORT,
+            hint_if_stdlib_attribute_exists_on_other_versions,
             hint_if_stdlib_submodule_exists_on_other_versions,
         },
         infer::TypeInferenceBuilder,
@@ -122,6 +127,81 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 "See https://docs.astral.sh/uv/guides/scripts/#declaring-script-dependencies"
             }
         });
+    }
+
+    /// Checks whether a named import or attribute read uses an implicit re-export
+    /// from a first-party module. The inferred type is unchanged.
+    ///
+    /// Returns `true` on the first implicit re-export so a union receiver can
+    /// stop after one diagnostic.
+    ///
+    /// ```python
+    /// # api.py
+    /// from models import User
+    ///
+    /// # main.py
+    /// import api
+    /// from api import User  # implicit re-export
+    /// user = api.User()     # implicit re-export
+    /// ```
+    pub(super) fn check_implicit_reexport_usage(
+        &self,
+        module: Module<'db>,
+        name: &ast::Identifier,
+        member: Place<'db>,
+    ) -> bool {
+        let Place::Defined(place) = member else {
+            return false;
+        };
+        let db = self.db();
+        // Rule out ordinary module attributes before calling `enabled_lint`.
+        // Even when the rule is disabled, that call can make the current Salsa
+        // query depend on the file's lint settings.
+        let Some(candidate) = place.implicit_reexport_candidate(db) else {
+            return false;
+        };
+        let Some(lint) = self.context.enabled_lint(&IMPLICIT_REEXPORT_USAGE) else {
+            return false;
+        };
+        if !module
+            .search_path(db)
+            .is_some_and(SearchPath::is_first_party)
+        {
+            return false;
+        }
+        let Some(file) = module.file(db) else {
+            return false;
+        };
+        // Stub lookup already excludes imports that the stub doesn't explicitly re-export.
+        if file.is_stub(db) || file == self.file() {
+            return false;
+        }
+        // Overlapping search paths can give a package two names. Even if the index
+        // didn't recognize a self-import, `pkg.child` can still resolve to the submodule.
+        if direct_submodule(db, module.name(db), name, place.ty).is_some() {
+            return false;
+        }
+
+        let file = self
+            .program_environment()
+            .program(db)
+            .program_file(db, file);
+        let Some(import) = candidate.resolve(db, file, name) else {
+            return false;
+        };
+        if let Some(builder) = self.context.report_enabled_lint(lint, name) {
+            let module_name = module.name(db);
+            let mut diagnostic = builder.into_diagnostic(format_args!(
+                "Module `{module_name}` does not explicitly export `{name}`"
+            ));
+            let range = import_target_range(db, import.python_file(db), import);
+            let span = Span::from(import.file(db)).with_range(range);
+            diagnostic.annotate(Annotation::secondary(span).message("Imported here"));
+            diagnostic.help(format_args!(
+                "Import the name directly from its defining module or add `{name}` to `{module_name}.__all__`"
+            ));
+        }
+        true
     }
 
     fn report_import_not_found(
@@ -505,10 +585,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Only replace the binding for `from pkg import child` if it imports the submodule
         // `pkg.child`, not a package attribute or an unrelated re-export.
-        let imported_module = if let Type::ModuleLiteral(literal) = ty
-            && let child = literal.module(db)
-            && child.name(db).relative_to(&module_name).as_deref() == Some(name)
-        {
+        let imported_module = if let Some(child) = direct_submodule(db, &module_name, name, ty) {
             if replacements.matches(child.name(db)).is_include() {
                 self.add_binding(alias.into(), definition)
                     .insert(self, Type::any());
@@ -521,20 +598,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Check the imported value before assignment recovery can replace its type.
         if star_import.is_none() {
-            if let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY) {
-                // A re-exported submodule may already be `Any`. For the dependency check,
-                // match the imported name without tracing the re-export.
-                let skip_dependency_check = ty == Type::any()
-                    && ModuleName::new(name).is_some_and(|name| {
-                        replacements.matches(&module_name.join(&name)).is_include()
-                    });
-                if !skip_dependency_check {
+            let dependency_lint = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY);
+            // A re-exported submodule may already be `Any`. Match its full name
+            // before checking either the dependency or the re-export.
+            let replaced_submodule = ty == Type::any()
+                && (dependency_lint.is_some()
+                    || self.context.is_lint_enabled(&IMPLICIT_REEXPORT_USAGE))
+                && ModuleName::new(name).is_some_and(|name| {
+                    replacements.matches(&module_name.join(&name)).is_include()
+                });
+            if !replaced_submodule {
+                if let Some(lint) = dependency_lint {
                     // A namespace's children can come from different distributions.
                     let range = import_from
                         .module
                         .as_ref()
                         .map_or(import_from.range(), Ranged::range);
                     self.check_direct_dependency(lint, imported_module, range);
+                }
+                if imported_module == module {
+                    self.check_implicit_reexport_usage(module, &alias.name, member.place);
                 }
             }
 
@@ -787,6 +870,33 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             module,
         );
     }
+}
+
+/// Returns the module in `ty` if its full name is `package.name`.
+fn direct_submodule<'db>(
+    db: &'db dyn Db,
+    package: &ModuleName,
+    name: &str,
+    ty: Type<'db>,
+) -> Option<Module<'db>> {
+    let Type::ModuleLiteral(literal) = ty else {
+        return None;
+    };
+    let child = literal.module(db);
+    (child.name(db).relative_to(package).as_deref() == Some(name)).then_some(child)
+}
+
+/// Returns the range of the import alias without making the caller depend on the
+/// exporting module's AST. Including the file in the key keeps this rarely used
+/// query out of the Salsa memo table for `Definition`.
+#[salsa::tracked(returns(copy), heap_size = ruff_memory_usage::heap_size)]
+fn import_target_range<'db>(
+    db: &'db dyn Db,
+    file: PythonFile<'db>,
+    import: Definition<'db>,
+) -> TextRange {
+    let module = parsed_module(db, file).load(db);
+    import.kind(db).target_range(&module)
 }
 
 fn format_import_from_module(level: u32, module: Option<&str>) -> String {
