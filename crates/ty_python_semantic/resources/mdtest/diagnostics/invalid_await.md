@@ -278,6 +278,127 @@ error[invalid-await]: `InvalidAwaitReturn` is not awaitable
 info: `__await__` returns `int`, which is not a valid iterator
 ```
 
+## `__await__` returns an iterable that isn't an iterator
+
+`await` uses the result of `__await__` directly, without calling `iter()` on it. A list is iterable,
+but it doesn't implement `__next__`.
+
+```py
+from typing import Iterable
+
+class ReturnsIterable:
+    def __await__(self) -> Iterable[int]:
+        return [1]
+
+async def main() -> None:
+    await ReturnsIterable()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `ReturnsIterable` is not awaitable
+ --> src/mdtest_snippet.py:8:11
+  |
+8 |     await ReturnsIterable()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^^^^^
+  |
+ ::: src/mdtest_snippet.py:4:9
+  |
+4 |     def __await__(self) -> Iterable[int]:
+  |         -------------------------------- method defined here
+info: `__await__` returns `Iterable[int]`, which is not a valid iterator
+```
+
+## `__next__` requires an argument
+
+`await` advances the iterator by calling `__next__` without arguments. A method that requires an
+extra argument doesn't satisfy the iterator protocol.
+
+```py
+from typing import Self
+
+class BadNext:
+    def __await__(self) -> Self:
+        return self
+
+    def __iter__(self) -> Self:
+        return self
+
+    def __next__(self, required: int) -> int:
+        return required
+
+async def main() -> None:
+    await BadNext()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `BadNext` is not awaitable
+  --> src/mdtest_snippet.py:14:11
+   |
+14 |     await BadNext()  # snapshot: invalid-await
+   |           ^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:4:9
+   |
+ 4 |     def __await__(self) -> Self:
+   |         ----------------------- method defined here
+info: `__await__` returns `BadNext`, which is not a valid iterator
+```
+
+## `__await__` returns an asynchronous iterator
+
+An `AsyncIterator` provides `__anext__`, but `await` needs a synchronous iterator with `__next__`.
+
+```py
+from typing import AsyncIterator, Protocol
+
+class ReturnsAsyncIterator(Protocol):
+    def __await__(self) -> AsyncIterator[int]: ...
+
+async def main(value: ReturnsAsyncIterator) -> None:
+    await value  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `ReturnsAsyncIterator` is not awaitable
+ --> src/mdtest_snippet.py:7:11
+  |
+4 |     def __await__(self) -> AsyncIterator[int]: ...
+  |         ------------------------------------- method defined here
+5 |
+6 | async def main(value: ReturnsAsyncIterator) -> None:
+7 |     await value  # snapshot: invalid-await
+  |           ^^^^^
+info: `__await__` returns `AsyncIterator[int]`, which is not a valid iterator
+```
+
+## `__await__` returns a union of synchronous and asynchronous iterators
+
+Every member of the return type must be a synchronous iterator. Here, only the `Iterator[int]`
+member meets that requirement.
+
+```py
+from typing import AsyncIterator, Iterator, Protocol
+
+class ReturnsUnion(Protocol):
+    def __await__(self) -> Iterator[int] | AsyncIterator[int]: ...
+
+async def main(value: ReturnsUnion) -> None:
+    await value  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `ReturnsUnion` is not awaitable
+ --> src/mdtest_snippet.py:7:11
+  |
+4 |     def __await__(self) -> Iterator[int] | AsyncIterator[int]: ...
+  |         ----------------------------------------------------- method defined here
+5 |
+6 | async def main(value: ReturnsUnion) -> None:
+7 |     await value  # snapshot: invalid-await
+  |           ^^^^^
+info: `__await__` returns `Iterator[int] | AsyncIterator[int]`, which is not a valid iterator
+```
+
 ## Invalid union return type
 
 When multiple potential definitions of `__await__` exist, all of them must be proper in order for an
