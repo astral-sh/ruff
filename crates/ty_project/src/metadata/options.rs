@@ -224,9 +224,15 @@ impl Options {
         }
 
         if let Some(requires_python) = requires_python
-            && let Some(python_version) = resolve_requires_python_lower_bound(requires_python)?
+            && let Some((lower_bound, python_version)) =
+                resolve_requires_python_lower_bound(requires_python)?
         {
-            self.environment.get_or_insert_default().python_version = Some(python_version);
+            let environment = self.environment.get_or_insert_default();
+            if lower_bound != PythonVersion::from(*python_version) {
+                environment.requires_python_lower_bound =
+                    Some(python_version.clone().map_value(|_| lower_bound));
+            }
+            environment.python_version = Some(python_version);
         }
 
         Ok(())
@@ -299,6 +305,17 @@ impl Options {
             .python_version
             .as_ref()
             .map(python_version_from_config);
+
+        if let Some(lower_bound) = &environment.requires_python_lower_bound
+            && let Some(python_version) = &environment.python_version
+            && python_version.source() == lower_bound.source()
+        {
+            diagnostics.push(ProgramSettingsDiagnostic::RequiresPythonOutsideSupported {
+                lower_bound: **lower_bound,
+                python_version: python_version_from_config(python_version),
+            });
+        }
+
         let python_platform = environment
             .python_platform
             .as_deref()
@@ -837,6 +854,12 @@ impl PythonVersionResolution {
 pub enum ProgramSettingsDiagnostic {
     /// The Python version inferred from the environment is newer than ty supports.
     UnsupportedInferredPythonVersion(PythonVersionWithSource),
+    /// The minimum Python version allowed by `requires-python` is outside the versions that ty
+    /// supports, so ty uses the closest supported version instead.
+    RequiresPythonOutsideSupported {
+        lower_bound: PythonVersion,
+        python_version: PythonVersionWithSource,
+    },
 }
 
 impl ProgramSettingsDiagnostic {
@@ -846,8 +869,45 @@ impl ProgramSettingsDiagnostic {
             Self::UnsupportedInferredPythonVersion(python_version) => {
                 unsupported_inferred_python_version_diagnostic(db, &python_version)
             }
+            Self::RequiresPythonOutsideSupported {
+                lower_bound,
+                python_version,
+            } => requires_python_outside_supported_diagnostic(db, lower_bound, &python_version),
         }
     }
+}
+
+/// Construct an [`OptionDiagnostic`] to indicate that the minimum Python version allowed by
+/// `requires-python` is outside the versions that ty supports.
+fn requires_python_outside_supported_diagnostic(
+    db: &dyn Db,
+    lower_bound: PythonVersion,
+    python_version: &PythonVersionWithSource,
+) -> OptionDiagnostic {
+    let version = python_version.version;
+    let comparison = if lower_bound < version {
+        "older than the oldest"
+    } else {
+        "newer than the newest"
+    };
+    OptionDiagnostic::new(
+        DiagnosticId::UnsupportedPythonVersion,
+        format!(
+            "The minimum Python version allowed by `requires-python` ({lower_bound}) \
+            is {comparison} version supported by ty; ty will use Python {version} instead."
+        ),
+        Severity::Warning,
+    )
+    .sub(SubDiagnostic::new(
+        SubDiagnosticSeverity::Info,
+        format!(
+            "Set `environment.python-version = \"{version}\"` explicitly to silence this warning."
+        ),
+    ))
+    .with_annotation(inferred_python_version_source_annotation(
+        db,
+        &python_version.source,
+    ))
 }
 
 /// Construct an [`OptionDiagnostic`] to indicate that the inferred Python version is unsupported.
@@ -1141,6 +1201,16 @@ pub struct EnvironmentOptions {
         "#
     )]
     pub python_version: Option<RangedValue<SupportedPythonVersion>>,
+
+    /// The minimum Python version allowed by `requires-python`, set when it's outside the
+    /// versions that ty supports and `python_version` was clamped to the closest supported one.
+    ///
+    /// This isn't a configuration option. It shares its source with the `python_version` inferred
+    /// from `requires-python`, so a `python_version` from another source means a
+    /// higher-precedence layer overrode the inferred version.
+    #[doc(hidden)]
+    #[serde(skip)]
+    pub requires_python_lower_bound: Option<RangedValue<PythonVersion>>,
 
     /// Specifies the target platform that will be used to analyze the source code.
     /// If specified, ty will understand conditions based on comparisons with `sys.platform`, such
