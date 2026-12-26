@@ -231,11 +231,11 @@ impl<'src> Lexer<'src> {
         let mut indentation = Indentation::root();
 
         loop {
-            match self.cursor.rest().as_bytes().first() {
+            match self.cursor.first_byte() {
                 Some(b' ') => {
                     // Unlike tabs, each space advances both indentation counters by one.
                     let before = self.cursor.text_len();
-                    while self.cursor.rest().starts_with(' ') {
+                    while self.cursor.first_byte() == Some(b' ') {
                         self.cursor.bump();
                     }
                     let spaces = before - self.cursor.text_len();
@@ -359,7 +359,7 @@ impl<'src> Lexer<'src> {
     fn skip_whitespace(&mut self) -> Result<(), LexicalError> {
         let whitespace_start = self.offset();
         loop {
-            match self.cursor.rest().as_bytes().first() {
+            match self.cursor.first_byte() {
                 Some(b' ' | b'\t' | b'\x0C') => {
                     self.cursor.bump();
                 }
