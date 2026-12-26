@@ -75,56 +75,35 @@ impl ProjectWatcher {
         }
 
         let paths = watch_plan.paths();
-        let previously_watched = self.watched_paths.clone();
-        let mut watcher_paths = self.watcher.paths_mut();
-        let mut newly_covered_paths = Vec::new();
-
-        // On Linux, overlapping watches through a symlink report events using the path of the
-        // last registered watch. If `/project/bar` points to `/bar`, the module search path
-        // `/bar` must be watched after `/project` so imports receive events under `/bar`.
-        // Configuration paths come last so their events use their explicit paths. Appending
-        // preserves this precedence; other changes require re-registering in the new order.
-        let first_new_path = if !self.has_errored_paths && paths.starts_with(&self.watched_paths) {
+        // FSEvents reports changes using the last registered spelling of a canonical path.
+        // Appending preserves that precedence. Otherwise, rebuild the watches in order.
+        let keep = if !self.has_errored_paths && paths.starts_with(&self.watched_paths) {
             self.watched_paths.len()
         } else {
-            for path in self.watched_paths.drain(..) {
-                if let Err(error) = watcher_paths.remove(&path) {
-                    info!("Failed to remove the file watcher for path `{path}`: {error}");
-                }
-            }
             0
         };
+        let update = self
+            .watcher
+            .update_paths(&self.watched_paths[keep..], &paths[keep..]);
+        self.has_errored_paths = update.has_errors;
 
-        self.has_errored_paths = false;
-
-        for path in paths.iter().skip(first_new_path) {
-            if let Err(error) = watcher_paths.add(path) {
-                // TODO: Log a user-facing warning.
-                tracing::warn!(
-                    "Failed to setup watcher for path `{path}`: {error}. You have to restart ty after making changes to files under this path or you might see stale results."
-                );
-                self.has_errored_paths = true;
-            } else {
-                // A previous recursive watch already covered this path, even if it must be
-                // re-registered for precedence. Skip initial setup to avoid rescanning every
-                // project file immediately after discovery.
-                if self.cache_key.is_some()
-                    && !previously_watched
-                        .iter()
-                        .any(|watched| path.starts_with(watched))
-                {
+        let mut newly_covered_paths = Vec::new();
+        // Skip initial setup to avoid rescanning every project file immediately after discovery.
+        if self.cache_key.is_some() {
+            let previous: FxHashSet<_> = self
+                .watched_paths
+                .iter()
+                .map(SystemPathBuf::as_path)
+                .collect();
+            for path in &update.added {
+                if !path.ancestors().any(|ancestor| previous.contains(ancestor)) {
                     newly_covered_paths.push(path.clone());
                 }
-                self.watched_paths.push(path.clone());
             }
         }
 
-        if let Err(error) = watcher_paths.commit() {
-            tracing::warn!(
-                "Failed to apply file watcher updates: {error}. You have to restart ty after making changes to watched files or you might see stale results."
-            );
-            self.has_errored_paths = true;
-        }
+        self.watched_paths.truncate(keep);
+        self.watched_paths.extend(update.added);
 
         info!(
             "Set up file watchers for {}",
@@ -180,8 +159,7 @@ impl WatchPaths {
 }
 
 /// Workspace and project watches come first, followed by Python environment, module, and
-/// configuration watches. On Linux, the last registered watch determines the path reported for
-/// overlapping symlinks.
+/// configuration watches.
 ///
 /// uv discovers the workspace root from `pyproject.toml`, so a successful metadata request tells
 /// us where to watch even if `uv.lock` is created later. A member's ty project root may be inside
@@ -194,9 +172,9 @@ impl WatchPaths {
 /// `site-packages` alone does not cover that file. System environment roots are excluded to
 /// avoid recursively watching a system prefix such as `/usr`.
 ///
-/// Module search paths follow the environment so imports are reported relative to their
-/// search roots, rather than through symlinks inside the project. Configuration paths come last
-/// so their events use the explicit paths checked for configuration changes.
+/// On macOS, FSEvents reports changes using the last registered spelling of a canonical
+/// path. Register module search paths after the environment so imports use their search
+/// roots, and configuration paths last so ty recognizes changes to those files.
 ///
 /// # Known limitations
 ///
@@ -287,9 +265,9 @@ pub fn watch_paths(db: &dyn Db, project: Project) -> WatchPaths {
         }
     }
 
-    // Register module search paths after their parents even when a recursive watch already
-    // covers them. On Linux, a parent watch can report changes through another symlink,
-    // such as `.venv/lib64` instead of `.venv/lib`, leaving import resolution stale.
+    // Give module search paths their own watches even when a recursive watch covers them.
+    // On Linux, notify reports one path per watch when symlinks share an inode. A parent
+    // watch alone might report `.venv/lib64` instead of `.venv/lib`, leaving imports stale.
     let module_paths = search_paths
         .into_iter()
         .filter(|path| *path != project_path);
