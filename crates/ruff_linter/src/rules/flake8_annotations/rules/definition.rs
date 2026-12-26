@@ -514,8 +514,9 @@ impl Violation for MissingReturnAnnotationForClassMethod {
 ///
 /// ## Known problems
 ///
-/// Type aliases are unsupported and can lead to false positives.
-/// For example, the following will trigger this rule inadvertently:
+/// Type aliases are unsupported and can lead to false negatives.
+/// For example, the following will not trigger this rule, even though `MyAny`
+/// is an alias of `Any`:
 ///
 /// ```python
 /// from typing import Any
