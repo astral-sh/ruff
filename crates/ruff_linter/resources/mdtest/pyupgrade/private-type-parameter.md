@@ -603,3 +603,265 @@ note: This suggestion may be incorrect or produce invalid syntax. It requires ma
 ```
 
 <!-- fmt:on -->
+
+## Shadowing a module-level type variable
+
+PEP 695 type parameters shadow module-level bindings of the same name. That remains true when
+annotations are quoted or deferred, so renaming `_T` to `T` must also update those uses. See
+[#21004](https://github.com/astral-sh/ruff/issues/21004).
+
+### Immediate annotations on Python 3.13
+
+```toml
+target-version = "py313"
+lint.select = ["UP049"]
+```
+
+On Python 3.13, annotations in a `.py` file are evaluated immediately, so `_T` already resolves to
+the type parameter.
+
+```py
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+def immediate[_T](x: _T) -> _T:
+    return x
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.py:7:15
+  |
+7 | def immediate[_T](x: _T) -> _T:
+  |               ^^
+help: Rename type parameter to remove leading underscores
+  |
+6 | # snapshot: private-type-parameter
+  - def immediate[_T](x: _T) -> _T:
+7 + def immediate[T](x: T) -> T:
+8 |     return x
+  |
+```
+
+### Quoted annotations
+
+Quoted annotations are forward references even on Python 3.13. The type parameter still shadows the
+module-level `TypeVar`.
+
+```py
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+def quoted[_T](x: "_T") -> "_T":
+    return x
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.py:7:12
+  |
+7 | def quoted[_T](x: "_T") -> "_T":
+  |            ^^
+help: Rename type parameter to remove leading underscores
+  |
+6 | # snapshot: private-type-parameter
+  - def quoted[_T](x: "_T") -> "_T":
+7 + def quoted[T](x: "T") -> "T":
+8 |     return x
+  |
+```
+
+### `from __future__ import annotations`
+
+```py
+from __future__ import annotations
+
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+def future[_T](x: _T) -> _T:
+    return x
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.py:9:12
+  |
+9 | def future[_T](x: _T) -> _T:
+  |            ^^
+help: Rename type parameter to remove leading underscores
+   |
+8  | # snapshot: private-type-parameter
+   - def future[_T](x: _T) -> _T:
+9  + def future[T](x: T) -> T:
+10 |     return x
+   |
+```
+
+### Stub files
+
+```pyi
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+def stub[_T](x: _T) -> _T: ...  # snapshot: private-type-parameter
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.pyi:5:10
+  |
+5 | def stub[_T](x: _T) -> _T: ...  # snapshot: private-type-parameter
+  |          ^^
+help: Rename type parameter to remove leading underscores
+  |
+4 |
+  - def stub[_T](x: _T) -> _T: ...  # snapshot: private-type-parameter
+5 + def stub[T](x: T) -> T: ...  # snapshot: private-type-parameter
+  |
+```
+
+### Python 3.14 deferred annotations
+
+```toml
+target-version = "py314"
+lint.select = ["UP049"]
+```
+
+Python 3.14 defers annotation evaluation, so this is the same lookup as a stub file.
+
+```py
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+def deferred[_T](x: _T) -> _T:
+    return x
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.py:7:14
+  |
+7 | def deferred[_T](x: _T) -> _T:
+  |              ^^
+help: Rename type parameter to remove leading underscores
+  |
+6 | # snapshot: private-type-parameter
+  - def deferred[_T](x: _T) -> _T:
+7 + def deferred[T](x: T) -> T:
+8 |     return x
+  |
+```
+
+### Class type parameters in methods
+
+A method annotation that uses a class type parameter must keep referring to that parameter after the
+rename.
+
+```pyi
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+class C[_T]:
+    def method(self, x: _T) -> _T: ...
+```
+
+```snapshot
+error[UP049]: Generic class uses private type parameters
+ --> src/mdtest_snippet.pyi:7:9
+  |
+7 | class C[_T]:
+  |         ^^
+help: Rename type parameter to remove leading underscores
+  |
+6 | # snapshot: private-type-parameter
+  - class C[_T]:
+  -     def method(self, x: _T) -> _T: ...
+7 + class C[T]:
+8 +     def method(self, x: T) -> T: ...
+  |
+```
+
+### Nested functions
+
+A nested function annotation can refer to an enclosing function's type parameter.
+
+```py
+from __future__ import annotations
+
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+def outer[_T]() -> None:
+    def inner(x: _T) -> _T:
+        return x
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.py:9:11
+  |
+9 | def outer[_T]() -> None:
+  |           ^^
+help: Rename type parameter to remove leading underscores
+   |
+8  | # snapshot: private-type-parameter
+   - def outer[_T]() -> None:
+   -     def inner(x: _T) -> _T:
+9  + def outer[T]() -> None:
+10 +     def inner(x: T) -> T:
+11 |         return x
+   |
+```
+
+### Immediate annotations on Python 3.12
+
+```toml
+target-version = "py312"
+lint.select = ["UP049"]
+```
+
+```py
+from typing import TypeVar
+
+_T = TypeVar("_T")
+
+
+# snapshot: private-type-parameter
+def py312[_T](x: _T) -> _T:
+    return x
+```
+
+```snapshot
+error[UP049]: Generic function uses private type parameters
+ --> src/mdtest_snippet.py:7:11
+  |
+7 | def py312[_T](x: _T) -> _T:
+  |           ^^
+help: Rename type parameter to remove leading underscores
+  |
+6 | # snapshot: private-type-parameter
+  - def py312[_T](x: _T) -> _T:
+7 + def py312[T](x: T) -> T:
+8 |     return x
+  |
+```

@@ -485,7 +485,23 @@ impl<'a> SemanticModel<'a> {
     pub fn resolve_load(&mut self, name: &'a ast::ExprName) -> ReadResult {
         // PEP 563 indicates that if a forward reference can be resolved in the module scope, we
         // should prefer it over local resolutions.
-        if self.in_forward_reference() {
+        //
+        // PEP 695 type parameters are an exception: they are bound in annotation scopes and
+        // shadow module-level names even when annotations are treated as forward references.
+        // For example, in a stub file:
+        //
+        // ```python
+        // _T = TypeVar("_T")
+        //
+        // def f[_T](x: _T) -> _T: ...
+        // ```
+        //
+        // each `_T` in the signature refers to the type parameter, not the `TypeVar` assignment.
+        if self.in_forward_reference()
+            && self
+                .binding_in_type_param_scopes(name.id.as_str(), self.scope_id)
+                .is_none()
+        {
             if let Some(binding_id) = self.scopes.global().get(name.id.as_str()) {
                 if !self.bindings[binding_id].is_unbound() {
                     // Mark the binding as used.
@@ -862,6 +878,9 @@ impl<'a> SemanticModel<'a> {
         in_forward_reference: bool,
     ) -> Symbol {
         if in_forward_reference {
+            if let Some(binding_id) = self.binding_in_type_param_scopes(symbol, scope_id) {
+                return Symbol::Binding(binding_id);
+            }
             if let Some(binding_id) = self.scopes.global().get(symbol) {
                 if !self.bindings[binding_id].is_unbound() {
                     return Symbol::Binding(binding_id);
@@ -908,6 +927,25 @@ impl<'a> SemanticModel<'a> {
         } else {
             Symbol::Unbound
         }
+    }
+
+    /// Returns the binding of `symbol` in an enclosing [PEP 695] annotation scope, if any.
+    ///
+    /// Type parameter lists introduce annotation scopes that remain visible when resolving
+    /// deferred or quoted annotations. A type parameter therefore shadows a module-level
+    /// binding of the same name, matching the lookup used by `typing.get_type_hints`.
+    ///
+    /// [PEP 695]: https://peps.python.org/pep-0695/
+    fn binding_in_type_param_scopes(&self, symbol: &str, scope_id: ScopeId) -> Option<BindingId> {
+        for scope_id in self.scopes.ancestor_ids(scope_id) {
+            let scope = &self.scopes[scope_id];
+            if scope.kind.is_type()
+                && let Some(binding_id) = scope.get(symbol)
+            {
+                return Some(binding_id);
+            }
+        }
+        None
     }
 
     /// Simulates a runtime load of a given [`ast::ExprName`].
