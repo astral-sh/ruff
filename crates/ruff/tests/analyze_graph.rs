@@ -1203,3 +1203,253 @@ fn notebook_with_magic() -> Result<()> {
 
     Ok(())
 }
+
+/// Absolute stdlib imports in a PEP 420 namespace package must not resolve to a
+/// sibling module with the same name. See [#28274].
+///
+/// [#28274]: https://github.com/astral-sh/ruff/issues/28274
+#[test]
+fn namespace_package_does_not_shadow_stdlib() -> Result<()> {
+    let tempdir = TempDir::new()?;
+    let root = ChildPath::new(tempdir.path());
+
+    root.child("pyproject.toml").write_str(indoc::indoc! {r#"
+        [tool.ruff]
+        src = ["src"]
+        namespace-packages = ["src/example"]
+    "#})?;
+    root.child("src")
+        .child("example")
+        .child("main.py")
+        .write_str(indoc::indoc! {r#"
+        from typing import Any
+
+        x: Any = 1
+    "#})?;
+    root.child("src")
+        .child("example")
+        .child("typing.py")
+        .write_str("y = 3")?;
+
+    insta::with_settings!({
+        filters => INSTA_FILTERS.to_vec(),
+    }, {
+        assert_cmd_snapshot!(command().current_dir(&root), @r#"
+        success: true
+        exit_code: 0
+        ----- stdout -----
+        {
+          "src/example/main.py": [],
+          "src/example/typing.py": []
+        }
+
+        ----- stderr -----
+        "#);
+    });
+
+    Ok(())
+}
+
+/// Nested namespace packages should not treat a sibling `typing.py` as the
+/// standard-library `typing` module either.
+#[test]
+fn nested_namespace_package_does_not_shadow_stdlib() -> Result<()> {
+    let tempdir = TempDir::new()?;
+    let root = ChildPath::new(tempdir.path());
+
+    root.child("ruff.toml").write_str(indoc::indoc! {r#"
+        src = ["lib"]
+        namespace-packages = ["lib/example", "lib/example/pkg"]
+    "#})?;
+    root.child("lib")
+        .child("example")
+        .child("pkg")
+        .child("main.py")
+        .write_str("from typing import Any")?;
+    root.child("lib")
+        .child("example")
+        .child("pkg")
+        .child("typing.py")
+        .write_str("y = 3")?;
+
+    insta::with_settings!({
+        filters => INSTA_FILTERS.to_vec(),
+    }, {
+        assert_cmd_snapshot!(command().current_dir(&root), @r#"
+        success: true
+        exit_code: 0
+        ----- stdout -----
+        {
+          "lib/example/pkg/main.py": [],
+          "lib/example/pkg/typing.py": []
+        }
+
+        ----- stderr -----
+        "#);
+    });
+
+    Ok(())
+}
+
+/// A relative import of a local `typing.py` is a real first-party dependency and
+/// should still appear in the graph.
+#[test]
+fn namespace_package_relative_import_of_local_typing() -> Result<()> {
+    let tempdir = TempDir::new()?;
+    let root = ChildPath::new(tempdir.path());
+
+    root.child("pyproject.toml").write_str(indoc::indoc! {r#"
+        [tool.ruff]
+        src = ["src"]
+        namespace-packages = ["src/example"]
+    "#})?;
+    root.child("src")
+        .child("example")
+        .child("main.py")
+        .write_str("from .typing import y")?;
+    root.child("src")
+        .child("example")
+        .child("typing.py")
+        .write_str("y = 3")?;
+
+    insta::with_settings!({
+        filters => INSTA_FILTERS.to_vec(),
+    }, {
+        assert_cmd_snapshot!(command().current_dir(&root), @r#"
+        success: true
+        exit_code: 0
+        ----- stdout -----
+        {
+          "src/example/main.py": [
+            "src/example/typing.py"
+          ],
+          "src/example/typing.py": []
+        }
+
+        ----- stderr -----
+        "#);
+    });
+
+    Ok(())
+}
+
+/// Non-stdlib sibling modules in a namespace package can still be resolved
+/// through desperate resolution.
+#[test]
+fn namespace_package_non_stdlib_sibling_import() -> Result<()> {
+    let tempdir = TempDir::new()?;
+    let root = ChildPath::new(tempdir.path());
+
+    root.child("pyproject.toml").write_str(indoc::indoc! {r#"
+        [tool.ruff]
+        src = ["src"]
+        namespace-packages = ["src/example"]
+    "#})?;
+    root.child("src")
+        .child("example")
+        .child("main.py")
+        .write_str("from helpers import foo")?;
+    root.child("src")
+        .child("example")
+        .child("helpers.py")
+        .write_str("foo = 1")?;
+
+    insta::with_settings!({
+        filters => INSTA_FILTERS.to_vec(),
+    }, {
+        assert_cmd_snapshot!(command().current_dir(&root), @r#"
+        success: true
+        exit_code: 0
+        ----- stdout -----
+        {
+          "src/example/helpers.py": [],
+          "src/example/main.py": [
+            "src/example/helpers.py"
+          ]
+        }
+
+        ----- stderr -----
+        "#);
+    });
+
+    Ok(())
+}
+
+/// A first-party `typing.py` on the configured source root is a real module on
+/// the search path and should still resolve.
+#[test]
+fn src_root_typing_module_still_resolves() -> Result<()> {
+    let tempdir = TempDir::new()?;
+    let root = ChildPath::new(tempdir.path());
+
+    root.child("pyproject.toml").write_str(indoc::indoc! {r#"
+        [tool.ruff]
+        src = ["src"]
+        namespace-packages = ["src/example"]
+    "#})?;
+    root.child("src")
+        .child("example")
+        .child("main.py")
+        .write_str("from typing import Any")?;
+    root.child("src").child("typing.py").write_str("y = 3")?;
+
+    insta::with_settings!({
+        filters => INSTA_FILTERS.to_vec(),
+    }, {
+        assert_cmd_snapshot!(command().current_dir(&root), @r#"
+        success: true
+        exit_code: 0
+        ----- stdout -----
+        {
+          "src/example/main.py": [
+            "src/typing.py"
+          ],
+          "src/typing.py": []
+        }
+
+        ----- stderr -----
+        "#);
+    });
+
+    Ok(())
+}
+
+/// Repeated `analyze graph` runs over the namespace-package stdlib case should
+/// produce the same import map.
+#[test]
+fn namespace_package_stdlib_shadowing_repeated_runs() -> Result<()> {
+    let tempdir = TempDir::new()?;
+    let root = ChildPath::new(tempdir.path());
+
+    root.child("pyproject.toml").write_str(indoc::indoc! {r#"
+        [tool.ruff]
+        src = ["src"]
+        namespace-packages = ["src/example"]
+        target-version = "py39"
+    "#})?;
+    root.child("src")
+        .child("example")
+        .child("main.py")
+        .write_str("import typing")?;
+    root.child("src")
+        .child("example")
+        .child("typing.py")
+        .write_str("y = 3")?;
+
+    let first = command().current_dir(&root).output()?;
+    let second = command().current_dir(&root).output()?;
+
+    assert!(first.status.success());
+    assert_eq!(first.stdout, second.stdout);
+    assert_eq!(
+        str::from_utf8(&first.stdout)?,
+        indoc::indoc! {r#"
+            {
+              "src/example/main.py": [],
+              "src/example/typing.py": []
+            }
+        "#}
+    );
+
+    Ok(())
+}
