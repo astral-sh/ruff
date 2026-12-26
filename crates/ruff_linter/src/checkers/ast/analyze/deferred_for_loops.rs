@@ -1,4 +1,5 @@
 use ruff_python_ast::Stmt;
+use ruff_python_ast::types::Node;
 
 use crate::checkers::ast::Checker;
 use crate::codes::Rule;
@@ -12,9 +13,13 @@ pub(crate) fn deferred_for_loops(checker: &mut Checker) {
 
         let checker = &*checker;
 
-        let Stmt::For(stmt_for) = checker.semantic.current_statement() else {
+        let stmt = checker.semantic.current_statement();
+        let Stmt::For(stmt_for) = stmt else {
             unreachable!("Expected Stmt::For");
         };
+        if checker.is_rule_enabled(Rule::FunctionUsesLoopVariable) {
+            flake8_bugbear::rules::function_uses_loop_variable(checker, &Node::Stmt(stmt));
+        }
         if checker.is_rule_enabled(Rule::UnusedLoopControlVariable) {
             flake8_bugbear::rules::unused_loop_control_variable(checker, stmt_for);
         }
