@@ -1052,7 +1052,6 @@ pub struct CallSignatureParameter<'db> {
 impl<'db> CallSignatureParameter<'db> {
     /// Returns the text of the last `Doc("…")` with a non-blank string literal in the
     /// source parameter's outer `Annotated` metadata.
-    #[allow(dead_code, reason = "The first caller in ty_ide lands in #32136")]
     pub fn annotated_doc(&self, db: &'db dyn Db) -> Option<String> {
         let definition = self.definition?;
         let DefinitionKind::Parameter(parameter) = definition.kind(db) else {

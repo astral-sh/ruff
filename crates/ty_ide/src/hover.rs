@@ -294,7 +294,12 @@ fn keyword_argument_hover_contents<'db>(
         &parameter.label,
         parameter.is_keyword_variadic,
     ))];
-    if let Some(documentation) = signature
+
+    if let Some(text) = parameter.annotated_doc(db) {
+        contents.push(HoverContent::DocstringFragment(
+            DocstringFragment::from_literal(&text),
+        ));
+    } else if let Some(documentation) = signature
         .definition
         .and_then(|definition| docstring_for_call_definition(db, definition))
         .and_then(|docstring| documentation_for_parameter(&docstring, &parameter.name))
@@ -2647,6 +2652,54 @@ mod tests {
            |        |   Cursor offset
            |        source
         ");
+    }
+
+    #[test]
+    fn keyword_hover_uses_doc_from_the_selected_overload() {
+        let test = hover_test(
+            r#"
+            from typing import Annotated, overload
+            from typing_extensions import Doc
+
+            @overload
+            def choose(*, fallback: Annotated[int, Doc("Default number.")]) -> int: ...
+            @overload
+            def choose(*, fallback: Annotated[str, Doc("\n    - Default text.\n        - Nested")]) -> str: ...
+            def choose(*, fallback: int | str) -> int | str:
+                """Choose a value.
+
+                Args:
+                    fallback: Implementation documentation.
+                """
+                return fallback
+
+            choose(fall<CURSOR>back="unknown")
+            "#,
+        );
+
+        assert_snapshot!(test.hover(), @r#"
+        (parameter) fallback: str
+        ---------------------------------------------
+        - Default text.
+            - Nested
+
+        ---------------------------------------------
+        ```python
+        (parameter) fallback: str
+        ```
+        ---
+        - Default text.<HB>
+            - Nested
+        ---------------------------------------------
+        info[hover]: Hovered content is
+          --> main.py:17:8
+           |
+        17 | choose(fallback="unknown")
+           |        ^^^^-^^^
+           |        |   |
+           |        |   Cursor offset
+           |        source
+        "#);
     }
 
     #[test]
