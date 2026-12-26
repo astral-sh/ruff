@@ -1083,6 +1083,7 @@ mod tests {
         	rule-codes-in-suppression-comments (RUF106),
         	rule-codes-in-selectors (RUF201),
         	renamed-rule (RUF202),
+        	conditional-global-or-nonlocal,
         	shared-clock-mock,
         	unnecessary-regular-expression-compile,
         	unnecessary-reversed-call-around-sorted,

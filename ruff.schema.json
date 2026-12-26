@@ -4770,6 +4770,7 @@
         "complex-if-statement-in-stub",
         "complex-structure",
         "complexity",
+        "conditional-global-or-nonlocal",
         "consecutive-global-or-nonlocal-statements",
         "constant-imported-as-non-constant",
         "context-manager-iterator",
