@@ -903,6 +903,14 @@ impl<'db> ClassLiteral<'db> {
         )
     }
 
+    /// Returns the constructor for an assignment to `Callable[..., R]`.
+    /// This can omit initializer parameter annotations. Use the full signature for
+    /// calls and for diagnostics that display the constructor.
+    pub(super) fn into_callable_for_gradual_target(self, db: &'db dyn Db) -> CallableTypes<'db> {
+        let class = self.identity_specialization(db);
+        class.constructor_callable(db, Type::from(class), ConstructorMode::GradualTarget)
+    }
+
     /// Returns the generic context if this is a generic class.
     pub(crate) fn generic_context(self, db: &'db dyn Db) -> Option<GenericContext<'db>> {
         self.as_static().and_then(|class| class.generic_context(db))
@@ -1252,6 +1260,13 @@ impl<'db> From<DynamicEnumLiteral<'db>> for ClassLiteral<'db> {
     fn from(literal: DynamicEnumLiteral<'db>) -> Self {
         ClassLiteral::DynamicEnum(literal)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, salsa::SalsaValue)]
+enum ConstructorMode {
+    Full,
+    /// For assignment to `Callable[..., R]`, we can skip some initializer annotations.
+    GradualTarget,
 }
 
 /// Represents a class type, which might be a non-generic class, or a specialization of a generic
@@ -2319,15 +2334,24 @@ impl<'db> ClassType<'db> {
     /// A materialized protocol uses its class origin for constructor lookup, but `Self` must be
     /// bound to the materialized receiver. Keeping lookup and receiver separate preserves both
     /// instance-returning constructors and constructors that explicitly return another type.
-    #[salsa::tracked(
-        returns(clone),
-        cycle_initial=|db, _, _, _, _| CallableTypes::one(CallableType::bottom(db)),
-        heap_size=ruff_memory_usage::heap_size
-    )]
     pub(super) fn into_callable_with_receiver(
         self,
         db: &'db dyn Db,
         receiver: Type<'db>,
+    ) -> CallableTypes<'db> {
+        self.constructor_callable(db, receiver, ConstructorMode::Full)
+    }
+
+    #[salsa::tracked(
+        returns(clone),
+        cycle_initial=|db, _, _, _, _, _| CallableTypes::one(CallableType::bottom(db)),
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    fn constructor_callable(
+        self,
+        db: &'db dyn Db,
+        receiver: Type<'db>,
+        mode: ConstructorMode,
     ) -> CallableTypes<'db> {
         let env = &ProgramEnvironment::from_file(self.class_literal(db).program_file(db));
         // TODO: This mimics a lot of the logic in Type::try_call_from_constructor. Can we
@@ -2422,9 +2446,12 @@ impl<'db> ClassType<'db> {
             dunder_init_function_symbol
         {
             let signature = match ty {
-                Type::FunctionLiteral(dunder_init_function) => {
-                    Some(dunder_init_function.signature(db))
-                }
+                Type::FunctionLiteral(init) => Some(match mode {
+                    ConstructorMode::Full => init.signature(db),
+                    ConstructorMode::GradualTarget => {
+                        init.initializer_signature_for_gradual_target(db)
+                    }
+                }),
                 Type::Callable(callable) => Some(callable.signatures(db)),
                 _ => None,
             };

@@ -1734,6 +1734,27 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             })
     }
 
+    /// Even with gradual parameters, checking the target's receiver constraints
+    /// or return type can require type variables from `__init__`. For example,
+    /// a protocol can inspect an attribute assigned from a generic parameter.
+    fn can_skip_initializer_annotations(
+        &self,
+        db: &'db dyn Db,
+        class: ClassLiteral<'db>,
+        target: CallableType<'db>,
+    ) -> bool {
+        self.relation.is_assignability()
+            && self.report_context().is_none()
+            && target.signatures(db).iter().all(|signature| {
+                let return_ty = signature.return_ty;
+                signature.parameters().is_fully_gradual()
+                    && !signature.has_receiver_constraints()
+                    && (return_ty.is_non_divergent_dynamic()
+                        || return_ty.is_object()
+                        || non_generic_nominal_class(db, self.env, return_ty) == Some(class))
+            })
+    }
+
     fn check_target_callable(
         &self,
         db: &'db dyn Db,
@@ -1742,6 +1763,13 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         self.with_recursion_guard(db, source, Type::Callable(target_callable), || {
+            if let Type::ClassLiteral(class) = source
+                && self.can_skip_initializer_annotations(db, class, target_callable)
+            {
+                let constructors = class.into_callable_for_gradual_target(db);
+                return self.check_callables_vs_callable(db, &constructors, target_callable);
+            }
+
             // Bound methods can be assigned to inferred function-like callback types,
             // but are not nominal subtypes of functions.
             let target_callable = if self.relation.is_assignability()

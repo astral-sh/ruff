@@ -729,15 +729,30 @@ def _(flag: bool) -> None:
 If the class has an `__init__` method, we can infer the signature of the constructor from it.
 
 ```py
+from typing import Callable
+
 class Foo:
     def __init__(self, x: int): ...
 
+factory: Callable[..., Foo] = Foo  # ok
+wrong_arg: Callable[[str], Foo] = Foo  # error: [invalid-assignment]
+
 reveal_type(Foo(1))  # revealed: Foo
+Foo("x")  # error: [invalid-argument-type]
 
 # error: [missing-argument] "No argument provided for required parameter `x` of `Foo.__init__`"
 reveal_type(Foo())  # revealed: Foo
 # error: [too-many-positional-arguments] "Too many positional arguments to `Foo.__init__`: expected 2, got 3"
 reveal_type(Foo(1, 2))  # revealed: Foo
+```
+
+Even with gradual parameters, the constructor must be able to bind `self`.
+
+```py
+class Restricted:
+    def __init__(self: str) -> None: ...
+
+invalid: Callable[..., object] = Restricted  # error: [invalid-assignment]
 ```
 
 ## `__new__` return type
@@ -762,6 +777,8 @@ y: ReturnsInt = ReturnsInt()  # error: [invalid-assignment]
 In this case, we don't validate `__init__`:
 
 ```py
+from typing import Callable
+
 class ReturnsIntWithInit:
     def __new__(cls) -> int:
         return 42
@@ -770,6 +787,7 @@ class ReturnsIntWithInit:
 
 # No error from missing argument to `__init__`:
 reveal_type(ReturnsIntWithInit())  # revealed: int
+factory: Callable[..., ReturnsIntWithInit] = ReturnsIntWithInit  # error: [invalid-assignment]
 ```
 
 ### `__new__` returning a union type
