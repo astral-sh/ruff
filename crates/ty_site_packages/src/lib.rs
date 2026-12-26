@@ -664,29 +664,29 @@ impl PythonInterpreterLayout {
         })
     }
 
-    /// Return the relative path from `sys.prefix` to the directory containing the Python stdlib's
-    /// `.py` files if the interpreter layout is known.
-    fn relative_stdlib_path(self) -> Option<String> {
+    /// Return the name of the directory under `lib` (or `lib64`) that contains the Python
+    /// stdlib's `.py` files if the interpreter layout is known.
+    fn stdlib_directory_name(self) -> Option<String> {
         let version = self.version?;
 
         match self.implementation {
             PythonImplementation::CPython => {
                 let variant = self.variant.suffix();
-                Some(format!("lib/python{version}{variant}"))
+                Some(format!("python{version}{variant}"))
             }
-            PythonImplementation::GraalPy => Some(format!("lib/python{version}")),
-            PythonImplementation::PyPy => Some(format!("lib/pypy{version}")),
+            PythonImplementation::GraalPy => Some(format!("python{version}")),
+            PythonImplementation::PyPy => Some(format!("pypy{version}")),
             PythonImplementation::Unknown => None,
         }
     }
 
-    fn free_threaded_stdlib_fallback_path(self) -> Option<String> {
+    fn free_threaded_stdlib_fallback_name(self) -> Option<String> {
         let version = self.version?;
 
         (self.implementation.is_cpython()
             && self.variant.is_unknown()
             && version.free_threaded_build_available())
-        .then(|| format!("lib/python{version}t"))
+        .then(|| format!("python{version}t"))
     }
 }
 
@@ -1810,6 +1810,26 @@ fn site_packages_directories_from_sys_prefix(
     }
 }
 
+/// Return `lib/<name>` under `sys.prefix`, or `lib64/<name>` if only that one holds the stdlib.
+///
+/// Distributions that set `sys.platlibdir` to `lib64` (Fedora, openSUSE) install the stdlib in
+/// `lib64/pythonX.Y` while `lib/pythonX.Y` can still exist with only `site-packages` in it.
+/// `os.py` is the landmark CPython itself uses to recognise the stdlib directory.
+fn stdlib_directory_in_lib_dirs(
+    sys_prefix_path: &SysPrefixPath,
+    name: &str,
+    system: &dyn System,
+) -> Option<SystemPathBuf> {
+    let lib = sys_prefix_path.join(UnixLibDir::Lib).join(name);
+    let lib64 = sys_prefix_path.join(UnixLibDir::Lib64).join(name);
+
+    if system.is_file(&lib64.join("os.py")) && !system.is_file(&lib.join("os.py")) {
+        return Some(lib64);
+    }
+
+    system.is_directory(&lib).then_some(lib)
+}
+
 /// Attempt to retrieve the real stdlib directory
 /// associated with a given Python installation.
 ///
@@ -1834,18 +1854,18 @@ fn real_stdlib_directory_from_sys_prefix(
 
     // If we were able to figure out what Python version this installation is,
     // we should be able to avoid iterating through all items in the `lib/` directory:
-    if let Some(expected_relative_path) = layout.relative_stdlib_path() {
-        let expected_absolute_path = sys_prefix_path.join(expected_relative_path);
-        if system.is_directory(&expected_absolute_path) {
-            return Ok(expected_absolute_path);
+    if let Some(expected_name) = layout.stdlib_directory_name() {
+        if let Some(stdlib) = stdlib_directory_in_lib_dirs(sys_prefix_path, &expected_name, system)
+        {
+            return Ok(stdlib);
         }
 
         // CPython free-threaded (3.13+) variant: pythonXYt
-        if let Some(alternative_relative_path) = layout.free_threaded_stdlib_fallback_path() {
-            let alternative_path = sys_prefix_path.join(alternative_relative_path);
-            if system.is_directory(&alternative_path) {
-                return Ok(alternative_path);
-            }
+        if let Some(alternative_name) = layout.free_threaded_stdlib_fallback_name()
+            && let Some(stdlib) =
+                stdlib_directory_in_lib_dirs(sys_prefix_path, &alternative_name, system)
+        {
+            return Ok(stdlib);
         }
     }
 
@@ -1858,7 +1878,6 @@ fn real_stdlib_directory_from_sys_prefix(
     // the `--python-version` the user has passed, as they might be running Python 3.12 locally
     // even if they've requested that we type check their code "as if" they're running 3.8.
     for entry_result in system
-        // must be `lib`, not `lib64`, for the stdlib
         .read_directory(&sys_prefix_path.join(UnixLibDir::Lib))
         .map_err(|io_err| {
             StdlibDiscoveryError::CouldNotReadLibDirectory(
@@ -1886,7 +1905,7 @@ fn real_stdlib_directory_from_sys_prefix(
             continue;
         }
 
-        return Ok(path);
+        return Ok(stdlib_directory_in_lib_dirs(sys_prefix_path, name, system).unwrap_or(path));
     }
     Err(StdlibDiscoveryError::NoStdlibFound(
         sys_prefix_path.to_owned(),
@@ -4052,6 +4071,57 @@ mod tests {
             assert_eq!(
                 environment.real_stdlib_path(&system).unwrap(),
                 sys_prefix.join(stdlib)
+            );
+        }
+    }
+
+    /// Regression test for <https://github.com/astral-sh/ty/issues/5095>.
+    #[cfg(not(windows))]
+    #[test]
+    fn finds_stdlib_in_lib64() {
+        let system = TestSystem::default();
+        let memory_fs = system.memory_file_system();
+
+        // Fedora: `sys.platlibdir` is `lib64`, and `lib/python3.14` only holds pure-Python
+        // site-packages.
+        let fedora = SystemPathBuf::from("/fedora");
+        memory_fs
+            .write_file_all(fedora.join("bin/python3.14"), "")
+            .unwrap();
+        memory_fs
+            .create_directory_all(fedora.join("lib/python3.14/site-packages"))
+            .unwrap();
+        memory_fs
+            .write_file_all(fedora.join("lib64/python3.14/os.py"), "")
+            .unwrap();
+
+        // Both directories look like a stdlib: `lib` wins, as before.
+        let both = SystemPathBuf::from("/both");
+        memory_fs
+            .write_file_all(both.join("bin/python3.14"), "")
+            .unwrap();
+        memory_fs
+            .create_directory_all(both.join("lib/python3.14/site-packages"))
+            .unwrap();
+        for lib_dir in ["lib", "lib64"] {
+            memory_fs
+                .write_file_all(both.join(lib_dir).join("python3.14/os.py"), "")
+                .unwrap();
+        }
+
+        for (sys_prefix, expected_stdlib) in
+            [(&fedora, "lib64/python3.14"), (&both, "lib/python3.14")]
+        {
+            let environment = PythonEnvironment::new(
+                sys_prefix.join("bin/python3.14"),
+                SysPrefixPathOrigin::PythonCliFlag,
+                &system,
+            )
+            .unwrap();
+
+            assert_eq!(
+                environment.real_stdlib_path(&system).unwrap(),
+                sys_prefix.join(expected_stdlib)
             );
         }
     }
