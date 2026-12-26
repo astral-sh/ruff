@@ -1532,7 +1532,8 @@ reveal_type(ManyAliases.alias3.value)  # revealed: Literal["real_member"]
 reveal_type(ManyAliases.alias3.name)  # revealed: Literal["real_member"]
 ```
 
-`auto()` still uses the preceding concrete value even when `1` and `True` compare equal:
+`auto()` still uses the preceding concrete value even when `1` and `True` compare equal and `B`
+becomes an alias of `A`:
 
 ```py
 from enum import Enum, auto
@@ -1543,10 +1544,46 @@ class IntThenTrue(Enum):
     B = True
     C = auto()
 
-# revealed: tuple[Literal["A"], Literal["B"], Literal["C"]]
+# revealed: tuple[Literal["A"], Literal["C"]]
 reveal_type(enum_members(IntThenTrue))
 
+reveal_type(IntThenTrue.B)  # revealed: Literal[IntThenTrue.A]
 reveal_type(IntThenTrue.C.value)  # revealed: Literal[2]
+```
+
+Equal `int` and `bool` values (`1` and `True`, `0` and `False`) and repeated built-in singletons
+such as `None` or `...` also create aliases, preserving the canonical member's `.value`:
+
+```py
+from enum import Enum
+from ty_extensions._internal import enum_members
+
+class State(Enum):
+    ACTIVE = 1
+    YES = True
+    INACTIVE = False
+    NO = 0
+    UNKNOWN = None
+    MISSING = None
+    UNSET = ...
+    OMITTED = ...
+
+# revealed: tuple[Literal["ACTIVE"], Literal["INACTIVE"], Literal["UNKNOWN"], Literal["UNSET"]]
+reveal_type(enum_members(State))
+
+reveal_type(State.YES)  # revealed: Literal[State.ACTIVE]
+reveal_type(State.YES.name)  # revealed: Literal["ACTIVE"]
+reveal_type(State.YES.value)  # revealed: Literal[1]
+
+reveal_type(State.NO)  # revealed: Literal[State.INACTIVE]
+reveal_type(State.NO.name)  # revealed: Literal["INACTIVE"]
+reveal_type(State.NO.value)  # revealed: Literal[False]
+
+reveal_type(State.MISSING)  # revealed: Literal[State.UNKNOWN]
+reveal_type(State.MISSING.name)  # revealed: Literal["UNKNOWN"]
+reveal_type(State.MISSING.value)  # revealed: None
+
+reveal_type(State.OMITTED)  # revealed: Literal[State.UNSET]
 ```
 
 Functional enums also detect duplicate-value aliases in both dict and list-of-tuples forms:
@@ -1571,6 +1608,13 @@ reveal_type(enum_members(PairsAlias))
 
 reveal_type(PairsAlias.A)  # revealed: PairsAlias
 reveal_type(PairsAlias.B)  # revealed: PairsAlias
+
+FunctionalState = Enum("FunctionalState", [("ACTIVE", 1), ("YES", True), ("UNKNOWN", None), ("MISSING", None)])
+
+# revealed: tuple[Literal["ACTIVE"], Literal["UNKNOWN"]]
+reveal_type(enum_members(FunctionalState))
+reveal_type(FunctionalState.YES)  # revealed: Literal[FunctionalState.ACTIVE]
+reveal_type(FunctionalState.MISSING)  # revealed: Literal[FunctionalState.UNKNOWN]
 ```
 
 ### Conditional aliases
