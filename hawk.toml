@@ -260,6 +260,22 @@ kind = "inherent_method"
 level = "expect"
 reason = "third-party library users read the type arguments of a specialization"
 
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Type::<'db>::as_int_literal"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users read the value of an inferred integer literal"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Type::<'db>::as_string_literal"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users inspect an inferred string literal"
+
 # Keep APIs referenced by public documentation or paired with sibling APIs.
 
 [[override]]

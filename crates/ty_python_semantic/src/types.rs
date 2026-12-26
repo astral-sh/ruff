@@ -131,8 +131,9 @@ pub(crate) use class::{ClassLiteral, ClassType, GenericAlias, StaticClassLiteral
 pub use class::{KnownClass, MethodDecorator, SlotDescriptorType};
 use instance::Protocol;
 pub use instance::{NominalInstanceType, ProtocolInstanceType};
+pub use literal::StringLiteralType;
 pub(crate) use literal::{
-    BytesLiteralType, EnumLiteralType, LiteralValueType, LiteralValueTypeKind, StringLiteralType,
+    BytesLiteralType, EnumLiteralType, LiteralValueType, LiteralValueTypeKind,
 };
 pub use special_form::SpecialFormType;
 use ty_python_core::definition::{Definition, DefinitionKind};
@@ -3552,7 +3553,10 @@ impl<'db> Type<'db> {
         matches!(self, Type::FunctionLiteral(..))
     }
 
-    fn as_string_literal(self) -> Option<StringLiteralType<'db>> {
+    /// Returns the concrete string literal, without resolving type aliases.
+    ///
+    /// Returns `None` for `LiteralString` and other non-literal string types.
+    pub fn as_string_literal(self) -> Option<StringLiteralType<'db>> {
         match self {
             Type::LiteralValue(literal) => literal.as_string(),
             _ => None,
@@ -3569,7 +3573,10 @@ impl<'db> Type<'db> {
             .is_some_and(LiteralValueType::is_int)
     }
 
-    fn as_int_literal(self) -> Option<i64> {
+    /// Returns the integer literal's value, without resolving type aliases.
+    ///
+    /// Boolean literals are not treated as integer literals.
+    pub fn as_int_literal(self) -> Option<i64> {
         match self {
             Type::LiteralValue(literal) => literal.as_int(),
             _ => None,
