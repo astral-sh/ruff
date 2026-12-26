@@ -231,16 +231,21 @@ impl<'src> Lexer<'src> {
         let mut indentation = Indentation::root();
 
         loop {
-            match self.cursor.first() {
-                ' ' => {
-                    self.cursor.bump();
-                    indentation = indentation.add_space();
+            match self.cursor.first_byte() {
+                Some(b' ') => {
+                    // Unlike tabs, each space advances both indentation counters by one.
+                    let before = self.cursor.text_len();
+                    while self.cursor.first_byte() == Some(b' ') {
+                        self.cursor.bump();
+                    }
+                    let spaces = before - self.cursor.text_len();
+                    indentation = indentation.add_spaces(spaces.to_u32());
                 }
-                '\t' => {
+                Some(b'\t') => {
                     self.cursor.bump();
                     indentation = indentation.add_tab();
                 }
-                '\\' => {
+                Some(b'\\') => {
                     self.cursor.bump();
                     if self.cursor.eat_char('\r') {
                         self.cursor.eat_char('\n');
@@ -287,7 +292,7 @@ impl<'src> Lexer<'src> {
                     }
                 }
                 // Form feed
-                '\x0C' => {
+                Some(b'\x0C') => {
                     self.cursor.bump();
                     indentation = Indentation::root();
                 }
@@ -352,21 +357,13 @@ impl<'src> Lexer<'src> {
     }
 
     fn skip_whitespace(&mut self) -> Result<(), LexicalError> {
-        let whitespace_start = if matches!(self.cursor.first(), ' ' | '\t' | '\\' | '\x0C') {
-            self.offset()
-        } else {
-            return Ok(());
-        };
-
+        let whitespace_start = self.offset();
         loop {
-            match self.cursor.first() {
-                ' ' => {
+            match self.cursor.first_byte() {
+                Some(b' ' | b'\t' | b'\x0C') => {
                     self.cursor.bump();
                 }
-                '\t' => {
-                    self.cursor.bump();
-                }
-                '\\' => {
+                Some(b'\\') => {
                     self.cursor.bump();
                     if self.cursor.eat_char('\r') {
                         self.cursor.eat_char('\n');
@@ -382,10 +379,6 @@ impl<'src> Lexer<'src> {
                             TextRange::new(whitespace_start, self.offset()),
                         ));
                     }
-                }
-                // Form feed
-                '\x0C' => {
-                    self.cursor.bump();
                 }
                 _ => break,
             }
