@@ -2,7 +2,7 @@ use std::slice::Iter;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::Locator;
 use crate::checkers::ast::LintContext;
@@ -40,8 +40,33 @@ impl AlwaysFixableViolation for ExtraneousParentheses {
     }
 }
 
+/// Returns the start of the parenthesis that opens a class definition's arguments, given the tokens
+/// that follow the `class` keyword.
+fn class_arguments_start(mut tokens: Iter<'_, Token>) -> Option<TextSize> {
+    // Skip the class name.
+    tokens.next()?;
+
+    // Skip the type parameters, which can contain parentheses.
+    let mut depth = 0u32;
+    for token in tokens {
+        match token.kind() {
+            TokenKind::Lpar if depth == 0 => return Some(token.start()),
+            TokenKind::Lpar | TokenKind::Lbrace | TokenKind::Lsqb => depth += 1,
+            TokenKind::Rpar | TokenKind::Rbrace | TokenKind::Rsqb => {
+                depth = depth.saturating_sub(1);
+            }
+            _ if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
 // See: https://github.com/asottile/pyupgrade/blob/97ed6fb3cf2e650d4f762ba231c3f04c41797710/pyupgrade/_main.py#L148
-fn match_extraneous_parentheses(tokens: &mut Iter<'_, Token>) -> Option<(TextRange, TextRange)> {
+fn match_extraneous_parentheses(
+    tokens: &mut Iter<'_, Token>,
+    in_class_arguments: bool,
+) -> Option<(TextRange, TextRange)> {
     // Store the location of the extraneous opening parenthesis.
     let start_range = loop {
         let token = tokens.next()?;
@@ -72,6 +97,8 @@ fn match_extraneous_parentheses(tokens: &mut Iter<'_, Token>) -> Option<(TextRan
         match token.kind() {
             // If we find a comma or a yield at depth 1 or 2, it's a tuple or coroutine.
             TokenKind::Comma | TokenKind::Yield if depth == 1 => return None,
+            // `class C((x for x in y))` is valid, but `class C(x for x in y)` is a syntax error.
+            TokenKind::For if depth == 1 && in_class_arguments => return None,
             TokenKind::Lpar | TokenKind::Lbrace | TokenKind::Lsqb => {
                 depth = depth.saturating_add(1);
             }
@@ -119,12 +146,21 @@ fn match_extraneous_parentheses(tokens: &mut Iter<'_, Token>) -> Option<(TextRan
 /// UP034
 pub(crate) fn extraneous_parentheses(context: &LintContext, tokens: &Tokens, locator: &Locator) {
     let mut token_iter = tokens.iter();
+    let mut class_arguments = None;
     while let Some(token) = token_iter.next() {
-        if !matches!(token.kind(), TokenKind::Lpar) {
-            continue;
+        match token.kind() {
+            TokenKind::Class => {
+                class_arguments = class_arguments_start(token_iter.clone());
+                continue;
+            }
+            TokenKind::Lpar => {}
+            _ => continue,
         }
 
-        let Some((start_range, end_range)) = match_extraneous_parentheses(&mut token_iter) else {
+        let in_class_arguments = class_arguments == Some(token.start());
+        let Some((start_range, end_range)) =
+            match_extraneous_parentheses(&mut token_iter, in_class_arguments)
+        else {
             continue;
         };
 
