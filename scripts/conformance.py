@@ -869,7 +869,7 @@ def diff_format(
             return f"{down}{bad}"
         case (False, False):
             return f"{down}{good}"
-        case _:
+        case _:  # ty: ignore[unreachable-case]
             assert_never((greater_is_better, increased))
 
 

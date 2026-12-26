@@ -238,6 +238,11 @@ pub(crate) struct PatternSuccessTypes<'db> {
 }
 
 impl<'db> PatternSuccessTypes<'db> {
+    /// Return whether the complete pattern cannot match its subject.
+    pub(crate) fn has_no_matches(&self) -> bool {
+        self.missing_binding_ty.is_never()
+    }
+
     /// Return the inferred binding type.
     ///
     /// A missing entry is `Never` when the whole pattern cannot match. Otherwise, it is `Unknown`

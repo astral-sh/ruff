@@ -2863,39 +2863,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.current_statements.last_mut()
     }
 
-    /// Return whether a pattern contains any capture that changes the current flow state.
-    fn pattern_has_bindings(pattern: &ast::Pattern) -> bool {
-        match pattern {
-            ast::Pattern::MatchValue(_) | ast::Pattern::MatchSingleton(_) => false,
-            ast::Pattern::MatchSequence(ast::PatternMatchSequence { patterns, .. })
-            | ast::Pattern::MatchOr(ast::PatternMatchOr { patterns, .. }) => {
-                patterns.iter().any(Self::pattern_has_bindings)
-            }
-            // A trailing `**name` binds even if none of the nested patterns do.
-            ast::Pattern::MatchMapping(pattern) => {
-                pattern.items.iter().rev().any(|item| match item {
-                    ast::MappingPatternItem::KeyPatternPair { pattern, .. } => {
-                        Self::pattern_has_bindings(pattern)
-                    }
-                    ast::MappingPatternItem::Rest(_) => true,
-                })
-            }
-            ast::Pattern::MatchClass(pattern) => pattern
-                .arguments
-                .items
-                .iter()
-                .any(|item| Self::pattern_has_bindings(item.pattern())),
-            ast::Pattern::MatchStar(pattern) => pattern.name.is_some(),
-            ast::Pattern::MatchAs(pattern) => {
-                pattern.name.is_some()
-                    || pattern
-                        .pattern
-                        .as_deref()
-                        .is_some_and(Self::pattern_has_bindings)
-            }
-        }
-    }
-
     /// Returns whether matching a pattern can invoke Python user code.
     fn pattern_can_raise(pattern: &ast::Pattern) -> bool {
         match pattern {
@@ -5827,7 +5794,7 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
             && let Some((last, alternatives)) = patterns.split_last()
             && (
                 // Capture-free alternatives do not affect bindings and need no flow merge.
-                patterns.iter().any(Self::pattern_has_bindings)
+                patterns.iter().any(ast::Pattern::has_bindings)
             )
         {
             // Start each alternative without earlier captures so repeated names do not shadow one
@@ -6241,7 +6208,7 @@ impl<'db> MatchPredicateBuilder<'db> {
         case: &ast::MatchCase,
     ) -> PatternPredicate<'db> {
         let previous = self.last();
-        if SemanticIndexBuilder::pattern_has_bindings(&case.pattern) {
+        if case.pattern.has_bindings() {
             self.binding_span = 0;
         }
         self.binding_span += 1;

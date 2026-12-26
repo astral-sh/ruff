@@ -127,7 +127,7 @@ python-version = "3.10"
 ```py
 match 2:
     # error: [invalid-syntax] "mapping pattern checks duplicate key `"x"`"
-    case {"x": 1, "x": 2}:
+    case {"x": 1, "x": 2}:  # error: [unreachable-case]
         pass
 ```
 
@@ -390,14 +390,14 @@ match value:
     # error: [invalid-syntax] "wildcard makes remaining patterns unreachable"
     case _:  # Irrefutable wildcard pattern
         pass
-    case 5:
+    case 5:  # error: [unreachable-case]
         pass
 
 match value:
     # error: [invalid-syntax] "name capture `variable` makes remaining patterns unreachable"
     case variable:  # Irrefutable capture pattern
         pass
-    case 10:
+    case 10:  # error: [unreachable-case]
         pass
 ```
 

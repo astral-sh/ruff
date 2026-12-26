@@ -1182,7 +1182,7 @@ x = 1
 match "a":
     case "a":
         x = 2
-    case "b":
+    case "b":  # error: [unreachable-case]
         x = 3
 
 reveal_type(x)  # revealed: Literal[2]
@@ -1196,9 +1196,9 @@ x = 1
 match "a":
     case "a":
         x = 2
-    case "b":
+    case "b":  # error: [unreachable-case]
         x = 3
-    case _:
+    case _:  # error: [unreachable-case]
         pass
 
 reveal_type(x)  # revealed: Literal[2]
@@ -1217,7 +1217,7 @@ x = 1
 match "a":
     case "a" if flag():
         x = 2
-    case "b":
+    case "b":  # error: [unreachable-case]
         x = 3
     case _:
         pass
@@ -1231,9 +1231,9 @@ reveal_type(x)  # revealed: Literal[1, 2]
 x = 1
 
 match "something else":
-    case "a":
+    case "a":  # error: [unreachable-case]
         x = 2
-    case "b":
+    case "b":  # error: [unreachable-case]
         x = 3
 
 reveal_type(x)  # revealed: Literal[1]
@@ -1245,9 +1245,9 @@ reveal_type(x)  # revealed: Literal[1]
 x = 1
 
 match "something else":
-    case "a":
+    case "a":  # error: [unreachable-case]
         x = 2
-    case "b":
+    case "b":  # error: [unreachable-case]
         x = 3
     case _:
         pass
@@ -1268,7 +1268,7 @@ x = 1
 match "something else":
     case "a" if flag():
         x = 2
-    case "b":
+    case "b":  # error: [unreachable-case]
         x = 3
     case _:
         pass
@@ -1303,13 +1303,13 @@ python-version = "3.10"
 import sys
 
 match sys.platform:
-    case "linux":
+    case "linux":  # error: [unreachable-case]
         linux = True
     case "darwin":
         darwin = True
-    case "win32":
+    case "win32":  # error: [unreachable-case]
         win32 = True
-    case _:
+    case _:  # error: [unreachable-case]
         other = True
 
 # error: [unresolved-reference]
@@ -1338,11 +1338,11 @@ import sys
 minor = "too old"
 
 match sys.version_info.minor:
-    case 12:
+    case 12:  # error: [unreachable-case]
         minor = 12
     case 13:
         minor = 13
-    case _:
+    case _:  # error: [unreachable-case]
         pass
 
 reveal_type(minor)  # revealed: Literal[13]

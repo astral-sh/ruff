@@ -33,7 +33,7 @@ for _ in items:
     match (x for _ in items):
         case C.x as x:
             pass
-        case C():
+        case C():  # error: [unreachable-case]
             x = 0
 ```
 
@@ -86,7 +86,7 @@ for _ in items:
     match (value for _ in items):
         case Matcher.value as value:
             pass
-        case Matcher():
+        case Matcher():  # error: [unreachable-case]
             value = 0
 ```
 
