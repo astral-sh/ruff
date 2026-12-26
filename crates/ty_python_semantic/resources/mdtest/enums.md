@@ -2888,6 +2888,22 @@ class Group(Enum):
 reveal_type(Group.ALL.value)  # revealed: list[Divergent]
 ```
 
+### Growing integer member values
+
+Each time we infer `COUNT`, adding one to its previous value gives us another possible integer. We
+widen the result to `int` so inference converges.
+
+```py
+from enum import Enum
+
+groups: list["Group"] = []
+
+class Group(Enum):
+    COUNT = groups[0].value + 1 if groups else 0
+
+reveal_type(Group.COUNT.value)  # revealed: int
+```
+
 ### Member values that depend on earlier members
 
 Each member can take another iteration to resolve. Once the chain reaches `A`, no `Divergent` should

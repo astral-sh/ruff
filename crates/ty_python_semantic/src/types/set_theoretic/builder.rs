@@ -551,12 +551,25 @@ fn normalize_enum_complement_unions<'db>(
     false
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LiteralKind<'db> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::types) enum LiteralKind<'db> {
     Int,
     String,
     Bytes,
-    Enum { enum_class: ClassLiteral<'db> },
+    Enum(ClassLiteral<'db>),
+}
+
+impl<'db> LiteralKind<'db> {
+    /// Return the group in which the union builder stores this literal, if any.
+    pub(in crate::types) fn of(db: &'db dyn Db, ty: Type<'db>) -> Option<Self> {
+        match ty.as_literal_value_kind()? {
+            LiteralValueTypeKind::Int(_) => Some(Self::Int),
+            LiteralValueTypeKind::String(_) => Some(Self::String),
+            LiteralValueTypeKind::Bytes(_) => Some(Self::Bytes),
+            LiteralValueTypeKind::Enum(member) => Some(Self::Enum(member.enum_class(db))),
+            LiteralValueTypeKind::Bool(_) | LiteralValueTypeKind::LiteralString => None,
+        }
+    }
 }
 
 impl<'db> Type<'db> {
@@ -625,15 +638,7 @@ impl<'db> Type<'db> {
             // A recursive type or an alias nested in an intersection can hide a protocol
             // or a literal of this kind.
             (ty, _) if ty.is_alias_like() => true,
-            (Type::LiteralValue(literal), _) => match (literal.kind(), kind) {
-                (LiteralValueTypeKind::String(_), LiteralKind::String) => true,
-                (LiteralValueTypeKind::Bytes(_), LiteralKind::Bytes) => true,
-                (LiteralValueTypeKind::Int(_), LiteralKind::Int) => true,
-                (LiteralValueTypeKind::Enum(enum_literal), LiteralKind::Enum { enum_class }) => {
-                    enum_literal.enum_class(db) == enum_class
-                }
-                _ => false,
-            },
+            (Type::LiteralValue(_), _) => LiteralKind::of(db, self) == Some(kind),
             (Type::Intersection(intersection), _) => {
                 intersection
                     .positive(db)
@@ -648,7 +653,7 @@ impl<'db> Type<'db> {
                 .elements(db)
                 .iter()
                 .any(|ty| ty.splits_literals(db, kind)),
-            (Type::EnumComplement(complement), LiteralKind::Enum { enum_class }) => {
+            (Type::EnumComplement(complement), LiteralKind::Enum(enum_class)) => {
                 complement.enum_class(db) == enum_class
             }
             _ => false,
@@ -674,12 +679,19 @@ enum UnionElement<'db> {
 
 impl<'db> UnionElement<'db> {
     fn type_count(&self) -> usize {
+        self.literal_group().map_or(1, |(_, count)| count)
+    }
+
+    fn literal_group(&self) -> Option<(LiteralKind<'db>, usize)> {
         match self {
-            UnionElement::Type(_) => 1,
-            UnionElement::IntLiterals(literals) => literals.len(),
-            UnionElement::StringLiterals(literals) => literals.len(),
-            UnionElement::BytesLiterals(literals) => literals.len(),
-            UnionElement::EnumLiterals { literals, .. } => literals.len(),
+            Self::Type(_) => None,
+            Self::IntLiterals(values) => Some((LiteralKind::Int, values.len())),
+            Self::StringLiterals(values) => Some((LiteralKind::String, values.len())),
+            Self::BytesLiterals(values) => Some((LiteralKind::Bytes, values.len())),
+            Self::EnumLiterals {
+                enum_class,
+                literals,
+            } => Some((LiteralKind::Enum(*enum_class), literals.len())),
         }
     }
 
@@ -739,9 +751,7 @@ impl<'db> UnionElement<'db> {
                 db,
                 env,
                 other_type,
-                LiteralKind::Enum {
-                    enum_class: *enum_class,
-                },
+                LiteralKind::Enum(*enum_class),
                 literals,
             ),
             UnionElement::Type(_) => unreachable!("ordinary types are handled before reduction"),
@@ -756,7 +766,7 @@ impl<'db> UnionElement<'db> {
         kind: LiteralKind<'db>,
         literals: &FxOrderMap<L, bool>,
     ) -> ReduceResult {
-        if !matches!(kind, LiteralKind::Enum { .. }) && other_type.is_class_object_for_literals() {
+        if !matches!(kind, LiteralKind::Enum(_)) && other_type.is_class_object_for_literals() {
             return ReduceResult::KeepIf(true);
         }
         let mut types = literals
@@ -864,8 +874,7 @@ impl UnionReductions {
     }
 }
 
-/// If the value ​​is defined recursively, widening is performed from fewer literal elements,
-/// resulting in faster convergence of the fixed-point iteration.
+/// Widen growing literal groups early so loops like `i += 1` converge quickly.
 const MAX_RECURSIVE_UNION_LITERALS: usize = 5;
 /// If the value ​​is defined non-recursively, the fixed-point iteration will converge in one go,
 /// so in principle we can have as many literal elements as we want.
@@ -1034,6 +1043,8 @@ pub(crate) struct UnionBuilder<'db> {
     /// This is enabled when joining types in a `cycle_recovery` function. Because recovery cannot
     /// introduce a new cycle, relation-based union simplifications are skipped in this mode.
     cycle_recovery: bool,
+    /// Defer early widening until we can compare literal groups across cycle iterations.
+    preserve_literals: bool,
     recursively_defined: RecursivelyDefined,
 }
 
@@ -1109,6 +1120,7 @@ impl<'db> UnionBuilder<'db> {
             checks: None,
             unpack_aliases: true,
             cycle_recovery: false,
+            preserve_literals: false,
             recursively_defined: RecursivelyDefined::No,
         }
     }
@@ -1128,6 +1140,66 @@ impl<'db> UnionBuilder<'db> {
         self
     }
 
+    /// Rebuild a union during cycle recovery without widening literals based on size alone.
+    /// The ordinary limit on large unions still applies.
+    pub(in crate::types) fn for_cycle_normalization(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Self {
+        Self {
+            preserve_literals: true,
+            ..Self::new(db, env).cycle_recovery(true)
+        }
+    }
+
+    /// Widen growing literal groups, optionally retaining the previous iteration's alternatives.
+    pub(in crate::types) fn cycle_result(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        previous: Type<'db>,
+        current: Type<'db>,
+        retain_previous: bool,
+    ) -> Type<'db> {
+        if previous == current {
+            return current;
+        }
+        // Even before we retain alternatives, `x = x + x` can square the number of
+        // string literals on every iteration. Skip rebuilding unions too small to widen.
+        if !retain_previous
+            && !current.as_union().is_some_and(|union| {
+                let elements = union.elements(db);
+                union.recursively_defined(db).is_yes()
+                    && elements.len() > MAX_RECURSIVE_UNION_LITERALS
+                    && elements.iter().any(|&ty| LiteralKind::of(db, ty).is_some())
+            })
+        {
+            return current;
+        }
+
+        // Start with the previous order. Reversing the operands can make union members
+        // change order on every iteration and prevent convergence.
+        let mut builder = Self::for_cycle_normalization(db, env).add(previous);
+        let previous_groups: SmallVec<[_; 2]> = builder.literal_groups().collect();
+        if !retain_previous {
+            if previous_groups.is_empty() {
+                return current;
+            }
+            builder = Self::for_cycle_normalization(db, env);
+        }
+        // Compare after adding the new values. For example, `Literal[1, 2]` and
+        // `Literal[2, 3]` have the same size but their union gains a member.
+        builder.add_in_place(current);
+        if builder.recursively_defined.is_yes() && !previous_groups.is_empty() {
+            builder.widen_literal_types(|kind, count| {
+                count > MAX_RECURSIVE_UNION_LITERALS
+                    && previous_groups
+                        .iter()
+                        .any(|&(old_kind, old_count)| old_kind == kind && old_count < count)
+            });
+        }
+        builder.build()
+    }
+
     /// Preserve recursion from both the source union and any transformed elements already added.
     pub(crate) fn or_recursively_defined(mut self, val: RecursivelyDefined) -> Self {
         self.recursively_defined = self.recursively_defined.or(val);
@@ -1138,9 +1210,13 @@ impl<'db> UnionBuilder<'db> {
         self.elements.is_empty()
     }
 
-    /// Whether adding a separately built union of up to `count` literals of this class
-    /// would leave the result unchanged.
-    pub(in crate::types) fn covers_literal_group(&self, class: KnownClass, count: usize) -> bool {
+    /// Whether the builder covers a separately built group of literals of this class.
+    /// Without a bound on non-recursive literals, require the class itself.
+    pub(in crate::types) fn covers_literal_group(
+        &self,
+        class: KnownClass,
+        non_recursive_len: Option<usize>,
+    ) -> bool {
         match self.elements.as_slice() {
             [UnionElement::Type(Type::NominalInstance(instance))] => {
                 instance.has_known_class(self.db, class)
@@ -1148,7 +1224,8 @@ impl<'db> UnionBuilder<'db> {
             // A long concatenation can produce `LiteralString`. It covers all string literals,
             // but a large enough group can widen to plain `str` before we add it here.
             [UnionElement::Type(ty)] if *ty == Type::literal_string() => {
-                class == KnownClass::Str && count <= self.literal_limit()
+                class == KnownClass::Str
+                    && non_recursive_len.is_some_and(|len| len <= self.literal_limit())
             }
             _ => false,
         }
@@ -1161,29 +1238,24 @@ impl<'db> UnionBuilder<'db> {
         self.elements.push(UnionElement::Type(Type::object()));
     }
 
-    fn widen_literal_types(&mut self, seen_aliases: &mut Vec<Type<'db>>) {
+    fn literal_groups(&self) -> impl Iterator<Item = (LiteralKind<'db>, usize)> {
+        self.elements.iter().filter_map(UnionElement::literal_group)
+    }
+
+    fn widen_literal_types(&mut self, should_widen: impl Fn(LiteralKind<'db>, usize) -> bool) {
         let db = self.db;
-        let mut replace_with = vec![];
-        for elem in &self.elements {
-            match elem {
-                UnionElement::IntLiterals(_) => {
-                    replace_with.push(KnownClass::Int.to_instance(db, &self.env));
-                }
-                UnionElement::StringLiterals(_) => {
-                    replace_with.push(KnownClass::Str.to_instance(db, &self.env));
-                }
-                UnionElement::BytesLiterals(_) => {
-                    replace_with.push(KnownClass::Bytes.to_instance(db, &self.env));
-                }
-                UnionElement::EnumLiterals { literals, .. } => {
-                    let (enum_literal, _) = literals.first().unwrap();
-                    replace_with.push(enum_literal.enum_class_instance(db, &self.env));
-                }
-                UnionElement::Type(_) => {}
-            }
-        }
-        for ty in replace_with {
-            self.add_in_place_impl(ty, seen_aliases);
+        let replacements: SmallVec<[_; 2]> = self
+            .literal_groups()
+            .filter(|&(kind, count)| should_widen(kind, count))
+            .map(|(kind, _)| match kind {
+                LiteralKind::Int => KnownClass::Int.to_instance(db, &self.env),
+                LiteralKind::String => KnownClass::Str.to_instance(db, &self.env),
+                LiteralKind::Bytes => KnownClass::Bytes.to_instance(db, &self.env),
+                LiteralKind::Enum(enum_class) => enum_class.to_non_generic_instance(db, &self.env),
+            })
+            .collect();
+        for ty in replacements {
+            self.add_in_place(ty);
         }
     }
 
@@ -1199,9 +1271,13 @@ impl<'db> UnionBuilder<'db> {
         self.add_in_place_impl(ty, &mut vec![]);
     }
 
+    fn should_widen_recursive_literals(&self) -> bool {
+        self.cycle_recovery && !self.preserve_literals && self.recursively_defined.is_yes()
+    }
+
     /// Maximum size of a literal group before it widens to its instance type.
     fn literal_limit(&self) -> usize {
-        if self.recursively_defined.is_yes() && self.cycle_recovery {
+        if self.should_widen_recursive_literals() {
             MAX_RECURSIVE_UNION_LITERALS
         } else {
             MAX_NON_RECURSIVE_UNION_LITERALS
@@ -1286,16 +1362,11 @@ impl<'db> UnionBuilder<'db> {
                         }
                     }
                 }
-                element => {
-                    if !matches!(
-                        (kind, element),
-                        (LiteralKind::String, UnionElement::StringLiterals(_))
-                            | (LiteralKind::Bytes, UnionElement::BytesLiterals(_))
-                            | (LiteralKind::Int, UnionElement::IntLiterals(_))
-                    ) {
-                        continue;
-                    }
-                    if element.type_count() >= self.literal_limit() {
+                element
+                    if let Some((group_kind, count)) = element.literal_group()
+                        && group_kind == kind =>
+                {
+                    if count >= self.literal_limit() {
                         self.add_in_place_impl(
                             literal.fallback_instance(db, &self.env),
                             seen_aliases,
@@ -1304,6 +1375,7 @@ impl<'db> UnionBuilder<'db> {
                     }
                     group = Some(index);
                 }
+                _ => {}
             }
         }
 
@@ -1427,17 +1499,11 @@ impl<'db> UnionBuilder<'db> {
                     self.add_in_place_impl(*element, seen_aliases);
                 }
                 self.recursively_defined = self.recursively_defined.or(recursive);
-                if self.cycle_recovery && self.recursively_defined.is_yes() {
-                    let literals = self.elements.iter().fold(0, |acc, elem| match elem {
-                        UnionElement::IntLiterals(literals) => acc + literals.len(),
-                        UnionElement::StringLiterals(literals) => acc + literals.len(),
-                        UnionElement::BytesLiterals(literals) => acc + literals.len(),
-                        UnionElement::EnumLiterals { literals, .. } => acc + literals.len(),
-                        UnionElement::Type(_) => acc,
-                    });
-                    if literals >= self.literal_limit() {
-                        self.widen_literal_types(seen_aliases);
-                    }
+                if self.should_widen_recursive_literals()
+                    && self.literal_groups().map(|(_, count)| count).sum::<usize>()
+                        >= MAX_RECURSIVE_UNION_LITERALS
+                {
+                    self.widen_literal_types(|_, _| true);
                 }
             }
             // Adding `Never` to a union is a no-op.
@@ -2104,10 +2170,11 @@ impl<'db> UnionBuilder<'db> {
             && normalize_covered_literal_exclusions(db, &self.env, &mut types, unpack_aliases))
             || normalize_enum_complement_unions(db, &self.env, &mut types)
         {
-            let builder = UnionBuilder::new(db, &self.env)
-                .unpack_aliases(unpack_aliases)
-                .cycle_recovery(cycle_recovery)
-                .or_recursively_defined(recursively_defined);
+            let builder = UnionBuilder {
+                elements: vec![],
+                checks: None,
+                ..self
+            };
             return types
                 .into_iter()
                 .fold(builder, UnionBuilder::add)
