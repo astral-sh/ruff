@@ -2,9 +2,9 @@ use std::borrow::Cow;
 use std::time::Instant;
 
 use lsp_types::{
-    Command, CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionList,
-    CompletionParams, CompletionRequest, CompletionResponse, Documentation, InsertTextFormat,
-    TextEdit, Uri,
+    Command, CompletionItem, CompletionItemKind, CompletionItemLabelDetails,
+    CompletionItemTextEdit, CompletionList, CompletionParams, CompletionRequest,
+    CompletionResponse, Documentation, InsertTextFormat, TextEdit, Uri,
 };
 use ruff_source_file::OneIndexed;
 use ruff_text_size::Ranged;
@@ -95,6 +95,19 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
                     })
                 });
 
+                // A plain `TextEdit`, even for clients that support
+                // `InsertReplaceEdit`: VS Code's default `insert` mode would
+                // apply only the insert range, turning `m<CURSOR>in` into `maxin`.
+                let text_edit = comp.replace_range.and_then(|replace_range| {
+                    let range = replace_range
+                        .to_lsp_range(db, file, snapshot.encoding())?
+                        .local_range();
+                    Some(CompletionItemTextEdit::TextEdit(TextEdit {
+                        range,
+                        new_text: comp.insert.as_deref().unwrap_or(comp.label()).to_string(),
+                    }))
+                });
+
                 let label = comp.label().to_string();
                 let import_suffix = comp
                     .module_name
@@ -133,7 +146,10 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
 
                     Documentation::MarkupContent(lsp_types::MarkupContent { kind, value })
                 });
-                let insert_text = comp.insert.map(String::from);
+                let insert_text = comp
+                    .insert
+                    .filter(|_| text_edit.is_none())
+                    .map(String::from);
                 let insert_text_format = match comp.insert_text_format {
                     CompletionInsertTextFormat::PlainText => None,
                     CompletionInsertTextFormat::Snippet => Some(InsertTextFormat::Snippet),
@@ -147,6 +163,7 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
                     label_details,
                     insert_text,
                     insert_text_format,
+                    text_edit,
                     additional_text_edits: import_edit.map(|edit| vec![edit]),
                     documentation,
                     command: comp
