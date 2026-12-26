@@ -705,10 +705,10 @@ x1: tuple[list[Literal[1]]] = (singleton(1),)
 reveal_type(x1)  # revealed: tuple[list[Literal[1]]]
 
 x2: tuple[list[Literal[1]], ...] = (singleton(1),) * 3
-reveal_type(x2)  # revealed: tuple[list[Literal[1]], ...]
+reveal_type(x2)  # revealed: tuple[list[Literal[1]], list[Literal[1]], list[Literal[1]]]
 
-x3: tuple[list[Literal[1]], ...] = 3 * ((singleton(1),) + (singleton(1),))
-reveal_type(x3)  # revealed: tuple[list[Literal[1]], ...]
+x3: tuple[list[Literal[1]], ...] = 2 * ((singleton(1),) + (singleton(1),))
+reveal_type(x3)  # revealed: tuple[list[Literal[1]], list[Literal[1]], list[Literal[1]], list[Literal[1]]]
 ```
 
 Type context also reaches mutable elements inside a starred list literal. Preserving their positions
