@@ -1,7 +1,8 @@
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 
 use crate::session::Session;
-use crossbeam::channel::TrySendError;
+use crossbeam::channel::{Receiver, TrySendError};
 
 mod task;
 mod thread;
@@ -31,6 +32,21 @@ pub(crate) fn spawn_main_loop(
     )
 }
 
+/// Follow-up work requested by handlers on the main loop.
+#[derive(Default)]
+pub(crate) struct PendingTasks {
+    queue: VecDeque<fn(&mut Session) -> Option<Task>>,
+}
+
+impl PendingTasks {
+    /// Schedules a worker task once there is space for it. A function pointer
+    /// can't capture a database snapshot that would block a later edit.
+    /// Return `None` if the work is no longer needed at dispatch time.
+    pub(super) fn push(&mut self, build: fn(&mut Session) -> Option<Task>) {
+        self.queue.push_back(build);
+    }
+}
+
 pub(crate) struct Scheduler {
     fmt_pool: thread::Pool,
     background_pool: thread::Pool,
@@ -43,6 +59,29 @@ impl Scheduler {
             fmt_pool: thread::Pool::new(NonZeroUsize::try_from(FMT_THREADS).unwrap()),
             background_pool: thread::Pool::new(worker_threads),
         }
+    }
+
+    /// Dispatches pending tasks in order, returning a wakeup if the worker queue fills.
+    pub(super) fn dispatch_pending(
+        &mut self,
+        session: &mut Session,
+        client: &Client,
+    ) -> Result<Option<Receiver<()>>, TrySendError<()>> {
+        if session.is_shutdown_requested() {
+            return Ok(None);
+        }
+
+        while let Some(&build) = session.pending_tasks.queue.front() {
+            // Only the main loop submits work, so the slot stays free while we build the task.
+            if let Some(wakeup) = self.background_pool.capacity_wakeup() {
+                return Ok(Some(wakeup));
+            }
+            session.pending_tasks.queue.pop_front();
+            if let Some(task) = build(session) {
+                self.dispatch(task, session, client)?;
+            }
+        }
+        Ok(None)
     }
 
     /// Dispatches a `task` by either running it as a blocking function or
