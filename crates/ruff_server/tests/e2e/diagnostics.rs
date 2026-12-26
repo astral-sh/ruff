@@ -9,6 +9,46 @@ use ruff_python_trivia::textwrap::dedent;
 use crate::{TestServer, TestServerBuilder};
 
 #[test]
+fn text_document_close_clears_diagnostics() -> Result<()> {
+    text_document_close_clears_diagnostics_with_pull_diagnostics(true)
+}
+
+#[test]
+fn text_document_close_clears_diagnostics_without_pull_diagnostics() -> Result<()> {
+    text_document_close_clears_diagnostics_with_pull_diagnostics(false)
+}
+
+fn text_document_close_clears_diagnostics_with_pull_diagnostics(
+    pull_diagnostics: bool,
+) -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(".")?
+        .with_file("pyproject.toml", "[tool.ruff.lint]\nselect = [\"F401\"]\n")?
+        .enable_pull_diagnostics(pull_diagnostics)
+        .build();
+
+    server.open_text_document("test.py", "import os\n", 1);
+
+    if !pull_diagnostics {
+        let diagnostics = server.collect_publish_diagnostic_notifications(1);
+        assert_eq!(diagnostics[&server.file_uri("test.py")].len(), 1);
+    }
+
+    server.close_text_document("test.py");
+
+    let cleared = server.collect_publish_diagnostic_notifications(1);
+    assert!(
+        cleared
+            .get(&server.file_uri("test.py"))
+            .expect("closed document should receive a diagnostics notification")
+            .is_empty(),
+        "diagnostics should be cleared when a text document is closed"
+    );
+
+    Ok(())
+}
+
+#[test]
 fn invalid_script_configuration_blocks_edits() -> Result<()> {
     let mut server = TestServerBuilder::new()?
         .with_workspace(".")?

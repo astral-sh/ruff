@@ -3,18 +3,20 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use insta::assert_json_snapshot;
 use lsp_types::{
-    DidChangeNotebookDocumentNotification, DidOpenNotebookDocumentNotification,
+    DidChangeNotebookDocumentNotification, DidCloseNotebookDocumentNotification,
+    DidCloseTextDocumentNotification, DidOpenNotebookDocumentNotification,
     NotebookDocumentCellContentChanges, TextDocumentContentChangePartial, TextDocumentIdentifier,
 };
 use lsp_types::{
-    DidChangeNotebookDocumentParams, DidOpenNotebookDocumentParams, LspObject, NotebookDocument,
-    NotebookDocumentCellChanges, NotebookDocumentChangeEvent, Position, Range,
+    DidChangeNotebookDocumentParams, DidCloseNotebookDocumentParams, DidCloseTextDocumentParams,
+    DidOpenNotebookDocumentParams, LspObject, NotebookDocument, NotebookDocumentCellChanges,
+    NotebookDocumentChangeEvent, NotebookDocumentIdentifier, Position, Range,
     TextDocumentContentChangeEvent, TextDocumentItem, VersionedNotebookDocumentIdentifier,
     VersionedTextDocumentIdentifier,
 };
 use ruff_notebook::SourceValue;
 
-use crate::TestServerBuilder;
+use crate::{TestServer, TestServerBuilder};
 
 const NOTEBOOK_FIXTURE_PATH: &str = "resources/test/fixtures/tensorflow_test_notebook.ipynb";
 
@@ -100,6 +102,112 @@ fn pull_diagnostics_for_notebook_cells() -> Result<()> {
             "Pull diagnostics do not match published diagnostics for {uri}"
         );
     }
+
+    Ok(())
+}
+
+#[test]
+fn notebook_close_clears_cell_diagnostics() -> Result<()> {
+    notebook_close_clears_cell_diagnostics_with_pull_diagnostics(true)
+}
+
+#[test]
+fn notebook_close_clears_cell_diagnostics_without_pull_diagnostics() -> Result<()> {
+    notebook_close_clears_cell_diagnostics_with_pull_diagnostics(false)
+}
+
+fn notebook_close_clears_cell_diagnostics_with_pull_diagnostics(
+    pull_diagnostics: bool,
+) -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(".")?
+        .with_file("pyproject.toml", "[tool.ruff.lint]\nselect = [\"F401\"]\n")?
+        .enable_pull_diagnostics(pull_diagnostics)
+        .build();
+
+    let notebook_path = server.file_path("test.ipynb");
+    let cell_uris = [
+        make_cell_uri(&notebook_path, 0),
+        make_cell_uri(&notebook_path, 1),
+    ];
+    open_notebook(
+        &mut server,
+        "test.ipynb",
+        &cell_uris,
+        ["import os\n", "x = 1\n"],
+    );
+
+    let diagnostics = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert_eq!(diagnostics[&cell_uris[0]].len(), 1);
+    assert!(diagnostics[&cell_uris[1]].is_empty());
+
+    server.send_notification::<DidCloseNotebookDocumentNotification>(
+        DidCloseNotebookDocumentParams {
+            notebook_document: NotebookDocumentIdentifier {
+                uri: server.file_uri("test.ipynb"),
+            },
+            cell_text_documents: cell_uris
+                .iter()
+                .cloned()
+                .map(|uri| TextDocumentIdentifier { uri })
+                .collect(),
+        },
+    );
+
+    let cleared = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    for uri in &cell_uris {
+        assert!(
+            cleared
+                .get(uri)
+                .expect("closed notebook cell should receive a diagnostics notification")
+                .is_empty(),
+            "diagnostics for {uri} should be cleared when the notebook is closed"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn notebook_cell_close_clears_only_that_cell() -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(".")?
+        .with_file("pyproject.toml", "[tool.ruff.lint]\nselect = [\"F401\"]\n")?
+        .build();
+
+    let notebook_path = server.file_path("test.ipynb");
+    let cell_uris = [
+        make_cell_uri(&notebook_path, 0),
+        make_cell_uri(&notebook_path, 1),
+    ];
+    open_notebook(
+        &mut server,
+        "test.ipynb",
+        &cell_uris,
+        ["import os\n", "import sys\n"],
+    );
+
+    let diagnostics = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert_eq!(diagnostics[&cell_uris[0]].len(), 1);
+    assert_eq!(diagnostics[&cell_uris[1]].len(), 1);
+
+    server.send_notification::<DidCloseTextDocumentNotification>(DidCloseTextDocumentParams {
+        text_document: TextDocumentIdentifier {
+            uri: cell_uris[0].clone(),
+        },
+    });
+
+    let cleared = server.collect_publish_diagnostic_notifications(1);
+    assert!(
+        cleared
+            .get(&cell_uris[0])
+            .expect("closed cell should receive a diagnostics notification")
+            .is_empty()
+    );
+    assert!(
+        !cleared.contains_key(&cell_uris[1]),
+        "closing one cell must not clear diagnostics for the remaining cell"
+    );
 
     Ok(())
 }
@@ -437,6 +545,45 @@ fn create_lsp_notebook(
         },
         cell_text_documents,
     ))
+}
+
+fn open_notebook(
+    server: &mut TestServer,
+    path: &str,
+    cell_uris: &[lsp_types::Uri],
+    sources: impl IntoIterator<Item = &'static str>,
+) {
+    let cells = cell_uris
+        .iter()
+        .cloned()
+        .map(|uri| lsp_types::NotebookCell {
+            kind: lsp_types::NotebookCellKind::Code,
+            document: uri,
+            metadata: None,
+            execution_summary: None,
+        })
+        .collect();
+    let cell_text_documents = cell_uris
+        .iter()
+        .cloned()
+        .zip(sources)
+        .map(|(uri, source)| {
+            TextDocumentItem::new(uri, lsp_types::LanguageKind::Python, 0, source.to_string())
+        })
+        .collect();
+
+    server.send_notification::<DidOpenNotebookDocumentNotification>(
+        DidOpenNotebookDocumentParams {
+            notebook_document: NotebookDocument {
+                uri: server.file_uri(path),
+                notebook_type: "jupyter-notebook".to_string(),
+                version: 0,
+                metadata: None,
+                cells,
+            },
+            cell_text_documents,
+        },
+    );
 }
 
 fn make_cell_uri(path: &Path, index: usize) -> lsp_types::Uri {
