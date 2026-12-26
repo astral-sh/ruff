@@ -396,7 +396,7 @@ impl std::cmp::PartialOrd for IntLiteralType {
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct StringLiteralType<'db> {
     #[returns(deref)]
-    pub(crate) value: CompactString,
+    pub value: CompactString,
 }
 
 // The Salsa heap is tracked separately.
