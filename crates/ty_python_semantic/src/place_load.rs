@@ -620,34 +620,22 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
 
     fn decide_resolution_path(&mut self) -> PlaceLoadResolutionNode<'db> {
         let file_scope = self.context.scope;
-        let place_table = self.context.index.place_table(file_scope);
-
-        let mut symbol_is_local = false;
         let place_expr = self.place_expr;
         if let Some(symbol) = place_expr.as_symbol()
             && let Some(symbol_id) = self.context.local_symbol(symbol.name())
         {
-            let indexed_symbol = place_table.symbol(symbol_id);
-            symbol_is_local = indexed_symbol.is_local();
-
-            let class_body_global_fallback = self.context.is_class_body_scope() && symbol_is_local;
-            if self.context.skips_non_global_scopes(symbol_id) || class_body_global_fallback {
-                return PlaceLoadResolutionNode::ExplicitGlobalSource(
-                    if class_body_global_fallback {
-                        PlaceLoadSourceRole::ClassBodyGlobalFallback
-                    } else {
-                        PlaceLoadSourceRole::Ordinary
-                    },
-                );
+            if let Some(role) = self.context.global_fallback(symbol_id) {
+                return PlaceLoadResolutionNode::ExplicitGlobalSource(role);
             }
-        }
 
-        if symbol_is_local {
-            return if self.context.index.scope(file_scope).kind().is_module() {
-                PlaceLoadResolutionNode::ImplicitGlobalSource
-            } else {
-                PlaceLoadResolutionNode::Failure(PlaceLoadFailure::UnboundLocal)
-            };
+            let indexed_symbol = self.context.index.place_table(file_scope).symbol(symbol_id);
+            if indexed_symbol.is_local() {
+                return if file_scope.is_global() {
+                    PlaceLoadResolutionNode::ImplicitGlobalSource
+                } else {
+                    PlaceLoadResolutionNode::Failure(PlaceLoadFailure::UnboundLocal)
+                };
+            }
         }
 
         if let PlaceExprRef::Symbol(symbol) = place_expr
@@ -689,6 +677,26 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
             let place_expr = self.place_expr;
             let enclosing_place_id = enclosing_place_table.place_id(place_expr);
             let enclosing_place = enclosing_place_id.map(|id| enclosing_place_table.place(id));
+
+            // If this member's root name falls back to globals here but resolves to a
+            // different binding in the enclosing scope, that scope's member bindings and
+            // constraints may describe a different object. Stop the search so expression
+            // inference looks up the member on the global object's type.
+            if let Some(PlaceExprRef::Member(member)) = enclosing_place
+                && let Some(root) = self.context.local_symbol(member.root_name())
+                && self.context.global_fallback(root).is_some()
+                && let Some(enclosing_root) = enclosing_place_table.symbol_id(member.root_name())
+                && !self
+                    .context
+                    .index
+                    .symbol_resolves_to_global_scope(enclosing_root, enclosing_file_scope)
+            {
+                return (
+                    PlaceLoadResolutionNode::Failure(PlaceLoadFailure::NotFound),
+                    None,
+                );
+            }
+
             // A `global` declaration forwards the place to the module instead of making this
             // enclosing scope its owner. A possibly-unbound snapshot must still fall through.
             let forwards_to_global = is_lexically_visible
@@ -1362,8 +1370,17 @@ impl<'db> PlaceLoadResolutionContext<'db, '_> {
         )
     }
 
-    fn skips_non_global_scopes(self, symbol: ScopedSymbolId) -> bool {
-        !self.scope.is_global() && self.index.symbol_is_global_in_scope(symbol, self.scope)
+    /// Returns the module lookup's role if `symbol` would skip enclosing scopes and go
+    /// directly to globals when unbound in this scope.
+    fn global_fallback(self, symbol: ScopedSymbolId) -> Option<PlaceLoadSourceRole> {
+        let symbol = self.index.place_table(self.scope).symbol(symbol);
+        if self.is_class_body_scope() && symbol.is_local() {
+            Some(PlaceLoadSourceRole::ClassBodyGlobalFallback)
+        } else if !self.scope.is_global() && symbol.is_global() {
+            Some(PlaceLoadSourceRole::Ordinary)
+        } else {
+            None
+        }
     }
 
     fn dunder_class_cell_definition(self) -> Option<Definition<'db>> {
