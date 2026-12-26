@@ -49,6 +49,161 @@ help: Convert to f-string
   |
 ```
 
+## Dropping an argument with a side effect is an unsafe fix
+
+An f-string only evaluates the arguments it interpolates, so dropping one that has a side effect or
+can raise changes behavior.
+
+Here the walrus binding is only made by the dropped argument:
+
+```py
+"{1}".format(x := 1, x)  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:1:1
+  |
+1 | "{1}".format(x := 1, x)  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+  - "{1}".format(x := 1, x)  # snapshot: str-format
+1 + f"{x}"  # snapshot: str-format
+2 | "1".format(1 / 0)  # snapshot: str-format
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+A dropped argument that can raise:
+
+```py
+"1".format(1 / 0)  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | "1".format(1 / 0)  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+1 | "{1}".format(x := 1, x)  # snapshot: str-format
+  - "1".format(1 / 0)  # snapshot: str-format
+2 + "1"  # snapshot: str-format
+3 | "{a}".format(a=x, b=foo())  # snapshot: str-format
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+A dropped keyword argument with a side effect:
+
+```py
+"{a}".format(a=x, b=foo())  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:3:1
+  |
+3 | "{a}".format(a=x, b=foo())  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+2 | "1".format(1 / 0)  # snapshot: str-format
+  - "{a}".format(a=x, b=foo())  # snapshot: str-format
+3 + f"{x}"  # snapshot: str-format
+4 | "a".format(x)  # snapshot: str-format
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+A plain name has no side effect, so dropping it is still a safe fix:
+
+```py
+"a".format(x)  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | "a".format(x)  # snapshot: str-format
+  | ^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+3 | "{a}".format(a=x, b=foo())  # snapshot: str-format
+  - "a".format(x)  # snapshot: str-format
+4 + "a"  # snapshot: str-format
+  |
+```
+
+## An attribute or item access next to a side effect is an unsafe fix
+
+`str.format` evaluates every argument before it formats any field, but an f-string evaluates and
+formats one field at a time. When a field looks up an item or attribute and another argument has a
+side effect, the lookup can therefore observe a different state after the conversion.
+
+```py
+"{[x]} {}".format(d, len(d))  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:1:1
+  |
+1 | "{[x]} {}".format(d, len(d))  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+  - "{[x]} {}".format(d, len(d))  # snapshot: str-format
+1 + f"{d['x']} {len(d)}"  # snapshot: str-format
+2 | "{.real} {}".format(x, foo())  # snapshot: str-format
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+"{.real} {}".format(x, foo())  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | "{.real} {}".format(x, foo())  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+1 | "{[x]} {}".format(d, len(d))  # snapshot: str-format
+  - "{.real} {}".format(x, foo())  # snapshot: str-format
+2 + f"{x.real} {foo()}"  # snapshot: str-format
+3 | "{[x]} {}".format(d, y)  # snapshot: str-format
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+Without a side effect, the order is not observable and the fix stays safe:
+
+```py
+"{[x]} {}".format(d, y)  # snapshot: str-format
+```
+
+```snapshot
+error[UP032]: Use f-string instead of `format` call
+ --> src/mdtest_snippet.py:3:1
+  |
+3 | "{[x]} {}".format(d, y)  # snapshot: str-format
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+help: Convert to f-string
+  |
+2 | "{.real} {}".format(x, foo())  # snapshot: str-format
+  - "{[x]} {}".format(d, y)  # snapshot: str-format
+3 + f"{d['x']} {y}"  # snapshot: str-format
+  |
+```
+
 ## A leading empty literal is preserved
 
 An empty literal in an implicit string concatenation contributes nothing to the f-string, but
