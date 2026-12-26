@@ -1631,6 +1631,7 @@ impl<'db> UseDefMap<'db> {
             .unwrap_or_else(|| DeclarationSources {
                 map: self,
                 live: ALWAYS_UNDECLARED_DECLARATIONS.as_slice(),
+                initial_undeclared: None,
             })
             .declarations()
     }
@@ -1650,6 +1651,7 @@ impl<'db> UseDefMap<'db> {
         Some(DeclarationSources {
             map: self,
             live: &self.interned_declarations[id],
+            initial_undeclared: None,
         })
     }
 
@@ -1665,6 +1667,7 @@ impl<'db> UseDefMap<'db> {
         DeclarationSources {
             map: self,
             live: &self.interned_declarations[state.declarations_id()],
+            initial_undeclared: None,
         }
     }
 
@@ -1694,14 +1697,22 @@ impl<'db> UseDefMap<'db> {
     }
 
     pub fn reachable_declarations(&self, place: ScopedPlaceId) -> DeclarationsIterator<'_, 'db> {
+        self.reachable_declaration_sources(place).declarations()
+    }
+
+    /// Returns the declarations and imports reachable anywhere in this scope.
+    pub fn reachable_declaration_sources(
+        &self,
+        place: ScopedPlaceId,
+    ) -> DeclarationSources<'_, 'db> {
         let state = match place {
             ScopedPlaceId::Symbol(symbol) => &self.symbol_states[symbol],
             ScopedPlaceId::Member(member) => &self.extra().member_states[member],
         };
-        let declarations = &self.interned_declarations[state.reachable.declarations_id()];
-        DeclarationsIterator {
+        DeclarationSources {
+            map: self,
+            live: &self.interned_declarations[state.reachable.declarations_id()],
             initial_undeclared: Some(state.initial_reachability),
-            ..self.declarations_iterator(declarations, BoundnessAnalysis::AssumeBound)
         }
     }
 
@@ -1719,13 +1730,8 @@ impl<'db> UseDefMap<'db> {
         &self,
         place: ScopedPlaceId,
     ) -> ImportedFinalCandidatesIterator<'_, 'db> {
-        let place_state_id = match place {
-            ScopedPlaceId::Symbol(symbol) => self.symbol_states[symbol].reachable,
-            ScopedPlaceId::Member(member) => self.extra().member_states[member].reachable,
-        };
-        self.imported_final_candidates_iterator(
-            &self.interned_declarations[place_state_id.declarations_id()],
-        )
+        self.reachable_declaration_sources(place)
+            .imported_final_candidates()
     }
 
     pub fn all_end_of_scope_symbol_declarations<'map>(
@@ -1780,13 +1786,19 @@ impl<'db> UseDefMap<'db> {
     fn declarations_iterator<'map>(
         &'map self,
         declarations: &'map [LiveDeclaration],
-        boundness_analysis: BoundnessAnalysis,
+        initial_undeclared: Option<ScopedReachabilityConstraintId>,
     ) -> DeclarationsIterator<'map, 'db> {
         DeclarationsIterator {
             all_definitions: &self.all_definitions,
             constraint_tables: self.constraint_tables(),
-            boundness_analysis,
-            initial_undeclared: None,
+            // The history of all reachable declarations includes the initial undeclared
+            // entry even when a later declaration shadows it on every path.
+            boundness_analysis: if initial_undeclared.is_some() {
+                BoundnessAnalysis::AssumeBound
+            } else {
+                BoundnessAnalysis::BasedOnUnboundVisibility
+            },
+            initial_undeclared,
             inner: declarations.iter(),
         }
     }
@@ -1954,7 +1966,7 @@ impl<'map, 'db> NarrowingEvaluator<'map, 'db> {
     }
 }
 
-/// Declarations and imports live at the same point in control flow.
+/// Declarations and imports from the same control-flow history.
 ///
 /// An import can contribute a qualifier without declaring a type. Each iterator reads
 /// the same history independently, so consuming one never skips entries in the other.
@@ -1962,12 +1974,14 @@ impl<'map, 'db> NarrowingEvaluator<'map, 'db> {
 pub struct DeclarationSources<'map, 'db> {
     map: &'map UseDefMap<'db>,
     live: &'map [LiveDeclaration],
+    /// The initial undeclared entry is stored separately only for reachable declarations.
+    initial_undeclared: Option<ScopedReachabilityConstraintId>,
 }
 
 impl<'map, 'db> DeclarationSources<'map, 'db> {
     pub fn declarations(self) -> DeclarationsIterator<'map, 'db> {
         self.map
-            .declarations_iterator(self.live, BoundnessAnalysis::BasedOnUnboundVisibility)
+            .declarations_iterator(self.live, self.initial_undeclared)
     }
 
     pub fn imported_final_candidates(self) -> ImportedFinalCandidatesIterator<'map, 'db> {
