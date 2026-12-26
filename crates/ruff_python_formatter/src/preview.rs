@@ -36,3 +36,10 @@ pub(crate) const fn is_split_standalone_boolean_expressions_enabled(
 pub(crate) const fn is_hug_comparator_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Returns `true` if the
+/// [`keep_dict_keys_with_operators`](https://github.com/astral-sh/ruff/pull/TODO) preview
+/// style is enabled.
+pub(crate) const fn is_keep_dict_keys_with_operators_enabled(context: &PyFormatContext) -> bool {
+    context.is_preview()
+}
