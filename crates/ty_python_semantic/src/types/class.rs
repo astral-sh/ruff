@@ -777,6 +777,14 @@ impl<'db> ClassLiteral<'db> {
         MroIterator::new(db, self, None)
     }
 
+    /// Yields the class literals in method resolution order, skipping entries that don't
+    /// resolve to a class and discarding type arguments.
+    pub(crate) fn iter_mro_literals(self, db: &'db dyn Db) -> impl Iterator<Item = Self> {
+        self.iter_mro(db)
+            .filter_map(ClassBase::into_class)
+            .map(|class| class.class_literal(db))
+    }
+
     /// Return the properties shared by all instances of this class.
     pub(super) fn instance_flags(self, db: &'db dyn Db) -> ClassInstanceFlags {
         match self {
