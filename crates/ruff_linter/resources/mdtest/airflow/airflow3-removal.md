@@ -2648,7 +2648,8 @@ help: Use `NONE_FAILED_MIN_ONE_SUCCESS` instead
 
 ## Removed context entries
 
-Context-like dictionary accesses in an ordinary undecorated function are accepted.
+The Dag below passes this function to `PythonOperator`, so its keyword arguments include the task
+context.
 
 ```py
 from __future__ import annotations
@@ -2666,8 +2667,8 @@ from airflow.utils.context import get_current_context
 
 
 def access_invalid_key_in_context(**context):
-    print("access invalid key", context["conf"])
-    print("access invalid key", context.get("conf"))
+    print("access invalid key", context["conf"])  # error: [airflow3-removal]
+    print("access invalid key", context.get("conf"))  # error: [airflow3-removal]
 
 
 ```
@@ -3283,6 +3284,178 @@ error[AIR301]: `tomorrow_ds` is removed in Airflow 3.0
     |
 287 |     tomorrow_ds = context["tomorrow_ds"]
     |                           ^^^^^^^^^^^^^
+```
+
+## PythonOperator context keys
+
+A callable can be shared by several operators. Report each read once if any operator relies on
+Airflow to supply the key.
+
+```py
+from airflow.operators.python import PythonOperator as Operator
+
+def run(**kw):
+    print(kw["ti"])
+    print(kw.get("prev_ds"))
+    # snapshot: airflow3-removal
+    print(kw["execution_date"])
+
+Operator(
+    task_id="first",
+    python_callable=run,
+    op_kwargs={"prev_ds": "yesterday", "execution_date": "today"},
+)
+Operator(task_id="second", python_callable=run, op_kwargs={"prev_ds": "yesterday"})
+Operator(task_id="third", python_callable=run, op_kwargs={"prev_ds": "yesterday"})
+```
+
+```snapshot
+error[AIR301]: `execution_date` is removed in Airflow 3.0
+ --> src/mdtest_snippet.py:7:14
+  |
+7 |     print(kw["execution_date"])
+  |              ^^^^^^^^^^^^^^^^
+```
+
+## Supplied or unknown PythonOperator arguments
+
+An explicit override supplies the key. Unknown arguments could also supply it.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+
+def run(**context):
+    print(context["execution_date"])
+
+PythonOperator(task_id="explicit", python_callable=run, op_kwargs={"execution_date": "today"})
+PythonOperator(task_id="dynamic", python_callable=run, op_kwargs=options)
+PythonOperator(task_id="unpacked", python_callable=run, op_kwargs={**options})
+PythonOperator(task_id="computed", python_callable=run, op_kwargs={key: "today"})
+PythonOperator(task_id="unknown", python_callable=run, **options)
+PythonOperator(task_id="defaults", python_callable=run, default_args=defaults)
+```
+
+## Inherited PythonOperator arguments
+
+Both a Dag and a task group can supply `op_kwargs` through `default_args`. A group that sets
+only `retries` still inherits the Dag's `op_kwargs`.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG, TaskGroup as Group
+
+def run(**context):
+    print(context["execution_date"])
+    print(context.get("prev_ds"))  # error: [airflow3-removal]
+
+defaults = {"op_kwargs": {"execution_date": "today"}}
+
+with DAG("dag_defaults", default_args=defaults):
+    PythonOperator(task_id="direct", python_callable=run)
+    with Group("extract", default_args={"retries": 2}):
+        PythonOperator(task_id="nested", python_callable=run)
+
+with DAG("group_defaults"):
+    with Group("extract", default_args=defaults):
+        PythonOperator(task_id="grouped", python_callable=run)
+```
+
+## PythonOperator override precedence
+
+A nearer `op_kwargs` replaces the entire inherited mapping, including when it is empty.
+
+```py
+from airflow.operators.python import PythonOperator
+from airflow import DAG
+from airflow.utils.task_group import TaskGroup
+
+def grouped(**kw):
+    print(kw["execution_date"])  # error: [airflow3-removal]
+    print(kw["prev_ds"])
+
+def direct(**kw):
+    print(kw["execution_date"])  # error: [airflow3-removal]
+
+with DAG("example", default_args={"op_kwargs": {"execution_date": "today"}}):
+    with TaskGroup("extract", default_args={"op_kwargs": {"prev_ds": "yesterday"}}):
+        PythonOperator(task_id="grouped", python_callable=grouped)
+    PythonOperator(task_id="direct", python_callable=direct, op_kwargs={})
+```
+
+## PythonOperator defaults apply only to the enclosing Dag
+
+Supplying a key in one Dag does not protect a second use of the callable in another Dag.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG
+
+def run(**kw):
+    print(kw["execution_date"])  # error: [airflow3-removal]
+
+with DAG("supplied", default_args={"op_kwargs": {"execution_date": "today"}}):
+    PythonOperator(task_id="first", python_callable=run)
+
+with DAG("missing", default_args={"retries": 2}):
+    PythonOperator(task_id="second", python_callable=run)
+```
+
+## Unknown inherited PythonOperator arguments
+
+An unknown mapping could supply the key.
+
+```py
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.sdk import DAG
+
+def run(**context):
+    print(context["execution_date"])
+
+with DAG("dynamic", default_args=get_defaults()):
+    PythonOperator(task_id="dynamic", python_callable=run)
+
+with DAG("unpacked", default_args={**options, "retries": 2}):
+    PythonOperator(task_id="unpacked", python_callable=run)
+```
+
+## PythonOperator callable and parameter bindings
+
+Only reads from the callable's own variadic keyword parameter use the task context.
+
+```py
+from airflow.operators.python_operator import PythonOperator
+
+def run(data, **context):
+    print(data["conf"])
+    context["conf"] = "custom"
+    print(context["execution_date"])  # error: [airflow3-removal]
+
+    def nested(**context):
+        print(context["conf"])
+
+PythonOperator(task_id="run", python_callable=run, op_args=[{}])
+
+def rebound(**context):
+    context = {}
+    print(context["conf"])
+
+PythonOperator(task_id="rebound", python_callable=rebound)
+
+def unrelated(**context):
+    print(context["conf"])
+
+other.PythonOperator(task_id="other", python_callable=unrelated)
+PythonOperator(task_id="indirect", python_callable=choose(unrelated))
+PythonOperator(task_id="callback", python_callable=unknown, on_success_callback=unrelated)
+
+if condition:
+    def ambiguous(**context):
+        print(context["conf"])
+else:
+    def ambiguous(**context):
+        print(context["conf"])
+
+PythonOperator(task_id="ambiguous", python_callable=ambiguous)
 ```
 
 ## Removed plugin extensions
