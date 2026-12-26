@@ -798,7 +798,7 @@ impl SemanticSyntaxChecker {
             .iter()
             .filter_map(|keyword| keyword.arg.as_ref().map(|arg| (arg, keyword.range)))
         {
-            if !all_arg_names.insert(ident.as_str()) {
+            if ident.is_valid() && !all_arg_names.insert(ident.as_str()) {
                 // test_err duplicate_keyword_args
                 // def foo(x): ...
                 // foo(x=1, x=2)

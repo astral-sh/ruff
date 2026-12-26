@@ -163,6 +163,8 @@ pub enum ParseErrorType {
     /// An invalid expression was found in the delete target.
     InvalidDeleteTarget,
 
+    /// An expression other than a name was found before `=` in an argument list.
+    InvalidKeywordArgumentName,
     /// A positional argument was found after a keyword argument.
     PositionalAfterKeywordArgument,
     /// A positional argument was found after a keyword argument unpacking.
@@ -242,6 +244,9 @@ impl std::fmt::Display for ParseErrorType {
                     f,
                     "Expected `def`, `with` or `for` to follow `async`, found {kind}",
                 )
+            }
+            ParseErrorType::InvalidKeywordArgumentName => {
+                f.write_str("Keyword argument name must be an identifier")
             }
             ParseErrorType::InvalidArgumentUnpackingOrder => {
                 f.write_str("Iterable argument unpacking cannot follow keyword argument unpacking")
