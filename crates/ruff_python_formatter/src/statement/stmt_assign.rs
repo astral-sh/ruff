@@ -19,6 +19,7 @@ use crate::expression::{
 };
 use crate::other::interpolated_string::InterpolatedStringLayout;
 use crate::prelude::*;
+use crate::preview::is_split_assignment_value_first_enabled;
 use crate::statement::trailing_semicolon;
 use crate::string::StringLikeExtensions;
 use crate::string::implicit::{
@@ -613,30 +614,6 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 // Prevent inline comments to be formatted as part of the expression.
                 inline_comments.mark_formatted();
 
-                let last_target = before_operator.memoized();
-                let last_target_breaks = last_target.inspect(f)?.will_break();
-
-                // Don't parenthesize the `value` if it is known that the target will break.
-                // This is mainly a performance optimisation that avoids unnecessary memoization
-                // and using the costly `BestFitting` layout if it is already known that only the last variant
-                // can ever fit because the left breaks.
-                if format_implicit_flat.is_none()
-                    && format_interpolated_string.is_none()
-                    && last_target_breaks
-                {
-                    return write!(
-                        f,
-                        [
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
-                            value.format().with_options(Parentheses::Never),
-                            inline_comments
-                        ]
-                    );
-                }
-
                 let format_value = format_with(|f| {
                     if let Some(format_implicit_flat) = format_implicit_flat.as_ref() {
                         if format_implicit_flat.string().is_interpolated_string() {
@@ -662,150 +639,129 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 })
                 .memoized();
 
-                // Tries to fit the `left` and the `value` on a single line:
+                let prefix =
+                    format_with(|f| write!(f, [before_operator, space(), operator, space()]));
+
+                // A magic trailing comma, a comment, or a multiline debug expression can
+                // force an interpolation to break. Use the regular f/t-string layout and
+                // don't join adjacent parts, even if the joined string would fit.
+                //
                 // ```python
-                // a = b = c
+                // a["bbbbb"] = f"abcd{[
+                //     1,
+                //     2,
+                // ]}" "more"
                 // ```
-                let single_line = format_with(|f| {
-                    write!(
+                //
+                // Decide this before formatting the target. Inspecting it here and then
+                // formatting it again in the fallback would lose its comments because
+                // the first pass already marked them as formatted.
+                if (format_interpolated_string.is_some()
+                    || format_implicit_flat
+                        .as_ref()
+                        .is_some_and(|flat| flat.string().is_interpolated_string()))
+                    && format_value.inspect(f)?.will_break()
+                {
+                    inline_comments.mark_unformatted();
+                    return write!(
                         f,
                         [
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
-                            format_value,
-                            inline_comments
+                            prefix,
+                            maybe_parenthesize_expression(
+                                value,
+                                *statement,
+                                Parenthesize::IfBreaks
+                            )
                         ]
-                    )
-                });
+                    );
+                }
 
-                // Don't break the last assignment target but parenthesize the value to see if it fits (break right first).
+                // Keep the annotation in `x: A | (B | C) = foo(x)` together if
+                // breaking after `foo(` or wrapping the value is enough.
+                let prefer_flat = is_split_assignment_value_first_enabled(f.context());
+                let inline_comments =
+                    (!inline_comments.is_empty()).then(|| inline_comments.memoized());
+
+                // First try to fit the last target and the value on a single line.
+                // This assignment fits exactly at width 18.
+                //
+                // ```python
+                // a["bbbbb"] = value
+                // ```
+                let single_line = format_with(|f| write!(f, [format_value, inline_comments]));
+
+                // At width 14, the opening parenthesis still fits. Keep the target flat
+                // and parenthesize the value.
                 //
                 // ```python
                 // a["bbbbb"] = (
-                //      c
+                //     value
                 // )
                 // ```
-                let flat_target_parenthesize_value = format_with(|f| {
+                let wrapped = format_with(|f| {
                     write!(
                         f,
                         [
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
                             token("("),
-                            group(&soft_block_indent(&format_args![
-                                format_value,
-                                inline_comments
-                            ]))
-                            .should_expand(true),
+                            group(&soft_block_indent(&single_line)).should_expand(true),
                             token(")")
                         ]
                     )
                 });
 
-                // Fall back to parenthesizing (or splitting) the last target part if we can't make the value
-                // fit. Don't parenthesize the value to avoid unnecessary parentheses.
+                // At width 13, even the opening parenthesis would overflow. Once the
+                // target splits, `FirstLine` falls back to the first variant, avoiding
+                // unnecessary parentheses around the value.
                 //
                 // ```python
                 // a[
-                //      "bbbbb"
-                // ] = c
+                //     "bbbbb"
+                // ] = value
                 // ```
-                let split_target_flat_value = format_with(|f| {
-                    write!(
-                        f,
-                        [
-                            group(&last_target).should_expand(true),
-                            space(),
-                            operator,
-                            space(),
-                            format_value,
-                            inline_comments
-                        ]
-                    )
-                });
-
-                // For call expressions, prefer breaking after the call expression's opening parentheses
-                // over parenthesizing the entire call expression.
-                // For subscripts, try breaking the subscript first
-                // For attribute chains that contain any parenthesized value: Try expanding the parenthesized value first.
                 if value.is_call_expr() || value.is_subscript_expr() || value.is_attribute_expr() {
-                    best_fitting![
-                        single_line,
-                        // Avoid parenthesizing the call expression if the `(` fit on the line
-                        format_args![
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
-                            group(&format_value).should_expand(true),
-                        ],
-                        flat_target_parenthesize_value,
-                        split_target_flat_value
-                    ]
-                    .fmt(f)
-                } else if let Some(format_implicit_flat) = &format_implicit_flat {
-                    // F-String containing an expression with a magic trailing comma, a comment, or a
-                    // multiline debug expression should never be joined. Use the default layout.
+                    // For calls, prefer breaking after the opening parenthesis over
+                    // parenthesizing the entire call. For subscripts, try breaking
+                    // inside the brackets first. An attribute chain can also break
+                    // inside a call or subscript earlier in the chain, as here at width 14.
                     //
                     // ```python
-                    // aaaa = f"abcd{[
-                    //    1,
-                    //    2,
-                    // ]}" "more"
+                    // x[i] = foo(
+                    //     long_arg
+                    // ).bar
                     // ```
-                    if format_implicit_flat.string().is_interpolated_string()
-                        && format_value.inspect(f)?.will_break()
-                    {
-                        inline_comments.mark_unformatted();
-
-                        return write!(
-                            f,
-                            [
-                                before_operator,
-                                space(),
-                                operator,
-                                space(),
-                                maybe_parenthesize_expression(
-                                    value,
-                                    *statement,
-                                    Parenthesize::IfBreaks
-                                )
-                            ]
-                        );
-                    }
-
+                    best_fitting![
+                        single_line,
+                        group(&format_value).should_expand(true),
+                        wrapped
+                    ]
+                    .with_prefix(&prefix, prefer_flat)
+                    .fmt(f)
+                } else if let Some(flat) = &format_implicit_flat {
                     let group_id = f.group_id("optional_parentheses");
                     let format_expanded = format_with(|f| {
                         let f = &mut WithNodeLevel::new(NodeLevel::Expression(Some(group_id)), f);
 
                         FormatImplicitConcatenatedStringExpanded::new(
-                            StringLike::try_from(*value).unwrap(),
+                            flat.string(),
                             ImplicitConcatenatedLayout::MaybeFlat,
                         )
                         .fmt(f)
-                    })
-                    .memoized();
+                    });
 
-                    // Keep the target flat, parenthesize the value, and keep it multiline.
+                    // At width 21, the joined string and its comment don't fit together
+                    // even on their own line. Keep the parts separate and leave the
+                    // comment outside the parentheses.
                     //
                     // ```python
-                    // Literal[ "a", "b"] = (
-                    //      "looooooooooooooooooooooooooooooong"
-                    //      "string"
-                    //  ) # comment
+                    // table[long_index] = (
+                    //     "hello "
+                    //     "world"
+                    // )  # msg
                     // ```
-                    let flat_target_value_parenthesized_multiline = format_with(|f| {
+                    let multiline = format_with(|f| {
                         write!(
                             f,
                             [
-                                last_target,
-                                space(),
-                                operator,
-                                space(),
                                 token("("),
                                 group(&soft_block_indent(&format_expanded))
                                     .with_id(Some(group_id))
@@ -816,226 +772,78 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         )
                     });
 
-                    // Expand the parent and parenthesize the joined string with the inlined comment.
+                    // A break in the target tells us nothing about whether the joined
+                    // string fits. `AllLines` retries the same layouts after splitting
+                    // the target. For `table[long_index].value` at width 24, we can
+                    // still join the parts and inline the comment inside the parentheses.
                     //
                     // ```python
-                    // Literal[
-                    //     "a",
-                    //     "b",
-                    //  ] = (
-                    //      "not that long string" # comment
-                    //  )
+                    // table[
+                    //     long_index
+                    // ].value = (
+                    //     "hello world"  # msg
+                    // )
                     // ```
-                    let split_target_value_parenthesized_flat = format_with(|f| {
-                        write!(
-                            f,
-                            [
-                                group(&last_target).should_expand(true),
-                                space(),
-                                operator,
-                                space(),
-                                token("("),
-                                group(&soft_block_indent(&format_args![
-                                    format_value,
-                                    inline_comments
-                                ]))
-                                .should_expand(true),
-                                token(")")
-                            ]
-                        )
-                    });
-
-                    // The most expanded variant: Expand both the target and the string.
+                    //
+                    // At width 20, expand both the target and the string.
                     //
                     // ```python
-                    // Literal[
-                    //     "a",
-                    //     "b",
-                    //  ] = (
-                    //      "looooooooooooooooooooooooooooooong"
-                    //      "string"
-                    //  ) # comment
+                    // table[
+                    //     long_index
+                    // ].value = (
+                    //     "hello "
+                    //     "world"
+                    // )  # msg
                     // ```
-                    let split_target_value_parenthesized_multiline = format_with(|f| {
-                        write!(
-                            f,
-                            [
-                                group(&last_target).should_expand(true),
-                                space(),
-                                operator,
-                                space(),
-                                token("("),
-                                group(&soft_block_indent(&format_expanded))
-                                    .with_id(Some(group_id))
-                                    .should_expand(true),
-                                token(")"),
-                                inline_comments
-                            ]
-                        )
-                    });
-
-                    // This is only a perf optimisation. No point in trying all the "flat-target"
-                    // variants if we know that the last target must break.
-                    if last_target_breaks {
-                        best_fitting![
-                            split_target_flat_value,
-                            split_target_value_parenthesized_flat,
-                            split_target_value_parenthesized_multiline,
-                        ]
+                    best_fitting![single_line, wrapped, multiline]
                         .with_mode(BestFittingMode::AllLines)
+                        .with_prefix(&prefix, prefer_flat)
                         .fmt(f)
-                    } else {
-                        best_fitting![
-                            single_line,
-                            flat_target_parenthesize_value,
-                            flat_target_value_parenthesized_multiline,
-                            split_target_flat_value,
-                            split_target_value_parenthesized_flat,
-                            split_target_value_parenthesized_multiline,
-                        ]
-                        .with_mode(BestFittingMode::AllLines)
-                        .fmt(f)
-                    }
                 } else if let Some(format_interpolated_string) = &format_interpolated_string {
-                    // F/T-String containing an interpolation with a magic trailing comma, a comment, or a
-                    // multiline debug expression should never be joined. Use the default layout.
+                    // Try flattening the interpolation before letting the regular f/t-string
+                    // formatter break inside the braces. Consider this input.
                     //
                     // ```python
-                    // aaaa, bbbb = t"aaaa {[
-                    //     1, 2,
-                    // ]} bbbb"
+                    // table[long_index].value = t"pre {
+                    //     a + b
+                    // } end"
                     // ```
-                    if format_value.inspect(f)?.will_break() {
-                        inline_comments.mark_unformatted();
-
-                        return write!(
-                            f,
-                            [
-                                before_operator,
-                                space(),
-                                operator,
-                                space(),
-                                maybe_parenthesize_expression(
-                                    value,
-                                    *statement,
-                                    Parenthesize::IfBreaks
-                                )
-                            ]
-                        );
-                    }
-
-                    let format_interpolated_string =
-                        format_with(|f| write!(f, [format_interpolated_string, inline_comments]))
-                            .memoized();
-
-                    // Considering the following initial source:
+                    //
+                    // At width 22 the target must split, but the flattened string fits
+                    // on its own line.
                     //
                     // ```python
-                    // aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = (
-                    //     t"aaaaaaaaaaaaaaaaaaa {
-                    //         aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
+                    // table[
+                    //     long_index
+                    // ].value = (
+                    //     t"pre {a + b} end"
                     // )
                     // ```
                     //
-                    // Keep the target flat, and use the regular f/t-string formatting.
+                    // At width 20 the string itself must break. The braces already allow
+                    // the break, so there's no need to parenthesize the string.
+                    // With a shorter target like `x[i]`, the same break inside the
+                    // interpolation lets the target stay flat.
                     //
                     // ```python
-                    // aaaaaaaaaaaa["bbbbbbbbbbbbbbbb"] = t"aaaaaaaaaaaaaaaaaaa {
-                    //     aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc
-                    // } ddddddddddddddddddd"
+                    // table[
+                    //     long_index
+                    // ].value = t"pre {
+                    //     a + b
+                    // } end"
                     // ```
-                    let flat_target_regular_interpolated_string = format_with(|f| {
-                        write!(
-                            f,
-                            [
-                                last_target,
-                                space(),
-                                operator,
-                                space(),
-                                format_interpolated_string
-                            ]
-                        )
-                    });
-
-                    // Expand the parent and parenthesize the flattened f/t-string.
-                    //
-                    // ```python
-                    // aaaaaaaaaaaa[
-                    //     "bbbbbbbbbbbbbbbb"
-                    // ] = (
-                    //     t"aaaaaaaaaaaaaaaaaaa {aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc} ddddddddddddddddddd"
-                    // )
-                    // ```
-                    let split_target_value_parenthesized_flat = format_with(|f| {
-                        write!(
-                            f,
-                            [
-                                group(&last_target).should_expand(true),
-                                space(),
-                                operator,
-                                space(),
-                                token("("),
-                                group(&soft_block_indent(&format_args![
-                                    format_value,
-                                    inline_comments
-                                ]))
-                                .should_expand(true),
-                                token(")")
-                            ]
-                        )
-                    });
-
-                    // Expand the parent, and use the regular f/t-string formatting.
-                    //
-                    // ```python
-                    // aaaaaaaaaaaa[
-                    //     "bbbbbbbbbbbbbbbb"
-                    // ] = t"aaaaaaaaaaaaaaaaaaa {
-                    //     aaaaaaaaa + bbbbbbbbbbb + cccccccccccccc
-                    // } ddddddddddddddddddd"
-                    // ```
-                    let split_target_regular_interpolated_string = format_with(|f| {
-                        write!(
-                            f,
-                            [
-                                group(&last_target).should_expand(true),
-                                space(),
-                                operator,
-                                space(),
-                                format_interpolated_string,
-                            ]
-                        )
-                    });
-
-                    // This is only a perf optimisation. No point in trying all the "flat-target"
-                    // variants if we know that the last target must break.
-                    if last_target_breaks {
-                        best_fitting![
-                            split_target_flat_value,
-                            split_target_value_parenthesized_flat,
-                            split_target_regular_interpolated_string,
-                        ]
-                        .with_mode(BestFittingMode::AllLines)
-                        .fmt(f)
-                    } else {
-                        best_fitting![
-                            single_line,
-                            flat_target_parenthesize_value,
-                            flat_target_regular_interpolated_string,
-                            split_target_flat_value,
-                            split_target_value_parenthesized_flat,
-                            split_target_regular_interpolated_string,
-                        ]
-                        .with_mode(BestFittingMode::AllLines)
-                        .fmt(f)
-                    }
-                } else {
                     best_fitting![
                         single_line,
-                        flat_target_parenthesize_value,
-                        split_target_flat_value
+                        wrapped,
+                        format_args![format_interpolated_string, inline_comments]
                     ]
+                    .with_mode(BestFittingMode::AllLines)
+                    .with_prefix(&prefix, prefer_flat)
                     .fmt(f)
+                } else {
+                    best_fitting![single_line, wrapped]
+                        .with_prefix(&prefix, prefer_flat)
+                        .fmt(f)
                 }
             }
         }

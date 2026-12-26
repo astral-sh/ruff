@@ -471,3 +471,114 @@ type A[
     VeryLongTypeNameThatShouldBreakFirstToTheRightBeforeSplitngtinthatExceedsTheWidth
 ] = str
 ```
+
+## An annotation with its own parentheses
+
+At width 21, the call and subscript can break inside their delimiters. The attribute and
+joined string need parentheses around the value to keep the annotation on one line.
+At width 16, even the opening parenthesis won't fit, so we split the annotation.
+
+```toml
+[[case]]
+name = "annotation fits"
+line-width = 21
+
+[[case]]
+name = "annotation needs a break"
+line-width = 16
+```
+
+```py
+x: A | (B | C) = bar(b)
+x: A | (B | C) = bar[b]
+x: A | (B | C) = bar.baz
+x: A | (B | C) = "a" "bcde"
+```
+
+```py {data-mdtest="snapshot"}
+# --- annotation fits (stable), annotation needs a break
+x: A | (
+    B | C
+) = bar(b)
+x: A | (
+    B | C
+) = bar[b]
+x: A | (
+    B | C
+) = bar.baz
+x: A | (
+    B | C
+) = "abcde"
+
+# --- annotation fits (preview)
+x: A | (B | C) = bar(
+    b
+)
+x: A | (B | C) = bar[
+    b
+]
+x: A | (B | C) = (
+    bar.baz
+)
+x: A | (B | C) = (
+    "abcde"
+)
+```
+
+## A forced break in the target
+
+Splitting the target adds a trailing comma. When that comma forces the target to break
+on the second pass, the call still needs to fit on the last line.
+
+```toml
+line-width = 13
+```
+
+```py
+x[i], y[j] = foo()(bar)
+```
+
+```py {data-mdtest="snapshot"}
+(
+    x[i],
+    y[j],
+) = foo()(
+    bar
+)
+```
+
+## Comments on the target of an interpolated string assignment
+
+The trailing comma inside the interpolation prevents flattening the string. Keep the target
+comment when falling back to multiline formatting.
+
+```py
+d[i  # index
+] = f"{
+    g(x,)
+}"
+d[i  # index
+] = f"{
+    g(x,)
+}" "b"
+```
+
+```py {data-mdtest="snapshot"}
+d[
+    i  # index
+] = f"{
+    g(
+        x,
+    )
+}"
+d[
+    i  # index
+] = (
+    f"{
+        g(
+            x,
+        )
+    }"
+    "b"
+)
+```

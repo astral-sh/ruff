@@ -369,7 +369,18 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         FormatElement::Line(LineMode::Hard),
                     ]);
 
-                    for variant in variants {
+                    let mut entries = variants.into_iter();
+                    if let Some((mode, prefix)) = entries.take_prefix() {
+                        write!(
+                            f,
+                            [
+                                text(&std::format!("prefix({mode:?}): ")),
+                                prefix,
+                                hard_line_break()
+                            ]
+                        )?;
+                    }
+                    for variant in entries {
                         write!(f, [variant, hard_line_break()])?;
                     }
 
@@ -613,7 +624,7 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             }
                         }
 
-                        StartEntry | StartBestFittingEntry => {
+                        StartEntry | StartBestFittingEntry(_) => {
                             // handled after the match for all start tags
                         }
                         EndEntry | EndBestFittingEntry => write!(f, [ContentArrayEnd])?,

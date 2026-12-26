@@ -1,4 +1,4 @@
-use crate::format_element::PrintMode;
+use crate::format_element::{BestFittingPrefix, PrintMode};
 use crate::{GroupId, TextSize};
 use std::cell::Cell;
 use std::num::NonZeroU8;
@@ -84,8 +84,9 @@ pub enum Tag {
     StartFitsExpanded(FitsExpanded),
     EndFitsExpanded,
 
-    /// Marks the start and end of a best-fitting variant.
-    StartBestFittingEntry,
+    /// Marks the start of a best-fitting variant or its shared prefix.
+    /// Only the first entry can be a prefix shared by the following variants.
+    StartBestFittingEntry(Option<BestFittingPrefix>),
     EndBestFittingEntry,
 
     /// Parenthesizes the content but only if adding the parentheses and indenting the content
@@ -116,7 +117,7 @@ impl Tag {
                 | Tag::StartVerbatim(_)
                 | Tag::StartLabelled(_)
                 | Tag::StartFitsExpanded(_)
-                | Tag::StartBestFittingEntry
+                | Tag::StartBestFittingEntry(_)
                 | Tag::StartBestFitParenthesize { .. }
         )
     }
@@ -144,7 +145,7 @@ impl Tag {
             StartVerbatim(_) | EndVerbatim => TagKind::Verbatim,
             StartLabelled(_) | EndLabelled => TagKind::Labelled,
             StartFitsExpanded { .. } | EndFitsExpanded => TagKind::FitsExpanded,
-            StartBestFittingEntry | EndBestFittingEntry => TagKind::BestFittingEntry,
+            StartBestFittingEntry(_) | EndBestFittingEntry => TagKind::BestFittingEntry,
             StartBestFitParenthesize { .. } | EndBestFitParenthesize => {
                 TagKind::BestFitParenthesize
             }
