@@ -333,8 +333,8 @@ struct PerFilePattern {
     /// Whether the glob pattern should be negated (e.g. `!*.ipynb`)
     negated: bool,
     // Compile only when settings are resolved, after configuration overrides have been applied.
-    absolute_matcher: OnceLock<Result<GlobMatcher, globset::Error>>,
-    basename_matcher: OnceLock<Result<GlobMatcher, globset::Error>>,
+    absolute_matcher: OnceLock<Result<Arc<GlobMatcher>, globset::Error>>,
+    basename_matcher: OnceLock<Result<Arc<GlobMatcher>, globset::Error>>,
 }
 
 impl<T> PerFile<T> {
@@ -713,16 +713,16 @@ impl FromStr for IdentifierPattern {
 /// Like [`PerFile`] but with string globs compiled to [`GlobMatcher`]s for more efficient usage.
 #[derive(Debug, Clone)]
 pub struct CompiledPerFile<T> {
-    absolute_matcher: GlobMatcher,
-    basename_matcher: GlobMatcher,
+    absolute_matcher: Arc<GlobMatcher>,
+    basename_matcher: Arc<GlobMatcher>,
     negated: bool,
     data: T,
 }
 
 impl<T> CompiledPerFile<T> {
     fn new(
-        absolute_matcher: GlobMatcher,
-        basename_matcher: GlobMatcher,
+        absolute_matcher: Arc<GlobMatcher>,
+        basename_matcher: Arc<GlobMatcher>,
         negated: bool,
         data: T,
     ) -> Self {
@@ -789,14 +789,14 @@ impl<T> CompiledPerFileList<T> {
             .into_iter()
             .map(|per_file_ignore| {
                 let pattern = &per_file_ignore.pattern;
-                // Cloning matchers shares the compiled regex but gives each settings object
-                // its own scratch space for matching.
+                // Share the immutable matchers between settings objects inherited from the same
+                // configuration instead of cloning their pattern data for every object.
                 // Construct absolute path matcher.
                 let absolute_matcher = pattern
                     .absolute_matcher
                     .get_or_init(|| {
                         Glob::new(&pattern.absolute.to_string_lossy())
-                            .map(|glob| glob.compile_matcher())
+                            .map(|glob| Arc::new(glob.compile_matcher()))
                     })
                     .clone()
                     .with_context(|| format!("invalid glob {:?}", pattern.absolute))?;
@@ -804,7 +804,9 @@ impl<T> CompiledPerFileList<T> {
                 // Construct basename matcher.
                 let basename_matcher = pattern
                     .basename_matcher
-                    .get_or_init(|| Glob::new(&pattern.basename).map(|glob| glob.compile_matcher()))
+                    .get_or_init(|| {
+                        Glob::new(&pattern.basename).map(|glob| Arc::new(glob.compile_matcher()))
+                    })
                     .clone()
                     .with_context(|| format!("invalid glob {:?}", pattern.basename))?;
 
@@ -1004,7 +1006,7 @@ impl Display for CompiledPerFileTargetVersionList {
 
 #[cfg(test)]
 mod tests {
-    use super::IdentifierPattern;
+    use super::{CompiledPerFileList, IdentifierPattern, PerFile};
 
     #[test]
     fn default_python_version_works() {
@@ -1031,5 +1033,21 @@ mod tests {
     #[test]
     fn identifier_pattern_rejects_invalid_globs() {
         assert!(IdentifierPattern::new("package[").is_err());
+    }
+
+    #[test]
+    fn compiled_per_file_reuses_matchers() {
+        let pattern = PerFile::new("*.py".to_string(), None, ());
+        let first = CompiledPerFileList::resolve([pattern.clone()]).unwrap();
+        let second = CompiledPerFileList::resolve([pattern]).unwrap();
+
+        assert!(std::sync::Arc::ptr_eq(
+            &first.inner[0].basename_matcher,
+            &second.inner[0].basename_matcher
+        ));
+        assert!(std::sync::Arc::ptr_eq(
+            &first.inner[0].absolute_matcher,
+            &second.inner[0].absolute_matcher
+        ));
     }
 }
