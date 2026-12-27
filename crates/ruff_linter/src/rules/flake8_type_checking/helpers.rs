@@ -419,25 +419,22 @@ pub(crate) fn quote_type_expression(
 /// This function handles edge cases like multiline strings correctly
 /// by checking for and potentially adding missing parentheses.
 pub(crate) fn unquote_annotation_string(
-    expr: &Expr,
+    _expr: &Expr,
     annotation_expr: &ast::ExprStringLiteral,
     checker: &Checker,
 ) -> Edit {
     let fix_string = annotation_expr.value.to_string();
 
+    // Complex string annotations are parsed from a separate, zero-based source
+    // buffer and then relocated to the outer file. Their ranges cannot be used
+    // with the outer expression tokens. Adding parentheses is safe for the
+    // multiline fix, so only inspect parentheses outside the string here.
     let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
         && parenthesized_range(
             // Check for parentheses outside the string ("""...""")
             annotation_expr.into(),
             checker.semantic().current_statement().into(),
             checker.source_tokens(),
-        )
-        .is_none()
-        && parenthesized_range(
-            // Check for parentheses inside the string """(...)"""
-            expr.into(),
-            annotation_expr.into(),
-            checker.tokens(),
         )
         .is_none()
     {

@@ -1,0 +1,34 @@
+---
+source: crates/ruff_linter/src/rules/flake8_type_checking/mod.rs
+---
+--- Linter settings ---
+-linter.preview = disabled
++linter.preview = enabled
+
+--- Summary ---
+Removed: 1
+Added: 1
+
+--- Removed ---
+TC010 Invalid string member in `X | Y`-style union type
+ --> TC010_4.py:1:4
+  |
+1 | x: """\nint # comment\n""" | None  # TC010
+  |    ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove quotes
+
+
+
+--- Added ---
+TC010 [*] Invalid string member in `X | Y`-style union type
+ --> TC010_4.py:1:4
+  |
+1 | x: """\nint # comment\n""" | None  # TC010
+  |    ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove quotes
+  |
+  - x: """\nint # comment\n""" | None  # TC010
+1 + x: (
+2 + int # comment
+3 + ) | None  # TC010
+  |

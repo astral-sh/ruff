@@ -86,9 +86,11 @@ mod tests {
     #[test_case(Path::new("TC010_1.py"), PythonVersion::PY313)]
     #[test_case(Path::new("TC010_2.py"), PythonVersion::PY313)]
     #[test_case(Path::new("TC010_3.py"), PythonVersion::PY313)]
+    #[test_case(Path::new("TC010_4.py"), PythonVersion::PY313)]
     #[test_case(Path::new("TC010_1.py"), PythonVersion::PY314)]
     #[test_case(Path::new("TC010_2.py"), PythonVersion::PY314)]
     #[test_case(Path::new("TC010_3.py"), PythonVersion::PY314)]
+    #[test_case(Path::new("TC010_4.py"), PythonVersion::PY314)]
     fn runtime_string_union(path: &Path, target_version: PythonVersion) -> Result<()> {
         let settings = settings::LinterSettings::for_rule(Rule::RuntimeStringUnion)
             .with_target_version(target_version);
