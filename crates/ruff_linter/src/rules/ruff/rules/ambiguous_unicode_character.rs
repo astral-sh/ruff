@@ -238,6 +238,12 @@ fn ambiguous_unicode_character(
     let mut word_flags = WordFlags::empty();
     let mut word_candidates: Vec<Candidate> = vec![];
     for (relative_offset, current_char) in text.char_indices() {
+        // Characters followed by U+FE0F request emoji presentation. For example, `ℹ️`
+        // is the information emoji, rather than a visually ambiguous letter `i`.
+        let emoji_presentation = text
+            .get(relative_offset + current_char.len_utf8()..)
+            .is_some_and(|rest| rest.starts_with('\u{FE0F}'));
+
         // Word boundary.
         if !current_char.is_alphanumeric() {
             if !word_candidates.is_empty() {
@@ -253,10 +259,13 @@ fn ambiguous_unicode_character(
             // Check if the boundary character is itself an ambiguous unicode character, in which
             // case, it's always included as a diagnostic.
             if !current_char.is_ascii() {
-                if let Some(representant) = confusable(current_char as u32).filter(|representant| {
-                    is_unicode_to_unicode_confusables_enabled(lint_context.settings())
-                        || representant.is_ascii()
-                }) {
+                if !emoji_presentation
+                    && let Some(representant) =
+                        confusable(current_char as u32).filter(|representant| {
+                            is_unicode_to_unicode_confusables_enabled(lint_context.settings())
+                                || representant.is_ascii()
+                        })
+                {
                     let candidate = Candidate::new(
                         TextSize::try_from(relative_offset).unwrap() + range.start(),
                         current_char,
@@ -268,10 +277,12 @@ fn ambiguous_unicode_character(
         } else if current_char.is_ascii() {
             // The current word contains at least one ASCII character.
             word_flags |= WordFlags::ASCII;
-        } else if let Some(representant) = confusable(current_char as u32).filter(|representant| {
-            is_unicode_to_unicode_confusables_enabled(lint_context.settings())
-                || representant.is_ascii()
-        }) {
+        } else if !emoji_presentation
+            && let Some(representant) = confusable(current_char as u32).filter(|representant| {
+                is_unicode_to_unicode_confusables_enabled(lint_context.settings())
+                    || representant.is_ascii()
+            })
+        {
             // The current word contains an ambiguous unicode character.
             word_candidates.push(Candidate::new(
                 TextSize::try_from(relative_offset).unwrap() + range.start(),
