@@ -1,0 +1,113 @@
+---
+source: crates/ruff_linter/src/rules/flake8_type_checking/mod.rs
+assertion_line: 39
+---
+TC010 [*] Invalid string member in `X | Y`-style union type
+ --> <filename>:2:4
+  |
+2 | x: """\nint # comment\n""" | None
+  |    ^^^^^^^^^^^^^^^^^^^^^^^
+3 | type X = """\nint # comment\n"""
+4 | y: """\nint # comment""" | None = 1
+  |
+help: Remove quotes
+  |
+1 |
+  - x: """\nint # comment\n""" | None
+2 + x: (
+3 + int # comment
+4 + ) | None
+5 | type X = """\nint # comment\n"""
+  |
+
+TC008 [*] Remove quotes from type alias
+ --> <filename>:3:10
+  |
+2 | x: """\nint # comment\n""" | None
+3 | type X = """\nint # comment\n"""
+  |          ^^^^^^^^^^^^^^^^^^^^^^^
+4 | y: """\nint # comment""" | None = 1
+5 | type Y = """(int |\n str)"""
+  |
+help: Remove quotes
+  |
+2 | x: """\nint # comment\n""" | None
+  - type X = """\nint # comment\n"""
+3 + type X = (
+4 + int # comment
+5 + )
+6 | y: """\nint # comment""" | None = 1
+  |
+
+TC010 [*] Invalid string member in `X | Y`-style union type
+ --> <filename>:4:4
+  |
+2 | x: """\nint # comment\n""" | None
+3 | type X = """\nint # comment\n"""
+4 | y: """\nint # comment""" | None = 1
+  |    ^^^^^^^^^^^^^^^^^^^^^
+5 | type Y = """(int |\n str)"""
+6 | type Z = """\n(int)\n"""
+  |
+help: Remove quotes
+  |
+3 | type X = """\nint # comment\n"""
+  - y: """\nint # comment""" | None = 1
+4 + y: (
+5 + int # comment
+6 + ) | None = 1
+7 | type Y = """(int |\n str)"""
+  |
+
+TC008 [*] Remove quotes from type alias
+ --> <filename>:5:10
+  |
+3 | type X = """\nint # comment\n"""
+4 | y: """\nint # comment""" | None = 1
+5 | type Y = """(int |\n str)"""
+  |          ^^^^^^^^^^^^^^^^^^^
+6 | type Z = """\n(int)\n"""
+7 | z: "int" "\n" | None
+  |
+help: Remove quotes
+  |
+4 | y: """\nint # comment""" | None = 1
+  - type Y = """(int |\n str)"""
+5 + type Y = (int |
+6 +  str)
+7 | type Z = """\n(int)\n"""
+  |
+
+TC008 [*] Remove quotes from type alias
+ --> <filename>:6:10
+  |
+4 | y: """\nint # comment""" | None = 1
+5 | type Y = """(int |\n str)"""
+6 | type Z = """\n(int)\n"""
+  |          ^^^^^^^^^^^^^^^
+7 | z: "int" "\n" | None
+  |
+help: Remove quotes
+  |
+5 | type Y = """(int |\n str)"""
+  - type Z = """\n(int)\n"""
+6 + type Z = (
+7 + (int)
+8 + )
+9 | z: "int" "\n" | None
+  |
+
+TC010 [*] Invalid string member in `X | Y`-style union type
+ --> <filename>:7:4
+  |
+5 | type Y = """(int |\n str)"""
+6 | type Z = """\n(int)\n"""
+7 | z: "int" "\n" | None
+  |    ^^^^^^^^^^
+help: Remove quotes
+  |
+6 | type Z = """\n(int)\n"""
+  - z: "int" "\n" | None
+7 + z: (int
+8 + ) | None
+  |

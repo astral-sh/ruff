@@ -2,6 +2,7 @@ use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
 use ruff_python_ast::{Expr, Operator};
+use ruff_python_parser::typing::ParsedAnnotation;
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
@@ -90,9 +91,10 @@ impl Violation for RuntimeStringUnion {
 /// TC010
 pub(crate) fn runtime_string_union(
     checker: &Checker,
-    expr: &Expr,
+    annotation: &ParsedAnnotation,
     annotation_expr: &ast::ExprStringLiteral,
 ) {
+    let expr = annotation.expression();
     // The union is only problematic at runtime. Even though stub files are never
     // executed, some of the nodes still end up having a runtime execution context
     if checker.source_type.is_stub() || !checker.semantic().execution_context().is_runtime() {
@@ -132,7 +134,7 @@ pub(crate) fn runtime_string_union(
             checker.locator(),
             checker.default_string_flags(),
         ),
-        Strategy::RemoveQuotes => unquote_annotation_string(expr, annotation_expr, checker),
+        Strategy::RemoveQuotes => unquote_annotation_string(annotation, annotation_expr, checker),
     };
 
     let applicability = if checker.comment_ranges().intersects(edit.range()) {

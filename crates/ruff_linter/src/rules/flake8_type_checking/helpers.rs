@@ -9,7 +9,7 @@ use ruff_python_ast::{
     self as ast, Decorator, Expr, ExprContext, Operator, PythonVersion, StringLiteralFlags,
 };
 use ruff_python_codegen::{Generator, Stylist};
-use ruff_python_parser::typing::parse_type_annotation;
+use ruff_python_parser::typing::{ParsedAnnotation, parse_type_annotation};
 use ruff_python_semantic::{
     Binding, BindingKind, Modules, NodeId, ScopeKind, SemanticModel, analyze,
 };
@@ -419,27 +419,36 @@ pub(crate) fn quote_type_expression(
 /// This function handles edge cases like multiline strings correctly
 /// by checking for and potentially adding missing parentheses.
 pub(crate) fn unquote_annotation_string(
-    expr: &Expr,
+    annotation: &ParsedAnnotation,
     annotation_expr: &ast::ExprStringLiteral,
     checker: &Checker,
 ) -> Edit {
-    let fix_string = annotation_expr.value.to_string();
+    let mut fix_string = annotation_expr.value.to_string();
+    let trimmed = fix_string.trim_end_matches([' ', '\t']);
+    // Do not let a comment in the value swallow the closing parenthesis
+    // or the rest of the statement when the quotes are removed.
+    if !trimmed.ends_with(['\n', '\r'])
+        && annotation
+            .parsed()
+            .tokens()
+            .iter()
+            .rev()
+            .find(|token| !token.kind().is_any_newline() && !token.kind().is_eof())
+            .is_some_and(|token| token.kind().is_comment())
+    {
+        fix_string.push('\n');
+    }
 
-    let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
+    let fix_string = if fix_string.contains(['\n', '\r'])
         && parenthesized_range(
-            // Check for parentheses outside the string ("""...""")
             annotation_expr.into(),
             checker.semantic().current_statement().into(),
             checker.source_tokens(),
         )
         .is_none()
-        && parenthesized_range(
-            // Check for parentheses inside the string """(...)"""
-            expr.into(),
-            annotation_expr.into(),
-            checker.tokens(),
-        )
-        .is_none()
+        && !(annotation.is_parenthesized()
+            && fix_string.trim_start_matches([' ', '\t']).starts_with('(')
+            && fix_string.trim_end_matches([' ', '\t']).ends_with(')'))
     {
         format!("({fix_string})")
     } else {

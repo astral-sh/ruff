@@ -3173,7 +3173,7 @@ impl<'a> Checker<'a> {
                         if self.is_rule_enabled(Rule::RuntimeStringUnion) {
                             flake8_type_checking::rules::runtime_string_union(
                                 self,
-                                parsed_expr,
+                                parsed_annotation,
                                 string_expr,
                             );
                         }
@@ -3184,7 +3184,7 @@ impl<'a> Checker<'a> {
                             {
                                 flake8_type_checking::rules::quoted_type_alias(
                                     self,
-                                    parsed_expr,
+                                    parsed_annotation,
                                     string_expr,
                                 );
                             }

@@ -4852,6 +4852,52 @@ fn isolated_ignores_script_settings() -> Result<()> {
 }
 
 #[test]
+fn unquote_complex_annotations_from_file_and_stdin() -> Result<()> {
+    let source = indoc! {r#"
+        x: """\nint # comment\n""" | None
+        type X = """\nint # comment\n"""
+    "#};
+    let test = CliTest::with_file("test.py", source)?;
+    let args = [
+        "--isolated",
+        "--preview",
+        "--target-version=py313",
+        "--select=TC008,TC010",
+        "--fix",
+        "--unsafe-fixes",
+    ];
+
+    assert_cmd_snapshot!(test.check_command().args(args).arg("test.py"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    Found 2 errors (2 fixed, 0 remaining).
+
+    ----- stderr -----
+    ");
+    assert_eq!(
+        test.read_file("test.py")?,
+        "x: (\nint # comment\n) | None\ntype X = (\nint # comment\n)\n"
+    );
+
+    assert_cmd_snapshot!(test.check_command().args(args).arg("-").pass_stdin(source), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    x: (
+    int # comment
+    ) | None
+    type X = (
+    int # comment
+    )
+
+    ----- stderr -----
+    Found 2 errors (2 fixed, 0 remaining).
+    ");
+    Ok(())
+}
+
+#[test]
 fn script_requires_python_stdin() -> Result<()> {
     let test = CliTest::with_file(
         "ruff.toml",

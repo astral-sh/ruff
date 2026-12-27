@@ -1,6 +1,7 @@
 //! This module takes care of parsing a type annotation.
 
 use ruff_python_ast::relocate::relocate_expr;
+use ruff_python_ast::token::parentheses_iterator;
 use ruff_python_ast::{Expr, ExprStringLiteral, ModExpression, StringLiteral};
 use ruff_text_size::Ranged;
 
@@ -12,9 +13,15 @@ type AnnotationParseResult = Result<ParsedAnnotation, ParseError>;
 pub struct ParsedAnnotation {
     parsed: Parsed<ModExpression>,
     kind: AnnotationKind,
+    parenthesized: bool,
 }
 
 impl ParsedAnnotation {
+    /// Whether parentheses surround the entire expression inside the string.
+    pub fn is_parenthesized(&self) -> bool {
+        self.parenthesized
+    }
+
     pub fn parsed(&self) -> &Parsed<ModExpression> {
         &self.parsed
     }
@@ -76,17 +83,30 @@ fn parse_simple_type_annotation(
     string_literal: &StringLiteral,
     source: &str,
 ) -> AnnotationParseResult {
+    let parsed = parse_string_annotation(source, string_literal)?;
     Ok(ParsedAnnotation {
-        parsed: parse_string_annotation(source, string_literal)?,
+        parenthesized: is_parenthesized(&parsed),
+        parsed,
         kind: AnnotationKind::Simple,
     })
 }
 
 fn parse_complex_type_annotation(string_expr: &ExprStringLiteral) -> AnnotationParseResult {
     let mut parsed = parse_expression(string_expr.value.to_str())?;
+    // The decoded tokens and the root expression share an offset space only
+    // before we relocate the expression for diagnostics.
+    let parenthesized = is_parenthesized(&parsed);
     relocate_expr(parsed.expr_mut(), string_expr.range());
     Ok(ParsedAnnotation {
         parsed,
         kind: AnnotationKind::Complex,
+        parenthesized,
     })
+}
+
+// This is the root expression, so any surrounding parentheses belong to it.
+fn is_parenthesized(parsed: &Parsed<ModExpression>) -> bool {
+    parentheses_iterator(parsed.expr().into(), None, parsed.tokens())
+        .next()
+        .is_some()
 }

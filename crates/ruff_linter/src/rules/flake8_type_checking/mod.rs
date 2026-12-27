@@ -19,6 +19,26 @@ mod tests {
     use crate::test::{test_path, test_snippet};
     use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
+    #[test]
+    fn unquote_complex_annotations() {
+        let settings =
+            settings::LinterSettings::for_rules([Rule::RuntimeStringUnion, Rule::QuotedTypeAlias])
+                .with_target_version(PythonVersion::PY313)
+                .with_preview_mode();
+        let diagnostics = test_snippet(
+            r#"
+            x: """\nint # comment\n""" | None
+            type X = """\nint # comment\n"""
+            y: """\nint # comment""" | None = 1
+            type Y = """(int |\n str)"""
+            type Z = """\n(int)\n"""
+            z: "int" "\n" | None
+            "#,
+            &settings,
+        );
+        assert_diagnostics!(diagnostics);
+    }
+
     #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("quote.py"))]
     #[test_case(Rule::TypingOnlyFirstPartyImport, Path::new("TC001.py"))]
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("TC003.py"))]
