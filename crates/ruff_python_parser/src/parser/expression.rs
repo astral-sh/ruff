@@ -66,7 +66,7 @@ pub(super) const EXPR_SET: TokenSet = TokenSet::new([
 .union(LITERAL_SET);
 
 /// Tokens that can appear after an expression.
-const END_EXPR_SET: TokenSet = TokenSet::new([
+const END_EXPR_TOKENS: [TokenKind; 18] = [
     // Ex) `expr` (without a newline)
     TokenKind::EndOfFile,
     // Ex) `expr`
@@ -111,7 +111,13 @@ const END_EXPR_SET: TokenSet = TokenSet::new([
     TokenKind::Equal,
     // Ex) `f"{expr!s}"`
     TokenKind::Exclamation,
-]);
+];
+
+const END_EXPR_SET: TokenSet = TokenSet::new(END_EXPR_TOKENS);
+
+/// Expression terminators that cannot start a binary operator.
+/// `in` ends the target in `for x in items` but starts a comparison in `x in items`.
+const END_BINARY_EXPR_SET: TokenSet = END_EXPR_SET.remove(TokenKind::In);
 
 /// Tokens that can appear at the end of a sequence.
 const END_SEQUENCE_SET: TokenSet = END_EXPR_SET.remove(TokenKind::Comma);
@@ -314,6 +320,12 @@ impl<'src> Parser<'src> {
         self.with_recursion(|parser| {
             let start = parser.node_start();
             let lhs = parser.parse_lhs_expression(left_precedence, context);
+
+            // In calls like `f(x, y)`, neither argument needs the binary operator loop.
+            if parser.at_ts(END_BINARY_EXPR_SET) {
+                return lhs;
+            }
+
             parser.parse_binary_expression_or_higher_recursive(lhs, left_precedence, context, start)
         })
     }
@@ -3426,4 +3438,17 @@ impl From<InterpolatedStringData> for TString {
             node_index: AtomicNodeIndex::NONE,
         }
     }
+}
+
+#[test]
+fn binary_expression_terminators_cannot_start_operators() {
+    // Include lookahead for the two-token comparisons `is not` and `not in`.
+    let lookahead = [None, Some(TokenKind::Not), Some(TokenKind::In)];
+    let operator = END_EXPR_TOKENS.into_iter().find(|&kind| {
+        END_BINARY_EXPR_SET.contains(kind)
+            && lookahead
+                .into_iter()
+                .any(|next| BinaryLikeOperator::try_from_tokens(kind, next).is_some())
+    });
+    assert_eq!(operator, None);
 }
