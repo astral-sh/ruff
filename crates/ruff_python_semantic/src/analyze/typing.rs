@@ -617,6 +617,11 @@ where
                         inner(func, semantic, other, Some(expr));
                     }
                 }
+            } else if let Some(parent) = parent {
+                // A subscripted expression can be a non-literal member of a `Literal`,
+                // such as `Literal[True, False, values[0]]`. Preserve it so callers
+                // don't mistake the literal as containing only boolean members.
+                func(expr, parent);
             }
         } else {
             // Otherwise, call the function on expression, if it's not the top-level expression.

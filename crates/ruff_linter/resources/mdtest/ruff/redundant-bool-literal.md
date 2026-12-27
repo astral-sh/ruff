@@ -115,6 +115,10 @@ v = cast(Literal[True, False], True)
 ann: Annotated[Literal[True, False], "meta"] = True
 # error: [redundant-bool-literal]
 quoted: "Literal[True, False]" = True
+
+values = ["sentinel"]
+# error: 31 [redundant-bool-literal] "`Literal[True, False, ...]` can be replaced with `Literal[...] | bool`"
+subscript_member: TypeAlias = Literal[True, False, values[0]]
 ```
 
 ```pyi
