@@ -1,0 +1,67 @@
+---
+source: crates/ruff_linter/src/rules/pycodestyle/mod.rs
+---
+E401 [*] Multiple imports on one line
+ --> E401.py:1:1
+  |
+1 | lazy import os, sys
+  | ^^^^^^^^^^^^^^^^^^^
+2 | lazy import re as regex, string  # also with a comment!
+3 | lazy import re as regex, string; x = 1
+  |
+help: Split imports
+  |
+  - lazy import os, sys
+1 + lazy import os
+2 + lazy import sys
+3 | lazy import re as regex, string  # also with a comment!
+  |
+
+E401 [*] Multiple imports on one line
+ --> E401.py:2:1
+  |
+1 | lazy import os, sys
+2 | lazy import re as regex, string  # also with a comment!
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+3 | lazy import re as regex, string; x = 1
+  |
+help: Split imports
+  |
+1 | lazy import os, sys
+  - lazy import re as regex, string  # also with a comment!
+2 + lazy import re as regex
+3 + lazy import string  # also with a comment!
+4 | lazy import re as regex, string; x = 1
+  |
+
+E401 [*] Multiple imports on one line
+ --> E401.py:3:1
+  |
+1 | lazy import os, sys
+2 | lazy import re as regex, string  # also with a comment!
+3 | lazy import re as regex, string; x = 1
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4 |
+5 | x = 1; lazy import re as regex, string
+  |
+help: Split imports
+  |
+2 | lazy import re as regex, string  # also with a comment!
+  - lazy import re as regex, string; x = 1
+3 + lazy import re as regex; lazy import string; x = 1
+4 |
+  |
+
+E401 [*] Multiple imports on one line
+ --> E401.py:5:8
+  |
+3 | lazy import re as regex, string; x = 1
+4 |
+5 | x = 1; lazy import re as regex, string
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Split imports
+  |
+4 |
+  - x = 1; lazy import re as regex, string
+5 + x = 1; lazy import re as regex; lazy import string
+  |
