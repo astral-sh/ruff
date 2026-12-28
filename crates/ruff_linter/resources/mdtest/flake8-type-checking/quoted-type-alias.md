@@ -691,3 +691,59 @@ help: Remove quotes
 14 |     f: TypeAlias = "dict[str, int | None]"  # OK
    |
 ```
+
+## Conditional bindings and mutually exclusive branches
+
+Do not remove quotes when the referenced binding is only defined conditionally or in a
+mutually exclusive branch (regression tests for <https://github.com/astral-sh/ruff/issues/16688>).
+
+```py
+import sys
+from typing import TypeAlias, Union
+
+if sys.version_info >= (3, 10):
+    from types import UnionType
+
+    _ClassInfo: TypeAlias = type | UnionType | tuple["_ClassInfo", ...]  # OK
+else:
+    UnionType = object()
+    _ClassInfo: TypeAlias = Union[type, tuple["_ClassInfo", ...]]  # OK
+
+
+match sys.platform:
+    case "win32":
+        _PlatformType: TypeAlias = Union[int, "_PlatformType"]  # OK
+    case _:
+        _PlatformType: TypeAlias = Union[str, "_PlatformType"]  # OK
+
+
+class Settings:
+    ENABLED: bool
+
+
+settings = Settings()
+if settings.ENABLED:
+    from foo import ConditionalA
+
+try:
+    from foo import ConditionalB
+except ImportError:
+    pass
+
+# Both are conditionally imported and must remain quoted.
+AliasA: TypeAlias = "ConditionalA"  # OK
+AliasB: TypeAlias = "ConditionalB"  # OK
+
+if settings.ENABLED:
+    from foo import SameBranch
+
+    # error: 25 [quoted-type-alias]
+    AliasC: TypeAlias = "SameBranch"
+
+AlwaysBound = int
+if settings.ENABLED:
+    AlwaysBound = str
+
+# error: 21 [quoted-type-alias]
+AliasD: TypeAlias = "AlwaysBound"
+```

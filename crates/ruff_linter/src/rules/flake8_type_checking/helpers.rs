@@ -586,6 +586,36 @@ impl Transformer for QuoteRewriter {
     }
 }
 
+/// Returns `true` if `binding_node` is guaranteed to have executed at runtime before `ref_node`.
+fn binding_dominates_at_runtime(
+    semantic: &SemanticModel,
+    binding_node: NodeId,
+    ref_node: NodeId,
+) -> bool {
+    if semantic.dominates(binding_node, ref_node) {
+        return true;
+    }
+
+    // Handle the `if TYPE_CHECKING: ... else: Bar = Foo` idiom: the `else` branch of an
+    // `if TYPE_CHECKING:` block executes unconditionally at runtime.
+    let Some(parent_id) = semantic.parent_statement_id(binding_node) else {
+        return false;
+    };
+    if let ast::Stmt::If(stmt_if) = semantic.statement(parent_id)
+        && analyze::typing::is_type_checking_block(stmt_if, semantic)
+        && stmt_if.elif_else_clauses.len() == 1
+        && stmt_if.elif_else_clauses[0].test.is_none()
+        && stmt_if.elif_else_clauses[0]
+            .body
+            .iter()
+            .any(|stmt| stmt.range() == semantic.statement(binding_node).range())
+    {
+        return binding_dominates_at_runtime(semantic, parent_id, ref_node);
+    }
+
+    false
+}
+
 /// Traverses the type expression and checks if the expression can safely
 /// be unquoted
 pub(crate) fn quotes_are_unremovable(
@@ -656,10 +686,42 @@ pub(crate) fn quotes_are_unremovable(
             false
         }
         Expr::Name(name) => {
-            semantic.resolve_name(name).is_some()
-                && semantic
-                    .simulate_runtime_load(name, semantic.in_type_checking_block().into())
-                    .is_none()
+            if semantic.resolve_name(name).is_none() {
+                return false;
+            }
+            let allow_typing_only = semantic.in_type_checking_block();
+            let Some(runtime_binding_id) =
+                semantic.simulate_runtime_load(name, allow_typing_only.into())
+            else {
+                return true;
+            };
+            let Some(ref_node) = semantic.current_statement_id() else {
+                return false;
+            };
+            let binding_scope = semantic.binding(runtime_binding_id).scope;
+            // Walk shadowed bindings so an earlier unconditional binding (e.g.
+            // `X = int; if cond: X = str; A: TypeAlias = "X"`) still counts as available.
+            let has_dominating_binding = semantic.scopes[binding_scope]
+                .shadowed_bindings(runtime_binding_id)
+                .any(|candidate_id| {
+                    let candidate = semantic.binding(candidate_id);
+                    if !allow_typing_only && candidate.context.is_typing() {
+                        return false;
+                    }
+                    if matches!(
+                        candidate.kind,
+                        BindingKind::Annotation
+                            | BindingKind::Deletion
+                            | BindingKind::UnboundException(..)
+                    ) {
+                        return false;
+                    }
+                    let Some(binding_node) = candidate.source else {
+                        return true;
+                    };
+                    binding_dominates_at_runtime(semantic, binding_node, ref_node)
+                });
+            !has_dominating_binding
         }
         _ => false,
     }
