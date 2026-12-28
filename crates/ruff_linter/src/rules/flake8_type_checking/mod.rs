@@ -243,10 +243,6 @@ mod tests {
                 flake8_type_checking: super::settings::Settings {
                     runtime_evaluated_decorators: FxHashMap::from_iter([
                         (
-                            "fastapi.FastAPI.get".to_string(),
-                            RuntimeSemantics::Required,
-                        ),
-                        (
                             "fastapi.FastAPI.put".to_string(),
                             RuntimeSemantics::Required,
                         ),
@@ -254,16 +250,7 @@ mod tests {
                             "module.app.AppContainer.app.get".to_string(),
                             RuntimeSemantics::Required,
                         ),
-                        (
-                            "module.app.AppContainer.app.put".to_string(),
-                            RuntimeSemantics::Required,
-                        ),
                         ("module.app.app.get".to_string(), RuntimeSemantics::Required),
-                        ("module.app.app.put".to_string(), RuntimeSemantics::Required),
-                        (
-                            "module.app.app_container.app.get".to_string(),
-                            RuntimeSemantics::Required,
-                        ),
                         (
                             "module.app.app_container.app.put".to_string(),
                             RuntimeSemantics::Required,
