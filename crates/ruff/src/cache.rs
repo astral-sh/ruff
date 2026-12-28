@@ -547,14 +547,15 @@ mod tests {
     use ruff_python_ast::PySourceType;
     use ruff_python_ast::PythonVersion;
     use ruff_workspace::configuration::{Configuration, RuleSelection};
-    use ruff_workspace::resolver::Project;
+    use ruff_workspace::resolver::{Project, project_files_in_path};
 
     use crate::args::ConfigArguments;
 
     use crate::cache::{self, ChangeData, FileCache, FileCacheData, FileCacheKey};
-    use crate::cache::{Cache, RelativePathBuf, ScriptCacheMode};
+    use crate::cache::{Cache, PackageCacheMap, RelativePathBuf, ScriptCacheMode};
     use crate::commands::format::{FormatCommandError, FormatMode, FormatResult, format_path};
     use crate::diagnostics::{Diagnostics, lint_path};
+    use crate::resolve;
 
     fn test_project(root: &Path, cache_dir: PathBuf, rule: &str) -> Project {
         let mut configuration = Configuration {
@@ -842,6 +843,42 @@ mod tests {
         );
 
         cache.persist().unwrap();
+    }
+
+    #[test]
+    fn nested_project_reuses_format_cache() {
+        let test = TestCache::new("nested_project_reuses_format_cache");
+        test.write_source_file("__init__.py", b"");
+        test.write_source_file("ruff.toml", b"");
+        fs::create_dir(test.package_root.join("sub")).unwrap();
+        test.write_source_file("sub/ruff.toml", b"format.quote-style = 'single'");
+        let path = test.write_source_file("sub/__init__.py", b"value = 'example'\n");
+
+        let overrides = ConfigArguments::default();
+        let root_project = resolve::resolve(&overrides, Some(&test.package_root)).unwrap();
+        let (_, resolver) =
+            project_files_in_path(std::slice::from_ref(&path), &root_project, &overrides).unwrap();
+        let package_roots = resolver.package_roots(&[&path]);
+        let project = resolver.resolve_with_path(&path);
+
+        for expected_changes in [1, 0] {
+            let caches = PackageCacheMap::init(&package_roots, &resolver);
+            let (_, cache) = caches.package_and_cache(&path, &project.settings, &package_roots);
+            let cache = cache.expect("Missing cache for nested project");
+            let result = format_path(
+                &path,
+                project,
+                &overrides,
+                SourceType::from(&path),
+                FormatMode::Write,
+                None,
+                Some(cache),
+            )
+            .unwrap();
+            assert!(result.is_unchanged());
+            assert_eq!(cache.changes.lock().unwrap().len(), expected_changes);
+            caches.persist().unwrap();
+        }
     }
 
     fn advance_mtime(path: &Path) -> io::Result<()> {
