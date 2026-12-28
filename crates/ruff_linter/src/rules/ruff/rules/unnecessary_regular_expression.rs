@@ -142,12 +142,23 @@ pub(crate) fn unnecessary_regular_expression(
     );
 
     if let Some(repl) = repl {
+        // The replacement relies on `in` performing a substring/subsequence
+        // search, which only matches `re.search` for `str`/`bytes` (or bytes-like
+        // objects that support it). For arbitrary targets (e.g. a `memoryview`)
+        // the fix can change behaviour, so only treat it as safe when the target
+        // is a string/bytes literal and there are no comments in the range.
+        let target_is_literal = matches!(
+            re_func.string,
+            Expr::StringLiteral(_) | Expr::BytesLiteral(_)
+        );
+        let safe = target_is_literal
+            && !checker.comment_ranges().intersects(re_func.range);
         diagnostic.set_fix(Fix::applicable_edit(
             Edit::range_replacement(repl, re_func.range),
-            if checker.comment_ranges().intersects(re_func.range) {
-                Applicability::Unsafe
-            } else {
+            if safe {
                 Applicability::Safe
+            } else {
+                Applicability::Unsafe
             },
         ));
     }
