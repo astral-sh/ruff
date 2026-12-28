@@ -64,18 +64,26 @@ pub struct Resolver<'a> {
     root_project: &'a RootProject,
     /// Projects discovered beneath the root project.
     projects: Vec<Project>,
-    /// A router from path to index into the `projects` vector.
-    router: Router<usize>,
+    /// A router from path to index into the `projects` vector, or `None` for `root_project`.
+    router: Router<Option<usize>>,
 }
 
 impl<'a> Resolver<'a> {
     /// Create a new [`Resolver`] for the given [`RootProject`].
     pub fn new(root_project: &'a RootProject) -> Self {
-        Self {
+        let mut resolver = Self {
             root_project,
             projects: Vec::new(),
             router: Router::new(),
+        };
+        if resolver.is_hierarchical() {
+            if let Some(config_path) = root_project.project.config_path() {
+                if let Some(parent) = config_path.parent() {
+                    resolver.insert_route(parent, None);
+                }
+            }
         }
+        resolver
     }
 
     /// Return the [`Settings`] from the [`RootProject`].
@@ -105,14 +113,17 @@ impl<'a> Resolver<'a> {
     /// Add resolved [`Settings`] under the given directory.
     fn add(&mut self, path: &Path, settings: Project) {
         self.projects.push(settings);
+        self.insert_route(path, Some(self.projects.len() - 1));
+    }
 
+    fn insert_route(&mut self, path: &Path, project_index: Option<usize>) {
         // Normalize the path to use `/` separators and escape the '{' and '}' characters,
         // which matchit uses for routing parameters.
         let path = path.to_slash_lossy().replace('{', "{{").replace('}', "}}");
 
         match self
             .router
-            .insert(format!("{path}/{{*filepath}}"), self.projects.len() - 1)
+            .insert(format!("{path}/{{*filepath}}"), project_index)
         {
             Ok(()) => {}
             Err(InsertError::Conflict { .. }) => {
@@ -124,7 +135,7 @@ impl<'a> Resolver<'a> {
         // Insert a mapping that matches the directory itself (without a trailing slash).
         // Inserting should always succeed because conflicts are resolved above and the above insertion guarantees
         // that the path is correctly escaped.
-        self.router.insert(path, self.projects.len() - 1).unwrap();
+        self.router.insert(path, project_index).unwrap();
     }
 
     /// Return the appropriate [`Settings`] for a given [`Path`].
@@ -139,7 +150,10 @@ impl<'a> Resolver<'a> {
             PyprojectDiscoveryStrategy::Hierarchical => self
                 .router
                 .at(path.to_slash_lossy().as_ref())
-                .map(|Match { value, .. }| &self.projects[*value])
+                .map(|Match { value, .. }| match value {
+                    Some(index) => &self.projects[*index],
+                    None => &self.root_project.project,
+                })
                 .unwrap_or(&self.root_project.project),
         }
     }
@@ -1107,6 +1121,50 @@ mod tests {
             .sorted()
             .collect::<Vec<_>>();
         assert_eq!(paths, [file2, file1]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn closest_config_preserved_when_sibling_uses_parent_config() -> Result<()> {
+        let tmp_dir = TempDir::new()?;
+        let root = tmp_dir.path();
+        let app = root.join("app");
+        create_dir(&app)?;
+
+        let parent_config = root.join("ruff.toml");
+        let app_config = app.join("ruff.toml");
+        std::fs::write(&parent_config, "line-length = 100\n")?;
+        std::fs::write(&app_config, "line-length = 20\n")?;
+
+        let other = root.join("other.py");
+        let app_main = app.join("main.py");
+        File::create(&other)?;
+        File::create(&app_main)?;
+
+        let root_project = RootProject {
+            strategy: PyprojectDiscoveryStrategy::Hierarchical,
+            project: resolve_root_settings(
+                &app_config,
+                &NoOpTransformer,
+                ConfigurationOrigin::Ancestor,
+            )?,
+        };
+
+        let (_, resolver) = project_files_in_path(
+            &[app_main.clone(), other.clone()],
+            &root_project,
+            &NoOpTransformer,
+        )?;
+
+        assert_eq!(
+            resolver.resolve_with_path(&app_main).config_path(),
+            Some(app_config.as_path())
+        );
+        assert_eq!(
+            resolver.resolve_with_path(&other).config_path(),
+            Some(parent_config.as_path())
+        );
 
         Ok(())
     }
