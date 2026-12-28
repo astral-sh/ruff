@@ -346,16 +346,13 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
                 range: _,
                 node_index: _,
             }),
-            ast::Expr::StringLiteral(ast::ExprStringLiteral {
-                range: _,
-                node_index: _,
-                value: string_val,
-            }),
+            affix,
         ) => num
             .as_int()
             // Only support prefix removal for size at most `usize::MAX`
             .and_then(ast::Int::as_usize)
-            .is_some_and(|x| x == string_val.chars().count()),
+            .zip(literal_affix_len(affix))
+            .is_some_and(|(x, len)| x == len),
         (
             AffixKind::StartsWith,
             ast::Expr::Call(ast::ExprCall {
@@ -382,11 +379,7 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
                 range: _,
                 node_index: _,
             }),
-            ast::Expr::StringLiteral(ast::ExprStringLiteral {
-                range: _,
-                node_index: _,
-                value: string_val,
-            }),
+            affix,
         ) if let ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
             value: ast::Number::Int(value),
             ..
@@ -395,7 +388,8 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
             // Only support prefix removal for size at most `u32::MAX`
             value
                 .as_usize()
-                .is_some_and(|x| x == string_val.chars().count())
+                .zip(literal_affix_len(affix))
+                .is_some_and(|(x, len)| x == len)
         }
         (
             AffixKind::EndsWith,
@@ -423,6 +417,19 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
             },
         ),
         _ => false,
+    }
+}
+
+/// Returns the length of a `str` or `bytes` literal affix, or `None` if `affix`
+/// is not a literal.
+///
+/// String lengths are counted in code points, matching Python's string slicing.
+/// Bytes lengths are counted in bytes.
+fn literal_affix_len(affix: &ast::Expr) -> Option<usize> {
+    match affix {
+        ast::Expr::StringLiteral(literal) => Some(literal.value.chars().count()),
+        ast::Expr::BytesLiteral(literal) => Some(literal.value.len()),
+        _ => None,
     }
 }
 

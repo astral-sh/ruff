@@ -552,3 +552,95 @@ help: Use removeprefix instead of assignment conditional upon startswith.
 10 |
    |
 ```
+
+## Bytes literals
+
+`bytes` and `bytearray` have `removeprefix` and `removesuffix` too, so a `bytes` literal affix is
+checked the same way as a `str` literal. The slice length is the number of bytes in the literal.
+
+```py
+def bytes_prefix(data: bytes) -> bytes:
+    # snapshot: slice-to-remove-prefix-or-suffix
+    if data.startswith(b"ab"):
+        data = data[2:]
+    return data
+
+
+def bytes_suffix(data: bytes) -> bytes:
+    # error: [slice-to-remove-prefix-or-suffix]
+    if data.endswith(b"ab"):
+        data = data[:-2]
+    return data
+
+
+def bytes_ternary(data: bytes) -> bytes:
+    # error: [slice-to-remove-prefix-or-suffix]
+    prefix = data[2:] if data.startswith(b"ab") else data
+    # error: [slice-to-remove-prefix-or-suffix]
+    return data[:-2] if data.endswith(b"ab") else data
+
+
+def bytes_len(data: bytes) -> bytes:
+    # error: [slice-to-remove-prefix-or-suffix]
+    if data.startswith(b"ab"):
+        data = data[len(b"ab"):]
+    # error: [slice-to-remove-prefix-or-suffix]
+    if data.endswith(b"ab"):
+        data = data[: -len(b"ab")]
+    return data
+
+
+def escaped_bytes(data: bytes) -> bytes:
+    # error: [slice-to-remove-prefix-or-suffix]
+    if data.startswith(b"\xff\x00"):
+        data = data[2:]
+    # error: [slice-to-remove-prefix-or-suffix]
+    if data.endswith(rb"\n"):
+        data = data[:-2]
+    return data
+
+
+def concatenated_bytes(data: bytes) -> bytes:
+    # error: [slice-to-remove-prefix-or-suffix]
+    prefix = data[2:] if data.startswith(b"a" b"b") else data
+    # error: [slice-to-remove-prefix-or-suffix]
+    return data[:-2] if data.endswith(b"a" b"b") else data
+
+
+def bytearray_receiver(data: bytearray) -> bytearray:
+    # error: [slice-to-remove-prefix-or-suffix]
+    if data.startswith(b"ab"):
+        data = data[2:]
+    return data
+
+
+def bytes_length_mismatch(data: bytes) -> bytes:
+    if data.startswith(b"ab"):
+        data = data[3:]
+    if data.endswith(b"ab"):
+        data = data[:-1]
+    if data.startswith(b"\xff\x00"):
+        data = data[4:]
+    if data.endswith(rb"\n"):
+        data = data[:-1]
+    if data.startswith(b"a" b"b"):
+        data = data[1:]
+    return data
+```
+
+```snapshot
+error[FURB188]: Prefer `str.removeprefix()` over conditionally replacing with slice.
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | /     if data.startswith(b"ab"):
+4 | |         data = data[2:]
+  | |_______________________^
+help: Use removeprefix instead of assignment conditional upon startswith.
+  |
+2 |     # snapshot: slice-to-remove-prefix-or-suffix
+  -     if data.startswith(b"ab"):
+  -         data = data[2:]
+3 +     data = data.removeprefix(b"ab")
+4 |     return data
+  |
+```
