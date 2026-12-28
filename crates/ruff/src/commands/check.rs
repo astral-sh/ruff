@@ -26,7 +26,7 @@ use ruff_workspace::resolver::{
 };
 
 use crate::args::ConfigArguments;
-use crate::cache::{Cache, PackageCacheMap, PackageCaches};
+use crate::cache::{Cache, PackageCacheMap};
 use crate::diagnostics::Diagnostics;
 
 /// Run the linter over a collection of files.
@@ -73,9 +73,9 @@ pub(crate) fn check(
 
     // Load the caches.
     let caches = if cache.is_enabled() {
-        Some(PackageCacheMap::init(&package_roots, &resolver))
+        PackageCacheMap::init(&package_roots, &resolver)
     } else {
-        None
+        PackageCacheMap::default()
     };
 
     let start = Instant::now();
@@ -83,11 +83,6 @@ pub(crate) fn check(
         let result = match resolved_file {
             Ok(resolved_file) => {
                 let path = resolved_file.path();
-                let package = path
-                    .parent()
-                    .and_then(|parent| package_roots.get(parent))
-                    .and_then(|package| *package);
-
                 let project = resolver.resolve_with_path(path);
                 let settings = &project.settings;
 
@@ -101,10 +96,7 @@ pub(crate) fn check(
                     return None;
                 }
 
-                let cache_root = package
-                    .map(PackageRoot::path)
-                    .unwrap_or_else(|| path.parent().unwrap_or(path));
-                let cache = caches.get(cache_root, settings);
+                let (package, cache) = caches.package_and_cache(path, settings, &package_roots);
 
                 lint_path(
                     path,

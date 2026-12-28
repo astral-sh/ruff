@@ -27,7 +27,6 @@ use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_diagnostics::{Edit, Fix, SourceMap};
 use ruff_linter::fs;
 use ruff_linter::logging::{DisplayParseError, LogLevel};
-use ruff_linter::package::PackageRoot;
 use ruff_linter::registry::Rule;
 use ruff_linter::rules::flake8_quotes::settings::Quote;
 use ruff_linter::source_kind::{SourceError, SourceKind};
@@ -44,7 +43,7 @@ use ruff_workspace::script::{ScriptSettingsError, script};
 use ruff_workspace::{FormatterSettings, Settings};
 
 use crate::args::{ConfigArguments, FormatArguments, FormatRange};
-use crate::cache::{Cache, FileCacheKey, PackageCacheMap, PackageCaches, ScriptCacheMode};
+use crate::cache::{Cache, FileCacheKey, PackageCacheMap, ScriptCacheMode};
 use crate::{ExitStatus, resolve_default_files};
 
 #[derive(Debug, Copy, Clone, is_macro::Is)]
@@ -105,14 +104,14 @@ pub(crate) fn format(
     );
 
     let caches = if cli.no_cache {
-        None
+        PackageCacheMap::default()
     } else {
         // `--no-cache` doesn't respect code changes, and so is often confusing during
         // development.
         #[cfg(debug_assertions)]
         crate::warn_user!("Detected debug build without --no-cache.");
 
-        Some(PackageCacheMap::init(&package_roots, &resolver))
+        PackageCacheMap::init(&package_roots, &resolver)
     };
 
     let start = Instant::now();
@@ -142,14 +141,7 @@ pub(crate) fn format(
                         return None;
                     }
 
-                    let package = path
-                        .parent()
-                        .and_then(|parent| package_roots.get(parent).copied())
-                        .flatten();
-                    let cache_root = package
-                        .map(PackageRoot::path)
-                        .unwrap_or_else(|| path.parent().unwrap_or(path));
-                    let cache = caches.get(cache_root, settings);
+                    let (_, cache) = caches.package_and_cache(path, settings, &package_roots);
 
                     Some(
                         match catch_unwind(|| {

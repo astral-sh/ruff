@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use itertools::Itertools;
-use log::{debug, error};
+use log::error;
 use rayon::iter::ParallelIterator;
 use rayon::iter::{IntoParallelIterator, ParallelBridge};
 use rustc_hash::FxHashMap;
@@ -435,31 +435,7 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) trait PackageCaches {
-    fn get<'a>(&'a self, package_root: &'a Path, settings: &'a Settings) -> Option<&'a Cache>;
-
-    fn persist(self) -> Result<()>;
-}
-
-impl<T> PackageCaches for Option<T>
-where
-    T: PackageCaches,
-{
-    fn get<'a>(&'a self, package_root: &'a Path, settings: &'a Settings) -> Option<&'a Cache> {
-        match self {
-            None => None,
-            Some(caches) => caches.get(package_root, settings),
-        }
-    }
-
-    fn persist(self) -> Result<()> {
-        match self {
-            None => Ok(()),
-            Some(caches) => caches.persist(),
-        }
-    }
-}
-
+#[derive(Default)]
 pub(crate) struct PackageCacheMap<'a>(FxHashMap<(&'a Path, &'a Path), Cache>);
 
 impl<'a> PackageCacheMap<'a> {
@@ -467,14 +443,11 @@ impl<'a> PackageCacheMap<'a> {
         package_roots: &FxHashMap<&'a Path, Option<PackageRoot<'a>>>,
         resolver: &'a Resolver,
     ) -> Self {
-        fn init_cache(path: &Path) {
+        for settings in resolver.settings() {
+            let path = &settings.cache_dir;
             if let Err(e) = init(path) {
                 error!("Failed to initialize cache at {}: {e:?}", path.display());
             }
-        }
-
-        for settings in resolver.settings() {
-            init_cache(&settings.cache_dir);
         }
 
         Self(
@@ -482,8 +455,7 @@ impl<'a> PackageCacheMap<'a> {
                 .iter()
                 .map(|(&directory, &package_root)| {
                     let settings = resolver.resolve(directory);
-                    let cache_root = package_root.map_or(directory, PackageRoot::path);
-                    let key = (cache_root, settings.file_resolver.project_root.as_path());
+                    let key = Self::cache_roots(directory, package_root, settings);
                     (key, settings)
                 })
                 .unique_by(|&(key, _)| key)
@@ -495,24 +467,32 @@ impl<'a> PackageCacheMap<'a> {
                 .collect(),
         )
     }
-}
 
-impl PackageCaches for PackageCacheMap<'_> {
-    fn get<'a>(&'a self, package_root: &'a Path, settings: &'a Settings) -> Option<&'a Cache> {
-        let key = (package_root, settings.file_resolver.project_root.as_path());
-        let cache = self.0.get(&key);
-
-        if cache.is_none() {
-            debug!("No cache found for {}", package_root.display());
-        }
-
-        cache
+    pub(crate) fn package_and_cache(
+        &self,
+        path: &'a Path,
+        settings: &'a Settings,
+        package_roots: &FxHashMap<&Path, Option<PackageRoot<'a>>>,
+    ) -> (Option<PackageRoot<'a>>, Option<&Cache>) {
+        let directory = path.parent().unwrap_or(path);
+        let package = package_roots.get(directory).copied().flatten();
+        let key = Self::cache_roots(directory, package, settings);
+        (package, self.0.get(&key))
     }
 
-    fn persist(self) -> Result<()> {
+    pub(crate) fn persist(self) -> Result<()> {
         self.0
             .into_par_iter()
             .try_for_each(|(_, cache)| cache.persist())
+    }
+
+    fn cache_roots(
+        directory: &'a Path,
+        package_root: Option<PackageRoot<'a>>,
+        settings: &'a Settings,
+    ) -> (&'a Path, &'a Path) {
+        let cache_root = package_root.map_or(directory, PackageRoot::path);
+        (cache_root, &settings.file_resolver.project_root)
     }
 }
 
