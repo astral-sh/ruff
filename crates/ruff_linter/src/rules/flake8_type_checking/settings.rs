@@ -1,6 +1,7 @@
 //! Settings for the `flake8-type-checking` plugin.
 
 use crate::display_settings;
+use crate::settings::types::IdentifierPattern;
 use ruff_macros::CacheKey;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -57,8 +58,8 @@ impl Display for RuntimeSemantics {
 pub struct Settings {
     pub strict: bool,
     pub exempt_modules: Vec<String>,
-    pub runtime_evaluated_base_classes: FxHashMap<String, RuntimeSemantics>,
-    pub runtime_evaluated_decorators: FxHashMap<String, RuntimeSemantics>,
+    pub runtime_evaluated_base_classes: FxHashMap<IdentifierPattern, RuntimeSemantics>,
+    pub runtime_evaluated_decorators: FxHashMap<IdentifierPattern, RuntimeSemantics>,
     pub quote_annotations: bool,
 }
 

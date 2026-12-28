@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use regex::Regex;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::de::{self};
@@ -2339,6 +2339,27 @@ enum AnnotationSemanticsSelection {
     List(Vec<String>),
 }
 
+impl AnnotationSemanticsSelection {
+    fn into_patterns(self, option: &str) -> Result<FxHashMap<IdentifierPattern, RuntimeSemantics>> {
+        let parse = |(name, semantics): (String, RuntimeSemantics)| {
+            IdentifierPattern::new(&name)
+                .with_context(|| {
+                    format!("Invalid pattern `{name}` in `lint.flake8-type-checking.{option}`")
+                })
+                .map(|pattern| (pattern, semantics))
+        };
+
+        match self {
+            Self::Table(map) => map.into_iter().map(parse).collect(),
+            Self::List(names) => names
+                .into_iter()
+                .map(|name| (name, RuntimeSemantics::Required))
+                .map(parse)
+                .collect(),
+        }
+    }
+}
+
 impl Default for AnnotationSemanticsSelection {
     fn default() -> Self {
         Self::Table(FxHashMap::default())
@@ -2376,12 +2397,18 @@ pub struct Flake8TypeCheckingOptions {
     )]
     exempt_modules: Option<Vec<String>>,
 
-    /// Exempt classes that list any of the enumerated classes as a base class
-    /// from needing to be moved into type-checking blocks.
+    /// Prevent Ruff from moving imports into type-checking blocks when they're
+    /// used in annotations on classes that inherit from a matching base class.
     ///
-    /// This can either be configured as a list, if all entries share the same
-    /// runtime semantics of being runtime required. Or a table where each entry
-    /// is assigned to its desired runtime semantics.
+    /// Use a list to mark all entries as `"required"`, or a table to specify
+    /// `"required"` or `"ambiguous"` for each entry.
+    ///
+    /// Glob patterns match the fully qualified name. For example, `models.*Base`
+    /// matches both `models.Base` and `models.orm.Base`, since `*` can span dots.
+    /// See the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html) for supported syntax.
+    ///
+    /// If multiple entries match, `"required"` takes precedence over
+    /// `"ambiguous"`, even for an exact `"ambiguous"` match.
     ///
     /// A common example for `"runtime"` required semantics is Pydantic's `pydantic.BaseModel`
     /// but can also support user-defined classes that inherit from those base classes.
@@ -2423,8 +2450,8 @@ pub struct Flake8TypeCheckingOptions {
     )]
     runtime_evaluated_base_classes: Option<AnnotationSemanticsSelection>,
 
-    /// Exempt classes and functions decorated with any of the enumerated
-    /// decorators from being moved into type-checking blocks.
+    /// Prevent Ruff from moving imports into type-checking blocks when they're
+    /// used in annotations on classes or functions with a matching decorator.
     ///
     /// Common examples include Pydantic's `@pydantic.validate_call` decorator
     /// (for functions) and attrs' `@attrs.define` decorator (for classes).
@@ -2442,10 +2469,18 @@ pub struct Flake8TypeCheckingOptions {
     /// def home() -> str: ...
     /// ```
     ///
-    /// Here `app.get` will correctly be identified as `fastapi.FastAPI.get`.
+    /// Here `app.get` resolves to `fastapi.FastAPI.get`. The glob `fastapi.FastAPI.*`
+    /// also matches non-route decorators like `app.middleware`.
     ///
-    /// Just like with `runtime-evaluated-base-classes` it's possible to mark
-    /// decorators as runtime `"ambiguous"`.
+    /// If you import the app with `from routes import app`, use `routes.app.*`
+    /// instead, since Ruff doesn't follow assignments across modules.
+    ///
+    /// Glob patterns match the fully qualified name, and `*` can span dots.
+    /// See the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html) for supported syntax.
+    ///
+    /// As with `runtime-evaluated-base-classes`, list entries are `"required"`.
+    /// If multiple entries match, `"required"` takes precedence over
+    /// `"ambiguous"`, even for an exact `"ambiguous"` match.
     #[option(
         default = "{}",
         value_type = "list[str] | dict[str, \"required\" | \"ambiguous\"]",
@@ -2511,34 +2546,22 @@ pub struct Flake8TypeCheckingOptions {
 }
 
 impl Flake8TypeCheckingOptions {
-    pub(crate) fn into_settings(self) -> flake8_type_checking::settings::Settings {
-        flake8_type_checking::settings::Settings {
+    pub(crate) fn try_into_settings(self) -> Result<flake8_type_checking::settings::Settings> {
+        Ok(flake8_type_checking::settings::Settings {
             strict: self.strict.unwrap_or(false),
             exempt_modules: self
                 .exempt_modules
                 .unwrap_or_else(|| vec!["typing".to_string()]),
-            runtime_evaluated_base_classes: match self
+            runtime_evaluated_base_classes: self
                 .runtime_evaluated_base_classes
                 .unwrap_or_default()
-            {
-                AnnotationSemanticsSelection::Table(map) => map,
-                AnnotationSemanticsSelection::List(vector) => vector
-                    .into_iter()
-                    .map(|name| (name, RuntimeSemantics::Required))
-                    .collect(),
-            },
-            runtime_evaluated_decorators: match self
+                .into_patterns("runtime-evaluated-base-classes")?,
+            runtime_evaluated_decorators: self
                 .runtime_evaluated_decorators
                 .unwrap_or_default()
-            {
-                AnnotationSemanticsSelection::Table(map) => map,
-                AnnotationSemanticsSelection::List(vector) => vector
-                    .into_iter()
-                    .map(|name| (name, RuntimeSemantics::Required))
-                    .collect(),
-            },
+                .into_patterns("runtime-evaluated-decorators")?,
             quote_annotations: self.quote_annotations.unwrap_or_default(),
-        }
+        })
     }
 }
 

@@ -158,9 +158,9 @@ mod tests {
             &settings::LinterSettings {
                 flake8_type_checking: super::settings::Settings {
                     runtime_evaluated_base_classes: FxHashMap::from_iter([
-                        ("pydantic.BaseModel".to_string(), RuntimeSemantics::Required),
+                        ("pydantic.BaseModel".parse()?, RuntimeSemantics::Required),
                         (
-                            "sqlalchemy.orm.DeclarativeBase".to_string(),
+                            "sqlalchemy.orm.DeclarativeBase".parse()?,
                             RuntimeSemantics::Ambiguous,
                         ),
                     ]),
@@ -188,14 +188,14 @@ mod tests {
             &settings::LinterSettings {
                 flake8_type_checking: super::settings::Settings {
                     runtime_evaluated_decorators: FxHashMap::from_iter([
-                        ("attrs.define".to_string(), RuntimeSemantics::Required),
-                        ("attrs.frozen".to_string(), RuntimeSemantics::Required),
+                        ("attrs.define".parse()?, RuntimeSemantics::Required),
+                        ("attrs.frozen".parse()?, RuntimeSemantics::Required),
                         (
-                            "pydantic.validate_call".to_string(),
+                            "pydantic.validate_call".parse()?,
                             RuntimeSemantics::Required,
                         ),
                         (
-                            "sqlalchemy.orm.declared_attr".to_string(),
+                            "sqlalchemy.orm.declared_attr".parse()?,
                             RuntimeSemantics::Ambiguous,
                         ),
                     ]),
@@ -221,7 +221,7 @@ mod tests {
             &settings::LinterSettings {
                 flake8_type_checking: super::settings::Settings {
                     runtime_evaluated_base_classes: FxHashMap::from_iter([(
-                        "module.direct.MyBaseClass".to_string(),
+                        "module.direct.MyBaseClass".parse()?,
                         RuntimeSemantics::Required,
                     )]),
                     ..Default::default()
@@ -237,30 +237,32 @@ mod tests {
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("module/routes.py"))]
     fn decorator_same_file(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings {
-                flake8_type_checking: super::settings::Settings {
-                    runtime_evaluated_decorators: FxHashMap::from_iter([
-                        (
-                            "fastapi.FastAPI.put".to_string(),
-                            RuntimeSemantics::Required,
-                        ),
-                        (
-                            "module.app.AppContainer.app.get".to_string(),
-                            RuntimeSemantics::Required,
-                        ),
-                        ("module.app.app.get".to_string(), RuntimeSemantics::Required),
-                        (
-                            "module.app.app_container.app.put".to_string(),
-                            RuntimeSemantics::Required,
-                        ),
-                    ]),
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rule(rule_code)
-            },
-        )?;
+        let path = Path::new("flake8_type_checking").join(path);
+        let mut settings = settings::LinterSettings::for_rule(rule_code);
+
+        settings.flake8_type_checking.runtime_evaluated_decorators = [
+            "fastapi.FastAPI.put",
+            "module.app.AppContainer.app.get",
+            "module.app.app.get",
+            "module.app.app_container.app.put",
+        ]
+        .into_iter()
+        .map(str::parse)
+        .map_ok(|name| (name, RuntimeSemantics::Required))
+        .try_collect()?;
+        let diagnostics = test_path(&path, &settings)?;
+
+        for (glob, literal) in [
+            (RuntimeSemantics::Required, RuntimeSemantics::Ambiguous),
+            (RuntimeSemantics::Ambiguous, RuntimeSemantics::Required),
+        ] {
+            settings.flake8_type_checking.runtime_evaluated_decorators = FxHashMap::from_iter([
+                ("fastapi.FastAPI.*".parse()?, glob),
+                ("fastapi.FastAPI.put".parse()?, literal),
+                ("module.app.*".parse()?, RuntimeSemantics::Required),
+            ]);
+            assert_eq!(test_path(&path, &settings)?, diagnostics);
+        }
         assert_diagnostics!(snapshot, diagnostics);
         Ok(())
     }

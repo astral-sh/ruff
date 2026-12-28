@@ -6402,3 +6402,24 @@ fn script_rule_selectors() -> Result<()> {
 
     Ok(())
 }
+
+#[test]
+fn invalid_runtime_evaluated_pattern() -> Result<()> {
+    let test = CliTest::with_file(
+        "ruff.toml",
+        r#"lint.flake8-type-checking.runtime-evaluated-base-classes = ["models.["]"#,
+    )?;
+
+    assert_cmd_snapshot!(test.check_command().arg("."), @"
+    success: false
+    exit_code: 2
+    ----- stdout -----
+
+    ----- stderr -----
+    ruff failed
+      Cause: Invalid pattern `models.[` in `lint.flake8-type-checking.runtime-evaluated-base-classes`
+      Cause: Pattern syntax error near position 7: invalid range pattern
+    ");
+
+    Ok(())
+}

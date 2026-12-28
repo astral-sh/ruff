@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 
+use compact_str::ToCompactString;
 use ruff_python_ast::helpers::{map_callable, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::str::Quote;
@@ -14,12 +15,14 @@ use ruff_python_semantic::{
     Binding, BindingKind, Modules, NodeId, ScopeKind, SemanticModel, analyze,
 };
 use ruff_text_size::{Ranged, TextRange};
+use rustc_hash::FxHashMap;
 
 use crate::Edit;
 use crate::Locator;
 use crate::checkers::ast::Checker;
 use crate::rules::flake8_type_checking::settings::RuntimeSemantics;
 use crate::settings::LinterSettings;
+use crate::settings::types::IdentifierPattern;
 
 /// Represents the kind of an existing or potential typing-only annotation.
 ///
@@ -155,6 +158,30 @@ pub(crate) fn class_annotation_runtime_semantics(
     ))
 }
 
+fn qualified_name_runtime_semantics(
+    patterns: &FxHashMap<IdentifierPattern, RuntimeSemantics>,
+    qualified_name: &QualifiedName,
+) -> RuntimeSemantics {
+    let mut dotted = None;
+    let matching = patterns.iter().filter(|(pattern, _)| match pattern {
+        IdentifierPattern::Literal(name) => {
+            QualifiedName::from_dotted_name(name) == *qualified_name
+        }
+        IdentifierPattern::Glob(glob) => {
+            glob.matches(dotted.get_or_insert_with(|| qualified_name.to_compact_string()))
+        }
+    });
+
+    let mut result = RuntimeSemantics::Default;
+    for (_, semantics) in matching {
+        result = result.combine(*semantics);
+        if result == RuntimeSemantics::Required {
+            break;
+        }
+    }
+    result
+}
+
 /// Returns `RuntimeSemantics` based on a class's base class.
 fn base_class_runtime_semantics(
     class_def: &ast::StmtClassDef,
@@ -167,22 +194,9 @@ fn base_class_runtime_semantics(
     }
     let mut result = RuntimeSemantics::Default;
     analyze::class::any_qualified_base_class(class_def, semantic, |qualified_name| {
-        match base_classes
-            .iter()
-            .find(|(base_class, ..)| QualifiedName::from_dotted_name(base_class) == qualified_name)
-        {
-            Some((_, RuntimeSemantics::Required)) => {
-                // Once we encounter a runtime required name we can stop looking
-                // at the rest of the names by returning `true`
-                result = RuntimeSemantics::Required;
-                true
-            }
-            Some((_, semantics)) => {
-                result = semantics.combine(result);
-                false
-            }
-            _ => false,
-        }
+        let semantics = qualified_name_runtime_semantics(base_classes, &qualified_name);
+        result = result.combine(semantics);
+        result == RuntimeSemantics::Required
     });
     result
 }
@@ -199,7 +213,7 @@ fn decorator_runtime_semantics(
     let mut result = RuntimeSemantics::Default;
     for decorator in decorator_list {
         let expression = map_callable(&decorator.expression);
-        match semantic
+        if let Some(qualified_name) = semantic
             // First try to resolve the qualified name normally for cases like:
             // ```python
             // from mymodule import app
@@ -219,18 +233,12 @@ fn decorator_runtime_semantics(
             // def test(): ...
             // ```
             .or_else(|| analyze::typing::resolve_assignment(expression, semantic))
-            .and_then(|qualified_name| {
-                decorators.iter().find(|(decorator, ..)| {
-                    QualifiedName::from_dotted_name(decorator) == qualified_name
-                })
-            }) {
-            Some((_, RuntimeSemantics::Required)) => {
-                return RuntimeSemantics::Required;
+        {
+            let semantics = qualified_name_runtime_semantics(decorators, &qualified_name);
+            result = result.combine(semantics);
+            if result == RuntimeSemantics::Required {
+                break;
             }
-            Some((_, semantics)) => {
-                result = semantics.combine(result);
-            }
-            _ => {}
         }
     }
     result
