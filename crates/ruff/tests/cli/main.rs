@@ -8,6 +8,8 @@
 use anyhow::{Context as _, Result};
 use insta::internals::SettingsBindDropGuard;
 use insta_cmd::get_cargo_bin;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -237,4 +239,34 @@ impl CliTest {
         command.args(["format", "--no-cache"]);
         command
     }
+}
+
+#[cfg(unix)]
+#[test_case::test_case(&["check"], "F401")]
+#[test_case::test_case(&["format", "--check"], "messy.py")]
+fn unwritable_cache_dir(args: &[&str], diagnostic: &str) -> Result<()> {
+    for (subdir, warning) in [
+        ("", "warning: Failed to initialize cache"),
+        (ruff_linter::VERSION, "warning: Failed to write cache"),
+    ] {
+        let test = CliTest::with_files([
+            ("unused.py", "import os\n"),
+            ("messy.py", "x=1\n"),
+            ("pkg/clean.py", "x = 1\n"),
+        ])?;
+        let cache_dir = ruff_cache::cache_dir(test.root()).join(subdir);
+        fs::create_dir_all(&cache_dir)?;
+        fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o555))?;
+
+        let output = test.command().args(args).arg("--isolated").output()?;
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            str::from_utf8(&output.stdout)?.contains(diagnostic),
+            "{output:?}"
+        );
+        let stderr = str::from_utf8(&output.stderr)?;
+        assert!(stderr.contains(warning), "{stderr}");
+        assert_eq!(stderr.matches("warning: Failed to").count(), 1, "{stderr}");
+    }
+    Ok(())
 }
