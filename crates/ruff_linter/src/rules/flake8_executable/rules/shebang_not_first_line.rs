@@ -52,10 +52,16 @@ pub(crate) fn shebang_not_first_line(range: TextRange, locator: &Locator, contex
     }
 
     // If the entire prefix is whitespace, abort (this is handled by EXE004).
-    if locator
-        .up_to(range.start())
-        .chars()
-        .all(|c| is_python_whitespace(c) || matches!(c, '\r' | '\n'))
+    let prefix = locator.up_to(range.start());
+    if prefix.chars().all(|c| is_python_whitespace(c) || matches!(c, '\r' | '\n')) {
+        return;
+    }
+
+    // Allow multi-line shebangs such as nix-shell directives, where every
+    // preceding non-empty line is itself a shebang.
+    if prefix
+        .lines()
+        .all(|line| line.trim().is_empty() || line.trim_start().starts_with("#!"))
     {
         return;
     }
