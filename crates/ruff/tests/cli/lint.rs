@@ -5104,6 +5104,24 @@ match 2:
     );
 }
 
+#[test]
+fn nested_package_lint_cache_respects_config_changes() -> Result<()> {
+    let test = CliTest::with_files([
+        ("ruff.toml", ""),
+        ("pkg/__init__.py", ""),
+        ("pkg/sub/__init__.py", "import os\n"),
+    ])?;
+
+    for (config, exit_code) in [("lint.select = []", 0), ("lint.select = ['F401']", 1)] {
+        test.write_file("pkg/sub/ruff.toml", config)?;
+        let output = test.command().args(["check", "."]).output()?;
+        assert_eq!(output.status.code(), Some(exit_code), "{output:?}");
+        let stdout = str::from_utf8(&output.stdout)?;
+        assert_eq!(stdout.contains("F401"), exit_code == 1, "{output:?}");
+    }
+    Ok(())
+}
+
 /// Regression test for <https://github.com/astral-sh/ruff/issues/16417>
 #[test]
 fn cache_syntax_errors() -> Result<()> {
