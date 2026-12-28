@@ -2433,6 +2433,22 @@ impl<'a> SemanticModel<'a> {
         })
     }
 
+    /// Return `true` if the current function's immediate owning class is a
+    /// `typing.Protocol` subclass.
+    pub fn in_protocol_class(&self) -> bool {
+        let Some(parent_id) = self.scopes[self.scope_id].parent else {
+            return false;
+        };
+        if let ScopeKind::Class(class_def) = &self.scopes[parent_id].kind {
+            class_def
+                .bases()
+                .iter()
+                .any(|base| self.match_typing_expr(map_subscript(base), "Protocol"))
+        } else {
+            false
+        }
+    }
+
     /// Classify an import using its syntax and the current `__lazy_modules__` declaration.
     /// The caller must check that the import occurs in a context where laziness is allowed.
     pub fn import_laziness(&self, statement: &Stmt, alias: &Alias) -> ImportLaziness {

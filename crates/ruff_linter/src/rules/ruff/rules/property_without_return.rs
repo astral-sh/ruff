@@ -56,7 +56,7 @@ impl Violation for PropertyWithoutReturn {
 pub(crate) fn property_without_return(checker: &Checker, function_def: &StmtFunctionDef) {
     let semantic = checker.semantic();
 
-    if checker.source_type.is_stub() || semantic.in_protocol_or_abstract_method() {
+    if checker.source_type.is_stub() {
         return;
     }
 
@@ -72,6 +72,10 @@ pub(crate) fn property_without_return(checker: &Checker, function_def: &StmtFunc
         || visibility::is_overload(decorator_list, semantic)
         || function_type::is_stub(function_def, semantic)
     {
+        return;
+    }
+
+    if semantic.in_protocol_class() || visibility::is_abstract(decorator_list, semantic) {
         return;
     }
 
@@ -105,6 +109,7 @@ impl Visitor<'_> for PropertyVisitor {
 
         match expr {
             Expr::Yield(_) | Expr::YieldFrom(_) => self.found = true,
+            Expr::Lambda(_) => {}
             _ => walk_expr(self, expr),
         }
     }
