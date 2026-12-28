@@ -5060,6 +5060,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 value,
                 TypeContext::annotated_assignment(declared.inner_type()),
             );
+
+            if let Type::KnownInstance(KnownInstanceType::Field(field)) = inferred_ty
+                && field.kind(db).is_attrs()
+                && field.default_type(db).is_none()
+                && let Some(field_ty) = declared.inner_type()
+                && let Some(call) = value.as_call_expr()
+                && let Some(validator) = call.arguments.find_keyword("validator")
+            {
+                self.check_attrs_validator(&validator.value, field_ty);
+            }
+
             let inferred_ty = if is_pep_613_type_alias && target.is_name_expr() {
                 // Alias type inference emits the diagnostic, but this runtime value is
                 // retained as the alias binding.
@@ -5175,6 +5186,35 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             self.store_expression_type(target, declared.inner_type_or_unknown());
+        }
+    }
+
+    // Without a default or factory, attrs can infer the field type solely from the
+    // validator. Check that it accepts the value attrs passes as its third argument.
+    fn check_attrs_validator(&self, validator: &ast::Expr, field_ty: Type<'db>) {
+        let db = self.db();
+        let env = self.program_environment();
+        let mut validator_ty = self.expression_type(validator);
+        if let Type::NominalInstance(instance) = validator_ty
+            && matches!(
+                instance.known_class(db),
+                Some(KnownClass::List | KnownClass::Tuple)
+            )
+        {
+            validator_ty = validator_ty
+                .iterate(db, env)
+                .homogeneous_element_type(db, env);
+        }
+
+        let arguments = CallArguments::positional([Type::unknown(), Type::unknown(), field_ty]);
+        if let Err(CallError(CallErrorKind::BindingError, _)) =
+            validator_ty.try_call(db, env, &arguments)
+            && let Some(builder) = self.context.report_lint(&INVALID_ARGUMENT_TYPE, validator)
+        {
+            builder.into_diagnostic(format_args!(
+                "Validator cannot accept a field value of type `{}`",
+                field_ty.display(db, env)
+            ));
         }
     }
 

@@ -279,6 +279,58 @@ class Wrong:
             raise ValueError
 ```
 
+## Validators on required fields
+
+A validator must accept every value allowed by the field annotation, even when there is no
+default to constrain the validator's type.
+
+```py
+import attr
+import attrs
+from attrs.validators import and_, instance_of, optional
+
+def positive(instance: object, attribute: attrs.Attribute[int], value: int) -> None:
+    if value <= 0:
+        raise ValueError(value)
+
+def check_value(instance: object, attribute: object, value: int | str) -> None:
+    pass
+
+def wrong_arity(value: int) -> None:
+    pass
+
+validate = positive
+checks = [positive]
+
+@attrs.define
+class Config:
+    # error: [invalid-argument-type] "Validator cannot accept a field value of type `str`"
+    name: str = attrs.field(validator=positive)
+    count: int = attrs.field(validator=positive)
+    key: int | str = attrs.field(validator=check_value)
+    value: int | str = attrs.field(validator=positive)  # error: [invalid-argument-type]
+    size: int = attrs.field(validator=[positive, positive])
+    title: str = attrs.field(validator=[check_value, positive])  # error: [invalid-argument-type]
+    text: str = attrs.field(validator=(positive,))  # error: [invalid-argument-type]
+    alias: str = attrs.field(validator=validate)  # error: [invalid-argument-type]
+    stored: str = attrs.field(validator=checks)  # error: [invalid-argument-type]
+    number: int | None = attrs.field(validator=optional(positive))
+    code: str = attrs.field(validator=optional(positive))  # error: [invalid-argument-type]
+    tag: str = attrs.field(validator=instance_of(int))  # error: [invalid-argument-type]
+    path: str = attrs.field(validator=and_(positive, positive))  # error: [invalid-argument-type]
+    unused: str = attrs.field(validator=None)
+    broad: int = attrs.field(validator=check_value)
+    valid: int = attrs.field(factory=int, validator=positive)
+    empty: str = attrs.field(default="", validator=check_value)
+    label: str = attrs.field(default="", validator=positive)  # error: [no-matching-overload]
+    slug: str = attrs.field(factory=str, validator=positive)  # error: [no-matching-overload]
+    wrong: int = attrs.field(validator=wrong_arity)  # error: [no-matching-overload]
+
+@attr.s
+class Legacy:
+    name: str = attr.ib(validator=positive)  # error: [invalid-argument-type]
+```
+
 ## Field defaults
 
 A default value can be specified using a value on the right-hand side, or using the
