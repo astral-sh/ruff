@@ -104,7 +104,7 @@ pub(crate) fn check(
                 let cache_root = package
                     .map(PackageRoot::path)
                     .unwrap_or_else(|| path.parent().unwrap_or(path));
-                let cache = caches.get(cache_root);
+                let cache = caches.get(cache_root, settings);
 
                 lint_path(
                     path,

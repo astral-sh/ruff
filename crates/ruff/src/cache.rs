@@ -74,7 +74,7 @@ pub(crate) struct FileCacheKey {
     file_last_modified: SystemTime,
     /// Permissions of the file before the (cached) check.
     file_permissions_mode: u32,
-    /// Files with nested configurations can share a package cache with a different preview mode.
+    /// Runs with different script cache modes can share a package cache.
     script_mode: ScriptCacheMode,
 }
 
@@ -436,7 +436,7 @@ fn init(path: &Path) -> Result<()> {
 }
 
 pub(crate) trait PackageCaches {
-    fn get(&self, package_root: &Path) -> Option<&Cache>;
+    fn get<'a>(&'a self, package_root: &'a Path, settings: &'a Settings) -> Option<&'a Cache>;
 
     fn persist(self) -> Result<()>;
 }
@@ -445,10 +445,10 @@ impl<T> PackageCaches for Option<T>
 where
     T: PackageCaches,
 {
-    fn get(&self, package_root: &Path) -> Option<&Cache> {
+    fn get<'a>(&'a self, package_root: &'a Path, settings: &'a Settings) -> Option<&'a Cache> {
         match self {
             None => None,
-            Some(caches) => caches.get(package_root),
+            Some(caches) => caches.get(package_root, settings),
         }
     }
 
@@ -460,12 +460,12 @@ where
     }
 }
 
-pub(crate) struct PackageCacheMap<'a>(FxHashMap<&'a Path, Cache>);
+pub(crate) struct PackageCacheMap<'a>(FxHashMap<(&'a Path, &'a Path), Cache>);
 
 impl<'a> PackageCacheMap<'a> {
     pub(crate) fn init(
         package_roots: &FxHashMap<&'a Path, Option<PackageRoot<'a>>>,
-        resolver: &Resolver,
+        resolver: &'a Resolver,
     ) -> Self {
         fn init_cache(path: &Path) {
             if let Err(e) = init(path) {
@@ -480,15 +480,17 @@ impl<'a> PackageCacheMap<'a> {
         Self(
             package_roots
                 .iter()
-                .map(|(package, package_root)| {
-                    package_root.map(PackageRoot::path).unwrap_or(package)
+                .map(|(&directory, &package_root)| {
+                    let settings = resolver.resolve(directory);
+                    let cache_root = package_root.map_or(directory, PackageRoot::path);
+                    let key = (cache_root, settings.file_resolver.project_root.as_path());
+                    (key, settings)
                 })
-                .unique()
+                .unique_by(|&(key, _)| key)
                 .par_bridge()
-                .map(|cache_root| {
-                    let settings = resolver.resolve(cache_root);
-                    let cache = Cache::open(cache_root.to_path_buf(), settings);
-                    (cache_root, cache)
+                .map(|(key, settings)| {
+                    let (cache_root, _) = key;
+                    (key, Cache::open(cache_root.to_path_buf(), settings))
                 })
                 .collect(),
         )
@@ -496,8 +498,9 @@ impl<'a> PackageCacheMap<'a> {
 }
 
 impl PackageCaches for PackageCacheMap<'_> {
-    fn get(&self, package_root: &Path) -> Option<&Cache> {
-        let cache = self.0.get(package_root);
+    fn get<'a>(&'a self, package_root: &'a Path, settings: &'a Settings) -> Option<&'a Cache> {
+        let key = (package_root, settings.file_resolver.project_root.as_path());
+        let cache = self.0.get(&key);
 
         if cache.is_none() {
             debug!("No cache found for {}", package_root.display());
