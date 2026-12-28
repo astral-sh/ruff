@@ -1905,7 +1905,7 @@ pub struct Flake8PytestStyleOptions {
     /// `pytest.raises()` call.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = r#"["BaseException", "Exception", "ValueError", "OSError", "IOError", "EnvironmentError", "socket.error"]"#,
         value_type = "list[str]",
@@ -1923,7 +1923,7 @@ pub struct Flake8PytestStyleOptions {
     /// list.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = "[]",
         value_type = "list[str]",
@@ -1947,7 +1947,7 @@ pub struct Flake8PytestStyleOptions {
     /// `pytest.warns()` call.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = r#"["Warning", "UserWarning", "DeprecationWarning"]"#,
         value_type = "list[str]",
@@ -1967,7 +1967,7 @@ pub struct Flake8PytestStyleOptions {
     /// list.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = "[]",
         value_type = "list[str]",
@@ -2700,7 +2700,7 @@ pub struct IsortOptions {
     /// can be identified as such via introspection of the local filesystem.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = r#"[]"#,
         value_type = "list[str]",
@@ -2714,7 +2714,7 @@ pub struct IsortOptions {
     /// can be identified as such via introspection of the local filesystem.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = r#"[]"#,
         value_type = "list[str]",
@@ -2728,7 +2728,7 @@ pub struct IsortOptions {
     /// Generally, this is reserved for relative imports (`from . import module`).
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = r#"[]"#,
         value_type = "list[str]",
@@ -2742,7 +2742,7 @@ pub struct IsortOptions {
     /// known to Ruff in advance.
     ///
     /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// to the [`glob` documentation](https://docs.rs/glob/latest/glob/struct.Pattern.html).
     #[option(
         default = r#"[]"#,
         value_type = "list[str]",
