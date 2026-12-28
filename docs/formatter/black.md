@@ -594,20 +594,25 @@ Black, if doing so allows the expression to fit within the configured line width
 
 ```python
 # Black
-assert AAAAAAAAAAAAAAAAAAAAAA.bbbbbb.fooo(
-    aaaaaaaaaaaa=aaaaaaaaaaaa
-).ccccc() == (len(aaaaaaaaaa) + 1) * fooooooooooo * (
-    foooooo + 1
-) * foooooo * len(
-    list(foo(bar(4, foo), foo))
-)
+def foo():
+    for _ in range(2):
+        assert AAAAAAAAAAAAAAAAAAAAAA.bbbbbb.fooo(
+            aaaaaaaaaaaa=aaaaaaaaaaaa
+        ).ccccc() == (len(aaaaaaaaaa) + 1) * fooooooooooo * (
+            foooooo + 1
+        ) * foooooo * len(
+            list(foo(bar(4, foo), foo))
+        )
+
 
 # Ruff
-assert AAAAAAAAAAAAAAAAAAAAAA.bbbbbb.fooo(
-    aaaaaaaaaaaa=aaaaaaaaaaaa
-).ccccc() == (len(aaaaaaaaaa) + 1) * fooooooooooo * (
-    foooooo + 1
-) * foooooo * len(list(foo(bar(4, foo), foo)))
+def foo():
+    for _ in range(2):
+        assert AAAAAAAAAAAAAAAAAAAAAA.bbbbbb.fooo(
+            aaaaaaaaaaaa=aaaaaaaaaaaa
+        ).ccccc() == (len(aaaaaaaaaa) + 1) * fooooooooooo * (
+            foooooo + 1
+        ) * foooooo * len(list(foo(bar(4, foo), foo)))
 ```
 
 ### Single `with` item targeting Python 3.8 or older
