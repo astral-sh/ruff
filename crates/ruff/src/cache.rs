@@ -147,7 +147,7 @@ impl Cache {
                 return Cache::empty(path, package_root);
             }
             Err(err) => {
-                warn_user!("Failed to open cache file `{}`: {err}", path.display());
+                warn_cache_error(&settings.cache_dir, &err);
                 return Cache::empty(path, package_root);
             }
         };
@@ -209,13 +209,10 @@ impl Cache {
         let serialized = rkyv::to_bytes::<rkyv::rancor::Error>(&self.package)
             .context("Failed to serialize cache data")?;
 
-        let directory = self.path.parent().expect("Write path must have a parent");
-        if let Err(err) = self.write_atomic(directory, &serialized) {
-            warn_user_once_by_message!(
-                "Failed to write cache in `{}`: {}",
-                directory.display(),
-                err.kind()
-            );
+        let version_dir = self.path.parent().expect("Missing version directory");
+        if let Err(err) = self.write_atomic(version_dir, &serialized) {
+            let cache_dir = version_dir.parent().expect("Missing cache directory");
+            warn_cache_error(cache_dir, &err);
         }
 
         Ok(())
@@ -404,11 +401,26 @@ fn cache_key(package_root: &Path, settings: &Settings) -> u64 {
     hasher.finish()
 }
 
+fn warn_cache_error(path: &Path, err: &io::Error) {
+    warn_user_once_by_message!(
+        "Failed to access cache at `{}`: {}",
+        path.components().as_path().display(),
+        err.kind()
+    );
+}
+
 /// Initialize the cache at the specified `Path`.
 fn init(path: &Path) -> Result<()> {
     // Create the cache directories.
     fs::create_dir_all(path.join(VERSION))?;
 
+    if let Err(err) = init_cache_metadata(path) {
+        warn_cache_error(path, &err);
+    }
+    Ok(())
+}
+
+fn init_cache_metadata(path: &Path) -> io::Result<()> {
     // Add the CACHEDIR.TAG.
     cachedir::ensure_tag(path)?;
 
@@ -418,12 +430,10 @@ fn init(path: &Path) -> Result<()> {
         .create_new(true)
         .open(path.join(".gitignore"))
     {
-        Ok(mut file) => file.write_all(b"# Automatically created by ruff.\n*\n")?,
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(err) => return Err(err.into()),
+        Ok(mut file) => file.write_all(b"# Automatically created by ruff.\n*\n"),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(err),
     }
-
-    Ok(())
 }
 
 pub(crate) trait PackageCaches {
