@@ -2368,10 +2368,10 @@ pub struct Flake8TypeCheckingOptions {
     /// Exempt certain modules from needing to be moved into type-checking
     /// blocks.
     #[option(
-        default = "[\"typing\"]",
+        default = r#"["typing", "typing_extensions"]"#,
         value_type = "list[str]",
         example = r#"
-            exempt-modules = ["typing", "typing_extensions"]
+            exempt-modules = ["typing", "typing_extensions", "pandas"]
         "#
     )]
     exempt_modules: Option<Vec<String>>,
@@ -2514,9 +2514,9 @@ impl Flake8TypeCheckingOptions {
     pub(crate) fn into_settings(self) -> flake8_type_checking::settings::Settings {
         flake8_type_checking::settings::Settings {
             strict: self.strict.unwrap_or(false),
-            exempt_modules: self
-                .exempt_modules
-                .unwrap_or_else(|| vec!["typing".to_string()]),
+            exempt_modules: self.exempt_modules.unwrap_or_else(|| {
+                flake8_type_checking::settings::Settings::default().exempt_modules
+            }),
             runtime_evaluated_base_classes: match self
                 .runtime_evaluated_base_classes
                 .unwrap_or_default()

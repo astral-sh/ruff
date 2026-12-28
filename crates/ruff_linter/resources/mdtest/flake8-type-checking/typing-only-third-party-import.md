@@ -10,6 +10,25 @@ A third-party import used only for annotations can be moved into a type-checking
 
 ## Typing imports
 
+### Default exemptions
+
+An empty `flake8-type-checking` table preserves the default exemptions for `typing` and
+`typing_extensions`.
+
+```toml
+target-version = "py315"
+src = []
+lint.select = ["TC002", "TC003"]
+lint.flake8-type-checking = {}
+```
+
+```py
+from typing import Any
+from typing_extensions import TypeIs
+
+def is_str(value: Any) -> TypeIs[str]: ...
+```
+
 ### Imported typing_extensions member
 
 A typing-only local pandas import can move to a type-checking block even when `typing_extensions` is
