@@ -936,8 +936,9 @@ impl<'db> BoundSuperType<'db> {
 
     /// Returns the classes searched by `super(pivot, owner).name`, in MRO order.
     ///
-    /// Returns `None` when the owner or the pivot isn't a known class (for example, when a
-    /// class has an `Any` base), since the MRO can't be determined.
+    /// Returns `None` when the owner or the pivot isn't a known class, since the MRO can't be
+    /// determined. If a known owner class has a dynamic base, as in `class Child(Any, Base)`, the
+    /// iterator includes the dynamic entry, and callers must decide how to handle it.
     pub(crate) fn mro_after_pivot(
         self,
         db: &'db dyn Db,

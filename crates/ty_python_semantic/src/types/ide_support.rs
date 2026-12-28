@@ -281,7 +281,7 @@ impl<'a> ImplementationsFinder<'a> {
         for root in roots {
             // Avoid scanning every known subclass when the member doesn't resolve on this root.
             let Some(root_definitions) =
-                mro_member_definitions(db, root.iter_mro(db), member_name, accessor_role)
+                mro_member_definitions(db, root, member_name, accessor_role)
             else {
                 continue;
             };
@@ -375,6 +375,10 @@ impl<'a> ImplementationsFinder<'a> {
     /// Both `def`-style methods and attribute definitions are returned, whether the attribute is
     /// declared in the class body (`sound: str = ...`, `sound = ...`, or a bare `sound: str`) or
     /// assigned to `self` in a method body (`self.sound = ...`).
+    ///
+    /// For a `super()` receiver, only the class-body definition selected by the MRO lookup after the
+    /// pivot class is included. Subclasses aren't searched, because overriding the member in a
+    /// subclass doesn't change what `super()` returns.
     pub fn for_attribute(
         model: &SemanticModel<'a>,
         attribute: &'a ast::ExprAttribute,
@@ -408,9 +412,8 @@ impl<'a> ImplementationsFinder<'a> {
         // `AttributeError` at runtime, so there is nothing to navigate to.
         if attribute.ctx.is_load() {
             for bound_super in bound_supers {
-                if let Some(mro) = bound_super.mro_after_pivot(db, &env)
-                    && let Some(definitions) =
-                        mro_member_definitions(db, mro, member_name, accessor_role)
+                if let Some(definitions) =
+                    super_member_definitions(db, &env, bound_super, member_name, accessor_role)
                 {
                     super_definitions.extend(definitions);
                 }
@@ -648,7 +651,7 @@ fn class_mro_intersects<'db>(
         .any(|ancestor| roots.contains(&ancestor.class_literal(db)))
 }
 
-/// Finds the member definitions selected by normal Python MRO lookup over `mro`.
+/// Finds the member definitions selected by normal Python MRO lookup for `class`.
 ///
 /// This intentionally stops at the first class in the MRO that defines `member_name`; inherited
 /// members should navigate to the definition that actually provides the behavior for the receiver.
@@ -656,13 +659,49 @@ fn class_mro_intersects<'db>(
 /// such as an overload-only method.
 fn mro_member_definitions<'db>(
     db: &'db dyn Db,
-    mro: impl Iterator<Item = ClassBase<'db>>,
+    class: ClassLiteral<'db>,
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
 ) -> Option<Vec<ResolvedDefinition<'db>>> {
-    mro.filter_map(ClassBase::into_class).find_map(|class| {
-        own_member_definitions(db, class.class_literal(db), member_name, accessor_role)
-    })
+    class
+        .iter_mro(db)
+        .filter_map(ClassBase::into_class)
+        .find_map(|class| {
+            own_member_definitions(db, class.class_literal(db), member_name, accessor_role)
+        })
+}
+
+/// Finds the member definitions selected by `super(pivot, owner).member_name`.
+///
+/// Like [`mro_member_definitions`], this stops at the first class that defines the member, but it
+/// starts after the pivot class and only considers class-body definitions. `super()` doesn't read
+/// the instance's `__dict__`, so it can't return an attribute assigned through `self`:
+///
+/// ```py
+/// class Base:
+///     value = 1
+///
+/// class Middle(Base):
+///     def __init__(self):
+///         self.value = 2
+///
+/// class Child(Middle):
+///     def go(self):
+///         super().value  # `Base.value`
+/// ```
+fn super_member_definitions<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    bound_super: BoundSuperType<'db>,
+    member_name: &str,
+    accessor_role: Option<PropertyAccessorRole>,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    bound_super
+        .mro_after_pivot(db, env)?
+        .filter_map(ClassBase::into_class)
+        .find_map(|class| {
+            class_body_member_definitions(db, class.class_literal(db), member_name, accessor_role)
+        })
 }
 
 /// Returns member definitions for `member_name` that are declared directly in `class`.
@@ -699,36 +738,55 @@ fn own_member_definitions<'db>(
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
 ) -> Option<Vec<ResolvedDefinition<'db>>> {
-    let class = class.as_static()?;
-    let class_scope = class.body_scope(db);
+    class_body_member_definitions(db, class, member_name, accessor_role)
+        .or_else(|| instance_attribute_definitions(db, class, member_name))
+}
 
-    let class_place_table = ty_python_core::place_table(db, class_scope);
-    if let Some(place_id) = class_place_table.symbol_id(member_name) {
-        let use_def = use_def_map(db, class_scope);
-        let definitions = reachable_implementation_definitions(
-            db,
-            use_def
-                .reachable_symbol_declarations(place_id)
-                .filter_map(|declaration| declaration.declaration.definition())
-                .chain(
-                    use_def
-                        .reachable_symbol_bindings(place_id)
-                        .filter_map(|binding| binding.binding.definition()),
-                ),
-        );
-        if !definitions.is_empty() {
-            return Some(
-                definitions
-                    .into_iter()
-                    .filter(|definition| {
-                        property_accessor_role_matches(db, *definition, accessor_role)
-                    })
-                    .filter_map(|definition| member_implementation_definition(db, definition))
-                    .collect(),
-            );
-        }
+/// Returns definitions of `member_name` in the body of `class`.
+///
+/// Returns `None` if the class body has no reachable user-visible definitions for `member_name`.
+/// Returns `Some` with an empty vector if it does, but none of them produce a navigable
+/// implementation matching `accessor_role`.
+fn class_body_member_definitions<'db>(
+    db: &'db dyn Db,
+    class: ClassLiteral<'db>,
+    member_name: &str,
+    accessor_role: Option<PropertyAccessorRole>,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    let class_scope = class.as_static()?.body_scope(db);
+    let place_id = ty_python_core::place_table(db, class_scope).symbol_id(member_name)?;
+    let use_def = use_def_map(db, class_scope);
+    let definitions = reachable_implementation_definitions(
+        db,
+        use_def
+            .reachable_symbol_declarations(place_id)
+            .filter_map(|declaration| declaration.declaration.definition())
+            .chain(
+                use_def
+                    .reachable_symbol_bindings(place_id)
+                    .filter_map(|binding| binding.binding.definition()),
+            ),
+    );
+    if definitions.is_empty() {
+        return None;
     }
+    Some(
+        definitions
+            .into_iter()
+            .filter(|definition| property_accessor_role_matches(db, *definition, accessor_role))
+            .filter_map(|definition| member_implementation_definition(db, definition))
+            .collect(),
+    )
+}
 
+/// Returns definitions of the instance attribute `member_name` assigned in the method bodies of
+/// `class` (`self.member = ...`), or `None` if there are no reachable user-visible ones.
+fn instance_attribute_definitions<'db>(
+    db: &'db dyn Db,
+    class: ClassLiteral<'db>,
+    member_name: &str,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    let class_scope = class.as_static()?.body_scope(db);
     let file = class_scope.program_file(db);
     let index = semantic_index(db, file);
     let mut instance_definitions = Vec::new();

@@ -58,9 +58,12 @@
 //! - Properties created with Python's built-in `property` are recognized. Other objects that
 //!   customize what happens when an attribute is read, assigned, or deleted (descriptors) are not
 //!   interpreted as properties.
-//! - A `super()` request follows the MRO of the class the request is written in. If a subclass
-//!   adds another base class, an object of that subclass may resolve `super()` to a different
-//!   class at runtime; that class is not returned.
+//! - A `super()` request follows the MRO of the owner's static type: the containing class for a
+//!   bare `super()`, or the type of `x` for `super(Base, x)`. If a subclass adds another base
+//!   class, an object of that subclass may resolve `super()` to a different class at runtime; that
+//!   class is not returned.
+//! - Base classes of unknown type, such as `Any`, are skipped, even though they could provide the
+//!   member at runtime.
 
 use crate::goto::{Definitions, GotoTarget, find_goto_target};
 use crate::{Db, NavigationTarget, NavigationTargets, RangedValue};
@@ -1061,7 +1064,113 @@ mod tests {
     }
 
     #[test]
-    fn implementation_super_dynamic_base_is_unsupported() {
+    fn implementation_super_skips_instance_attribute() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                value = 1
+
+            class Middle(Base):
+                def __init__(self):
+                    self.value = 2
+
+            class Child(Middle):
+                def go(self):
+                    super().va<CURSOR>lue
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:11:17
+           |
+        11 |         super().value
+           |                 ^^^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:3:5
+          |
+        3 |     value = 1
+          |     -----
+        ");
+    }
+
+    #[test]
+    fn implementation_super_instance_attribute_only_is_unsupported() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                def __init__(self):
+                    self.value = 1
+
+            class Child(Base):
+                def go(self):
+                    super().va<CURSOR>lue
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"No goto target found");
+    }
+
+    #[test]
+    fn implementation_super_classmethod() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                @classmethod
+                def make(cls): ...
+
+            class Child(Base):
+                @classmethod
+                def make(cls):
+                    super().ma<CURSOR>ke()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+         --> main.py:9:17
+          |
+        9 |         super().make()
+          |                 ^^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:4:9
+          |
+        4 |     def make(cls): ...
+          |         ----
+        ");
+    }
+
+    #[test]
+    fn implementation_super_skips_dynamic_base() {
+        let test = cursor_test(
+            r#"
+            from typing import Any
+
+            class Base:
+                def run(self): ...
+
+            class Child(Any, Base):
+                def go(self):
+                    super().ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+         --> main.py:9:17
+          |
+        9 |         super().run()
+          |                 ^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:5:9
+          |
+        5 |     def run(self): ...
+          |         ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_dynamic_base_without_known_member_is_unsupported() {
         let test = cursor_test(
             r#"
             from typing import Any
