@@ -1,6 +1,7 @@
 use flake8_quotes::helpers::{contains_escaped_quote, raw_contents, unescape_string};
 use flake8_quotes::settings::Quote;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::{Visitor, walk_f_string, walk_t_string};
 use ruff_python_ast::{self as ast, AnyStringFlags, PythonVersion, StringFlags, StringLike};
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -275,16 +276,68 @@ fn check_string_or_bytes(
     }
 
     let mut diagnostic = checker.report_diagnostic(AvoidableEscapedQuote, range);
+    let opposite_quote = quotes_settings.inline_quotes.opposite();
+    let leading_space = if needs_leading_space(checker, range, flags, opposite_quote) {
+        " "
+    } else {
+        ""
+    };
     let fixed_contents = format!(
-        "{prefix}{quote}{value}{quote}",
+        "{leading_space}{prefix}{quote}{value}{quote}",
         prefix = flags.prefix(),
-        quote = quotes_settings.inline_quotes.opposite().as_char(),
+        quote = opposite_quote.as_char(),
         value = unescape_string(contents, quotes_settings.inline_quotes.as_char())
     );
     diagnostic.set_fix(Fix::safe_edit(Edit::range_replacement(
         fixed_contents,
         range,
     )));
+}
+
+/// Returns `true` if replacing the outer quotes of a string literal at `range` with `quote`
+/// would merge with an immediately preceding empty string literal into a triple-quoted string
+/// (e.g., `''"\""` becoming `'''"'`).
+fn needs_leading_space(
+    checker: &Checker,
+    range: TextRange,
+    flags: AnyStringFlags,
+    quote: Quote,
+) -> bool {
+    if !flags.prefix().as_str().is_empty() {
+        return false;
+    }
+
+    let tokens = checker.tokens().before(range.start());
+    let Some(previous) = tokens.last() else {
+        return false;
+    };
+    if previous.end() != range.start() {
+        return false;
+    }
+
+    match previous.kind() {
+        TokenKind::String => {
+            let prev_flags = previous.unwrap_string_flags();
+            !prev_flags.is_triple_quoted()
+                && !prev_flags.is_unclosed()
+                && Quote::from(prev_flags.quote_style()) == quote
+                && previous.range().len() == prev_flags.prefix().text_len() + TextSize::new(2)
+        }
+        TokenKind::FStringEnd | TokenKind::TStringEnd => {
+            let prev_flags = previous.unwrap_string_flags();
+            if prev_flags.is_triple_quoted() || Quote::from(prev_flags.quote_style()) != quote {
+                return false;
+            }
+            tokens.iter().rev().nth(1).is_some_and(|start| {
+                matches!(
+                    (start.kind(), previous.kind()),
+                    (TokenKind::FStringStart, TokenKind::FStringEnd)
+                        | (TokenKind::TStringStart, TokenKind::TStringEnd)
+                )
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Checks for unnecessary escaped quotes in an f-string or t-string.
