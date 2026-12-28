@@ -95,24 +95,24 @@ pub(crate) fn format(
 
     warn_incompatible_formatter_settings(resolver.settings());
 
-    // Discover the package root for each Python file.
-    let package_roots = resolver.package_roots(
-        &paths
-            .iter()
-            .flatten()
-            .map(ResolvedFile::path)
-            .collect::<Vec<_>>(),
-    );
-
-    let caches = if cli.no_cache {
-        None
+    let (package_roots, caches) = if cli.no_cache {
+        (FxHashMap::default(), None)
     } else {
         // `--no-cache` doesn't respect code changes, and so is often confusing during
         // development.
         #[cfg(debug_assertions)]
         crate::warn_user!("Detected debug build without --no-cache.");
 
-        Some(PackageCacheMap::init(&package_roots, &resolver))
+        // Discover the package root for each Python file.
+        let package_roots = resolver.package_roots(
+            &paths
+                .iter()
+                .flatten()
+                .map(ResolvedFile::path)
+                .collect::<Vec<_>>(),
+        );
+        let caches = PackageCacheMap::init(&package_roots, &resolver);
+        (package_roots, Some(caches))
     };
 
     let start = Instant::now();
