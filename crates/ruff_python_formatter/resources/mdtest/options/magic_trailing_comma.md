@@ -124,3 +124,64 @@ with (
 with a:  # magic trailing comma
     ...
 ```
+
+## Wrapped calls
+
+```toml
+line-width = 20
+
+[[case]]
+name = "respect"
+magic-trailing-comma = "respect"
+
+[[case]]
+name = "ignore"
+magic-trailing-comma = "ignore"
+```
+
+### With a trailing comma
+
+Ignoring the comma lets the first two arguments share a line. The single argument still wraps.
+
+```py
+client.send(
+    key,
+    value,
+)
+client.send(
+    document,
+)
+```
+
+```py {data-mdtest="snapshot"}
+# --- ignore
+client.send(
+    key, value
+)
+client.send(
+    document
+)
+```
+
+### Without a trailing comma
+
+Both modes keep the arguments together, even when `headers, payload` uses all 20 columns
+including indentation.
+
+```py
+client.send(key, value)
+client.send(headers, payload)
+client.send(document)
+```
+
+```py {data-mdtest="snapshot"}
+client.send(
+    key, value
+)
+client.send(
+    headers, payload
+)
+client.send(
+    document
+)
+```

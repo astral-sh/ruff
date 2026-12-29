@@ -9,6 +9,8 @@ use insta_cmd::assert_cmd_snapshot;
 
 use super::CliTest;
 
+mod trailing_commas;
+
 #[test]
 fn default_options() -> Result<()> {
     let test = CliTest::new()?;

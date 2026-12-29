@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use insta::{assert_json_snapshot, assert_snapshot};
+use serde_json::json;
 
 use crate::{TestServer, TestServerBuilder};
 
@@ -104,6 +105,28 @@ ignore = ["F401"]
     "#
     );
 
+    Ok(())
+}
+
+#[test_case::test_case("F401", "COM812", ","; "editor enables COM812")]
+#[test_case::test_case("COM812", "F401", ""; "editor disables COM812")]
+fn editor_overrides_com812(project: &str, editor: &str, comma: &str) -> Result<()> {
+    let config = format!(
+        "format.preview = true
+         format.skip-magic-trailing-comma = true
+         lint.select = ['{project}']"
+    );
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(".")?
+        .with_file("ruff.toml", config)?
+        .with_initialization_options(json!({
+            "settings": {"lineLength": 20, "lint": {"select": [editor]}}
+        }))
+        .build();
+
+    let formatted = open_and_format(&mut server, "test.py", "client.fetch(key, value)\n");
+    let expected = format!("client.fetch(\n    key, value{comma}\n)\n");
+    assert_eq!(formatted, Some(expected));
     Ok(())
 }
 
