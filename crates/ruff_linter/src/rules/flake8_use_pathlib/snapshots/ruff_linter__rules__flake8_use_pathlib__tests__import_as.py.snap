@@ -216,7 +216,7 @@ PTH117 `os.path.isabs()` should be replaced by `Path.is_absolute()`
    |
 help: Replace with `Path(...).is_absolute()`
 
-PTH118 `os.path.join()` should be replaced by `Path` with `/` operator
+PTH118 `os.path.join()` should be replaced by `Path.joinpath()`
   --> import_as.py:25:1
    |
 23 | foo.stat(p)
@@ -226,9 +226,9 @@ PTH118 `os.path.join()` should be replaced by `Path` with `/` operator
 26 | foo.sep.join([p, q])
 27 | foo.sep.join((p, q))
    |
-help: Replace with `Path(...) / ...`
+help: Replace with `Path(...).joinpath(...)`
 
-PTH118 `os.sep.join()` should be replaced by `Path` with `/` operator
+PTH118 `os.sep.join()` should be replaced by `Path.joinpath()`
   --> import_as.py:26:1
    |
 24 | foo_p.isabs(p)
@@ -238,9 +238,9 @@ PTH118 `os.sep.join()` should be replaced by `Path` with `/` operator
 27 | foo.sep.join((p, q))
 28 | foo_p.basename(p)
    |
-help: Replace with `Path(...) / ...`
+help: Replace with `Path(...).joinpath(...)`
 
-PTH118 `os.sep.join()` should be replaced by `Path` with `/` operator
+PTH118 `os.sep.join()` should be replaced by `Path.joinpath()`
   --> import_as.py:27:1
    |
 25 | foo_p.join(p, q)
@@ -250,7 +250,7 @@ PTH118 `os.sep.join()` should be replaced by `Path` with `/` operator
 28 | foo_p.basename(p)
 29 | foo_p.dirname(p)
    |
-help: Replace with `Path(...) / ...`
+help: Replace with `Path(...).joinpath(...)`
 
 PTH119 `os.path.basename()` should be replaced by `Path.name`
   --> import_as.py:28:1

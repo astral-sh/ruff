@@ -1,6 +1,6 @@
 use ruff_diagnostics::{Edit, Fix};
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{Arguments, Expr, ExprCall};
+use ruff_python_ast::{Expr, ExprCall};
 use ruff_text_size::Ranged;
 
 use crate::codes::Category;
@@ -15,7 +15,7 @@ use crate::{
 /// ## Why is this bad?
 /// `pathlib` offers a high-level API for path manipulation, as compared to
 /// the lower-level API offered by `os.path`. When possible, using `Path`
-/// objects and the `/` operator can improve readability over `os.path`.
+/// objects and `Path.joinpath()` can improve readability over `os.path`.
 ///
 /// ## Examples
 /// ```python
@@ -28,7 +28,7 @@ use crate::{
 /// ```python
 /// from pathlib import Path
 ///
-/// Path(ROOT_PATH) / "folder" / "file.py"
+/// Path(ROOT_PATH).joinpath("folder", "file.py")
 /// ```
 ///
 /// ## Known issues
@@ -38,8 +38,11 @@ use crate::{
 ///
 /// ## Fix Safety
 /// This rule's fix is always marked as unsafe because `os.path.join` returns a plain string while
-/// `Path / ...` returns a `Path` object. They handle trailing separators, empty strings, and
-/// absolute path components differently.
+/// `Path.joinpath()` returns a `Path` object. Literal strings are only fixed when they represent
+/// one path segment; `pathlib` normalizes separators and current-directory components.
+/// Starred arguments are only fixed when they expand a literal tuple or list of simple components.
+/// For `os.sep.join()`, components must be simple string literals or literal starred tuple/list
+/// expansions of them.
 ///
 /// References
 /// - [Python documentation: `PurePath.joinpath`](https://docs.python.org/3/library/pathlib.html#pathlib.PurePath.joinpath)
@@ -52,7 +55,6 @@ use crate::{
 #[violation_metadata(stable_since = "v0.0.231", category = Category::Pedantic)]
 pub(crate) struct OsPathJoin {
     module: String,
-    joiner: Joiner,
 }
 
 impl Violation for OsPathJoin {
@@ -60,30 +62,13 @@ impl Violation for OsPathJoin {
 
     #[derive_message_formats]
     fn message(&self) -> String {
-        let OsPathJoin { module, joiner } = self;
-
-        match joiner {
-            Joiner::Slash => {
-                format!("`os.{module}.join()` should be replaced by `Path` with `/` operator")
-            }
-            Joiner::Joinpath => {
-                format!("`os.{module}.join()` should be replaced by `Path.joinpath()`")
-            }
-        }
+        let OsPathJoin { module } = self;
+        format!("`os.{module}.join()` should be replaced by `Path.joinpath()`")
     }
 
     fn fix_title(&self) -> Option<String> {
-        match self.joiner {
-            Joiner::Joinpath => Some("Replace with `Path(...).joinpath(...)`".to_string()),
-            Joiner::Slash => Some("Replace with `Path(...) / ...`".to_string()),
-        }
+        Some("Replace with `Path(...).joinpath(...)`".to_string())
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Joiner {
-    Slash,
-    Joinpath,
 }
 
 // PTH118
@@ -94,16 +79,9 @@ pub(crate) fn os_path_join(checker: &Checker, call: &ExprCall, segment: &[&str])
         _ => return,
     };
 
-    let joiner = if call.arguments.args.iter().any(Expr::is_starred_expr) {
-        Joiner::Joinpath
-    } else {
-        Joiner::Slash
-    };
-
     let mut diagnostic = checker.report_diagnostic(
         OsPathJoin {
             module: module.to_string(),
-            joiner,
         },
         call.func.range(),
     );
@@ -117,11 +95,15 @@ pub(crate) fn os_path_join(checker: &Checker, call: &ExprCall, segment: &[&str])
         return;
     }
 
-    let Some((first_arg, args)) = get_args(checker, &call.arguments, module) else {
+    let Some(components) = get_path_components(&call.arguments.args, module) else {
         return;
     };
 
-    if !is_valid_args(first_arg, args.as_slice(), module) {
+    let Some((first_arg, args)) = components.split_first() else {
+        return;
+    };
+
+    if !are_path_components_valid(components, module) {
         return;
     }
 
@@ -134,33 +116,18 @@ pub(crate) fn os_path_join(checker: &Checker, call: &ExprCall, segment: &[&str])
 
         let locator = checker.locator();
 
-        let separator = match joiner {
-            Joiner::Joinpath => ", ",
-            Joiner::Slash => " / ",
-        };
-
-        let path_args =
-            itertools::join(args.iter().map(|arg| locator.slice(arg.range())), separator);
-
+        let path_args = itertools::join(args.iter().map(|arg| locator.slice(arg.range())), ", ");
         let arg_code = locator.slice(first_arg.range());
 
-        let base = if is_pathlib_path_call(checker, first_arg) {
+        let base = if module == "path" && is_pathlib_path_call(checker, first_arg) {
             arg_code.to_string()
         } else {
             format!("{binding}({arg_code})")
         };
-
-        let replacement = match joiner {
-            Joiner::Joinpath => {
-                format!("{base}.joinpath({path_args})")
-            }
-            Joiner::Slash => {
-                if path_args.is_empty() {
-                    base
-                } else {
-                    format!("{base} / {path_args}")
-                }
-            }
+        let replacement = if path_args.is_empty() {
+            base
+        } else {
+            format!("{base}.joinpath({path_args})")
         };
 
         Ok(Fix::unsafe_edits(
@@ -170,114 +137,74 @@ pub(crate) fn os_path_join(checker: &Checker, call: &ExprCall, segment: &[&str])
     });
 }
 
-/// Returns the first path component and the remaining components.
-fn get_args<'a>(
-    checker: &Checker,
-    arguments: &'a Arguments,
-    module: &str,
-) -> Option<(&'a Expr, Vec<&'a Expr>)> {
+fn get_path_components<'a>(arguments: &'a [Expr], module: &str) -> Option<&'a [Expr]> {
     match module {
-        "path" => {
-            let mut args = arguments.args.iter();
-
-            let first_raw = args.next()?;
-
-            let mut flattened_first = flatten(checker, first_raw, true);
-            let first = flattened_first.remove(0);
-
-            let rest = flattened_first
-                .into_iter()
-                .chain(args.flat_map(|arg| flatten(checker, arg, false)));
-
-            Some((first, rest.collect()))
-        }
-
+        "path" => Some(arguments),
         "sep" => {
-            let [iterable] = arguments.args.as_ref() else {
+            let [iterable] = arguments else {
                 return None;
             };
-
             match iterable {
-                Expr::Tuple(tuple) => {
-                    let mut elements = tuple.elts.iter();
-
-                    let first = elements.next()?;
-                    let rest = elements;
-
-                    Some((first, rest.collect()))
-                }
-
-                Expr::List(list) => {
-                    let mut elements = list.elts.iter();
-
-                    let first = elements.next()?;
-                    let rest = elements;
-
-                    Some((first, rest.collect()))
-                }
-
+                Expr::Tuple(tuple) => Some(&tuple.elts),
+                Expr::List(list) => Some(&list.elts),
                 _ => None,
             }
         }
-
         _ => None,
     }
 }
 
-fn flatten<'a>(checker: &Checker, expr: &'a Expr, keep_single: bool) -> Vec<&'a Expr> {
-    if let Expr::Call(call) = expr {
-        if !call.arguments.args.is_empty()
-            && call.arguments.keywords.is_empty()
-            && is_pathlib_path_call(checker, expr)
-        {
-            if keep_single {
-                let has_nested_path = call.arguments.args.iter().any(|arg| {
-                    matches!(arg, Expr::Call(inner)
-                        if !inner.arguments.args.is_empty()
-                            && inner.arguments.keywords.is_empty()
-                            && is_pathlib_path_call(checker, arg))
-                });
-
-                if !has_nested_path {
-                    return vec![expr];
-                }
-            }
-
-            return call
-                .arguments
-                .args
-                .iter()
-                .flat_map(|arg| flatten(checker, arg, false))
-                .collect();
-        }
+fn are_path_components_valid(components: &[Expr], module: &str) -> bool {
+    if matches!(components.first(), Some(Expr::Starred(_))) {
+        return false;
     }
 
-    vec![expr]
-}
-
-fn is_valid_args(first_arg: &Expr, args: &[&Expr], module: &str) -> bool {
     match module {
-        "path" => {
-            !matches!(first_arg, Expr::Tuple(_) | Expr::List(_) | Expr::Dict(_))
-                && args
-                    .iter()
-                    .all(|expr| !matches!(expr, Expr::Tuple(_) | Expr::List(_) | Expr::Dict(_)))
-        }
-
-        // For `os.sep.join(...)`, the argument is already validated to be a tuple or list
-        // by `get_args`, so we just need to ensure no empty string literals are present.
-        "sep" => {
-            !matches!(
-                first_arg,
-                Expr::StringLiteral(lit) if lit.value.is_empty()
-            ) && args.iter().all(|expr| {
-                !matches!(
-                    expr,
-                    Expr::StringLiteral(lit) if lit.value.is_empty()
-                )
-            })
-        }
-
+        "path" => components.iter().all(is_valid_path_component),
+        "sep" => components.iter().all(is_static_path_component),
         _ => false,
     }
+}
+
+fn is_valid_path_component(expr: &Expr) -> bool {
+    match expr {
+        Expr::BytesLiteral(_)
+        | Expr::Tuple(_)
+        | Expr::List(_)
+        | Expr::Dict(_)
+        | Expr::FString(_) => false,
+        Expr::StringLiteral(literal) => is_simple_path_component(literal.value.to_str()),
+        Expr::Starred(starred) => is_static_iterable(&starred.value),
+        Expr::If(if_expr) => {
+            is_valid_path_component(&if_expr.body) && is_valid_path_component(&if_expr.orelse)
+        }
+        _ => true,
+    }
+}
+
+fn is_static_path_component(expr: &Expr) -> bool {
+    match expr {
+        Expr::StringLiteral(literal) => is_simple_path_component(literal.value.to_str()),
+        Expr::Starred(starred) => is_static_iterable(&starred.value),
+        Expr::If(if_expr) => {
+            is_static_path_component(&if_expr.body) && is_static_path_component(&if_expr.orelse)
+        }
+        _ => false,
+    }
+}
+
+fn is_static_iterable(expr: &Expr) -> bool {
+    match expr {
+        Expr::Tuple(tuple) => tuple.elts.iter().all(is_static_path_component),
+        Expr::List(list) => list.elts.iter().all(is_static_path_component),
+        _ => false,
+    }
+}
+
+fn is_simple_path_component(component: &str) -> bool {
+    !component.is_empty()
+        && component != "."
+        && !component
+            .chars()
+            .any(|character| matches!(character, '/' | '\\' | ':'))
 }
