@@ -19,6 +19,9 @@ pub enum TupleParentheses {
     #[default]
     Default,
 
+    /// Let the caller group and parenthesize a bare tuple with multiple items.
+    Ungrouped,
+
     /// Handle special cases where parentheses are to be preserved.
     ///
     /// Black omits parentheses for tuples inside subscripts except if the tuple is already
@@ -181,6 +184,7 @@ impl FormatNodeRule<ExprTuple> for FormatExprTuple {
                     .fmt(f)
             }
             _ => match self.parentheses {
+                TupleParentheses::Ungrouped => ExprSequence::new(item).fmt(f),
                 TupleParentheses::Never => {
                     let separator =
                         format_with(|f| group(&format_args![token(","), space()]).fmt(f));

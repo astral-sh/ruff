@@ -482,6 +482,61 @@ by_id = {
 }
 ```
 
+## Parenthesized yield expressions
+
+When the parentheses around `yield` break, a bare tuple needs a trailing comma. The comma
+fits exactly after `*y` at 20 columns. After `*ys` it forces the tuple to wrap.
+
+```py
+def batches():
+    (
+        # First batch
+        yield x, *y
+    )
+    return (yield x, *ys)
+```
+
+```py {data-mdtest="snapshot"}
+def batches():
+    (
+        # First batch
+        yield x, *y,
+    )
+    return (
+        yield (
+            x,
+            *ys,
+        )
+    )
+```
+
+The tuple can also have its own parentheses, either added for a comment or present in
+the source. A comma after `yield (x, y)` would turn the pair into a nested tuple.
+
+```py
+def points():
+    yield x, y
+    (yield x, y,)
+    (yield  # Origin
+        0, 0)
+    return (yield (x, y))
+```
+
+```py {data-mdtest="snapshot"}
+def points():
+    yield x, y
+    (yield x, y)
+    (
+        yield (  # Origin
+            0,
+            0,
+        )
+    )
+    return (
+        yield (x, y)
+    )
+```
+
 ## Other expressions
 
 ```toml

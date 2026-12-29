@@ -168,6 +168,20 @@ fn nested_trailing_commas() -> Result<()> {
 }
 
 #[test]
+fn parenthesized_yield() -> Result<()> {
+    assert_converges(
+        20,
+        "def f():\n    return (yield a, b)\n",
+        indoc! {"
+            def f():
+                return (
+                    yield a, b,
+                )
+        "},
+    )
+}
+
+#[test]
 fn decorated_class() -> Result<()> {
     let formatted = indoc! {r#"
         @register(

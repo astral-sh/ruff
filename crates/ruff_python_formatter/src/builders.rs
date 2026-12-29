@@ -1,4 +1,4 @@
-use ruff_formatter::{Argument, Arguments, format_args, write};
+use ruff_formatter::{Argument, Arguments, GroupId, format_args, write};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::context::{NodeLevel, WithNodeLevel};
@@ -13,17 +13,24 @@ where
     ParenthesizeIfExpands {
         inner: Argument::new(content),
         indent: true,
+        group_id: None,
     }
 }
 
 pub(crate) struct ParenthesizeIfExpands<'a, 'ast> {
     inner: Argument<'a, PyFormatContext<'ast>>,
     indent: bool,
+    group_id: Option<GroupId>,
 }
 
 impl ParenthesizeIfExpands<'_, '_> {
     pub(crate) fn with_indent(mut self, indent: bool) -> Self {
         self.indent = indent;
+        self
+    }
+
+    pub(crate) fn with_group_id(mut self, group_id: Option<GroupId>) -> Self {
+        self.group_id = group_id;
         self
     }
 }
@@ -34,7 +41,9 @@ impl<'ast> Format<PyFormatContext<'ast>> for ParenthesizeIfExpands<'_, 'ast> {
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
 
             if self.indent {
-                let parens_id = f.group_id("indented_parenthesize_if_expands");
+                let parens_id = self
+                    .group_id
+                    .unwrap_or_else(|| f.group_id("indented_parenthesize_if_expands"));
                 group(&format_args![
                     token_if_breaks("("),
                     indent_if_group_breaks(
@@ -52,6 +61,7 @@ impl<'ast> Format<PyFormatContext<'ast>> for ParenthesizeIfExpands<'_, 'ast> {
                     Arguments::from(&self.inner),
                     token_if_breaks(")"),
                 ])
+                .with_id(self.group_id)
                 .fmt(&mut f)
             }
         }

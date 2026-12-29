@@ -3,9 +3,12 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::{Expr, ExprYield, ExprYieldFrom};
 use ruff_text_size::{Ranged, TextRange};
 
+use crate::builders::parenthesize_if_expands;
+use crate::expression::expr_tuple::TupleParentheses;
 use crate::expression::maybe_parenthesize_expression;
 use crate::expression::parentheses::{
-    NeedsParentheses, OptionalParentheses, Parenthesize, is_type_annotation_of,
+    NeedsParentheses, OptionalParentheses, Parenthesize, in_parentheses_only_if_group_breaks,
+    is_type_annotation_of, parenthesized,
 };
 use crate::prelude::*;
 
@@ -104,20 +107,41 @@ impl Format<PyFormatContext<'_>> for AnyExpressionYield<'_> {
             "yield"
         };
 
-        if let Some(val) = self.value() {
+        token(keyword).fmt(f)?;
+        let Some(value) = self.value() else {
+            // Only a bare `yield` can omit the value.
+            return Ok(());
+        };
+        space().fmt(f)?;
+
+        if let Expr::Tuple(tuple) = value
+            && !tuple.parenthesized
+            && tuple.len() > 1
+            && f.context().multiline_trailing_commas()
+        {
+            let items = tuple.format().with_options(TupleParentheses::Ungrouped);
+            let comments = f.context().comments().clone();
+            if let Some(first) = comments.leading(tuple).first()
+                && first.line_position().is_end_of_line()
+            {
+                return parenthesized("(", &items, ")")
+                    .with_dangling_comments(std::slice::from_ref(first))
+                    .fmt(f);
+            }
+
+            // `yield (a, b),` would yield `((a, b),)`.
+            let tuple_id = f.group_id("yield_tuple");
+            let comma = in_parentheses_only_if_group_breaks(token(","));
             write!(
                 f,
                 [
-                    token(keyword),
-                    space(),
-                    maybe_parenthesize_expression(val, self, Parenthesize::Optional)
+                    parenthesize_if_expands(&items).with_group_id(Some(tuple_id)),
+                    if_group_fits_on_line(&comma).with_group_id(Some(tuple_id))
                 ]
-            )?;
+            )
         } else {
-            // ExprYieldFrom always has Some(value) so we should never get a bare `yield from`
-            write!(f, [token(keyword)])?;
+            maybe_parenthesize_expression(value, self, Parenthesize::Optional).fmt(f)
         }
-        Ok(())
     }
 }
 
