@@ -3367,6 +3367,17 @@ def named_tuple_starred_pattern_is_exhaustive(point: Point) -> int:
             reveal_type(rest)  # revealed: list[int]
             return x
 
+class Flags(NamedTuple):
+    a: bool
+    b: bool
+
+def named_tuple_multiple_cases_are_exhaustive(flags: Flags) -> int:
+    match flags:
+        case True, _:
+            return 1
+        case False, _:
+            return 0
+
 def named_tuple_sequence_fallthrough(point: Point) -> None:
     match point:
         case x, y:
