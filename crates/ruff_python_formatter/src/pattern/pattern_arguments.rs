@@ -1,8 +1,8 @@
-use ruff_formatter::write;
 use ruff_python_ast::{Pattern, PatternArguments, PatternOrKeyword};
 use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
+use crate::builders::grouped_comma_separated;
 use crate::expression::parentheses::{Parentheses, empty_parenthesized, parenthesized};
 use crate::prelude::*;
 
@@ -11,6 +11,9 @@ pub struct FormatPatternArguments;
 
 impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
     fn fmt_fields(&self, arguments: &PatternArguments, f: &mut PyFormatter) -> FormatResult<()> {
+        let comments = f.context().comments().clone();
+        let dangling_comments = comments.dangling(arguments);
+
         // If there are no arguments, all comments are dangling:
         // ```python
         // case Point2D(  # dangling
@@ -18,14 +21,12 @@ impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
         // )
         // ```
         if arguments.items.is_empty() {
-            let comments = f.context().comments().clone();
-            let dangling = comments.dangling(arguments);
-            return write!(f, [empty_parenthesized("(", dangling, ")")]);
+            return empty_parenthesized("(", dangling_comments, ")").fmt(f);
         }
 
-        let all_arguments = format_with(|f: &mut PyFormatter| {
-            let source = f.context().source();
-            let mut joiner = f.join_comma_separated(arguments.end());
+        let source = f.context().source();
+        let outer_comma = f.context().multiline_trailing_commas();
+        let all_arguments = grouped_comma_separated(arguments.end(), outer_comma, |joiner| {
             match arguments.items.as_ref() {
                 [PatternOrKeyword::Pattern(pattern)] => {
                     let parentheses =
@@ -55,8 +56,6 @@ impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
                     }
                 }
             }
-
-            joiner.finish()
         });
 
         // If the arguments are non-empty, then a dangling comment indicates a comment on the
@@ -66,14 +65,9 @@ impl FormatNodeRule<PatternArguments> for FormatPatternArguments {
         //     ...
         // )
         // ```
-        let comments = f.context().comments().clone();
-        let dangling_comments = comments.dangling(arguments);
-
-        write!(
-            f,
-            [parenthesized("(", &group(&all_arguments), ")")
-                .with_dangling_comments(dangling_comments)]
-        )
+        parenthesized("(", &all_arguments, ")")
+            .with_dangling_comments(dangling_comments)
+            .fmt(f)
     }
 }
 

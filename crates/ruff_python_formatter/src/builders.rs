@@ -60,9 +60,9 @@ impl<'ast> Format<PyFormatContext<'ast>> for ParenthesizeIfExpands<'_, 'ast> {
 
 /// Provides Python specific extensions to [`Formatter`].
 pub(crate) trait PyFormatterExtensions<'ast, 'buf, 'state> {
-    /// A builder that separates each element by a `,` and a [`soft_line_break_or_space`].
-    /// It emits a trailing `,` that is only shown if the enclosing group expands. It forces the enclosing
-    /// group to expand if the last item has a trailing `comma` and the magical comma option is enabled.
+    /// Joins entries with a comma and a [`soft_line_break_or_space`].
+    /// By default, an expanded group gets a trailing comma for multiple entries or when
+    /// multiline trailing commas are enabled. A magic trailing comma forces expansion.
     fn join_comma_separated<'fmt>(
         &'fmt mut self,
         sequence_end: TextSize,
@@ -78,6 +78,37 @@ impl<'buf, 'ast, 'state> PyFormatterExtensions<'ast, 'buf, 'state>
     ) -> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'state> {
         JoinCommaSeparatedBuilder::new(self, sequence_end)
     }
+}
+
+/// Groups a nonempty sequence so the entries can share a line when the delimiters break.
+/// With `outer_comma`, the enclosing group must control the break before the closing delimiter.
+pub(crate) fn grouped_comma_separated<'ast>(
+    sequence_end: TextSize,
+    outer_comma: bool,
+    entries: impl Fn(&mut JoinCommaSeparatedBuilder<'_, 'ast, '_, '_>),
+) -> impl Format<PyFormatContext<'ast>> {
+    let items = format_with(move |f: &mut PyFormatter| {
+        // Hugged arguments and bare generators must not gain a comma when the inner group breaks.
+        let mut joiner = f
+            .join_comma_separated(sequence_end)
+            .with_trailing_comma(TrailingComma::MoreThanOne);
+        entries(&mut joiner);
+        debug_assert!(joiner.entries.is_one_or_more());
+        if outer_comma {
+            debug_assert!(joiner.fmt.context().multiline_trailing_commas());
+            joiner.result
+        } else {
+            joiner.finish()
+        }
+    });
+
+    // Count the comma when measuring the inner group, but print it when the outer group breaks.
+    format_with(move |f| {
+        write!(
+            f,
+            [group(&items), outer_comma.then_some(token_if_breaks(","))]
+        )
+    })
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -114,11 +145,10 @@ impl Entries {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum TrailingComma {
     /// Add a trailing comma if the group breaks and there's more than one element (or if the last
     /// element has a trailing comma and the magical trailing comma option is enabled).
-    #[default]
     MoreThanOne,
     /// Add a trailing comma if the group breaks (or if the last element has a trailing comma and
     /// the magical trailing comma option is enabled).
@@ -135,12 +165,17 @@ pub(crate) struct JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'state> {
 
 impl<'fmt, 'ast, 'buf, 'state> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'state> {
     fn new(f: &'fmt mut PyFormatter<'ast, 'buf, 'state>, sequence_end: TextSize) -> Self {
+        let trailing_comma = if f.context().multiline_trailing_commas() {
+            TrailingComma::OneOrMore
+        } else {
+            TrailingComma::MoreThanOne
+        };
         Self {
             fmt: f,
             result: Ok(()),
             entries: Entries::None,
             sequence_end,
-            trailing_comma: TrailingComma::default(),
+            trailing_comma,
         }
     }
 

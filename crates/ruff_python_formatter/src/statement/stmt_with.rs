@@ -3,7 +3,7 @@ use ruff_python_ast::{PythonVersion, StmtWith, WithItem};
 use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange};
 
-use crate::builders::parenthesize_if_expands;
+use crate::builders::{TrailingComma, parenthesize_if_expands};
 use crate::comments::SourceComment;
 use crate::expression::can_omit_optional_parentheses;
 use crate::expression::parentheses::{optional_parentheses, parenthesized};
@@ -83,8 +83,10 @@ impl FormatNodeRule<StmtWith> for FormatStmtWith {
 
                         WithItemsLayout::ParenthesizeIfExpands => {
                             parenthesize_if_expands(&format_with(|f| {
-                                let mut joiner =
-                                    f.join_comma_separated(with_stmt.body.first().unwrap().start());
+                                // Wrapping a single context manager doesn't require a comma.
+                                let mut joiner = f
+                                    .join_comma_separated(with_stmt.body.first().unwrap().start())
+                                    .with_trailing_comma(TrailingComma::MoreThanOne);
 
                                 for item in &with_stmt.items {
                                     joiner.entry_with_line_separator(
@@ -114,8 +116,10 @@ impl FormatNodeRule<StmtWith> for FormatStmtWith {
                         WithItemsLayout::Parenthesized => parenthesized(
                             "(",
                             &format_with(|f: &mut PyFormatter| {
-                                let mut joiner =
-                                    f.join_comma_separated(with_stmt.body.first().unwrap().start());
+                                // A comment can force a break without requiring a comma.
+                                let mut joiner = f
+                                    .join_comma_separated(with_stmt.body.first().unwrap().start())
+                                    .with_trailing_comma(TrailingComma::MoreThanOne);
 
                                 for item in &with_stmt.items {
                                     joiner.entry(

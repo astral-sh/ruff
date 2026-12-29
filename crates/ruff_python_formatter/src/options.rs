@@ -7,6 +7,8 @@ use ruff_formatter::{FormatOptions, IndentStyle, IndentWidth, LineWidth};
 use ruff_macros::CacheKey;
 use ruff_python_ast::{self as ast, PySourceType};
 
+use crate::preview::is_multiline_trailing_commas_enabled;
+
 /// Resolved options for formatting one individual file. The difference to `FormatterSettings`
 /// is that `FormatterSettings` stores the settings for multiple files (the entire project, a subdirectory, ..)
 #[derive(Clone, Debug)]
@@ -44,6 +46,10 @@ pub struct PyFormatOptions {
 
     /// Whether to expand lists or elements if they have a trailing comma such as `(a, b,)`.
     magic_trailing_comma: MagicTrailingComma,
+
+    /// Add a trailing comma when the closing delimiter is on its own line.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    multiline_trailing_commas: bool,
 
     /// Should the formatter generate a source map that allows mapping source positions to positions
     /// in the formatted document.
@@ -94,6 +100,7 @@ impl Default for PyFormatOptions {
             quote_style: QuoteStyle::default(),
             line_ending: LineEnding::default(),
             magic_trailing_comma: MagicTrailingComma::default(),
+            multiline_trailing_commas: false,
             source_map_generation: SourceMapGeneration::default(),
             docstring_code: DocstringCode::default(),
             docstring_code_line_width: DocstringCodeLineWidth::default(),
@@ -122,6 +129,13 @@ impl PyFormatOptions {
 
     pub const fn magic_trailing_comma(&self) -> MagicTrailingComma {
         self.magic_trailing_comma
+    }
+
+    pub const fn multiline_trailing_commas(&self) -> bool {
+        self.multiline_trailing_commas
+            && self
+                .magic_trailing_comma
+                .supports_multiline_trailing_commas(self.preview)
     }
 
     pub const fn quote_style(&self) -> QuoteStyle {
@@ -177,6 +191,12 @@ impl PyFormatOptions {
     #[must_use]
     pub fn with_magic_trailing_comma(mut self, trailing_comma: MagicTrailingComma) -> Self {
         self.magic_trailing_comma = trailing_comma;
+        self
+    }
+
+    #[must_use]
+    pub fn with_multiline_trailing_commas(mut self, enabled: bool) -> Self {
+        self.multiline_trailing_commas = enabled;
         self
     }
 
@@ -323,6 +343,11 @@ impl MagicTrailingComma {
 
     pub const fn is_ignore(self) -> bool {
         matches!(self, Self::Ignore)
+    }
+
+    /// Returns whether the current style supports trailing commas on compact multiline calls.
+    pub const fn supports_multiline_trailing_commas(self, preview: PreviewMode) -> bool {
+        self.is_ignore() && is_multiline_trailing_commas_enabled(preview)
     }
 }
 

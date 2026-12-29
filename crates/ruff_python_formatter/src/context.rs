@@ -111,6 +111,15 @@ impl<'a> PyFormatContext<'a> {
         }
     }
 
+    /// Returns whether to add multiline trailing commas at the current position.
+    pub(crate) fn multiline_trailing_commas(&self) -> bool {
+        self.options.multiline_trailing_commas()
+            && matches!(
+                self.interpolated_string_state,
+                InterpolatedStringState::Outside
+            )
+    }
+
     pub(crate) fn interpolated_string_state(&self) -> InterpolatedStringState {
         self.interpolated_string_state
     }

@@ -149,8 +149,17 @@ impl Context {
 /// ```
 ///
 /// ## Formatter compatibility
-/// We recommend against using this rule alongside the [formatter]. The
-/// formatter enforces consistent use of trailing commas, making the rule redundant.
+/// We recommend disabling this rule with the default [formatter] settings.
+/// The formatter can wrap a call without adding the comma this rule requires.
+///
+/// To use both in preview, select this rule in your Ruff configuration
+/// and set `format.preview = true` and `format.skip-magic-trailing-comma = true`.
+/// Passing `--select COM812` to `ruff check` alone has no effect on `ruff format`.
+///
+/// The formatter then adds trailing commas to multiline constructs, even
+/// when all arguments fit on one indented line. Calls that fit on one line
+/// still collapse. This style applies even where `lint.exclude`,
+/// `lint.per-file-ignores`, or `# noqa: COM812` suppresses the diagnostic.
 ///
 /// [formatter]:https://docs.astral.sh/ruff/formatter/
 #[derive(ViolationMetadata)]

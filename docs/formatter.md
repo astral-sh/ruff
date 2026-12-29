@@ -423,7 +423,9 @@ When using Ruff as a formatter, we recommend avoiding the following lint rules:
 - [`bad-quotes-docstring`](rules/bad-quotes-docstring.md) (`Q002`)
 - [`avoidable-escaped-quote`](rules/avoidable-escaped-quote.md) (`Q003`)
 - [`unnecessary-escaped-quote`](rules/unnecessary-escaped-quote.md) (`Q004`)
-- [`missing-trailing-comma`](rules/missing-trailing-comma.md) (`COM812`)
+- [`missing-trailing-comma`](rules/missing-trailing-comma.md) (`COM812`) unless you select it in
+    your Ruff configuration and enable both [formatter preview](settings.md#format_preview) and
+    [`format.skip-magic-trailing-comma`](settings.md#format_skip-magic-trailing-comma)
 - [`unnecessary-trailing-comma`](rules/unnecessary-trailing-comma.md) (`COM819`)
 - [`multi-line-implicit-string-concatenation`](rules/multi-line-implicit-string-concatenation.md) (`ISC002`) if used without `ISC001` and `flake8-implicit-str-concat.allow-multiline = false`
 

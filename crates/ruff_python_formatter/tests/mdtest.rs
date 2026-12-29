@@ -361,6 +361,7 @@ struct FormatOptions {
     quote_style: Option<QuoteStyle>,
     nested_string_quote_style: Option<NestedStringQuoteStyle>,
     magic_trailing_comma: Option<MagicTrailingComma>,
+    multiline_trailing_commas: Option<bool>,
     source_map_generation: Option<SourceMapGeneration>,
     docstring_code: Option<DocstringCode>,
     docstring_code_line_width: Option<DocstringCodeLineWidth>,
@@ -398,6 +399,9 @@ impl FormatOptions {
         }
         if let Some(magic_trailing_comma) = self.magic_trailing_comma {
             options = options.with_magic_trailing_comma(magic_trailing_comma);
+        }
+        if let Some(multiline_trailing_commas) = self.multiline_trailing_commas {
+            options = options.with_multiline_trailing_commas(multiline_trailing_commas);
         }
         if let Some(source_map_generation) = self.source_map_generation {
             options = options.with_source_map_generation(source_map_generation);

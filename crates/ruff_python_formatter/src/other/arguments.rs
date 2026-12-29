@@ -1,8 +1,8 @@
-use ruff_formatter::{FormatContext, write};
 use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, StringFlags, StringLike};
 use ruff_python_trivia::{PythonWhitespace, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
+use crate::builders::grouped_comma_separated;
 use crate::expression::expr_generator::GeneratorExpParentheses;
 use crate::expression::is_expression_huggable;
 use crate::expression::parentheses::{Parentheses, empty_parenthesized, parenthesized};
@@ -21,6 +21,9 @@ impl FormatNodeRule<Arguments> for FormatArguments {
             keywords,
             node_index: _,
         } = item;
+        let comments = f.context().comments().clone();
+        let dangling_comments = comments.dangling(item);
+
         // We have a case with `f()` without any argument, which is a special case because we can
         // have a comment with no node attachment inside:
         // ```python
@@ -28,37 +31,44 @@ impl FormatNodeRule<Arguments> for FormatArguments {
         //      # This call has a dangling comment.
         // )
         // ```
-        if args.is_empty() && keywords.is_empty() {
-            let comments = f.context().comments().clone();
-            let dangling = comments.dangling(item);
-            return write!(f, [empty_parenthesized("(", dangling, ")")]);
+        if item.is_empty() {
+            return empty_parenthesized("(", dangling_comments, ")").fmt(f);
         }
 
-        let all_arguments = format_with(|f: &mut PyFormatter| {
-            let source = f.context().source();
-            let mut joiner = f.join_comma_separated(range.end());
-            match args.as_ref() {
-                [arg] if keywords.is_empty() => {
-                    match arg {
-                        Expr::Generator(generator_exp) => joiner.entry(
-                            generator_exp,
-                            &generator_exp
-                                .format()
-                                .with_options(GeneratorExpParentheses::Preserve),
-                        ),
-                        other => {
-                            let parentheses =
-                                if is_single_argument_parenthesized(arg, range.end(), source) {
-                                    Parentheses::Always
-                                } else {
-                                    // Note: no need to handle opening-parenthesis comments, since
-                                    // an opening-parenthesis comment implies that the argument is
-                                    // parenthesized.
-                                    Parentheses::Never
-                                };
-                            joiner.entry(other, &other.format().with_options(parentheses))
-                        }
+        // If the arguments are non-empty, then a dangling comment indicates a comment on the
+        // same line as the opening parenthesis, which prevents hugging:
+        // ```python
+        // f(  # This call has a dangling comment.
+        //     a,
+        //     b,
+        //     c,
+        // )
+        // ```
+        let hug = dangling_comments.is_empty() && is_arguments_huggable(item, f.context());
+        // A bare generator must be the only argument and cannot take a trailing comma.
+        let outer_comma = f.context().multiline_trailing_commas()
+            && !hug
+            && !matches!(args.as_ref(), [Expr::Generator(generator)] if !generator.parenthesized);
+        let source = f.context().source();
+        let all_arguments = grouped_comma_separated(range.end(), outer_comma, |joiner| {
+            match (args.as_ref(), keywords.as_ref()) {
+                ([Expr::Generator(generator)], []) => {
+                    joiner.entry(
+                        generator,
+                        &generator
+                            .format()
+                            .with_options(GeneratorExpParentheses::Preserve),
+                    );
+                }
+                ([arg], []) => {
+                    let parentheses = if is_single_argument_parenthesized(arg, range.end(), source)
+                    {
+                        Parentheses::Always
+                    } else {
+                        // A comment on the opening parenthesis implies a parenthesized argument.
+                        Parentheses::Never
                     };
+                    joiner.entry(arg, &arg.format().with_options(parentheses));
                 }
                 _ => {
                     for arg_or_keyword in item.iter_source_order() {
@@ -73,44 +83,27 @@ impl FormatNodeRule<Arguments> for FormatArguments {
                     }
                 }
             }
-
-            joiner.finish()
         });
 
-        // If the arguments are non-empty, then a dangling comment indicates a comment on the
-        // same line as the opening parenthesis, e.g.:
+        // The outer group is for things like:
         // ```python
-        // f(  # This call has a dangling comment.
-        //     a,
-        //     b,
-        //     c,
+        // get_collection(
+        //     hey_this_is_a_very_long_call,
+        //     it_has_funny_attributes_asdf_asdf,
+        //     too_long_for_the_line,
+        //     really=True,
         // )
-        let comments = f.context().comments().clone();
-        let dangling_comments = comments.dangling(item);
-
-        write!(
-            f,
-            [
-                // The outer group is for things like:
-                // ```python
-                // get_collection(
-                //     hey_this_is_a_very_long_call,
-                //     it_has_funny_attributes_asdf_asdf,
-                //     too_long_for_the_line,
-                //     really=True,
-                // )
-                // ```
-                // The inner group is for things like:
-                // ```python
-                // get_collection(
-                //     hey_this_is_a_very_long_call, it_has_funny_attributes_asdf_asdf, really=True
-                // )
-                // ```
-                parenthesized("(", &group(&all_arguments), ")")
-                    .with_hugging(is_arguments_huggable(item, f.context()))
-                    .with_dangling_comments(dangling_comments)
-            ]
-        )
+        // ```
+        // The inner group is for things like:
+        // ```python
+        // get_collection(
+        //     hey_this_is_a_very_long_call, it_has_funny_attributes_asdf_asdf, really=True
+        // )
+        // ```
+        parenthesized("(", &all_arguments, ")")
+            .with_hugging(hug)
+            .with_dangling_comments(dangling_comments)
+            .fmt(f)
     }
 }
 
@@ -193,11 +186,8 @@ fn is_arguments_huggable(arguments: &Arguments, context: &PyFormatContext) -> bo
         return false;
     }
 
-    let options = context.options();
-
-    // If the expression has a trailing comma, then we can't hug it.
-    !(options.magic_trailing_comma().is_respect()
-        && commas::has_magic_trailing_comma(TextRange::new(arg.end(), arguments.end()), context))
+    // If the expression has a magic trailing comma, then we can't hug it.
+    !commas::has_magic_trailing_comma(TextRange::new(arg.end(), arguments.end()), context)
 }
 
 /// Returns `true` if `string` is a multiline string that is not implicitly concatenated and there's no

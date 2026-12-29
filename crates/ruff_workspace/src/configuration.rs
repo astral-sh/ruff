@@ -234,10 +234,17 @@ impl Configuration {
         let target_version = self.target_version.unwrap_or_default();
         let global_preview = self.preview.unwrap_or_default();
 
+        let lint = self.lint;
+        let lint_preview = lint.preview.unwrap_or(global_preview);
+        let rules = lint.as_rule_table(lint_preview, allow_preview_rules)?;
+
         let format = self.format;
         let format_defaults = FormatterSettings::default();
 
         let quote_style = format.quote_style.unwrap_or(format_defaults.quote_style);
+        let magic_trailing_comma = format
+            .magic_trailing_comma
+            .unwrap_or(format_defaults.magic_trailing_comma);
         let format_preview = match format.preview.unwrap_or(global_preview) {
             PreviewMode::Disabled => ruff_python_formatter::PreviewMode::Disabled,
             PreviewMode::Enabled => ruff_python_formatter::PreviewMode::Enabled,
@@ -270,9 +277,10 @@ impl Configuration {
             nested_string_quote_style: format
                 .nested_string_quote_style
                 .unwrap_or(format_defaults.nested_string_quote_style),
-            magic_trailing_comma: format
-                .magic_trailing_comma
-                .unwrap_or(format_defaults.magic_trailing_comma),
+            magic_trailing_comma,
+            multiline_trailing_commas: magic_trailing_comma
+                .supports_multiline_trailing_commas(format_preview)
+                && rules.enabled(Rule::MissingTrailingComma),
             docstring_code_format: format
                 .docstring_code_format
                 .unwrap_or(format_defaults.docstring_code_format),
@@ -306,12 +314,7 @@ impl Configuration {
                 .unwrap_or(analyze_defaults.type_checking_imports),
         };
 
-        let lint = self.lint;
-        let lint_preview = lint.preview.unwrap_or(global_preview);
-
         let line_length = self.line_length.unwrap_or_default();
-
-        let rules = lint.as_rule_table(lint_preview, allow_preview_rules)?;
 
         // LinterSettings validation
         let isort = lint

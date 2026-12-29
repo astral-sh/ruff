@@ -212,6 +212,7 @@ pub struct FormatterSettings {
     pub nested_string_quote_style: NestedStringQuoteStyle,
 
     pub magic_trailing_comma: MagicTrailingComma,
+    pub multiline_trailing_commas: bool,
 
     pub line_ending: LineEnding,
 
@@ -258,6 +259,7 @@ impl FormatterSettings {
             .with_quote_style(self.quote_style)
             .with_nested_string_quote_style(self.nested_string_quote_style)
             .with_magic_trailing_comma(self.magic_trailing_comma)
+            .with_multiline_trailing_commas(self.multiline_trailing_commas)
             .with_preview(self.preview)
             .with_line_ending(line_ending)
             .with_line_width(self.line_width)
@@ -294,6 +296,7 @@ impl Default for FormatterSettings {
             quote_style: default_options.quote_style(),
             nested_string_quote_style: default_options.nested_string_quote_style(),
             magic_trailing_comma: default_options.magic_trailing_comma(),
+            multiline_trailing_commas: default_options.multiline_trailing_commas(),
             docstring_code_format: default_options.docstring_code(),
             docstring_code_line_width: default_options.docstring_code_line_width(),
         }
@@ -318,6 +321,7 @@ impl fmt::Display for FormatterSettings {
                 self.quote_style,
                 self.nested_string_quote_style,
                 self.magic_trailing_comma,
+                self.multiline_trailing_commas,
                 self.docstring_code_format,
                 self.docstring_code_line_width,
             ]

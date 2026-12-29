@@ -90,6 +90,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
         let (parenthesis_dangling, parameters_dangling) =
             dangling.split_at(parenthesis_comments_end);
 
+        let outer_comma = f.context().multiline_trailing_commas();
         let format_inner = format_with(|f: &mut PyFormatter| {
             let separator = format_with(|f: &mut PyFormatter| {
                 token(",").fmt(f)?;
@@ -191,7 +192,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                 if has_trailing_comma(item, source) {
                     write!(f, [token(",")])?;
                 }
-            } else {
+            } else if !outer_comma {
                 write!(f, [token_if_breaks(",")])?;
 
                 if f.options().magic_trailing_comma().is_respect()
@@ -211,22 +212,22 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
             // No parameters, format any dangling comments between `()`
             write!(f, [empty_parenthesized("(", dangling, ")")])
-        } else if let [parameter] = item.items.as_slice()
-            && (parameter.is_positional_or_keyword() || parameter.is_variadic())
-        {
-            // If we have a single argument, avoid the inner group, to ensure that we insert a
-            // trailing comma if the outer group breaks.
-            let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
-            write!(
-                f,
-                [
-                    token("("),
-                    dangling_open_parenthesis_comments(parenthesis_dangling),
-                    soft_block_indent(&format_inner),
-                    token(")")
-                ]
-            )
         } else {
+            let parameters = format_with(|f| {
+                // A single parameter needs a comma whenever the outer group breaks.
+                if let [parameter] = item.items.as_slice()
+                    && (parameter.is_positional_or_keyword() || parameter.is_variadic())
+                {
+                    format_inner.fmt(f)?;
+                } else {
+                    group(&format_inner).fmt(f)?;
+                }
+                if outer_comma {
+                    token_if_breaks(",").fmt(f)?;
+                }
+                Ok(())
+            });
+
             // Intentionally avoid `parenthesized`, which groups the entire formatted contents.
             // We want parameters to be grouped alongside return types, one level up, so we
             // format them "inline" here.
@@ -236,7 +237,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                 [
                     token("("),
                     dangling_open_parenthesis_comments(parenthesis_dangling),
-                    soft_block_indent(&group(&format_inner)),
+                    soft_block_indent(&parameters),
                     token(")")
                 ]
             )

@@ -979,6 +979,11 @@ The backend to use for formatting files. The following options are available:
 For `internal`, the formatter version will match the selected Ruff version while for `uv`, the
 formatter version may differ.
 
+With formatter preview and [`format.skip-magic-trailing-comma`](../settings.md#format_skip-magic-trailing-comma)
+enabled, overriding [`missing-trailing-comma`](../rules/missing-trailing-comma.md) (`COM812`) in
+your editor can make the internal formatter produce different output from `ruff format`.
+The `uv` backend discovers its own Ruff configuration and ignores editor-only rule selections.
+
 Starting the server with `ruff server --untrusted-workspace` disables the uv backend. With this flag,
 the server always uses the internal formatter, regardless of this setting. This prevents workspace
 configuration from causing uv to execute untrusted code.

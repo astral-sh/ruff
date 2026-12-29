@@ -1136,11 +1136,11 @@ impl ModifiedRange {
 pub(super) fn warn_incompatible_formatter_settings<'a>(
     settings: impl Iterator<Item = &'a Settings> + Clone,
 ) {
-    // First, collect all rules that are incompatible regardless of the linter-specific settings.
+    // First, collect incompatible rules across configurations.
     let mut incompatible_rules = FxHashSet::default();
     for setting in settings.clone() {
         for rule in [
-            // Flags missing trailing commas when all arguments are on its own line:
+            // Flags missing trailing commas when all parameters share one indented line:
             // ```python
             // def args(
             //     aaaaaaaa, bbbbbbbbb, cccccccccc, ddddddddd, eeeeeeee, ffffff, gggggggggggg, hhhh
@@ -1151,6 +1151,9 @@ pub(super) fn warn_incompatible_formatter_settings<'a>(
             // The formatter always removes blank lines before the docstring.
             Rule::IncorrectBlankLineBeforeClassDocstring,
         ] {
+            if rule == Rule::MissingTrailingComma && setting.formatter.multiline_trailing_commas {
+                continue;
+            }
             if setting.linter.rules.enabled(rule) {
                 incompatible_rules.insert(rule);
             }

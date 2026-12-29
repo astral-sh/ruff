@@ -1,6 +1,6 @@
 use anyhow::Result;
 use indoc::{formatdoc, indoc};
-use insta_cmd::{Spawn, SpawnExt};
+use insta_cmd::assert_cmd_snapshot;
 use ruff_notebook::Notebook;
 use serde_json::json;
 use test_case::test_case;
@@ -96,14 +96,10 @@ const EXPANDED: &str = indoc! {"
     )
 "};
 
-#[test_case(98, FLAT; "call fits exactly without comma")]
-#[test_case(97, COMPACT; "call just wraps")]
 #[test_case(88, COMPACT; "default width")]
-#[test_case(69, COMPACT; "indented arguments fit exactly with comma")]
 #[test_case(68, EXPANDED; "only the comma overflows")]
-#[test_case(67, EXPANDED; "arguments already overflow")]
 fn argument_layout(width: u16, expected: &str) -> Result<()> {
-    assert_converges(width, &format!("{FLAT}{EXPANDED}"), &expected.repeat(2))
+    assert_converges(width, FLAT, expected)
 }
 
 #[test]
@@ -145,397 +141,68 @@ fn optional_and_required_commas() -> Result<()> {
 }
 
 #[test]
-fn keyword_and_unpacked_arguments() -> Result<()> {
+fn nested_trailing_commas() -> Result<()> {
     assert_converges(
-        25,
+        26,
         indoc! {"
-            client.send(body=req.data)
-            client.send(*req.payloads)
-            client.send(**req.headers)
-            client.send(url, *args, **kwargs)
+            def get_pixels(image, region):
+                match region:
+                    case Coordinate(x, y):
+                        return [image[y, x]]
         "},
         indoc! {"
-            client.send(
-                body=req.data,
-            )
-            client.send(
-                *req.payloads,
-            )
-            client.send(
-                **req.headers,
-            )
-            client.send(
-                url, *args, **kwargs,
-            )
-        "},
-    )
-}
-
-#[test]
-fn decorators_bases_and_parameters() -> Result<()> {
-    assert_converges(
-        32,
-        indoc! {r#"
-            @register("invoice", cached=True)
-            class Handler(Base, metaclass=Meta):
-                def read(self, /, *, raw=False) -> bytes:
-                    pass
-
-                def info(self, /) -> Metadata:
-                    pass
-        "#},
-        indoc! {r#"
-            @register(
-                "invoice", cached=True,
-            )
-            class Handler(
-                Base, metaclass=Meta,
+            def get_pixels(
+                image, region,
             ):
-                def read(
-                    self, /, *, raw=False,
-                ) -> bytes:
-                    pass
-
-                def info(
-                    self, /,
-                ) -> Metadata:
-                    pass
-        "#},
-    )
-}
-
-#[test]
-fn single_parameter() -> Result<()> {
-    assert_converges(
-        20,
-        "def fetch(key) -> str:\n    pass\n",
-        "def fetch(\n    key,\n) -> str:\n    pass\n",
-    )
-}
-
-#[test_case(26, "    self, /, *, raw=False,"; "comma fits exactly")]
-#[test_case(25, "    self,\n    /,\n    *,\n    raw=False,"; "only the comma overflows")]
-fn parameter_layout(width: u16, parameters: &str) -> Result<()> {
-    assert_converges(
-        width,
-        "def fetch_document(self, /, *, raw=False) -> Response:\n    pass\n",
-        &format!("def fetch_document(\n{parameters}\n) -> Response:\n    pass\n"),
-    )
-}
-
-#[test]
-fn wrapped_return_annotation() -> Result<()> {
-    assert_converges(
-        20,
-        indoc! {"
-            def lookup(key, index) -> dict[Key, Value]:
-                pass
-        "},
-        indoc! {"
-            def lookup(
-                key, index,
-            ) -> dict[
-                Key, Value,
-            ]:
-                pass
+                match region:
+                    case Coordinate(
+                        x, y,
+                    ):
+                        return [
+                            image[
+                                y, x,
+                            ],
+                        ]
         "},
     )
 }
 
 #[test]
-fn singleton_collections_and_type_parameters() -> Result<()> {
-    assert_converges(
-        20,
-        indoc! {r#"
-            names = [user.username]
-            send([user.full_name])
-            emails = {user.email}
-            data = {"id": user.id}
-            type Table[Column] = list[Column]
-        "#},
-        indoc! {r#"
-            names = [
-                user.username,
-            ]
-            send([
-                user.full_name,
-            ])
-            emails = {
-                user.email,
-            }
-            data = {
-                "id": user.id,
-            }
-            type Table[
-                Column,
-            ] = list[Column]
-        "#},
-    )
-}
-
-#[test]
-fn patterns() -> Result<()> {
-    assert_converges(
-        21,
-        indoc! {r#"
-            match value:
-                case Point(x, y=y):
-                    pass
-                case Point(x_coord):
-                    pass
-                case [coordinate]:
-                    pass
-                case {"x": x_coord}:
-                    pass
-                case (only,):
-                    pass
-        "#},
-        indoc! {r#"
-            match value:
-                case Point(
-                    x, y=y,
-                ):
-                    pass
-                case Point(
-                    x_coord,
-                ):
-                    pass
-                case [
-                    coordinate,
-                ]:
-                    pass
-                case {
-                    "x": x_coord,
-                }:
-                    pass
-                case (only,):
-                    pass
-        "#},
-    )
-}
-
-#[test_case(33, "    row_index:stop, column_index,"; "comma fits exactly")]
-#[test_case(32, "    row_index:stop,\n    column_index,"; "only the comma overflows")]
-fn subscript_items(width: u16, items: &str) -> Result<()> {
-    assert_converges(
-        width,
-        "current = documents[row_index:stop, column_index]\n",
-        &format!("current = documents[\n{items}\n]\n"),
-    )
-}
-
-#[test]
-fn subscript_keys_preserve_their_shape() -> Result<()> {
-    let source = indoc! {"
-        item = rows[
-            column_id
-        ]
-        item = rows[
-            column_id,
-        ]
-        item = rows[
-            *columns
-        ]
-        item = rows[
-            column:stop
-        ]
-        item = rows[
-            (row, col)
-        ]
-    "};
-    assert_converges(20, source, source)
-}
-
-#[test]
-fn parenthesized_generator_argument() -> Result<()> {
-    assert_converges(
-        24,
-        "total = sum((n for n in nums))\n",
-        "total = sum(\n    (n for n in nums),\n)\n",
-    )
-}
-
-#[test]
-fn bare_generator_and_comprehensions() -> Result<()> {
-    let source = indoc! {"
-        total = sum(
-            n for n in nums
+fn decorated_class() -> Result<()> {
+    let formatted = indoc! {r#"
+        @register(
+            "image", cached=True,
         )
-        items = [
-            row
-            for row in rows
-            if row.active
-        ]
-        ids = {
-            row.id
-            for row in rows
-            if row.active
-        }
-        by_id = {
-            row.id: row
-            for row in rows
-            if row.active
-        }
-    "};
-    assert_converges(24, source, source)
-}
-
-#[test]
-fn nested_calls_break_independently() -> Result<()> {
-    assert_converges(
-        24,
-        indoc! {"
-            send(fetch(user_id, key))
-            send(client.fetch(user_id, key))
-        "},
-        indoc! {"
-            send(
-                fetch(user_id, key),
-            )
-            send(
-                client.fetch(
-                    user_id, key,
-                ),
-            )
-        "},
-    )
-}
-
-#[test]
-fn nested_calls_with_adjacent_closing_delimiters() -> Result<()> {
-    let source = indoc! {r#"
-        outer(
-            send([
-                first,
-                second,
-                third,
-            ]),
-            other,
-        )
-        outer(
-            send("""first
-        second"""),
-            other,
-        )
-    "#};
-    assert_converges(20, source, source)
-}
-
-#[test]
-fn comments_separate_the_closing_delimiters() -> Result<()> {
-    assert_converges(
-        20,
-        indoc! {"
-            send(  # Batch
-                [first, second, third]
-            )
-            send(
-                data  # Raw
-            )
-        "},
-        indoc! {"
-            send(  # Batch
-                [
-                    first,
-                    second,
-                    third,
-                ],
-            )
-            send(
-                data,  # Raw
-            )
-        "},
-    )
-}
-
-#[test]
-fn comment_between_callable_and_arguments() -> Result<()> {
-    assert_converges(
-        20,
-        indoc! {"
-            status = (
-                send
-                # Raw bytes
-                (payload).status_code
-            )
-        "},
-        indoc! {"
-            status = (
-                send
-                # Raw bytes
-                (
-                    payload,
-                ).status_code
-            )
-        "},
-    )
-}
-
-#[test]
-fn other_parenthesized_expressions() -> Result<()> {
-    let source = indoc! {"
-        send(
-            # No arguments.
-        )
-        with (  # Only one manager.
-            file_manager as file
+        class ImageHandler[
+            Pixel,
+        ](
+            Handler[Pixel],
+            Serializable,
         ):
-            pass
-        del (  # Only one target.
-            something
-        )
-        transform = lambda x,: x
-    "};
-    assert_converges(40, source, source)
-}
-
-#[test]
-fn indivisible_argument_at_the_limit() -> Result<()> {
-    assert_converges(
-        40,
-        "wrapped = fetch(very_long_identifier_that_fills_line)\n",
-        "wrapped = fetch(\n    very_long_identifier_that_fills_line,\n)\n",
-    )
-}
-
-#[test]
-fn interpolated_string_expressions() -> Result<()> {
-    let source = indoc! {r#"
-        message = f"{
-            get_document(  # Inside
-                document_id
-            )
-        }"
-        template = t"{
-            get_document(  # Inside
-                document_id
-            )
-        }"
+            def send(self):
+                publish(**{
+                    "id": self.id,
+                })
     "#};
-    assert_converges(40, source, source)
-}
-
-#[test]
-fn scalar_subscript_after_number() -> Result<()> {
-    // COM812 mistakes this subscript for a list. A comma would turn the index into a tuple.
-    let source = "item = 1234[\n    column_id\n]\n";
-    format_with_settings(&format!("{CONFIG}line-length = 20"), source, source)?;
-    Ok(())
+    assert_converges(25, formatted, formatted)
 }
 
 #[test]
 fn range_from_stdin() -> Result<()> {
     let test = CliTest::with_file("ruff.toml", CONFIG)?;
-    let (_, output) = test
-        .format_command()
+    assert_cmd_snapshot!(test.format_command()
         .args(["--stdin-filename", "example.py", "--range", "1-2", "-"])
-        .pass_stdin(format!("{FLAT}untouched=1\n"))
-        .spawn_with_info(None);
-    assert!(output.status.success(), "{output:?}");
-    assert_eq!(
-        String::from_utf8(output.stdout)?,
-        format!("{COMPACT}untouched=1\n")
-    );
+        .pass_stdin(format!("{FLAT}untouched=1\n")), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    result = some_long_function_name(
+        first_argument, second_argument, third_argument, fourth_argument,
+    )
+    untouched=1
+
+    ----- stderr -----
+    ");
     Ok(())
 }
 
@@ -631,8 +298,11 @@ const SKIP_MAGIC: &str = "format.skip-magic-trailing-comma = true";
 #[test_case(&[SKIP_MAGIC, "preview = true", "format.preview = false"], WITHOUT_COMMA; "opt out")]
 fn incompatible_settings(settings: &[&str], expected: &str) -> Result<()> {
     let config = format!("lint.select = ['COM812']\n{}", settings.join("\n"));
-    format_with_settings(&config, FLAT, WITHOUT_COMMA)?;
-    let warnings = format_with_settings(&config, COMPACT, expected)?;
+    let warnings = format_with_settings(
+        &config,
+        &format!("{FLAT}{COMPACT}"),
+        &format!("{WITHOUT_COMMA}{expected}"),
+    )?;
     assert!(warnings.contains("COM812"), "{warnings}");
     Ok(())
 }

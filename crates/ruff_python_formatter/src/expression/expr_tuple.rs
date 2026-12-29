@@ -3,7 +3,7 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::ExprTuple;
 use ruff_text_size::{Ranged, TextRange};
 
-use crate::builders::parenthesize_if_expands;
+use crate::builders::{grouped_comma_separated, parenthesize_if_expands};
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, empty_parenthesized, optional_parentheses, parenthesized,
 };
@@ -188,7 +188,14 @@ impl FormatNodeRule<ExprTuple> for FormatExprTuple {
                         .entries(elts.iter().formatted())
                         .finish()
                 }
-                TupleParentheses::Preserve => group(&ExprSequence::new(item)).fmt(f),
+                TupleParentheses::Preserve => grouped_comma_separated(
+                    item.end(),
+                    f.context().multiline_trailing_commas(),
+                    |joiner| {
+                        joiner.nodes(elts);
+                    },
+                )
+                .fmt(f),
                 TupleParentheses::NeverPreserve => {
                     optional_parentheses(&ExprSequence::new(item)).fmt(f)
                 }

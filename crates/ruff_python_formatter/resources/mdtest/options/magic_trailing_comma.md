@@ -127,6 +127,9 @@ with a:  # magic trailing comma
 
 ## Wrapped calls
 
+The internal `multiline-trailing-commas` option has no effect outside preview or when
+respecting magic trailing commas.
+
 ```toml
 line-width = 20
 
@@ -137,6 +140,18 @@ magic-trailing-comma = "respect"
 [[case]]
 name = "ignore"
 magic-trailing-comma = "ignore"
+
+[[case]]
+name = "respect in preview"
+magic-trailing-comma = "respect"
+multiline-trailing-commas = true
+preview = "enabled"
+
+[[case]]
+name = "ignore in stable"
+magic-trailing-comma = "ignore"
+multiline-trailing-commas = true
+preview = "disabled"
 ```
 
 ### With a trailing comma
@@ -154,7 +169,7 @@ client.send(
 ```
 
 ```py {data-mdtest="snapshot"}
-# --- ignore
+# --- ignore, ignore in stable
 client.send(
     key, value
 )
