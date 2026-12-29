@@ -434,10 +434,13 @@ fn update_context(
             (TokenType::Named, TokenType::Def | TokenType::Class | TokenType::Type) => {
                 Context::new(ContextType::TypeParameters)
             }
-            (TokenType::ClosingBracket | TokenType::Named | TokenType::String, _) => {
-                Context::new(ContextType::Subscript)
-            }
-            _ => Context::new(ContextType::List),
+            // Comments are filtered out and consecutive non-logical newlines are collapsed.
+            (TokenType::NonLogicalNewline, before) | (before, _) => match before {
+                TokenType::ClosingBracket | TokenType::Named | TokenType::String => {
+                    Context::new(ContextType::Subscript)
+                }
+                _ => Context::new(ContextType::List),
+            },
         },
         TokenType::OpeningCurlyBracket => Context::new(ContextType::Dict),
         TokenType::Lambda => Context::new(ContextType::LambdaParameters),
