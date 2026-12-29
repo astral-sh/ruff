@@ -25,38 +25,32 @@ Module(
                     parameters: Parameters {
                         range: 7..23,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 11..12,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 11..12,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 11..12,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
-                        ],
-                        kwarg: Some(
                             Parameter {
                                 range: 14..22,
                                 node_index: NodeIndex(None),
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("kwargs"),
                                     range: 16..22,
                                     node_index: NodeIndex(None),
                                 },
                                 annotation: None,
+                                default: None,
                             },
-                        ),
+                        ],
                     },
                     returns: None,
                     body: [
@@ -90,23 +84,17 @@ Module(
                     parameters: Parameters {
                         range: 36..55,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 40..44,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 40..41,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 40..41,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: Some(
                                     NumberLiteral(
                                         ExprNumberLiteral {
@@ -119,19 +107,19 @@ Module(
                                     ),
                                 ),
                             },
-                        ],
-                        kwarg: Some(
                             Parameter {
                                 range: 46..54,
                                 node_index: NodeIndex(None),
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("kwargs"),
                                     range: 48..54,
                                     node_index: NodeIndex(None),
                                 },
                                 annotation: None,
+                                default: None,
                             },
-                        ),
+                        ],
                     },
                     returns: None,
                     body: [

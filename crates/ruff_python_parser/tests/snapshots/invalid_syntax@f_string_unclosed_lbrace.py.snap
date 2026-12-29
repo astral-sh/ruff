@@ -250,41 +250,23 @@ Module(
   |
 1 | f"{"
   |    ^ Syntax Error: Expected an expression
-2 | f"{foo!r"
-3 | f"{foo="
-  |
 
 
   |
-1 | f"{"
 2 | f"{foo!r"
   |         ^ Syntax Error: f-string: expecting `}`
-3 | f"{foo="
-4 | f"{"
-  |
 
 
   |
-1 | f"{"
-2 | f"{foo!r"
 3 | f"{foo="
   |        ^ Syntax Error: f-string: expecting `}`
-4 | f"{"
-5 | f"""{"""
-  |
 
 
   |
-2 | f"{foo!r"
-3 | f"{foo="
 4 | f"{"
   |    ^ Syntax Error: Expected an expression
-5 | f"""{"""
-  |
 
 
   |
-3 | f"{foo="
-4 | f"{"
 5 | f"""{"""
   |      ^^^ Syntax Error: Expected an expression

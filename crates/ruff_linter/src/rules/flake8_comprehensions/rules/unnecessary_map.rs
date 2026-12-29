@@ -228,22 +228,18 @@ fn lambda_contains_yield(expr: &Expr) -> bool {
 /// A lambda as the first argument to `map()` has the "expected" arity when:
 ///
 /// * It has exactly one parameter
-/// * That parameter is not variadic
+/// * That parameter is positional-or-keyword
 /// * That parameter does not have a default value
 fn lambda_has_expected_arity(lambda: &ExprLambda) -> bool {
     let Some(parameters) = lambda.parameters.as_deref() else {
         return false;
     };
 
-    if parameters.len() != 1 {
-        return false;
-    }
-
-    let [parameter] = &*parameters.args else {
+    let [parameter] = parameters.items.as_slice() else {
         return false;
     };
 
-    if parameter.default.is_some() {
+    if !parameter.is_positional_or_keyword() || parameter.has_default() {
         return false;
     }
     if late_binding(parameters, &lambda.body) {
@@ -345,12 +341,12 @@ impl<'a> Visitor<'a> for LateBindingVisitor<'a> {
                 // If we're within a nested lambda...
                 if !self.lambdas.is_empty() {
                     // If the name is defined in the current lambda...
-                    if self.parameters.includes(id) {
+                    if self.parameters.find(id).is_some() {
                         // And isn't overridden by any nested lambdas...
                         if !self.lambdas.iter().any(|parameters| {
                             parameters
                                 .as_ref()
-                                .is_some_and(|parameters| parameters.includes(id))
+                                .is_some_and(|parameters| parameters.find(id).is_some())
                         }) {
                             // Then it's late-bound.
                             self.late_bound = true;

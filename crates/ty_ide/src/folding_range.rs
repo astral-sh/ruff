@@ -3,12 +3,12 @@ use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::token::{TokenKind, Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{
-    SourceOrderVisitor, TraversalSignal, walk_body, walk_node,
+    SourceOrderVisitor, TraversalSignal, walk_body, walk_expr, walk_node,
 };
 use ruff_python_ast::{
-    AnyNodeRef, ExprAttribute, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Stmt,
+    AnyNodeRef, Expr, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Identifier, Stmt,
 };
-use ruff_python_trivia::{CommentLinePosition, is_python_whitespace};
+use ruff_python_trivia::{CommentLinePosition, PythonWhitespace, is_python_whitespace};
 use ruff_source_file::{LineRanges, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -67,7 +67,7 @@ pub fn folding_ranges(
         source: source.as_str(),
         ranges: vec![],
         active_block_fold_start_lines: vec![],
-        tokens: parsed.tokens(),
+        tokens: parsed.tokens(db),
         range_filter,
     };
     walk_node(&mut visitor, AnyNodeRef::from(parsed.syntax()));
@@ -77,8 +77,8 @@ pub fn folding_ranges(
     );
 
     // Add remaining ranges not covered by the AST visitor.
-    let own_line_comment_ranges: Vec<_> = parsed
-        .tokens()
+    let own_line_comment_ranges: Vec<_> = visitor
+        .tokens
         .iter()
         .filter_map(|token| {
             if token.kind() == TokenKind::Comment
@@ -124,13 +124,14 @@ impl<'a> FoldingRangeVisitor<'a> {
             .is_none_or(|range_filter| range_filter.contains_range(range))
     }
 
+    fn is_foldable(&self, range: TextRange) -> bool {
+        self.contains_range_filter(range) && self.is_multiline(range)
+    }
+
     /// Add the given folding range if it spans multiple lines.
     fn add_range(&mut self, folding_range: impl Into<FoldingRange>) -> bool {
         let folding_range = folding_range.into();
-        if !self.contains_range_filter(folding_range.range) {
-            return false;
-        }
-        if !self.is_multiline(folding_range.range) {
+        if !self.is_foldable(folding_range.range) {
             return false;
         }
         self.ranges.push(folding_range);
@@ -149,7 +150,14 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     /// Adds a folding range for an expression.
-    fn add_expression_range(&mut self, range: TextRange) -> bool {
+    fn add_expression_range(&mut self, range: TextRange) {
+        // Skip single-line expressions before calling `line_start`, which scans backward to the
+        // start of the line. With many short string literals on one line, those repeated scans
+        // can take quadratic time.
+        if !self.is_foldable(range) {
+            return;
+        }
+
         // Block folds preserve statement headers, so they take precedence over expression folds
         // when both would render a folding trigger on the same line.
         let line_start = self.source.line_start(range.start());
@@ -158,64 +166,43 @@ impl<'a> FoldingRangeVisitor<'a> {
             .iter()
             .any(|block_fold| block_fold.line_start == line_start)
         {
-            return false;
+            return;
         }
 
-        self.add_range(range)
+        self.ranges.push(FoldingRange::from(range));
     }
 
-    /// Add a folding range for an expression that excludes enclosing delimiters like parentheses
-    /// or square braces.
+    /// Adds a folding range for the content between the delimiters.
+    ///
+    /// Only propagate `Skip` when the range covers the entire node. For example, a call
+    /// with single-line arguments can still have a multiline callable.
     fn add_delimited_expression_range(
         &mut self,
         range: TextRange,
         delimiters: (TokenKind, TokenKind),
-    ) -> bool {
+    ) -> TraversalSignal {
         if !self.is_multiline(range) {
-            return false;
+            return TraversalSignal::Skip;
         }
 
-        let Some(range) = self.delimited_range(range, delimiters) else {
-            return false;
-        };
-
-        self.add_expression_range(range)
+        if let Some(range) = self.delimited_range(range, delimiters) {
+            self.add_expression_range(range);
+        }
+        TraversalSignal::Traverse
     }
 
     /// Adds a folding range for an expression if it is enclosed in parentheses.
-    fn add_parenthesized_expression_range(
-        &mut self,
-        expr: ExprRef<'a>,
-        parent: AnyNodeRef<'a>,
-    ) -> bool {
-        let Some(range) = parenthesized_range(expr, parent, self.tokens) else {
-            return false;
-        };
-
-        self.add_delimited_expression_range(range, PARENTHESES)
+    fn add_parenthesized_expression_range(&mut self, expr: ExprRef<'a>, parent: AnyNodeRef<'a>) {
+        if let Some(range) = parenthesized_range(expr, parent, self.tokens) {
+            self.add_delimited_expression_range(range, PARENTHESES);
+        }
     }
 
     fn add_call_expression_ranges(&mut self, call: &'a ExprCall, node: AnyNodeRef<'a>) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
         let arguments_range = call.arguments.range();
 
         self.add_parenthesized_expression_range(call.func.as_ref().into(), node);
         self.add_delimited_expression_range(arguments_range, PARENTHESES);
-    }
-
-    fn add_attribute_expression_range(
-        &mut self,
-        attribute: &'a ExprAttribute,
-        node: AnyNodeRef<'a>,
-    ) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
-        self.add_parenthesized_expression_range(attribute.value.as_ref().into(), node);
     }
 
     fn add_subscript_expression_ranges(
@@ -223,10 +210,6 @@ impl<'a> FoldingRangeVisitor<'a> {
         subscript: &'a ExprSubscript,
         node: AnyNodeRef<'a>,
     ) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
         let search_range = TextRange::new(subscript.value.end(), node.end());
         let Some(opening) = self.find_token_start(TokenKind::Lsqb, search_range) else {
             return;
@@ -251,7 +234,7 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     fn is_multiline(&self, range: TextRange) -> bool {
-        self.source[range].contains('\n') || self.source[range].contains('\r')
+        self.source.contains_line_break(range)
     }
 
     /// Compute folding ranges for consecutive import statements.
@@ -328,17 +311,16 @@ impl<'a> FoldingRangeVisitor<'a> {
             if !self.intersects_range_filter(comment_range) {
                 continue;
             }
-            let text = &self.source[comment_range];
-            let trimmed = text.strip_prefix('#').unwrap_or(text).trim_start();
-            if trimmed.starts_with("region") {
+            let text = self.comment_body(comment_range);
+            if text.starts_with("region") {
                 region_starts.push(comment_range.start());
-            } else if trimmed.starts_with("endregion") {
-                if let Some(start) = region_starts.pop() {
-                    self.add_range(
-                        FoldingRange::from(TextRange::new(start, comment_range.end()))
-                            .with_kind(FoldingRangeKind::Region),
-                    );
-                }
+            } else if text.starts_with("endregion")
+                && let Some(start) = region_starts.pop()
+            {
+                self.add_range(
+                    FoldingRange::from(TextRange::new(start, comment_range.end()))
+                        .with_kind(FoldingRangeKind::Region),
+                );
             }
         }
     }
@@ -356,8 +338,7 @@ impl<'a> FoldingRangeVisitor<'a> {
                 continue;
             }
 
-            let comment = &self.source[comment_range];
-            let text = comment.strip_prefix('#').unwrap_or(comment).trim_start();
+            let text = self.comment_body(comment_range);
 
             // Check if this is a comment line (but not a region marker)
             let is_non_region_comment =
@@ -396,6 +377,11 @@ impl<'a> FoldingRangeVisitor<'a> {
         if let Some(range) = comment_block_range {
             self.add_range(FoldingRange::from(range).with_kind(FoldingRangeKind::Comment));
         }
+    }
+
+    fn comment_body(&self, range: TextRange) -> &str {
+        let comment = self.source[range].trim_whitespace_start();
+        comment.strip_prefix('#').unwrap_or(comment).trim_start()
     }
 
     /// Add a folding range for a docstring if present at the start of a body.
@@ -590,6 +576,12 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             return TraversalSignal::Skip;
         }
 
+        // No child of a single-line statement can span multiple lines. Import
+        // groups are handled by `visit_body` before we visit their statements.
+        if node.is_statement() && !self.is_multiline(node.range()) {
+            return TraversalSignal::Skip;
+        }
+
         match node {
             AnyNodeRef::ModModule(module) => {
                 self.add_docstring_range(&module.body);
@@ -651,7 +643,7 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             AnyNodeRef::StmtTry(try_stmt) => {
                 // Fold the try body separately from handlers, else, and finally.
                 self.add_block_ranges(node, &try_stmt.body);
-                // Exception handlers are folded via ExceptHandlerExceptHandler.
+                // Exception handlers are folded via ExceptHandler.
                 // Fold the else block if present.
                 if let Some(previous_block_end) = try_stmt
                     .handlers
@@ -692,29 +684,29 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             }
 
             // Exception handlers
-            AnyNodeRef::ExceptHandlerExceptHandler(handler) => {
+            AnyNodeRef::ExceptHandler(handler) => {
                 self.add_block_ranges(node, &handler.body);
             }
 
             // Multiline expressions
             AnyNodeRef::ExprList(_) | AnyNodeRef::ExprListComp(_) | AnyNodeRef::TypeParams(_) => {
-                self.add_delimited_expression_range(node.range(), BRACKETS);
+                return self.add_delimited_expression_range(node.range(), BRACKETS);
             }
             // Only fold parenthesized tuples.
             AnyNodeRef::ExprTuple(tuple) if tuple.parenthesized => {
-                self.add_delimited_expression_range(node.range(), PARENTHESES);
+                return self.add_delimited_expression_range(node.range(), PARENTHESES);
             }
             AnyNodeRef::ExprDict(_)
             | AnyNodeRef::ExprSet(_)
             | AnyNodeRef::ExprSetComp(_)
             | AnyNodeRef::ExprDictComp(_) => {
-                self.add_delimited_expression_range(node.range(), BRACES);
+                return self.add_delimited_expression_range(node.range(), BRACES);
             }
             AnyNodeRef::ExprGenerator(generator) => {
                 self.add_generator_expression_range(generator, node);
             }
             AnyNodeRef::ExprAttribute(attribute) => {
-                self.add_attribute_expression_range(attribute, node);
+                self.add_parenthesized_expression_range(attribute.value.as_ref().into(), node);
             }
             AnyNodeRef::ExprSubscript(subscript) => {
                 self.add_subscript_expression_ranges(subscript, node);
@@ -725,11 +717,8 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
                 self.add_call_expression_ranges(call, node);
             }
 
-            // String and bytes literals
-            AnyNodeRef::ExprStringLiteral(_)
-            | AnyNodeRef::ExprBytesLiteral(_)
-            | AnyNodeRef::ExprFString(_)
-            | AnyNodeRef::ExprTString(_) => {
+            // Interpolations can contain additional folds.
+            AnyNodeRef::ExprFString(_) | AnyNodeRef::ExprTString(_) => {
                 self.add_expression_range(node.range());
             }
 
@@ -754,6 +743,29 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
         self.add_import_ranges(body);
         walk_body(self, body);
     }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            // Fold the whole expression, including implicit concatenations. Its
+            // individual string or bytes literals have no folds of their own.
+            Expr::StringLiteral(_) | Expr::BytesLiteral(_) => {
+                self.add_expression_range(expr.range());
+            }
+            Expr::Name(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::IpyEscapeCommand(_) => {}
+            // Check the whole expression. A call with single-line arguments can
+            // still have a multiline callable.
+            Expr::Call(_) | Expr::Attribute(_) | Expr::Subscript(_)
+                if !self.is_multiline(expr.range()) => {}
+            _ => walk_expr(self, expr),
+        }
+    }
+
+    fn visit_identifier(&mut self, _identifier: &'a Identifier) {}
 }
 
 #[cfg(test)]
@@ -1970,8 +1982,9 @@ multiline bytes
 """
 
 multiline_fstring = f"""
-This is a
-multiline f-string
+{lookup(
+    key,
+)[0].strip()}
 """
 
 multiline_tstring = t"""
@@ -2009,19 +2022,28 @@ multiline t-string
            |
         12 |   multiline_fstring = f"""
            |  _____________________^
-        13 | | This is a
-        14 | | multiline f-string
-        15 | | """
+        13 | | {lookup(
+        14 | |     key,
+        15 | | )[0].strip()}
+        16 | | """
            | |___^
 
         info[folding-range]: Folding Range
-          --> main.py:17:21
+          --> main.py:13:9
            |
-        17 |   multiline_tstring = t"""
+        13 |   {lookup(
+           |  _________^
+        14 | |     key,
+           | |_________^
+
+        info[folding-range]: Folding Range
+          --> main.py:18:21
+           |
+        18 |   multiline_tstring = t"""
            |  _____________________^
-        18 | | This is a
-        19 | | multiline t-string
-        20 | | """
+        19 | | This is a
+        20 | | multiline t-string
+        21 | | """
            | |___^
         "#);
     }
@@ -2137,6 +2159,47 @@ def main():
          9 | |     pass
         10 | | # endregion
            | |___________^
+        ");
+    }
+
+    #[test]
+    fn folding_region_inside_function() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                r#"
+                def total(prices):
+                    # region Apply discount
+                    # Members get 10% off.
+                    discounted = sum(prices) * 0.9
+                    # endregion
+                    return discounted
+                <CURSOR>
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.folding_ranges(), @"
+        info[folding-range]: Folding Range
+         --> main.py:2:19
+          |
+        2 |   def total(prices):
+          |  ___________________^
+        3 | |     # region Apply discount
+        4 | |     # Members get 10% off.
+        5 | |     discounted = sum(prices) * 0.9
+        6 | |     # endregion
+        7 | |     return discounted
+          | |_____________________^
+
+        info[folding-range]: Folding Range (region)
+         --> main.py:3:1
+          |
+        3 | /     # region Apply discount
+        4 | |     # Members get 10% off.
+        5 | |     discounted = sum(prices) * 0.9
+        6 | |     # endregion
+          | |_______________^
         ");
     }
 

@@ -117,22 +117,15 @@ pub(crate) fn airflow_3_incompatible_method_signature_def(
             )
         },
     ) {
-        let parameters = &function_def.parameters;
-        let positional_count = parameters.posonlyargs.len() + parameters.args.len();
-
-        let is_valid_signature = match positional_count {
-            // check valid signature `def get_link(self, operator, *, ti_key)`
-            2 => parameters
-                .kwonlyargs
+        // A fourth positional parameter rules out both signatures.
+        let (positional, rest) = function_def.parameters.split_first_positionals(4);
+        let is_valid_signature = match positional {
+            // `def get_link(self, operator, *, ti_key)`
+            [_, _] => rest
                 .iter()
-                .any(|p| p.name().as_str() == "ti_key"),
-            // check valid signature `def get_link(self, operator, ti_key)`
-            3 => parameters
-                .posonlyargs
-                .iter()
-                .chain(parameters.args.iter())
-                .nth(2)
-                .is_some_and(|p| p.name().as_str() == "ti_key"),
+                .any(|p| p.is_keyword_only() && p.name() == "ti_key"),
+            // `def get_link(self, operator, ti_key)`
+            [_, _, third] => third.name() == "ti_key",
             _ => false,
         };
 

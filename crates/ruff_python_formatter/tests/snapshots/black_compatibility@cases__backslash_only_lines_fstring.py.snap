@@ -1,0 +1,67 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/backslash_only_lines_fstring.py
+---
+## Input
+
+```python
+# f-string fields are written back as is. With `=`, the source of the field is
+# part of the string, so a line holding nothing but a backslash must be kept.
+value = 42
+z = f"""{value =\
+\
+}"""
+w = f"""{value =\
+  \
+}"""
+v = f"""{value +\
+\
+1}"""
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -7,6 +7,4 @@
+ w = f"""{value =\
+   \
+ }"""
+-v = f"""{value +\
+-\
+-1}"""
++v = f"""{value + 1}"""
+```
+
+## Ruff Output
+
+```python
+# f-string fields are written back as is. With `=`, the source of the field is
+# part of the string, so a line holding nothing but a backslash must be kept.
+value = 42
+z = f"""{value =\
+\
+}"""
+w = f"""{value =\
+  \
+}"""
+v = f"""{value + 1}"""
+```
+
+## Black Output
+
+```python
+# f-string fields are written back as is. With `=`, the source of the field is
+# part of the string, so a line holding nothing but a backslash must be kept.
+value = 42
+z = f"""{value =\
+\
+}"""
+w = f"""{value =\
+  \
+}"""
+v = f"""{value +\
+\
+1}"""
+```

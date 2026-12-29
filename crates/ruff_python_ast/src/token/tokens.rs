@@ -17,6 +17,11 @@ impl Tokens {
         Tokens { raw: tokens }
     }
 
+    /// Shrinks the capacity of the token buffer as much as possible.
+    pub fn shrink_to_fit(&mut self) {
+        self.raw.shrink_to_fit();
+    }
+
     /// Returns an iterator over all the tokens that provides context.
     pub fn iter_with_context(&self) -> TokenIterWithContext<'_> {
         TokenIterWithContext::new(&self.raw)

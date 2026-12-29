@@ -1,0 +1,80 @@
+name: Set up the Ruff workspace
+description: Install uv and optionally add a locked Ruff dependency group to PATH.
+
+inputs:
+  group:
+    description: Dependency group from the workflow revision to put on PATH.
+    required: false
+  python-version:
+    description: Python version for uv to use.
+    required: false
+  activate-environment:
+    description: Create and activate a virtual environment in the checkout.
+    default: "false"
+  enable-cache:
+    description: Enable the uv cache for the checkout (true, false, or auto).
+    default: "false"
+  cache-python:
+    description: Include uv-managed Python installations in the cache.
+    default: "false"
+  save-cache:
+    description: Save the uv cache after the job (true, false, or auto).
+    default: "auto"
+
+runs:
+  using: composite
+  steps:
+    - name: Select the uv release archive
+      id: release
+      shell: bash
+      run: |
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          Linux/X64)
+            uv_version="0.14.0"
+            uv_checksum="5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+            ;;
+          Linux/ARM64)
+            uv_version="0.14.0"
+            uv_checksum="8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef"
+            ;;
+          macOS/ARM64)
+            uv_version="0.14.0"
+            uv_checksum="9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1"
+            ;;
+          Windows/X64)
+            uv_version="0.14.0"
+            uv_checksum="4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f"
+            ;;
+          *)
+            echo "Unsupported uv runner: $RUNNER_OS/$RUNNER_ARCH" >&2
+            exit 1
+            ;;
+        esac
+        {
+          echo "version=$uv_version"
+          echo "checksum=$uv_checksum"
+        } >> "$GITHUB_OUTPUT"
+
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: ${{ steps.release.outputs.version }}
+        checksum: ${{ steps.release.outputs.checksum }}
+        python-version: ${{ inputs.python-version }}
+        activate-environment: ${{ inputs.activate-environment }}
+        enable-cache: ${{ inputs.enable-cache }}
+        cache-python: ${{ inputs.cache-python }}
+        save-cache: ${{ inputs.save-cache }}
+        working-directory: ${{ (inputs.enable-cache != 'false' || inputs.activate-environment == 'true') && github.workspace || github.action_path }}
+        tool-bin-dir: ${{ inputs.group && format('{0}/.venv/{1}', github.action_path, runner.os == 'Windows' && 'Scripts' || 'bin') || '' }}
+
+    - name: Install the toolchain group
+      if: inputs.group != ''
+      shell: bash
+      # Use the workflow revision's lockfile, including in jobs without a checkout.
+      working-directory: ${{ github.action_path }}/../../..
+      env:
+        TOOLCHAIN_GROUP: ${{ inputs.group }}
+        UV_PROJECT_ENVIRONMENT: ${{ github.action_path }}/.venv
+      run: |
+        # Keep executables on PATH independent of the writable uv cache.
+        uv sync --locked --only-group "$TOOLCHAIN_GROUP" --python "${UV_PYTHON:-3}" --link-mode copy

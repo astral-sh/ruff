@@ -195,18 +195,21 @@
 
 use crate::ProgramEnvironment;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 use crate::{
     Db,
     dunder_all::dunder_all_names,
     place::{DefinedPlace, Definedness, Place, RequiresExplicitReExport, imported_symbol},
     types::{
-        CallableType, ComparisonSoundnessPolicy, EnumClassLiteral, KnownInstanceType,
-        NarrowingConstraint, SpecialFormType, Type, TypeContext, UnionType,
-        definite_match_pattern_type, definite_match_pattern_type_for_subject, equality_truthiness,
-        expand_type, infer_narrowing_constraints, infer_predicate_truthiness,
-        infer_same_file_expression_type, mapping_pattern_type, pattern_binding_fallthrough_type,
-        sequence_pattern_type_builder, singleton_pattern_type,
+        CallableType, ComparisonSoundnessPolicy, EnumClassLiteral, IntersectionType,
+        KnownInstanceType, NarrowingConstraint, SpecialFormType, Type, TypeContext, UnionType,
+        class_pattern_coverage_target, definite_match_pattern_type,
+        definite_match_pattern_type_for_subject, enum_has_distinct_member_equality,
+        equality_truthiness, expand_type, infer_narrowing_constraints, infer_predicate_truthiness,
+        infer_same_file_expression_type, infer_while_entry_truthiness, mapping_pattern_type,
+        narrow::failed_match_guard_constraint, pattern_binding_fallthrough_type,
+        same_enum_or_pattern_type, sequence_pattern_type_builder, singleton_pattern_type,
     },
 };
 use ruff_index::{Idx, IndexSlice};
@@ -218,9 +221,11 @@ use ty_python_core::{
     BindingWithConstraints, DeclarationWithConstraint, DeclarationsIterator, EvaluationMode,
     FileScopeId, NarrowingEvaluator, PredicateNarrowingTargets, ScopedDefinitionId, SemanticIndex,
     Truthiness, UseDefMap,
-    definition::{DefinitionKind, DefinitionState},
+    definition::{Definition, DefinitionKind, DefinitionState},
     expression::Expression,
-    narrowing_constraints::{NarrowingConstraints, ScopedNarrowingConstraint},
+    narrowing_constraints::{
+        InteriorNode as NarrowingNode, NarrowingConstraints, ScopedNarrowingConstraint,
+    },
     place::ScopedPlaceId,
     place_table,
     predicate::{
@@ -235,7 +240,7 @@ use ty_python_core::{
 };
 
 /// Controls whether the inferred match subject type is expanded before narrowing it by preceding
-/// patterns.
+/// patterns and guards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum PatternSubjectExpansion {
     /// Use the inferred subject type directly when inferring pattern bindings.
@@ -245,11 +250,10 @@ pub(crate) enum PatternSubjectExpansion {
     Expanded,
 }
 
-/// Narrow the subject by preceding match patterns with no guard or an always-true guard.
+/// Return the subject type reaching this case.
 ///
-/// Caching the subject type narrowed by the patterns before each case lets the next case reuse it
-/// instead of rebuilding it from the union of all preceding patterns, which can repeatedly
-/// distribute the same intersections.
+/// The preceding case's cached result already accounts for its pattern and guard. Reusing
+/// it avoids repeatedly distributing the same intersections.
 pub(crate) fn type_narrowed_by_previous_patterns<'db>(
     db: &'db dyn Db,
     predicate: PatternPredicate<'db>,
@@ -268,53 +272,69 @@ pub(crate) fn type_narrowed_by_previous_patterns<'db>(
             }
         };
     };
-    type_narrowed_after_pattern(db, *previous, expansion)
+    type_narrowed_after_pattern(db, previous, expansion)
 }
 
-/// Return the match subject's type after this case, excluding values matched by its pattern when
-/// its guard cannot reject them.
+/// Return the type of the match subject that can reach the next case.
+///
+/// This includes values that failed the pattern and values that matched it but failed the guard.
+/// After the last case, these are the values the `match` may leave unhandled.
 ///
 /// Reachability analysis can reuse this result for an unguarded case when checking whether the
-/// pattern covers every remaining value. Later cases use it to exclude values already matched.
+/// pattern covers every remaining value.
 ///
 /// The query key excludes the inferred subject type, which can change during a cycle through a
 /// pattern capture. Inferring it within the query lets Salsa recognize and normalize that cycle.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, id, _, _| Type::divergent(id),
+    cycle_initial = |_, id, _, _, _| Type::divergent(id),
     cycle_fn = |db: &'db dyn Db, cycle, previous: &Type<'db>, result: Type<'db>, predicate: PatternPredicate<'db>, _| {
         let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
         result.cycle_normalized(db, &env, *previous, cycle)
     },
     heap_size = ruff_memory_usage::heap_size
 )]
-fn type_narrowed_after_pattern<'db>(
+pub(crate) fn type_narrowed_after_pattern<'db>(
     db: &'db dyn Db,
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
-    let narrowed_by_previous_patterns =
-        type_narrowed_by_previous_patterns(db, predicate, expansion);
-
-    let narrowed_by_pattern =
-        type_narrowed_by_pattern(db, predicate, narrowed_by_previous_patterns);
-    // If the pattern does not narrow the subject, the guard's truthiness cannot affect the result.
-    // Skipping its inference also avoids cycles through the subject or a pattern capture.
-    if narrowed_by_pattern == narrowed_by_previous_patterns
-        || !pattern_guard_allows_all_matches(db, predicate)
-    {
-        narrowed_by_previous_patterns
-    } else {
-        narrowed_by_pattern
+    let checkpoint = match expansion {
+        PatternSubjectExpansion::Raw => predicate.binding_checkpoint(db),
+        PatternSubjectExpansion::Expanded => predicate.reachability_checkpoint(db),
+    };
+    if let Some(checkpoint) = checkpoint {
+        // Cache the result for this earlier case so the recursion below can stop at the
+        // checkpoint, limiting stack depth.
+        type_narrowed_after_pattern(db, checkpoint, expansion);
     }
-}
+    let incoming = type_narrowed_by_previous_patterns(db, predicate, expansion);
+    let on_pattern_failure = type_narrowed_by_pattern(db, predicate, incoming);
 
-/// Whether the guard cannot reject a value matched by the pattern.
-fn pattern_guard_allows_all_matches(db: &dyn Db, predicate: PatternPredicate<'_>) -> bool {
-    // Condition analysis recovers cycles as ambiguous, so an unresolved guard cannot exclude values.
-    predicate
-        .guard(db)
-        .is_none_or(|guard| infer_predicate_truthiness(db, guard).is_always_true())
+    // If pattern failure already leaves the entire incoming type, guard failure cannot add any
+    // more values. Skipping guard inference also avoids cycles through the subject or a capture.
+    if on_pattern_failure == incoming {
+        return incoming;
+    }
+    let Some(guard) = predicate.guard(db) else {
+        return on_pattern_failure;
+    };
+
+    match infer_predicate_truthiness(db, guard) {
+        Truthiness::AlwaysTrue => on_pattern_failure,
+        Truthiness::Ambiguous
+            if let Some(constraint) = failed_match_guard_constraint(db, guard) =>
+        {
+            // The next case gets values that failed the pattern or its guard. We can narrow the
+            // whole incoming type by the failed guard because the union already includes every
+            // value that skipped the guard.
+            let env = ProgramEnvironment::from_scope(guard.scope(db));
+            let on_guard_failure =
+                apply_accumulated_narrowing(db, &env, incoming, Some(constraint));
+            UnionType::from_two_elements(db, &env, on_pattern_failure, on_guard_failure)
+        }
+        Truthiness::AlwaysFalse | Truthiness::Ambiguous | Truthiness::Uninhabited => incoming,
+    }
 }
 
 /// Narrow `subject_ty` by a match pattern.
@@ -337,8 +357,8 @@ fn type_narrowed_by_pattern<'db>(
 /// Return the enum class and canonical member names represented by an enum-literal subject type.
 ///
 /// This succeeds only when the subject is a single enum literal, a union of enum literals from the
-/// same enum class, or an alias to either form. Enum aliases are normalized to the canonical member
-/// name so previous `match` cases can be compared by member identity.
+/// same enum class, or a type alias to either form. Aliases for enum members are normalized to the
+/// canonical member name so patterns can be compared by member identity.
 fn enum_literal_subject_names<'db>(
     db: &'db dyn Db,
     subject_ty: Type<'db>,
@@ -456,54 +476,31 @@ fn enum_member_pattern_coverage<'db>(
     coverage
 }
 
-/// Determine the static truthiness of a `match` case over a union of enum literals.
+/// Determine whether a pattern matches all, some, or none of the remaining enum literals.
 ///
-/// The analysis removes enum members already matched by earlier cases whose guards cannot reject
-/// them, then decides whether the current case is impossible, exhaustive, or still ambiguous.
-/// If any members remain and the current case has a guard, a pattern covering all of them is
-/// conservatively treated as ambiguous.
+/// `subject_ty` already accounts for earlier patterns and guards. The current guard has its own
+/// predicate, so even when the pattern matches every remaining member, the guard can still fail.
+///
+/// Return `Some(Truthiness::Ambiguous)` if the pattern matches some but not all remaining members.
+/// Return `None` to use the general analysis when member names alone cannot establish coverage.
 fn analyze_enum_literal_union_pattern_predicate<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    predicate: PatternPredicate<'db>,
+    kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
 ) -> Option<Truthiness> {
-    let (enum_class, mut remaining_names) = enum_literal_subject_names(db, subject_ty)?;
-    let current_coverage = enum_member_pattern_coverage(db, env, enum_class, predicate.kind(db));
+    let (enum_class, remaining_names) = enum_literal_subject_names(db, subject_ty)?;
+    if !enum_has_distinct_member_equality(db, enum_class) {
+        return None;
+    }
+    let current_coverage = enum_member_pattern_coverage(db, env, enum_class, kind);
     let current_names = &current_coverage.definitely_matched;
     if current_names.is_empty() {
         return None;
     }
 
-    let mut previous_predicate = predicate;
-    while let Some(previous) = previous_predicate.previous_predicate(db) {
-        previous_predicate = *previous;
-
-        if !pattern_guard_allows_all_matches(db, previous_predicate) {
-            continue;
-        }
-
-        let previous_coverage =
-            enum_member_pattern_coverage(db, env, enum_class, previous_predicate.kind(db));
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "set removal is independent of iteration order"
-        )]
-        for previous_name in previous_coverage.definitely_matched {
-            remaining_names.remove(&previous_name);
-        }
-    }
-
-    if remaining_names.is_empty() {
-        return Some(Truthiness::AlwaysFalse);
-    }
-
     if remaining_names.is_subset(current_names) {
-        if predicate.guard(db).is_some() {
-            Some(Truthiness::Ambiguous)
-        } else {
-            Some(Truthiness::AlwaysTrue)
-        }
+        Some(Truthiness::AlwaysTrue)
     } else if current_coverage.is_exact {
         if remaining_names.is_disjoint(current_names) {
             Some(Truthiness::AlwaysFalse)
@@ -523,22 +520,28 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
 /// With memoization, each pattern is analyzed exactly once.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| Truthiness::Ambiguous,
+    cycle_initial = |_, _, _, _| Truthiness::Ambiguous,
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'db>) -> Truthiness {
-    let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
-    let subject_ty =
-        infer_same_file_expression_type(db, predicate.subject(db), TypeContext::default());
-
-    if let Some(truthiness) =
-        analyze_enum_literal_union_pattern_predicate(db, &env, predicate, subject_ty)
-    {
-        return truthiness;
-    }
-
     let narrowed_subject_ty =
         type_narrowed_by_previous_patterns(db, predicate, PatternSubjectExpansion::Expanded);
+
+    // No value reaches this case. Treating the pattern as always false would let control flow
+    // fall through to the next case or past the end of the match.
+    if narrowed_subject_ty.is_never() {
+        return Truthiness::Uninhabited;
+    }
+
+    let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
+    if let Some(truthiness) = analyze_enum_literal_union_pattern_predicate(
+        db,
+        &env,
+        predicate.kind(db),
+        narrowed_subject_ty,
+    ) {
+        return truthiness;
+    }
 
     // Consider a case where we match on a subject type of `Self` with an upper bound of `Answer`,
     // where `Answer` is a {YES, NO} enum. After a previous pattern matching on `NO`, the narrowed
@@ -556,7 +559,7 @@ fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'
     } else {
         type_narrowed_by_pattern(db, predicate, narrowed_subject_ty)
     };
-    if !narrowed_subject_ty.is_never() && next_narrowed_subject_ty.is_never() {
+    if next_narrowed_subject_ty.is_never() {
         return Truthiness::AlwaysTrue;
     }
 
@@ -590,23 +593,27 @@ fn accumulate_constraint<'db>(
     }
 }
 
-const NON_TERMINAL_CALL_CHUNK_SIZE: usize = 16;
-const REACHABILITY_EVALUATION_CHUNK_SIZE: usize = 256;
-const CONTROL_FLOW_REACHABILITY_CHECKPOINT_INTERVAL: usize = 16;
-const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
-fn predicate_scope<'db>(db: &'db dyn Db, predicate: &Predicate<'db>) -> ScopeId<'db> {
-    match predicate.node {
-        PredicateNode::Expression(expression)
-        | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
-        PredicateNode::IsNonTerminalCall(call) => call.callable(db).scope(db),
-        PredicateNode::Pattern(pattern) => pattern.scope(db),
-        PredicateNode::FinallyNormalPathImpossible { scope, .. } => scope,
-        PredicateNode::OrPatternAlternative(scope) => scope,
-        PredicateNode::SubjectElementPattern(subject_element) => subject_element.pattern.scope(db),
-        PredicateNode::IsNonEmptyIterable(expression) => expression.scope(db),
-        PredicateNode::StarImportPlaceholder(star_import) => star_import.scope(db),
+/// Whether reachability is evaluated within the scope or for a successful import.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, get_size2::GetSize)]
+enum ReachabilityMode {
+    Local,
+    Imported,
+}
+
+impl ReachabilityMode {
+    fn assumptions<'db>(self, db: &'db dyn Db, scope: ScopeId<'db>) -> &'db [Option<bool>] {
+        match self {
+            Self::Local => &[],
+            Self::Imported => module_initialization_predicates(db, scope),
+        }
     }
 }
+
+const NON_TERMINAL_CALL_CHUNK_SIZE: usize = 16;
+const REACHABILITY_CHECKPOINT_INTERVAL: u32 = 8;
+const INITIAL_CHECKPOINT_MASK: u32 = !(REACHABILITY_CHECKPOINT_INTERVAL - 1);
+const CHECKPOINT_MASK_SHIFT: u32 = 3;
+const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
 
 /// Infers complete blocks of call predicates at or before the given predicate, in source order.
 ///
@@ -632,9 +639,16 @@ fn predicate_scope<'db>(db: &'db dyn Db, predicate: &Predicate<'db>) -> ScopeId<
 /// scopes evaluate calls on demand because their reverse call chains are already bounded.
 fn analyze_non_terminal_calls_up_to_predicate<'db>(
     db: &'db dyn Db,
+    scope: ScopeId<'db>,
     predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
     root: InteriorNode,
-) -> bool {
+) {
+    if predicates.len() <= NON_TERMINAL_CALL_CHUNK_SIZE
+        || root.atom().index() + 1 < NON_TERMINAL_CALL_CHUNK_SIZE
+    {
+        return;
+    }
+
     let root_predicate = root.atom();
     if !matches!(
         predicates[root_predicate].node,
@@ -645,20 +659,13 @@ fn analyze_non_terminal_calls_up_to_predicate<'db>(
     {
         // No branch of this constraint can visit a statement-call predicate. If inferring
         // the condition itself needs earlier calls, their own reachability walks warm them.
-        return false;
+        return;
     }
-    let scope = predicate_scope(db, &predicates[root_predicate]);
-    let has_many_calls = predicates
-        .iter()
-        .filter(|predicate| matches!(predicate.node, PredicateNode::IsNonTerminalCall(_)))
-        .nth(NON_TERMINAL_CALL_CHUNK_SIZE)
-        .is_some();
-
-    if !has_many_calls {
-        return false;
-    }
-
     let call_predicates = non_terminal_call_predicates(db, scope);
+    if call_predicates.len() <= NON_TERMINAL_CALL_CHUNK_SIZE {
+        return;
+    }
+
     let call_count = call_predicates.partition_point(|predicate| *predicate <= root_predicate);
     let mut start = 0;
     // Leave the incomplete final block demand-driven. Its reverse dependency chain is bounded by
@@ -671,14 +678,12 @@ fn analyze_non_terminal_calls_up_to_predicate<'db>(
         start += length;
         remaining -= length;
     }
-
-    true
 }
 
 /// Returns the statement-call predicates for `scope` in source order.
 ///
-/// This tracked index is used only once a scope exceeds [`NON_TERMINAL_CALL_CHUNK_SIZE`], avoiding
-/// a persistent allocation for the common case of scopes with few calls.
+/// This tracked index is used only once a scope has more than [`NON_TERMINAL_CALL_CHUNK_SIZE`]
+/// predicates. Smaller scopes never need to warm a call prefix.
 #[salsa::tracked(returns(deref), heap_size = get_size2::GetSize::get_heap_size)]
 fn non_terminal_call_predicates<'db>(
     db: &'db dyn Db,
@@ -716,7 +721,7 @@ fn analyze_non_terminal_calls<'db>(
 /// reachability is evaluated directly by the decision-diagram walk.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _, _| (),
+    cycle_initial = |_, _, _, _, _, _| (),
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn analyze_non_terminal_call_range<'db>(
@@ -747,53 +752,41 @@ fn analyze_non_terminal_call_range<'db>(
 /// retain the direct evaluation path without creating either cached index.
 fn evaluate_reachability_constraint<'db>(
     db: &'db dyn Db,
-    scope: ScopeId<'db>,
+    constraints: &ReachabilityConstraints,
+    predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
     id: ScopedReachabilityConstraintId,
+    cache: Option<&ReachabilityEvaluationCache<'db>>,
 ) -> Truthiness {
     if let Some(reachability) = terminal_reachability(id) {
         return reachability;
     }
 
-    let use_def = use_def_map(db, scope);
-    let constraints = use_def.reachability_constraints();
-    let predicates = use_def.predicates();
     let root = constraints.get_interior_node(id);
-    let has_many_calls = analyze_non_terminal_calls_up_to_predicate(db, predicates, root);
-    let call_predicates = has_many_calls.then(|| non_terminal_call_predicates(db, scope));
+    // The primary graph belongs to the scope that created the cache. Only look up
+    // the scope from the predicate when evaluating a different graph.
+    let evaluator = PredicateEvaluator::for_graph(predicates, constraints, cache);
+    let scope = if let Some(cache) = evaluator.cache {
+        debug_assert_eq!(cache.primary_scope, predicates[root.atom()].node.scope(db));
+        cache.primary_scope
+    } else {
+        predicates[root.atom()].node.scope(db)
+    };
+    let mode = evaluator.mode();
+    // Warming the local call cache would infer calls we can assume returned.
+    // Predicates that still need inference use ordinary local flow analysis.
+    if mode == ReachabilityMode::Local {
+        analyze_non_terminal_calls_up_to_predicate(db, scope, predicates, root);
+    }
 
     evaluate_reachability_path(
         db,
         scope,
         constraints,
-        predicates,
-        call_predicates,
+        evaluator,
         id,
-        true,
+        INITIAL_CHECKPOINT_MASK,
     )
-}
-
-/// Evaluates the normal continuation captured by a deferred `finally` predicate.
-///
-/// Unlike other reachability predicates, a deferred `finally` predicate recursively evaluates
-/// another reachability constraint, which may contain earlier deferred `finally` predicates.
-/// Caching these continuations prevents a sequence of `finally` suites from repeatedly evaluating
-/// all preceding continuations, which would otherwise take exponential time.
-///
-/// Other expensive predicates already use tracked queries, while ordinary reachability
-/// constraints are cached within each inference region and at sparse checkpoints. Tracking
-/// [`evaluate_reachability_constraint`] itself would instead retain a Salsa query key and memo for
-/// every constraint.
-#[salsa::tracked(
-    returns(copy),
-    cycle_initial = |_, _, _, _| Truthiness::Ambiguous,
-    heap_size = get_size2::GetSize::get_heap_size
-)]
-fn evaluate_finally_continuation<'db>(
-    db: &'db dyn Db,
-    scope: ScopeId<'db>,
-    continuation: ScopedReachabilityConstraintId,
-) -> Truthiness {
-    evaluate_reachability_constraint(db, scope, continuation)
+    .resolve(db, scope, mode)
 }
 
 fn terminal_reachability(id: ScopedReachabilityConstraintId) -> Option<Truthiness> {
@@ -805,54 +798,138 @@ fn terminal_reachability(id: ScopedReachabilityConstraintId) -> Option<Truthines
     }
 }
 
-/// Selects sparse, stable checkpoints without adding a second scope-wide predicate index.
-///
-/// Statement calls retain their existing checkpoint spacing. Other control-flow predicates become
-/// checkpoints only after a sufficiently long path has demonstrated that reuse is worthwhile.
-fn is_reachability_checkpoint(
-    call_predicates: Option<&[ScopedPredicateId]>,
-    predicate: ScopedPredicateId,
-    visited: usize,
-) -> bool {
-    if let Some(call_index) = call_predicates.and_then(|calls| calls.binary_search(&predicate).ok())
-    {
-        return (call_index + 1).is_multiple_of(REACHABILITY_EVALUATION_CHUNK_SIZE);
-    }
-
-    // Folding the adjacent bucket prevents regularly interleaved predicate kinds from always
-    // missing the same checkpoint positions.
-    let index = predicate.index();
-    let checkpoint_position = index ^ (index / CONTROL_FLOW_REACHABILITY_CHECKPOINT_INTERVAL);
-    visited >= CONTROL_FLOW_REACHABILITY_CHECKPOINT_INTERVAL
-        && (checkpoint_position + 1).is_multiple_of(CONTROL_FLOW_REACHABILITY_CHECKPOINT_INTERVAL)
+#[derive(Default, Clone, Copy)]
+struct CheckpointBoundary {
+    visited: u32,
+    lower_bound: u32,
 }
 
-/// Evaluate a reachability decision diagram, reusing checkpoints for previously evaluated suffixes.
+impl CheckpointBoundary {
+    /// Selects the first predicate below an aligned boundary. Predicate IDs decrease along
+    /// every path, so nearby walks can share a checkpoint even when simplification leaves
+    /// gaps in the IDs. Choose the boundary after a short prefix to avoid caching short paths.
+    fn crossed(&mut self, predicate: ScopedPredicateId, mask: u32) -> bool {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "ScopedPredicateId stores a u32"
+        )]
+        let index = predicate.index() as u32;
+        self.visited += 1;
+        if self.visited == REACHABILITY_CHECKPOINT_INTERVAL {
+            self.lower_bound = index & mask;
+        }
+        index < self.lower_bound
+    }
+}
+
+/// A segment can finish the evaluation or leave a single suffix for its caller to resolve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize)]
+enum ReachabilitySegment {
+    Complete(Truthiness),
+    Continue {
+        id: ScopedReachabilityConstraintId,
+        mask: u32,
+    },
+}
+
+impl ReachabilitySegment {
+    fn resolve<'db>(
+        mut self,
+        db: &'db dyn Db,
+        scope: ScopeId<'db>,
+        mode: ReachabilityMode,
+    ) -> Truthiness {
+        loop {
+            match self {
+                Self::Complete(result) => return result,
+                Self::Continue { id, mask } => {
+                    self = evaluate_reachability_checkpoint(db, scope, id, mask, mode);
+                }
+            }
+        }
+    }
+}
+
+/// Predicates from one use-def map. An inference region can share their outcomes between
+/// reachability checks and narrowing projections that consult the same map.
+#[derive(Clone, Copy)]
+pub(crate) struct PredicateEvaluator<'a, 'db> {
+    entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+    cache: Option<&'a ReachabilityEvaluationCache<'db>>,
+    required_outcomes: &'a [Option<bool>],
+}
+
+impl<'a, 'db> PredicateEvaluator<'a, 'db> {
+    fn uncached(
+        entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+        required_outcomes: &'a [Option<bool>],
+    ) -> Self {
+        Self {
+            entries,
+            cache: None,
+            required_outcomes,
+        }
+    }
+
+    /// Reuse cached and required outcomes only for the graph that assigned the predicate IDs.
+    pub(crate) fn for_graph(
+        entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+        constraints: &ReachabilityConstraints,
+        cache: Option<&'a ReachabilityEvaluationCache<'db>>,
+    ) -> Self {
+        let cache = cache
+            .filter(|cache| cache.primary_constraints == std::ptr::from_ref(constraints).addr());
+        Self {
+            entries,
+            cache,
+            required_outcomes: cache.map_or(&[], |cache| cache.required_outcomes),
+        }
+    }
+
+    fn mode(&self) -> ReachabilityMode {
+        if self.required_outcomes.is_empty() {
+            ReachabilityMode::Local
+        } else {
+            ReachabilityMode::Imported
+        }
+    }
+
+    fn evaluate(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        id: ScopedPredicateId,
+    ) -> Truthiness {
+        if let Some(&Some(outcome)) = self.required_outcomes.get(id.index()) {
+            return Truthiness::from(outcome);
+        }
+        let evaluate = || analyze_single(db, env, &self.entries[id]);
+        self.cache.map_or_else(evaluate, |cache| {
+            cache
+                .primary_predicates
+                .get_or_evaluate(id.index(), evaluate)
+        })
+    }
+}
+
+/// Walk a segment of a reachability decision diagram.
 ///
 /// An inhabited predicate selects its true, false, or ambiguous branch. An uninhabited predicate
 /// cannot select either boolean branch, so only paths that bypass it remain reachable. Such paths
 /// occur in both its true and false branches: evaluate both and take the conjunction of their
 /// reachability. A stack holds pending branches, and a set avoids evaluating shared suffixes twice.
 /// Stop as soon as any required branch is unreachable.
-///
-/// `use_checkpoint` is false only when entering from a checkpoint query. In that case, the first
-/// node is evaluated directly to prevent the query from immediately calling itself again.
-///
-/// General checkpoints are created only after traversing a genuinely long path. Their positions
-/// depend on stable predicate IDs, so adjacent roots reuse the same suffix without requiring an
-/// additional retained scope-wide index or allocating tracked queries for short, ordinary paths.
 fn evaluate_reachability_path<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
     constraints: &ReachabilityConstraints,
-    predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
-    call_predicates: Option<&[ScopedPredicateId]>,
+    predicates: PredicateEvaluator<'_, 'db>,
     mut id: ScopedReachabilityConstraintId,
-    mut use_checkpoint: bool,
-) -> Truthiness {
+    mask: u32,
+) -> ReachabilitySegment {
     let env = ProgramEnvironment::from_scope(scope);
-    let mut visited = 0;
-    let mut pending = SmallVec::<[ScopedReachabilityConstraintId; 2]>::new();
+    let mut boundary = CheckpointBoundary::default();
+    let mut pending = SmallVec::<[(_, _); 2]>::new();
     let mut seen: Option<FxHashSet<ScopedReachabilityConstraintId>> = None;
     let mut result = Truthiness::AlwaysTrue;
 
@@ -864,72 +941,72 @@ fn evaluate_reachability_path<'db>(
             reachability
         } else {
             let node = constraints.get_interior_node(id);
-            if use_checkpoint && is_reachability_checkpoint(call_predicates, node.atom(), visited) {
-                evaluate_reachability_checkpoint(db, scope, id)
+            if boundary.crossed(node.atom(), mask) {
+                // Widen the alignment eightfold at each checkpoint to keep the number of
+                // lookups logarithmic. After ten shifts the mask is zero and the walk finishes
+                // locally. This also bounds nested queries while combining uninhabited branches.
+                let next = ReachabilitySegment::Continue {
+                    id,
+                    mask: mask << CHECKPOINT_MASK_SHIFT,
+                };
+                if pending.is_empty() && result.is_always_true() {
+                    return next;
+                }
+                next.resolve(db, scope, predicates.mode())
             } else {
-                id = match analyze_single(db, &env, &predicates[node.atom()]) {
+                id = match predicates.evaluate(db, &env, node.atom()) {
                     Truthiness::AlwaysTrue => node.if_true(),
                     Truthiness::Ambiguous => node.if_ambiguous(),
                     Truthiness::AlwaysFalse => node.if_false(),
                     Truthiness::Uninhabited => {
                         // An uninhabited condition cannot take either branch. Retain only paths
                         // that bypass the condition, which are represented in both branches.
-                        pending.push(node.if_false());
+                        pending.push((node.if_false(), boundary));
                         seen.get_or_insert_with(FxHashSet::default);
                         node.if_true()
                     }
                 };
-                use_checkpoint = true;
-                visited += 1;
                 continue;
             }
         };
 
         result = result.and(reachability);
         if result.is_always_false() {
-            return result;
+            return ReachabilitySegment::Complete(result);
         }
         let Some(next) = pending.pop() else {
-            return result;
+            return ReachabilitySegment::Complete(result);
         };
-        id = next;
-        use_checkpoint = true;
-        visited = 0;
+        (id, boundary) = next;
     }
 }
 
-/// Evaluates a canonical suffix of a reachability decision diagram.
+/// Caches a segment of a reachability decision diagram.
 ///
-/// Statement calls retain their existing sparse checkpoints; other predicates become checkpoints
-/// only after a long path demonstrates that reuse is worthwhile. This lets later statements reuse
-/// constraints accumulated by earlier statements without retaining an additional scope-wide index
-/// or a Salsa query key and memo for every constraint.
+/// Returning a continuation keeps consecutive segments of a linear path independent during
+/// both cold evaluation and Salsa validation after an edit.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _| Truthiness::Ambiguous,
+    cycle_initial = |_, _, _, _, _, _, _| ReachabilitySegment::Complete(Truthiness::Ambiguous),
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn evaluate_reachability_checkpoint<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
     id: ScopedReachabilityConstraintId,
-) -> Truthiness {
+    mask: u32,
+    mode: ReachabilityMode,
+) -> ReachabilitySegment {
     let use_def = use_def_map(db, scope);
-    let predicates = use_def.predicates();
-    let has_many_calls = predicates
-        .iter()
-        .filter(|predicate| matches!(predicate.node, PredicateNode::IsNonTerminalCall(_)))
-        .nth(NON_TERMINAL_CALL_CHUNK_SIZE)
-        .is_some();
-    let call_predicates = has_many_calls.then(|| non_terminal_call_predicates(db, scope));
+    let predicates =
+        PredicateEvaluator::uncached(use_def.predicates(), mode.assumptions(db, scope));
     evaluate_reachability_path(
         db,
         scope,
         use_def.reachability_constraints(),
         predicates,
-        call_predicates,
         id,
-        false,
+        mask,
     )
 }
 
@@ -951,21 +1028,7 @@ impl<'db> ReachabilityConstraintsExtension<'db> for ReachabilityConstraints {
         predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
         id: ScopedReachabilityConstraintId,
     ) -> Truthiness {
-        if let Some(reachability) = terminal_reachability(id) {
-            return reachability;
-        }
-
-        let root = self.get_interior_node(id);
-        analyze_non_terminal_calls_up_to_predicate(db, predicates, root);
-        evaluate_reachability_path(
-            db,
-            predicate_scope(db, &predicates[root.atom()]),
-            self,
-            predicates,
-            None,
-            id,
-            true,
-        )
+        evaluate_reachability_constraint(db, self, predicates, id, None)
     }
 }
 
@@ -987,12 +1050,12 @@ pub(crate) fn narrow_type_by_constraint<'db>(
         db,
         env,
         evaluator.narrowing_constraints(),
-        evaluator.predicates(),
+        PredicateEvaluator::uncached(evaluator.predicates(), &[]),
         evaluator.predicate_narrowing_targets(),
         place,
         base_ty,
     )
-    .narrow(id, base_ty)
+    .narrow(id, base_ty, ProjectionSharing::Isolated)
 }
 
 fn apply_accumulated_narrowing<'db>(
@@ -1084,7 +1147,11 @@ impl<'db> ProjectedNarrowingGraph<'db> {
 enum ProjectedNarrowingCheckpoint<'db> {
     Unreachable,
     Unconstrained,
-    Narrowed(Type<'db>),
+    Narrowed {
+        ty: Type<'db>,
+        /// The constraint before this guard, if it projected to `ALWAYS_TRUE` for this place.
+        prefix: Option<ScopedNarrowingConstraint>,
+    },
 }
 
 impl<'db> ProjectedNarrowingCheckpoint<'db> {
@@ -1092,7 +1159,7 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
         match self {
             Self::Unreachable => Type::Never,
             Self::Unconstrained => base_ty,
-            Self::Narrowed(ty) => ty,
+            Self::Narrowed { ty, .. } => ty,
         }
     }
 }
@@ -1104,12 +1171,16 @@ impl<'db> ProjectedNarrowingCheckpoint<'db> {
 /// when simplifying a join requires their predicates.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, id, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed(Type::divergent(id)),
-    cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty| {
+    cycle_initial = |_, id, _, _, _, _, _, _| ProjectedNarrowingCheckpoint::Narrowed {
+        ty: Type::divergent(id),
+        prefix: None,
+    },
+    cycle_fn = |db: &'db dyn Db, cycle, previous: &ProjectedNarrowingCheckpoint<'db>, result: ProjectedNarrowingCheckpoint<'db>, scope: ScopeId<'db>, _, _, base_ty, _| {
         match result {
-            ProjectedNarrowingCheckpoint::Narrowed(ty) => ProjectedNarrowingCheckpoint::Narrowed(
-                ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle)
-            ),
+            ProjectedNarrowingCheckpoint::Narrowed { ty, .. } => ProjectedNarrowingCheckpoint::Narrowed {
+                ty: ty.cycle_normalized(db, &ProgramEnvironment::from_scope(scope), previous.ty(base_ty), cycle),
+                prefix: None,
+            },
             _ => result,
         }
     },
@@ -1121,6 +1192,7 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
     place: ScopedPlaceId,
     constraint: ScopedNarrowingConstraint,
     base_ty: Type<'db>,
+    mode: ReachabilityMode,
 ) -> ProjectedNarrowingCheckpoint<'db> {
     let env = ProgramEnvironment::from_scope(scope);
     let use_def = use_def_map(db, scope);
@@ -1129,17 +1201,57 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
         db,
         &env,
         evaluator.narrowing_constraints(),
-        use_def.predicates(),
+        PredicateEvaluator::uncached(use_def.predicates(), mode.assumptions(db, scope)),
         evaluator.predicate_narrowing_targets(),
         place,
         base_ty,
     );
-    let root = projector.project(constraint, false);
+    let root = projector.project(constraint, ProjectionRoot::Checkpoint);
     match root {
         ProjectedNarrowingNodeId::ALWAYS_FALSE => ProjectedNarrowingCheckpoint::Unreachable,
         ProjectedNarrowingNodeId::ALWAYS_TRUE => ProjectedNarrowingCheckpoint::Unconstrained,
-        _ => ProjectedNarrowingCheckpoint::Narrowed(projector.narrow_projected(root, base_ty)),
+        _ => ProjectedNarrowingCheckpoint::Narrowed {
+            prefix: guarded_prefix(projector.constraints.get_interior_node(constraint)).filter(
+                |prefix| {
+                    projector.project_cache.get(prefix)
+                        == Some(&ProjectedNarrowingNodeId::ALWAYS_TRUE)
+                },
+            ),
+            ty: projector.narrow_projected(root, base_ty),
+        },
     }
+}
+
+type ProjectionCache = FxHashMap<ScopedNarrowingConstraint, ProjectedNarrowingNodeId>;
+
+/// Returns the earlier constraint in `guard && prefix` or `!guard && prefix`.
+fn guarded_prefix(node: &NarrowingNode) -> Option<ScopedNarrowingConstraint> {
+    const FALSE: ScopedNarrowingConstraint = ScopedNarrowingConstraint::ALWAYS_FALSE;
+    match (node.if_true, node.if_uncertain, node.if_false) {
+        (prefix, FALSE, FALSE) | (FALSE, FALSE, prefix) if !prefix.is_terminal() => Some(prefix),
+        _ => None,
+    }
+}
+
+/// Whether another binding can reuse the same [`NarrowingProjector`].
+#[derive(Clone, Copy)]
+pub(crate) enum ProjectionSharing {
+    /// The projector narrows a single constraint in a fresh graph.
+    Isolated,
+    /// Several bindings may reuse the predicates expanded in this graph.
+    Shared,
+}
+
+/// Why the projector is visiting the root of a constraint.
+#[derive(Clone, Copy)]
+enum ProjectionRoot {
+    /// Narrow a type, using the root's checkpoint if available.
+    Binding(ProjectionSharing),
+    /// Compute a checkpoint in a fresh graph. Project the root directly to avoid querying itself.
+    Checkpoint,
+    /// Expand a checkpoint in the current graph so a join can combine its predicates
+    /// with those of the other branch.
+    Expansion,
 }
 
 /// Narrows bindings of one place while reusing their shared constraint suffixes.
@@ -1147,12 +1259,13 @@ pub(crate) struct NarrowingProjector<'a, 'db> {
     db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     constraints: &'a NarrowingConstraints,
-    predicates: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
-    predicate_narrowing_targets: &'a PredicateNarrowingTargets,
+    predicates: PredicateEvaluator<'a, 'db>,
+    narrowing_predicates: &'a [(ScopedPredicateId, ScopedPlaceId)],
     place: ScopedPlaceId,
     base_ty: Type<'db>,
     /// Checkpoint entries retain narrowed types, so projections are specific to the binding type.
-    project_cache: FxHashMap<(ScopedNarrowingConstraint, Type<'db>), ProjectedNarrowingNodeId>,
+    project_cache: ProjectionCache,
+    other_projections: FxHashMap<Type<'db>, ProjectionCache>,
     graph: ProjectedNarrowingGraph<'db>,
     narrowed_cache: FxHashMap<(ProjectedNarrowingNodeId, Type<'db>), Type<'db>>,
 }
@@ -1163,7 +1276,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         constraints: &'a NarrowingConstraints,
-        predicates: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+        predicates: PredicateEvaluator<'a, 'db>,
         predicate_narrowing_targets: &'a PredicateNarrowingTargets,
         place: ScopedPlaceId,
         base_ty: Type<'db>,
@@ -1173,10 +1286,11 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             env,
             constraints,
             predicates,
-            predicate_narrowing_targets,
+            narrowing_predicates: predicate_narrowing_targets.for_place(place),
             place,
             base_ty,
-            project_cache: FxHashMap::default(),
+            project_cache: ProjectionCache::default(),
+            other_projections: FxHashMap::default(),
             graph: ProjectedNarrowingGraph::default(),
             narrowed_cache: FxHashMap::default(),
         }
@@ -1187,8 +1301,8 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         &mut self,
         constraint: ScopedNarrowingConstraint,
         base_ty: Type<'db>,
+        sharing: ProjectionSharing,
     ) -> Type<'db> {
-        self.base_ty = base_ty;
         match constraint {
             ScopedNarrowingConstraint::ALWAYS_TRUE => return base_ty,
             ScopedNarrowingConstraint::ALWAYS_FALSE => return Type::Never,
@@ -1197,11 +1311,20 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
 
         // Reachability gates can mention predicates that do not narrow this place.
         // Avoid evaluating unrelated expressions, which can introduce inference cycles.
-        if !self.predicate_narrowing_targets.contains_place(self.place) {
+        if self.narrowing_predicates.is_empty() {
             return base_ty;
         }
 
-        let root = self.project(constraint, true);
+        // Keep the current type out of the key for every visited node. Only places with
+        // bindings of different types need more than one projection table.
+        if self.base_ty != base_ty {
+            let next = self.other_projections.remove(&base_ty).unwrap_or_default();
+            let previous = std::mem::replace(&mut self.project_cache, next);
+            self.other_projections.insert(self.base_ty, previous);
+            self.base_ty = base_ty;
+        }
+
+        let root = self.project(constraint, ProjectionRoot::Binding(sharing));
         self.narrow_projected(root, base_ty)
     }
 
@@ -1238,6 +1361,13 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         narrowed
     }
 
+    /// Returns whether the predicate can narrow the place being projected.
+    fn can_narrow(&self, predicate: ScopedPredicateId) -> bool {
+        self.narrowing_predicates
+            .binary_search_by_key(&predicate, |&(id, _)| id)
+            .is_ok()
+    }
+
     /// Returns the cached positive and negative narrowing constraints for a predicate.
     fn predicate_constraints(
         &mut self,
@@ -1246,10 +1376,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         Option<NarrowingConstraint<'db>>,
         Option<NarrowingConstraint<'db>>,
     ) {
-        if !self
-            .predicate_narrowing_targets
-            .contains(predicate_id, self.place)
-        {
+        if !self.can_narrow(predicate_id) {
             return (None, None);
         }
 
@@ -1259,7 +1386,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         }
 
         let constraints =
-            infer_narrowing_constraints(db, self.predicates[predicate_id], self.place);
+            infer_narrowing_constraints(db, self.predicates.entries[predicate_id], self.place);
         self.graph
             .predicate_constraints_cache
             .insert(predicate_id, constraints.clone());
@@ -1415,63 +1542,98 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         id: ProjectedNarrowingNodeId,
         constraint: ScopedNarrowingConstraint,
     ) -> ProjectedNarrowingNodeId {
-        if let Some(cached) = self.project_cache.get(&(constraint, self.base_ty)).copied()
+        if let Some(cached) = self.project_cache.get(&constraint).copied()
             && cached != id
         {
             return cached;
         }
-        self.project_cache.remove(&(constraint, self.base_ty));
-        self.project(constraint, false)
+        self.project_cache.remove(&constraint);
+        self.project(constraint, ProjectionRoot::Expansion)
+    }
+
+    /// Finds the preceding constraint for a guard or a guarded call. For
+    /// `if guard: call()`, the taken path requires `guard && prefix` and
+    /// the bypass requires `!guard && prefix`. Both lead back to `prefix`.
+    fn common_prefix(&self, node: &NarrowingNode) -> Option<ScopedNarrowingConstraint> {
+        if let Some(prefix) = guarded_prefix(node) {
+            return Some(prefix);
+        }
+        if !matches!(
+            self.predicates.entries[node.atom].node,
+            PredicateNode::IsNonTerminalCall(_)
+        ) || node.if_false != ScopedNarrowingConstraint::ALWAYS_FALSE
+            || node.if_true.is_terminal()
+            || node.if_uncertain.is_terminal()
+        {
+            return None;
+        }
+        let taken = self.constraints.get_interior_node(node.if_true);
+        let bypass = self.constraints.get_interior_node(node.if_uncertain);
+        let prefix = guarded_prefix(taken)?;
+        (taken.atom == bypass.atom
+            && guarded_prefix(bypass) == Some(prefix)
+            && self.can_narrow(taken.atom))
+        .then_some(prefix)
     }
 
     /// Projects one constraint node into the graph for this place.
     fn project(
         &mut self,
         root: ScopedNarrowingConstraint,
-        use_root_checkpoint: bool,
+        origin: ProjectionRoot,
     ) -> ProjectedNarrowingNodeId {
         type Id = ScopedNarrowingConstraint;
-        enum Action {
+        enum Action<'a> {
             Visit(Id),
-            VisitBranches(Id),
-            FinishNonTerminal { id: Id, branch: Id },
-            FinishPredicate(Id),
+            VisitBranches(Id, &'a NarrowingNode),
+            FinishNonTerminal { id: Id, branch: Id, bypass: Id },
+            FinishPredicate(Id, &'a NarrowingNode),
         }
         let db = self.db;
 
+        // Expanding a checkpoint also expands some of its descendants. Another
+        // branch (e.g. an exception handler) or binding may reuse those expanded
+        // predicates when narrowing. Skip a prefix only when every path to its
+        // descendants from this projector's sole root passes through the prefix.
+        let mut common_prefix = matches!(
+            origin,
+            ProjectionRoot::Binding(ProjectionSharing::Isolated) | ProjectionRoot::Checkpoint
+        )
+        .then_some(root);
         let mut actions = SmallVec::<[Action; 8]>::new();
         actions.push(Action::Visit(root));
 
         while let Some(action) = actions.pop() {
             match action {
                 Action::Visit(id) => {
-                    if id.is_terminal() || self.project_cache.contains_key(&(id, self.base_ty)) {
+                    if id.is_terminal() || self.project_cache.contains_key(&id) {
                         continue;
                     }
 
                     let node = self.constraints.get_interior_node(id);
-                    let predicate = self.predicates[node.atom];
+                    if common_prefix == Some(id) {
+                        common_prefix = self.common_prefix(node);
+                    }
+                    let predicate = self.predicates.entries[node.atom];
                     let index = node.atom.index();
                     let checkpoint_position =
                         index ^ (index / NARROWING_EVALUATION_CHECKPOINT_INTERVAL);
-                    if (id != root || use_root_checkpoint)
+                    if (id != root || matches!(origin, ProjectionRoot::Binding(_)))
                         && (checkpoint_position + 1)
                             .is_multiple_of(NARROWING_EVALUATION_CHECKPOINT_INTERVAL)
-                        && (self
-                            .predicate_narrowing_targets
-                            .contains(node.atom, self.place)
+                        && (self.can_narrow(node.atom)
                             || matches!(
                                 predicate.node,
                                 PredicateNode::ContextManagerSuppresses { .. }
-                                    | PredicateNode::FinallyNormalPathImpossible { .. }
                             ))
                     {
                         let checkpoint = evaluate_projected_narrowing_checkpoint(
                             db,
-                            predicate_scope(db, &predicate),
+                            predicate.node.scope(db),
                             self.place,
                             id,
                             self.base_ty,
+                            self.predicates.mode(),
                         );
                         let projected = match checkpoint {
                             ProjectedNarrowingCheckpoint::Unreachable => {
@@ -1480,7 +1642,15 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             ProjectedNarrowingCheckpoint::Unconstrained => {
                                 ProjectedNarrowingNodeId::ALWAYS_TRUE
                             }
-                            ProjectedNarrowingCheckpoint::Narrowed(ty) => {
+                            ProjectedNarrowingCheckpoint::Narrowed { ty, prefix } => {
+                                if let Some(prefix) = prefix
+                                    && common_prefix == Some(prefix)
+                                {
+                                    // Let the ordinary expansion combine both arms of
+                                    // the guard without revisiting the earlier calls.
+                                    self.project_cache
+                                        .insert(prefix, ProjectedNarrowingNodeId::ALWAYS_TRUE);
+                                }
                                 let projected = ProjectedNarrowingNodeId(self.graph.nodes.len());
                                 self.graph.nodes.push(ProjectedNarrowingEntry::Checkpoint {
                                     constraint: id,
@@ -1491,36 +1661,34 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                                 projected
                             }
                         };
-                        self.project_cache.insert((id, self.base_ty), projected);
+                        self.project_cache.insert(id, projected);
                         continue;
                     }
-                    actions.push(Action::VisitBranches(id));
+                    actions.push(Action::VisitBranches(id, node));
                     actions.push(Action::Visit(node.if_uncertain));
                 }
-                Action::VisitBranches(id) => {
-                    let node = self.constraints.get_interior_node(id);
+                Action::VisitBranches(id, node) => {
                     // This path bypasses the predicate. If it admits every value, the
                     // conditional paths cannot narrow this place.
                     if self.projected_node(node.if_uncertain)
                         == ProjectedNarrowingNodeId::ALWAYS_TRUE
                     {
                         self.project_cache
-                            .insert((id, self.base_ty), ProjectedNarrowingNodeId::ALWAYS_TRUE);
+                            .insert(id, ProjectedNarrowingNodeId::ALWAYS_TRUE);
                         continue;
                     }
-                    let predicate = self.predicates[node.atom];
+                    let predicate = self.predicates.entries[node.atom];
                     if !matches!(
                         predicate.node,
                         PredicateNode::IsNonTerminalCall(_)
                             | PredicateNode::ContextManagerSuppresses { .. }
-                            | PredicateNode::FinallyNormalPathImpossible { .. }
                     ) {
-                        actions.push(Action::FinishPredicate(id));
+                        actions.push(Action::FinishPredicate(id, node));
                         actions.push(Action::Visit(node.if_false));
                         actions.push(Action::Visit(node.if_true));
                         continue;
                     }
-                    let branch = match analyze_single(db, self.env, &predicate) {
+                    let branch = match self.predicates.evaluate(self.db, self.env, node.atom) {
                         Truthiness::AlwaysTrue => node.if_true,
                         Truthiness::AlwaysFalse => node.if_false,
                         Truthiness::Uninhabited => ScopedNarrowingConstraint::ALWAYS_FALSE,
@@ -1531,18 +1699,20 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                         }
                     };
 
-                    actions.push(Action::FinishNonTerminal { id, branch });
+                    actions.push(Action::FinishNonTerminal {
+                        id,
+                        branch,
+                        bypass: node.if_uncertain,
+                    });
                     actions.push(Action::Visit(branch));
                 }
-                Action::FinishNonTerminal { id, branch } => {
-                    let node = self.constraints.get_interior_node(id);
+                Action::FinishNonTerminal { id, branch, bypass } => {
                     let branch = self.projected_node(branch);
-                    let if_uncertain = self.projected_node(node.if_uncertain);
+                    let if_uncertain = self.projected_node(bypass);
                     let projected = self.or(branch, if_uncertain);
-                    self.project_cache.insert((id, self.base_ty), projected);
+                    self.project_cache.insert(id, projected);
                 }
-                Action::FinishPredicate(id) => {
-                    let node = self.constraints.get_interior_node(id);
+                Action::FinishPredicate(id, node) => {
                     let if_true = self.projected_node(node.if_true);
                     let if_uncertain = self.projected_node(node.if_uncertain);
                     let if_false = self.projected_node(node.if_false);
@@ -1551,7 +1721,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                     if [if_true, if_false].into_iter().all(|branch| {
                         branch == ProjectedNarrowingNodeId::ALWAYS_FALSE || branch == if_uncertain
                     }) {
-                        self.project_cache.insert((id, self.base_ty), if_uncertain);
+                        self.project_cache.insert(id, if_uncertain);
                         continue;
                     }
                     let (pos_constraint, neg_constraint) = self.predicate_constraints(node.atom);
@@ -1560,7 +1730,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                         // This node represents `if_uncertain || (P && if_true) || (!P && if_false)`.
                         // Since the predicate `P` cannot narrow this place, remove it while retaining only branches that `P` can take.
                         // Including a statically unreachable branch could erase narrowing from the reachable branch.
-                        match analyze_single(self.db, self.env, &self.predicates[node.atom]) {
+                        match self.predicates.evaluate(self.db, self.env, node.atom) {
                             Truthiness::AlwaysTrue => self.or(if_true, if_uncertain),
                             Truthiness::AlwaysFalse => self.or(if_false, if_uncertain),
                             Truthiness::Ambiguous => {
@@ -1577,7 +1747,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             if_false,
                         })
                     };
-                    self.project_cache.insert((id, self.base_ty), projected);
+                    self.project_cache.insert(id, projected);
                 }
             }
         }
@@ -1589,7 +1759,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         match id {
             ScopedNarrowingConstraint::ALWAYS_TRUE => ProjectedNarrowingNodeId::ALWAYS_TRUE,
             ScopedNarrowingConstraint::ALWAYS_FALSE => ProjectedNarrowingNodeId::ALWAYS_FALSE,
-            _ => self.project_cache[&(id, self.base_ty)],
+            _ => self.project_cache[&id],
         }
     }
 }
@@ -1720,6 +1890,19 @@ fn analyze_single_pattern_predicate_kind<'db>(
                 Truthiness::Ambiguous
             }
         }
+        PatternPredicateKind::Or(predicates)
+            if let Some(matched) = same_enum_or_pattern_type(db, env, predicates, subject_ty) =>
+        {
+            if subject_ty.is_disjoint_from(db, env, matched) {
+                Truthiness::AlwaysFalse
+            } else if IntersectionType::from_positive_and_negative(db, env, subject_ty, matched)
+                .is_never()
+            {
+                Truthiness::AlwaysTrue
+            } else {
+                Truthiness::Ambiguous
+            }
+        }
         PatternPredicateKind::Or(predicates) => {
             use std::ops::ControlFlow;
 
@@ -1766,23 +1949,18 @@ fn analyze_single_pattern_predicate_kind<'db>(
             truthiness
         }
         PatternPredicateKind::Class(kind) => {
-            let class_ty =
-                match infer_same_file_expression_type(db, kind.class, TypeContext::default()) {
-                    Type::ClassLiteral(class) => {
-                        Type::instance(db, env, class.top_materialization(db))
-                    }
-                    Type::SpecialForm(SpecialFormType::CollectionsAbcCallable) => {
-                        Type::Callable(CallableType::top(db))
-                    }
-                    _ => return Truthiness::Ambiguous,
-                };
+            let class_ty = match class_pattern_coverage_target(db, kind) {
+                Type::ClassLiteral(class) => Type::instance(db, env, class.top_materialization(db)),
+                Type::SpecialForm(SpecialFormType::CollectionsAbcCallable) => {
+                    Type::Callable(CallableType::top(db))
+                }
+                _ => return Truthiness::Ambiguous,
+            };
             let definitely_matched = precomputed_definite_match_ty.unwrap_or_else(|| {
                 definite_match_pattern_type_for_subject(db, env, predicate_kind, subject_ty)
             });
 
-            if subject_ty.is_equivalent_to(db, env, definitely_matched)
-                || subject_ty.is_subtype_of(db, env, definitely_matched)
-            {
+            if subject_ty.is_pure_redundant_with(db, env, definitely_matched) {
                 Truthiness::AlwaysTrue
             } else if subject_ty.is_disjoint_from(db, env, class_ty) {
                 Truthiness::AlwaysFalse
@@ -1850,7 +2028,7 @@ fn analyze_single_pattern_predicate_kind<'db>(
 /// dependency cannot make subsequent code unreachable.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| Truthiness::AlwaysTrue,
+    cycle_initial = |_, _, _, _| Truthiness::AlwaysTrue,
     cycle_fn = |_, cycle: &salsa::Cycle, previous: &Truthiness, result: Truthiness, _| {
         // A call can determine whether its own target is reachable, as with `sys.exit()` before
         // `import sys` in a loop. Expression inference can lose its previous result when it stops
@@ -1936,7 +2114,7 @@ fn analyze_non_empty_iterable(db: &dyn Db, iterable: Expression) -> Truthiness {
 /// Separate sync and async queries use the expression directly as their Salsa key.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| false,
+    cycle_initial = |_, _, _, _| false,
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn sync_context_manager_suppresses<'db>(db: &'db dyn Db, expression: Expression<'db>) -> bool {
@@ -1945,7 +2123,7 @@ fn sync_context_manager_suppresses<'db>(db: &'db dyn Db, expression: Expression<
 
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| false,
+    cycle_initial = |_, _, _, _| false,
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn async_context_manager_suppresses<'db>(db: &'db dyn Db, expression: Expression<'db>) -> bool {
@@ -1977,6 +2155,9 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
         PredicateNode::Expression(expression) => {
             infer_predicate_truthiness(db, expression).negate_if(!predicate.is_positive)
         }
+        PredicateNode::WhileConditionOnEntry(entry) => {
+            infer_while_entry_truthiness(db, entry).negate_if(!predicate.is_positive)
+        }
         PredicateNode::ContextManagerSuppresses {
             expression,
             is_async,
@@ -1986,18 +2167,11 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
             sync_context_manager_suppresses(db, expression)
         })
         .negate_if(!predicate.is_positive),
-        PredicateNode::FinallyNormalPathImpossible {
-            scope,
-            continuation,
-        } => Truthiness::from(
-            evaluate_finally_continuation(db, scope, continuation).is_always_false(),
-        )
-        .negate_if(!predicate.is_positive),
         PredicateNode::IsNonTerminalCall(call) => {
             analyze_non_terminal_call(db, call).negate_if(!predicate.is_positive)
         }
         PredicateNode::Pattern(inner) => analyze_pattern_predicate(db, inner),
-        PredicateNode::OrPatternAlternative(_) => Truthiness::Ambiguous,
+        PredicateNode::FlowAlternative(_) => Truthiness::Ambiguous,
         PredicateNode::SubjectElementPattern(subject_element) => {
             analyze_pattern_predicate(db, subject_element.pattern)
         }
@@ -2005,9 +2179,9 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
             analyze_non_empty_iterable(db, iterable).negate_if(!predicate.is_positive)
         }
         PredicateNode::StarImportPlaceholder(star_import) => {
-            let place_table = place_table(db, star_import.scope(db));
-            let symbol = place_table.symbol(star_import.symbol_id(db));
-            let program_file = star_import.referenced_file(db);
+            let place_table = place_table(db, star_import.import.scope(db));
+            let symbol = place_table.symbol(star_import.symbol_id);
+            let program_file = star_import.import.referenced_file(db);
             let requires_explicit_reexport = match dunder_all_names(db, program_file) {
                 Some(all_names) => {
                     if all_names.contains(symbol.name()) {
@@ -2056,12 +2230,10 @@ pub(crate) fn is_range_reachable<'db>(
     range: TextRange,
 ) -> bool {
     index.ancestor_scopes(scope_id).all(|(scope_id, _)| {
-        let use_def = index.use_def_map(scope_id);
-        !use_def
-            .range_reachability()
-            .any(|(entry_range, constraint)| {
-                entry_range.contains_range(range) && !is_reachable(db, use_def, constraint)
-            })
+        let use_def = index.use_def_map(db, scope_id);
+        use_def
+            .reachability_constraints_for(range)
+            .all(|constraint| is_reachable(db, use_def, constraint))
     })
 }
 
@@ -2099,6 +2271,78 @@ pub(crate) fn evaluate_reachability(
         .evaluate(db, use_def.predicates(), reachability)
 }
 
+/// Returns the predicate outcomes required for normal module exit, indexed by predicate ID.
+///
+/// The decision diagram tests predicates in descending ID order. Keep the next node on each
+/// possible path, merging shared suffixes. An outcome is required if all paths are waiting
+/// at the same predicate and only one outcome can reach the end. For example, `if flag: raise`
+/// requires `flag` to be false. In `if flag: stop()`, the path that skips the call can reach
+/// the end regardless of whether `stop()` returns.
+///
+/// We only need the two runtime outcomes here. An ambiguous test can take either branch.
+/// Once a path reaches a live terminal it bypasses every remaining predicate.
+#[salsa::tracked(returns(deref), heap_size = get_size2::GetSize::get_heap_size)]
+fn module_initialization_predicates<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+) -> Box<[Option<bool>]> {
+    let use_def = use_def_map(db, scope);
+    let constraints = use_def.reachability_constraints();
+    let end = use_def.end_of_scope_reachability();
+    if terminal_reachability(end).is_some() {
+        return Box::default();
+    }
+    let root = constraints.get_interior_node(end);
+    let mut pending = BTreeMap::from([(root.atom(), FxHashSet::from_iter([root]))]);
+    let mut required = Vec::new();
+    while let Some((atom, nodes)) = pending.pop_last() {
+        if pending.is_empty() {
+            const FALSE: ScopedReachabilityConstraintId =
+                ScopedReachabilityConstraintId::ALWAYS_FALSE;
+            let can_be_true = nodes.iter().any(|node| node.if_true() != FALSE);
+            let can_be_false = nodes.iter().any(|node| node.if_false() != FALSE);
+            if can_be_true != can_be_false {
+                if required.is_empty() {
+                    required.resize(atom.index() + 1, None);
+                }
+                required[atom.index()] = Some(can_be_true);
+            }
+        }
+        for child in nodes
+            .into_iter()
+            .flat_map(|node| [node.if_true(), node.if_false()])
+        {
+            match terminal_reachability(child) {
+                Some(Truthiness::AlwaysFalse) => {}
+                Some(_) => return required.into_boxed_slice(),
+                None => {
+                    let node = constraints.get_interior_node(child);
+                    pending.entry(node.atom()).or_default().insert(node);
+                }
+            }
+        }
+    }
+    required.into_boxed_slice()
+}
+
+#[derive(Default)]
+struct TruthinessCache(RefCell<Vec<Option<Truthiness>>>);
+
+impl TruthinessCache {
+    fn get_or_evaluate(&self, index: usize, evaluate: impl FnOnce() -> Truthiness) -> Truthiness {
+        if let Some(value) = self.0.borrow().get(index).copied().flatten() {
+            return value;
+        }
+        let value = evaluate();
+        let mut entries = self.0.borrow_mut();
+        if entries.len() <= index {
+            entries.resize(index + 1, None);
+        }
+        entries[index] = Some(value);
+        value
+    }
+}
+
 /// Inference-local cache for static reachability evaluations.
 ///
 /// Place lookup may evaluate the same reachability constraint many times while inferring a single
@@ -2106,24 +2350,23 @@ pub(crate) fn evaluate_reachability(
 /// related places. Those evaluations can in turn infer predicate truthiness, so reusing the result
 /// avoids repeating non-trivial work.
 ///
-/// The common case is evaluating constraints from the inferred region's own use-def map. Those
-/// entries are stored in a dense vector indexed by [`ScopedReachabilityConstraintId`]. Constraints
-/// from other use-def maps are less common and are stored separately, keyed by the address of their
-/// [`ReachabilityConstraints`] graph plus the local constraint id. The graph address is part of the
-/// key because scoped constraint ids are only unique within one graph.
+/// A region may visit only a few constraints in a large graph. Store the results by
+/// graph address and local ID because constraint IDs are only unique within a graph.
+/// Within the primary scope, distinct paths can test the same predicate, so also
+/// cache its truthiness for the lifetime of this inference, including during cycles.
 pub(crate) struct ReachabilityEvaluationCache<'db> {
     primary_scope: ScopeId<'db>,
     primary_constraints: usize,
-    primary_entries: RefCell<Vec<Option<Truthiness>>>,
-    other_entries: RefCell<FxHashMap<(usize, ScopedReachabilityConstraintId), Truthiness>>,
+    primary_predicates: TruthinessCache,
+    required_outcomes: &'db [Option<bool>],
+    entries: RefCell<FxHashMap<(usize, ScopedReachabilityConstraintId), Truthiness>>,
 }
 
 impl<'db> ReachabilityEvaluationCache<'db> {
     /// Creates a cache optimized for the use-def map of `primary_scope`.
     ///
     /// `primary_constraints` must be the reachability graph for `primary_scope`'s use-def map. The
-    /// cache uses this graph's address to decide whether an evaluation can use the dense primary
-    /// storage or must fall back to the secondary map for another graph.
+    /// cache uses the graph's address to decide whether to share predicate evaluations.
     pub(crate) fn new(
         primary_scope: ScopeId<'db>,
         primary_constraints: &ReachabilityConstraints,
@@ -2131,17 +2374,31 @@ impl<'db> ReachabilityEvaluationCache<'db> {
         Self {
             primary_scope,
             primary_constraints: std::ptr::from_ref(primary_constraints).addr(),
-            primary_entries: RefCell::new(Vec::new()),
-            other_entries: RefCell::new(FxHashMap::default()),
+            primary_predicates: TruthinessCache::default(),
+            required_outcomes: &[],
+            entries: RefCell::new(FxHashMap::default()),
         }
+    }
+
+    /// Creates a separate cache for export lookup when normal completion implies predicates.
+    pub(crate) fn for_import(
+        db: &'db dyn Db,
+        scope: ScopeId<'db>,
+        use_def: &UseDefMap<'db>,
+    ) -> Option<Self> {
+        if terminal_reachability(use_def.end_of_scope_reachability()).is_some() {
+            return None;
+        }
+        let required_outcomes = module_initialization_predicates(db, scope);
+        (!required_outcomes.is_empty()).then(|| Self {
+            required_outcomes,
+            ..Self::new(scope, use_def.reachability_constraints())
+        })
     }
 
     /// Evaluates `id`, reusing a cached result when possible.
     ///
-    /// Trivial constraint ids return immediately and are not stored. For interior nodes, the
-    /// predicate determines whether the constraint belongs to the primary scope. A primary-scope
-    /// constraint from the primary graph is cached by dense index; all other constraints are cached
-    /// by graph identity and id.
+    /// Trivial constraint IDs return immediately and are not stored.
     fn evaluate(
         &self,
         db: &'db dyn Db,
@@ -2149,39 +2406,18 @@ impl<'db> ReachabilityEvaluationCache<'db> {
         predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
         id: ScopedReachabilityConstraintId,
     ) -> Truthiness {
-        match id {
-            ScopedReachabilityConstraintId::ALWAYS_TRUE => return Truthiness::AlwaysTrue,
-            ScopedReachabilityConstraintId::ALWAYS_FALSE => return Truthiness::AlwaysFalse,
-            ScopedReachabilityConstraintId::AMBIGUOUS => return Truthiness::Ambiguous,
-            _ => {}
+        if let Some(reachability) = terminal_reachability(id) {
+            return reachability;
         }
 
-        let predicate = predicates[constraints.get_interior_node(id).atom()];
-        let constraints_key = std::ptr::from_ref(constraints).addr();
-        let scope = predicate_scope(db, &predicate);
-
-        if scope != self.primary_scope || constraints_key != self.primary_constraints {
-            let key = (constraints_key, id);
-            if let Some(result) = self.other_entries.borrow().get(&key).copied() {
-                return result;
-            }
-
-            let result = evaluate_reachability_constraint(db, scope, id);
-            self.other_entries.borrow_mut().insert(key, result);
+        let graph = std::ptr::from_ref(constraints).addr();
+        let key = (graph, id);
+        if let Some(result) = self.entries.borrow().get(&key).copied() {
             return result;
         }
 
-        let index = id.index();
-        if let Some(result) = self.primary_entries.borrow().get(index).copied().flatten() {
-            return result;
-        }
-
-        let result = evaluate_reachability_constraint(db, self.primary_scope, id);
-        let mut entries = self.primary_entries.borrow_mut();
-        if entries.len() <= index {
-            entries.resize(index + 1, None);
-        }
-        entries[index] = Some(result);
+        let result = evaluate_reachability_constraint(db, constraints, predicates, id, Some(self));
+        self.entries.borrow_mut().insert(key, result);
         result
     }
 }
@@ -2214,7 +2450,10 @@ pub(crate) trait DeclarationsIteratorExtension<'db> {
         predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> bool;
 
-    /// Return the first reachable declaration that matches the passed in predicate function.
+    /// Return the first reachable definition, skipping undeclared and deleted entries.
+    fn first_reachable_definition(self, db: &'db dyn Db) -> Option<Definition<'db>>;
+
+    /// Return the order of the first reachable declaration that matches the predicate.
     fn first_reachable_declaration_order(
         self,
         db: &'db dyn Db,
@@ -2232,49 +2471,43 @@ impl<'db> DeclarationsIteratorExtension<'db> for DeclarationsIterator<'_, 'db> {
     }
 
     fn any_reachable(
-        mut self,
+        self,
         db: &'db dyn Db,
         mut predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> bool {
-        let predicates = self.predicates();
-        let reachability_constraints = self.reachability_constraints();
+        find_map_reachable(db, self, |decl| predicate(decl.declaration).then_some(())).is_some()
+    }
 
-        self.any(
-            |DeclarationWithConstraint {
-                 declaration,
-                 reachability_constraint,
-                 ..
-             }| {
-                predicate(declaration)
-                    && !reachability_constraints
-                        .evaluate(db, predicates, reachability_constraint)
-                        .is_always_false()
-            },
-        )
+    fn first_reachable_definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+        find_map_reachable(db, self, |decl| decl.declaration.definition())
     }
 
     fn first_reachable_declaration_order(
-        mut self,
+        self,
         db: &'db dyn Db,
         mut predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> Option<ScopedDefinitionId> {
-        let reachability_predicates = self.predicates();
-        let reachability_constraints = self.reachability_constraints();
-
-        self.find_map(
-            |DeclarationWithConstraint {
-                 declaration,
-                 declaration_order,
-                 reachability_constraint,
-             }| {
-                (predicate(declaration)
-                    && !reachability_constraints
-                        .evaluate(db, reachability_predicates, reachability_constraint)
-                        .is_always_false())
-                .then_some(declaration_order)
-            },
-        )
+        find_map_reachable(db, self, |decl| {
+            predicate(decl.declaration).then_some(decl.declaration_order)
+        })
     }
+}
+
+/// Filter candidates before evaluating reachability, which can trigger type inference.
+fn find_map_reachable<'db, T>(
+    db: &'db dyn Db,
+    mut declarations: DeclarationsIterator<'_, 'db>,
+    mut f: impl FnMut(&DeclarationWithConstraint<'db>) -> Option<T>,
+) -> Option<T> {
+    let predicates = declarations.predicates();
+    let constraints = declarations.reachability_constraints();
+    declarations.find_map(|decl| {
+        let value = f(&decl)?;
+        (!constraints
+            .evaluate(db, predicates, decl.reachability_constraint)
+            .is_always_false())
+        .then_some(value)
+    })
 }
 
 #[cfg(test)]
@@ -2287,6 +2520,42 @@ mod tests {
     use ty_python_core::narrowing_constraints::InteriorNode;
     use ty_python_core::predicate::Predicates;
     use ty_python_core::semantic_index;
+
+    #[test]
+    fn sparse_paths_reuse_checkpoint_segments() {
+        const LENGTH: usize = 1024;
+        const STRIDE: usize = 256;
+        let levels = (LENGTH * STRIDE).ilog2() as usize;
+        let mut cached = FxHashSet::default();
+        let mut visits = 0;
+
+        // Evaluate every prefix, starting with the full path and an empty checkpoint cache.
+        // Simplifying no-op branches can leave gaps of arbitrary size between predicate IDs.
+        for length in (1..=LENGTH).rev() {
+            let mut boundary = CheckpointBoundary::default();
+            let mut mask = INITIAL_CHECKPOINT_MASK;
+            let mut lookups = 0;
+            let mut cold = true;
+            for index in (0..length).rev() {
+                let predicate = ScopedPredicateId::new(STRIDE * index + 1);
+                if boundary.crossed(predicate, mask) {
+                    lookups += 1;
+                    mask <<= CHECKPOINT_MASK_SHIFT;
+                    cold = cached.insert((predicate, mask));
+                    boundary = CheckpointBoundary::default();
+                    // The next segment starts at the predicate that crossed the boundary.
+                    assert!(!boundary.crossed(predicate, mask));
+                }
+                // Only the first lookup of a segment evaluates its predicates.
+                visits += usize::from(cold);
+            }
+            assert!(lookups <= levels);
+        }
+
+        // Sharing aligned segments should keep the average work to a short walk per level.
+        let interval = REACHABILITY_CHECKPOINT_INTERVAL as usize;
+        assert!(visits <= LENGTH * interval * levels);
+    }
 
     #[test]
     fn non_terminal_call_range_recovers_cross_file_cycle() -> anyhow::Result<()> {
@@ -2339,10 +2608,28 @@ class TargetB:
 
     #[test]
     fn non_terminal_call_range_invalidates_when_callable_changes() -> anyhow::Result<()> {
+        fn end_reachability<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Truthiness {
+            let use_def = use_def_map(db, scope);
+            let constraints = use_def.reachability_constraints();
+            let predicates = use_def.predicates();
+            let end = use_def.end_of_scope_reachability();
+            let uncached = evaluate_reachability_constraint(db, constraints, predicates, end, None);
+            let cached = ReachabilityEvaluationCache::new(scope, constraints).evaluate(
+                db,
+                constraints,
+                predicates,
+                end,
+            );
+            assert_eq!(cached, uncached);
+            uncached
+        }
+
         let mut db = setup_db();
+        // Only the first call depends on the edited module. Place it in a complete call
+        // range and a cached reachability segment when evaluating the end of the scope.
         let source = format!(
-            "from dependency import callback\n\ndef f() -> None:\n{}",
-            "    callback()\n".repeat(NON_TERMINAL_CALL_CHUNK_SIZE + 1)
+            "from dependency import callback\n\ndef f() -> None:\n    callback()\n{}",
+            "    print()\n".repeat(4 * NON_TERMINAL_CALL_CHUNK_SIZE)
         );
         db.write_files([
             ("/src/dependency.py", "def callback() -> None: ..."),
@@ -2358,11 +2645,7 @@ class TargetB:
         {
             let program_file = ProgramFile::new(&db, file, db.program_environment().program(&db));
             let scope = function_scope.to_scope_id(&db, program_file);
-            let use_def = use_def_map(&db, scope);
-            assert!(
-                evaluate_reachability_constraint(&db, scope, use_def.end_of_scope_reachability(),)
-                    .may_be_true()
-            );
+            assert!(end_reachability(&db, scope).may_be_true());
         }
 
         db.write_file(
@@ -2372,11 +2655,7 @@ class TargetB:
 
         let program_file = ProgramFile::new(&db, file, db.program_environment().program(&db));
         let scope = function_scope.to_scope_id(&db, program_file);
-        let use_def = use_def_map(&db, scope);
-        assert!(
-            evaluate_reachability_constraint(&db, scope, use_def.end_of_scope_reachability(),)
-                .is_always_false()
-        );
+        assert!(end_reachability(&db, scope).is_always_false());
         Ok(())
     }
 
@@ -2403,7 +2682,7 @@ class TargetB:
                     ProgramFile::new(&db, file, db.program_environment().program(&db));
                 let index = semantic_index(&db, program_file);
                 let function_scope = index.child_scopes(FileScopeId::global()).next().unwrap().0;
-                let use_def = index.use_def_map(function_scope);
+                let use_def = index.use_def_map(&db, function_scope);
                 let predicate = use_def
                     .predicates()
                     .iter()
@@ -2433,19 +2712,51 @@ class TargetB:
                     &db,
                     &env,
                     &constraints,
-                    &predicates,
+                    PredicateEvaluator::uncached(&predicates, &[]),
                     evaluator.predicate_narrowing_targets(),
                     ScopedPlaceId::Symbol(x),
                     Type::unknown(),
                 );
 
                 assert_eq!(
-                    projector.project(ScopedNarrowingConstraint::new(DEPTH - 1), false),
+                    projector.project(
+                        ScopedNarrowingConstraint::new(DEPTH - 1),
+                        super::ProjectionRoot::Checkpoint
+                    ),
                     ProjectedNarrowingNodeId::ALWAYS_TRUE
                 );
                 Ok(())
             })?;
 
         handle.join().expect("projection thread panicked")
+    }
+
+    #[test]
+    fn late_capture_in_large_match() -> anyhow::Result<()> {
+        let handle = std::thread::Builder::new()
+            .name("late-match-capture".into())
+            .stack_size(ruff_db::STACK_SIZE)
+            .spawn(|| -> anyhow::Result<()> {
+                let mut db = setup_db();
+                // Repeating `None` keeps the type small. With no earlier captures,
+                // ty first needs the remaining type when it reaches `rest`.
+                let cases = "        case None: pass\n".repeat(20_000);
+                db.write_file(
+                    "/src/test.py",
+                    format!(
+                        "from typing_extensions import assert_type
+def f(x: int | str | None):
+    match x:
+{cases}        case str(): pass
+        case rest: assert_type(rest, int)"
+                    ),
+                )?;
+                let file = system_path_to_file(&db, "/src/test.py")?;
+                let diagnostics = db.check_file(file);
+                assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+                Ok(())
+            })?;
+
+        handle.join().expect("match inference thread panicked")
     }
 }

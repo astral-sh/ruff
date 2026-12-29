@@ -24,7 +24,7 @@ read_mime_types(file) -- parse one file, return a dictionary or None
 """
 
 import sys
-from _typeshed import StrPath
+from _typeshed import StrOrBytesPath, StrPath
 from collections.abc import Iterable
 from typing import IO
 
@@ -109,7 +109,7 @@ def add_type(type: str, ext: str, strict: bool = True) -> None:
     """
 
 if sys.version_info >= (3, 13):
-    def guess_file_type(path: StrPath, *, strict: bool = True) -> tuple[str | None, str | None]:
+    def guess_file_type(path: StrOrBytesPath, *, strict: bool = True) -> tuple[str | None, str | None]:
         """Guess the type of a file based on its path.
 
         Similar to guess_type(), but takes file path instead of URL.
@@ -224,7 +224,7 @@ class MimeTypes:
         """
 
     if sys.version_info >= (3, 13):
-        def guess_file_type(self, path: StrPath, *, strict: bool = True) -> tuple[str | None, str | None]:
+        def guess_file_type(self, path: StrOrBytesPath, *, strict: bool = True) -> tuple[str | None, str | None]:
             """Guess the type of a file based on its path.
 
             Similar to guess_type(), but takes file path instead of URL.

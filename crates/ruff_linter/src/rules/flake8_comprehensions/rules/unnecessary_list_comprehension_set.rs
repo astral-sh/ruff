@@ -15,8 +15,9 @@ use crate::rules::flake8_comprehensions::helpers;
 /// Checks for unnecessary list comprehensions.
 ///
 /// ## Why is this bad?
-/// It's unnecessary to use a list comprehension inside a call to `set()`,
-/// since there is an equivalent comprehension for this type.
+/// Passing a list comprehension to `set()` builds a temporary list and then
+/// iterates over it to build the set. A set comprehension builds
+/// the set directly, avoiding the extra allocation and iteration.
 ///
 /// ## Example
 /// ```python
@@ -32,7 +33,7 @@ use crate::rules::flake8_comprehensions::helpers;
 /// This rule's fix is marked as unsafe, as it may occasionally drop comments
 /// when rewriting the call. In most cases, though, comments will be preserved.
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.58", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.58", category = Category::Performance)]
 pub(crate) struct UnnecessaryListComprehensionSet;
 
 impl AlwaysFixableViolation for UnnecessaryListComprehensionSet {

@@ -1,0 +1,47 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_raw_string_boundary.py
+---
+## Input
+
+```python
+x = r"你你你你你你你你你你" r"好好好好好好好好好好"
+exact = r"aaaaaaaaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,4 +2,6 @@
+     r"你你你你你你你你你你"
+     r"好好好好好好好好好好"
+ )
+-exact = r"aaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbb"
++exact = (
++    r"aaaaaaaaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
++)
+```
+
+## Ruff Output
+
+```python
+x = (
+    r"你你你你你你你你你你"
+    r"好好好好好好好好好好"
+)
+exact = (
+    r"aaaaaaaaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
+)
+```
+
+## Black Output
+
+```python
+x = (
+    r"你你你你你你你你你你"
+    r"好好好好好好好好好好"
+)
+exact = r"aaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbb"
+```

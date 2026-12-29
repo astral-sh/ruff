@@ -25,14 +25,18 @@ use crate::codes::Category;
 /// ```python
 /// import os
 ///
-/// int(os.getenv("FOO", 1))
+/// port = os.getenv("PORT", 8080)
+/// if port == 8080:  # False when PORT="8080"
+///     ...
 /// ```
 ///
 /// Use instead:
 /// ```python
 /// import os
 ///
-/// int(os.getenv("FOO", "1"))
+/// port = os.getenv("PORT", "8080")
+/// if port == "8080":
+///     ...
 /// ```
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.255", category = Category::Suspicious)]

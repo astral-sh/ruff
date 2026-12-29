@@ -1,0 +1,125 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_line_closes_earlier_bracket.py
+---
+## Input
+
+```python
+# The `# fmt: skip` line closes a bracket opened on an earlier line and opens one
+# closed on a later line, so the whole statement is kept as it is.
+def f(
+    a,
+) -> A[B  # fmt: skip
+]:
+    pass
+
+
+class C:
+    def method(
+        self,
+    ) -> dict[str,  # fmt: skip
+        int]:
+        pass
+
+
+async def g(
+    a,
+) -> Union[List[int], float, str, bytes, Tuple[int]  # fmt: skip
+]:
+    pass
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,7 +2,8 @@
+ # closed on a later line, so the whole statement is kept as it is.
+ def f(
+     a,
+-) -> A[B  # fmt: skip
++) -> A[
++    B  # fmt: skip
+ ]:
+     pass
+ 
+@@ -10,13 +11,16 @@
+ class C:
+     def method(
+         self,
+-    ) -> dict[str,  # fmt: skip
+-        int]:
++    ) -> dict[
++        str,  # fmt: skip
++        int,
++    ]:
+         pass
+ 
+ 
+ async def g(
+     a,
+-) -> Union[List[int], float, str, bytes, Tuple[int]  # fmt: skip
++) -> Union[
++    List[int], float, str, bytes, Tuple[int]  # fmt: skip
+ ]:
+     pass
+```
+
+## Ruff Output
+
+```python
+# The `# fmt: skip` line closes a bracket opened on an earlier line and opens one
+# closed on a later line, so the whole statement is kept as it is.
+def f(
+    a,
+) -> A[
+    B  # fmt: skip
+]:
+    pass
+
+
+class C:
+    def method(
+        self,
+    ) -> dict[
+        str,  # fmt: skip
+        int,
+    ]:
+        pass
+
+
+async def g(
+    a,
+) -> Union[
+    List[int], float, str, bytes, Tuple[int]  # fmt: skip
+]:
+    pass
+```
+
+## Black Output
+
+```python
+# The `# fmt: skip` line closes a bracket opened on an earlier line and opens one
+# closed on a later line, so the whole statement is kept as it is.
+def f(
+    a,
+) -> A[B  # fmt: skip
+]:
+    pass
+
+
+class C:
+    def method(
+        self,
+    ) -> dict[str,  # fmt: skip
+        int]:
+        pass
+
+
+async def g(
+    a,
+) -> Union[List[int], float, str, bytes, Tuple[int]  # fmt: skip
+]:
+    pass
+```

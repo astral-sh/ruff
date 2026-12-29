@@ -69,5 +69,3 @@ Module(
   |
 1 | match *foo:  # Keyword
   |       ^^^^ Syntax Error: Starred expression cannot be used here
-2 |     case _: ...
-  |

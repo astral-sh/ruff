@@ -40,6 +40,29 @@ def magic[
     pass
 
 
+def magic_starred[
+    T,
+    *Ts,
+    **P,
+]():
+    pass
+
+
+class MagicStarred[
+    T,
+    *Ts,
+    **P,
+]:
+    pass
+
+
+type MagicStarredAlias[
+    T,
+    *Ts,
+    **P,
+] = int
+
+
 def weird_syntax[T: lambda: 42, U: a or b]():
     pass
 

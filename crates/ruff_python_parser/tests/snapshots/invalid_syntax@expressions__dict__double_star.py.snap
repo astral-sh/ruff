@@ -142,27 +142,20 @@ Module(
                                                 Parameters {
                                                     range: 173..174,
                                                     node_index: NodeIndex(None),
-                                                    posonlyargs: [],
-                                                    args: [
-                                                        ParameterWithDefault {
+                                                    items: [
+                                                        Parameter {
                                                             range: 173..174,
                                                             node_index: NodeIndex(None),
-                                                            parameter: Parameter {
+                                                            kind: PositionalOrKeyword,
+                                                            name: Identifier {
+                                                                id: Name("x"),
                                                                 range: 173..174,
                                                                 node_index: NodeIndex(None),
-                                                                name: Identifier {
-                                                                    id: Name("x"),
-                                                                    range: 173..174,
-                                                                    node_index: NodeIndex(None),
-                                                                },
-                                                                annotation: None,
                                                             },
+                                                            annotation: None,
                                                             default: None,
                                                         },
                                                     ],
-                                                    vararg: None,
-                                                    kwonlyargs: [],
-                                                    kwarg: None,
                                                 },
                                             ),
                                             body: Name(
@@ -541,95 +534,50 @@ Module(
 ## Errors
 
   |
-2 | # the ones which are higher than that.
-3 |
 4 | {**x := 1}
   |      ^^ Syntax Error: Expected `,`, found `:=`
-5 | {a: 1, **x if True else y}
-6 | {**lambda x: x, b: 2}
-  |
 
 
   |
-2 | # the ones which are higher than that.
-3 |
 4 | {**x := 1}
   |          ^ Syntax Error: Expected `:`, found `}`
-5 | {a: 1, **x if True else y}
-6 | {**lambda x: x, b: 2}
-  |
 
 
   |
-4 | {**x := 1}
 5 | {a: 1, **x if True else y}
   |          ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
-6 | {**lambda x: x, b: 2}
-7 | {a: 1, **x or y}
-  |
 
 
   |
-4 | {**x := 1}
-5 | {a: 1, **x if True else y}
 6 | {**lambda x: x, b: 2}
   |    ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-7 | {a: 1, **x or y}
-8 | {**x and y, b: 2}
-  |
 
 
   |
-5 | {a: 1, **x if True else y}
-6 | {**lambda x: x, b: 2}
 7 | {a: 1, **x or y}
   |          ^^^^^^ Syntax Error: Boolean expression cannot be used here
-8 | {**x and y, b: 2}
-9 | {a: 1, **not x, b: 2}
+
+
   |
+8 | {**x and y, b: 2}
+  |    ^^^^^^^ Syntax Error: Boolean expression cannot be used here
+
+
+  |
+9 | {a: 1, **not x, b: 2}
+  |          ^^^^^ Syntax Error: Boolean expression cannot be used here
 
 
    |
- 6 | {**lambda x: x, b: 2}
- 7 | {a: 1, **x or y}
- 8 | {**x and y, b: 2}
-   |    ^^^^^^^ Syntax Error: Boolean expression cannot be used here
- 9 | {a: 1, **not x, b: 2}
-10 | {**x in y}
-   |
-
-
-   |
- 7 | {a: 1, **x or y}
- 8 | {**x and y, b: 2}
- 9 | {a: 1, **not x, b: 2}
-   |          ^^^^^ Syntax Error: Boolean expression cannot be used here
-10 | {**x in y}
-11 | {**x not in y}
-   |
-
-
-   |
- 8 | {**x and y, b: 2}
- 9 | {a: 1, **not x, b: 2}
 10 | {**x in y}
    |    ^^^^^^ Syntax Error: Comparison expression cannot be used here
-11 | {**x not in y}
-12 | {**x < y}
-   |
 
 
    |
- 9 | {a: 1, **not x, b: 2}
-10 | {**x in y}
 11 | {**x not in y}
    |    ^^^^^^^^^^ Syntax Error: Comparison expression cannot be used here
-12 | {**x < y}
-   |
 
 
    |
-10 | {**x in y}
-11 | {**x not in y}
 12 | {**x < y}
    |    ^^^^^ Syntax Error: Comparison expression cannot be used here

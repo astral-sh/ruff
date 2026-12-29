@@ -115,34 +115,20 @@ Module(
 ## Errors
 
   |
-1 | match x:
 2 |     x = 1
   |     ^ Syntax Error: Expected `case` block
-3 | match x:
-4 |     match y:
-  |
 
 
   |
-1 | match x:
-2 |     x = 1
 3 | match x:
   | ^ Syntax Error: Expected a statement
-4 |     match y:
-5 |         case _: ...
-  |
 
 
   |
-2 |     x = 1
-3 | match x:
 4 |     match y:
   |     ^^^^^ Syntax Error: Expected `case` block
-5 |         case _: ...
-  |
 
 
   |
-4 |     match y:
 5 |         case _: ...
   |                    ^ Syntax Error: Expected a statement

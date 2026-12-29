@@ -1,0 +1,301 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/comments_in_comprehensions.py
+---
+## Input
+
+```python
+# Regression tests for https://github.com/psf/black/issues/4296.
+
+[
+    x
+    for
+    # comment
+    x, y in ["AB",]
+]
+
+[
+    [
+        x
+        for x
+        # comment
+        in [
+            # comment
+            "ABC"
+        ]
+    ]
+]
+
+{
+    (
+        lambda
+        # comment
+        x: [
+            # comment
+        ]
+    )
+}
+
+async def f():
+    return [
+        x
+        async for
+        # comment
+        x, y in ["AB",]
+    ]
+
+for (a, b), c in [
+    # comment
+    z,
+]:
+    pass
+
+# Inline comments on the forced split must not be dropped.
+[
+    [
+        x
+        for x
+        # comment
+        in [  # trailing comment
+            # comment
+            "ABC"
+        ]
+    ]
+]
+
+[
+    [
+        x
+        for x
+        # comment
+        in [  # type: ignore[attr-defined]
+            # comment
+            "ABC"
+        ]
+    ]
+]
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -10,19 +10,25 @@
+ ]
+ 
+ [
+-    [x for x
+-    # comment
+-    in [
+-    # comment
+-    "ABC"]]
++    [
++        x
++        for x
++        # comment
++        in [
++            # comment
++            "ABC"
++        ]
++    ]
+ ]
+ 
+ {
+-    lambda
+-    # comment
+-    x: [
++    (
++        lambda
+         # comment
+-    ]
++        x: [
++            # comment
++        ]
++    )
+ }
+ 
+ 
+@@ -45,17 +51,25 @@
+ 
+ # Inline comments on the forced split must not be dropped.
+ [
+-    [x for x
+-    # comment
+-    in [  # trailing comment
+-    # comment
+-    "ABC"]]
++    [
++        x
++        for x
++        # comment
++        in [  # trailing comment
++            # comment
++            "ABC"
++        ]
++    ]
+ ]
+ 
+ [
+-    [x for x
+-    # comment
+-    in [  # type: ignore[attr-defined]
+-    # comment
+-    "ABC"]]
++    [
++        x
++        for x
++        # comment
++        in [  # type: ignore[attr-defined]
++            # comment
++            "ABC"
++        ]
++    ]
+ ]
+```
+
+## Ruff Output
+
+```python
+# Regression tests for https://github.com/psf/black/issues/4296.
+
+[
+    x
+    for
+    # comment
+    x, y in [
+        "AB",
+    ]
+]
+
+[
+    [
+        x
+        for x
+        # comment
+        in [
+            # comment
+            "ABC"
+        ]
+    ]
+]
+
+{
+    (
+        lambda
+        # comment
+        x: [
+            # comment
+        ]
+    )
+}
+
+
+async def f():
+    return [
+        x
+        async for
+        # comment
+        x, y in [
+            "AB",
+        ]
+    ]
+
+
+for (a, b), c in [
+    # comment
+    z,
+]:
+    pass
+
+# Inline comments on the forced split must not be dropped.
+[
+    [
+        x
+        for x
+        # comment
+        in [  # trailing comment
+            # comment
+            "ABC"
+        ]
+    ]
+]
+
+[
+    [
+        x
+        for x
+        # comment
+        in [  # type: ignore[attr-defined]
+            # comment
+            "ABC"
+        ]
+    ]
+]
+```
+
+## Black Output
+
+```python
+# Regression tests for https://github.com/psf/black/issues/4296.
+
+[
+    x
+    for
+    # comment
+    x, y in [
+        "AB",
+    ]
+]
+
+[
+    [x for x
+    # comment
+    in [
+    # comment
+    "ABC"]]
+]
+
+{
+    lambda
+    # comment
+    x: [
+        # comment
+    ]
+}
+
+
+async def f():
+    return [
+        x
+        async for
+        # comment
+        x, y in [
+            "AB",
+        ]
+    ]
+
+
+for (a, b), c in [
+    # comment
+    z,
+]:
+    pass
+
+# Inline comments on the forced split must not be dropped.
+[
+    [x for x
+    # comment
+    in [  # trailing comment
+    # comment
+    "ABC"]]
+]
+
+[
+    [x for x
+    # comment
+    in [  # type: ignore[attr-defined]
+    # comment
+    "ABC"]]
+]
+```

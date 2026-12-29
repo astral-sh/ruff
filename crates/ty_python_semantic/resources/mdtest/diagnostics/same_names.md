@@ -61,6 +61,177 @@ class DataFrame:
     pass
 ```
 
+## Type variables from different modules
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`a.py`:
+
+```py
+from typing import ParamSpec, TypeVar, TypeVarTuple
+
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+P = ParamSpec("P")
+```
+
+`b.py`:
+
+```py
+from functools import partial
+from typing import Annotated, ParamSpec, TypeVar, TypeVarTuple
+import a
+
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+P = ParamSpec("P")
+
+def choose(flag: bool) -> None:
+    reveal_type(a.T if flag else T)  # revealed: <TypeVar instance 'a.T'> | <TypeVar instance 'b.T'>
+    reveal_type(a.Ts if flag else Ts)  # revealed: <TypeVarTuple instance 'a.Ts'> | <TypeVarTuple instance 'b.Ts'>
+    reveal_type(a.P if flag else P)  # revealed: <ParamSpec instance 'a.P'> | <ParamSpec instance 'b.P'>
+
+# ty also qualifies names that appear in different parts of a larger type.
+#
+# revealed: tuple[<types.UnionType special-form 'None | <TypeVar instance 'a.T'>'>, <special-form 'typing.Annotated[<TypeVar instance 'b.T'>, <metadata>]'>]
+reveal_type((None | a.T, Annotated[T, 0]))
+
+type Items[X] = list[X]
+
+# revealed: tuple[<type alias 'Items[<TypeVar instance 'a.T'>]'>, <special-form 'type[<TypeVar instance 'b.T'>]'>]
+reveal_type((Items[a.T], type[T]))
+
+type Singleton[X] = tuple[X]
+
+def singleton[X](value: X) -> Singleton[X]:
+    return (value,)
+
+# revealed: tuple[Singleton[<TypeVar instance 'a.T'>], Singleton[<TypeVar instance 'b.T'>]]
+reveal_type((singleton(a.T), singleton(T)))
+
+def identity[U](value: U) -> U:
+    return value
+
+# revealed: tuple[partial[() -> <TypeVar instance 'a.T'>], () -> <TypeVar instance 'b.T'>]
+reveal_type((partial(identity, a.T), partial(identity, T).__call__))
+```
+
+## Type variables defined by classes
+
+When several classes define a `ParamSpec` named `P`, ty includes the class name in each qualified
+name.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`m.py`:
+
+```py
+from typing import ParamSpec
+
+class A[**P]:
+    param = P
+
+class Legacy:
+    P = ParamSpec("P")
+    param = P
+
+class B[**P]:
+    param = P
+
+# revealed: tuple[<ParamSpec instance 'm.A.P'>, <ParamSpec instance 'm.Legacy.P'>, <ParamSpec instance 'm.B.P'>]
+reveal_type((A.param, Legacy.param, B.param))
+
+# Redefining `A` gives two definitions the same qualified name. Even with `Legacy.param`
+# between them, ty shows the locations of all three `P` definitions.
+first = A.param
+
+class A[**P]:
+    param = P
+
+# revealed: tuple[<ParamSpec instance 'm.A.P'> @ src/m.py:3:11, <ParamSpec instance 'm.Legacy.P'> @ src/m.py:7:5, <ParamSpec instance 'm.A.P'> @ src/m.py:20:11]
+reveal_type((first, Legacy.param, A.param))
+```
+
+## A class and a module with the same qualified name
+
+A type variable in the class `pkg.sub` and one in the module `pkg.sub` can have the same qualified
+name. ty shows their source locations to distinguish them.
+
+`pkg/__init__.py`:
+
+```py
+from typing import TypeVar
+
+class sub:
+    T = TypeVar("T")
+
+# Keep a reference to the class before importing the submodule replaces `pkg.sub`.
+Owner = sub
+```
+
+`pkg/sub.py`:
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+```
+
+`main.py`:
+
+```py
+import pkg.sub
+
+# revealed: tuple[<TypeVar instance 'pkg.sub.T'> @ src/pkg/__init__.py:4:5, <TypeVar instance 'pkg.sub.T'> @ src/pkg/sub.py:3:1]
+reveal_type((pkg.Owner.T, pkg.sub.T))
+```
+
+## Disjoint `TypeIs` types
+
+`left.py`:
+
+```py
+from typing import final
+
+@final
+class Item: ...
+```
+
+`right.py`:
+
+```py
+from typing import final
+
+@final
+class Item: ...
+```
+
+```pyi
+from typing_extensions import TypeIs
+
+import left
+import right
+
+# snapshot: disjoint-type-is-narrowing
+def is_right_item(value: left.Item) -> TypeIs[right.Item]: ...
+```
+
+```snapshot
+error[disjoint-type-is-narrowing]: Narrowed type `right.Item` is disjoint from the declared parameter type `left.Item`
+ --> src/mdtest_snippet.pyi:7:40
+  |
+7 | def is_right_item(value: left.Item) -> TypeIs[right.Item]: ...
+  |                                        ^^^^^^^^^^^^^^^^^^
+info: `left.Item` is disjoint from `right.Item`
+info: `right.Item` is `@final` and not a subclass of `left.Item`
+```
+
 ## Variadic positional parameter annotations
 
 A variadic positional parameter's annotation uses the same qualified type name as the assignment
@@ -122,14 +293,13 @@ def assign(**values: first.Value) -> None:
 ```
 
 ```snapshot
-error[invalid-assignment]: Object of type `dict[str, first.Value | second.Value]` is not assignable to `dict[str, first.Value]`
+error[invalid-assignment]: Object of type `dict[str, second.Value]` is not assignable to `dict[str, first.Value]`
  --> src/mdtest_snippet.py:5:14
   |
 4 | def assign(**values: first.Value) -> None:
   |                      ----------- Keyword-variadic parameter annotation declares the type as `dict[str, first.Value]`
 5 |     values = {"item": second.Value()}  # snapshot: invalid-assignment
-  |              ^^^^^^^^^^^^^^^^^^^^^^^^ Incompatible value of type `dict[str, first.Value | second.Value]`
-info: element `second.Value` of union `first.Value | second.Value` is not assignable to `first.Value`
+  |              ^^^^^^^^^^^^^^^^^^^^^^^^ Incompatible value of type `dict[str, second.Value]`
 ```
 
 ## Ambiguous declaration origins
@@ -197,7 +367,7 @@ class MyClass: ...
 def get_MyClass() -> MyClass:
     from . import make_MyClass
 
-    # error: [invalid-return-type] "Return type does not match returned value: expected `package.foo.MyClass @ src/package/foo.py:1:7`, found `package.foo.MyClass @ src/package/foo.pyi:1:7`"
+    # error: [invalid-explicit-return] "Return type does not match returned value: expected `package.foo.MyClass @ src/package/foo.py:1:7`, found `package.foo.MyClass @ src/package/foo.pyi:1:7`"
     return make_MyClass()
 ```
 
@@ -334,7 +504,7 @@ from typing import Iterator
 def f() -> Iterator[str]:
     import bad
 
-    # error: [invalid-return-type] "Return type does not match returned value: expected `typing.Iterator[str]`, found `bad.Iterator[str]"
+    # error: [invalid-explicit-return] "Return type does not match returned value: expected `typing.Iterator[str]`, found `bad.Iterator[str]"
     return bad.bad()
 ```
 
@@ -412,7 +582,7 @@ class Model: ...
 def get_models_tuple() -> tuple[Model]:
     from module import Model
 
-    # error: [invalid-return-type] "Return type does not match returned value: expected `tuple[mdtest_snippet.Model]`, found `tuple[module.Model]`"
+    # error: [invalid-explicit-return] "Return type does not match returned value: expected `tuple[mdtest_snippet.Model]`, found `tuple[module.Model]`"
     return (Model(),)
 ```
 
@@ -519,7 +689,7 @@ import first
 import second
 
 def missing_attribute(value: first.Model | second.Model) -> int:
-    # error: [unresolved-attribute] "Attribute `present` is not defined on `second.Model` in union `first.Model | second.Model`"
+    # error: [missing-union-attribute] "Attribute `present` is not defined on `second.Model` in union `first.Model | second.Model`"
     return value.present
 ```
 
@@ -558,7 +728,7 @@ type Model = first.Present | second.Model
 from alias import Model
 
 def missing_attribute(value: Model) -> int:
-    # error: [unresolved-attribute] "Attribute `present` is not defined on `second.Model` in union `alias.Model`"
+    # error: [missing-union-attribute] "Attribute `present` is not defined on `second.Model` in union `alias.Model`"
     return value.present
 ```
 
@@ -580,7 +750,7 @@ if coinflip():
 else:
     class Model: ...
 
-# error: [unresolved-attribute] "Attribute `present` is not defined on `test.Model @ src/test.py:9:11` in union `test.Model @ src/test.py:5:11 | test.Model @ src/test.py:9:11`"
+# error: [missing-union-attribute] "Attribute `present` is not defined on `test.Model @ src/test.py:9:11` in union `test.Model @ src/test.py:5:11 | test.Model @ src/test.py:9:11`"
 Model().present
 ```
 
@@ -760,7 +930,7 @@ class Different:
 import first
 import second
 
-# error: [invalid-method-override] "Base classes for class `mdtest_snippet.Model` define method `method` incompatibly: `first.Model.method` is incompatible with `Different.method`"
+# error: [incompatible-method-override] "Base classes for class `mdtest_snippet.Model` define method `method` incompatibly: `first.Model.method` is incompatible with `Different.method`"
 class Model(first.Model, second.Different): ...
 ```
 

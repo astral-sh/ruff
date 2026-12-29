@@ -117,7 +117,7 @@ dependencies = [
                  \n\
                  Or using cargo:\n\
                  \n\
-                 MDTEST_EXTERNAL=1 MDTEST_UPGRADE_LOCKFILES=1 cargo test -p ty_python_semantic --test mdtest mdtest__external"
+                 MDTEST_EXTERNAL=1 MDTEST_UPGRADE_LOCKFILES=1 cargo test -p ty_test --test mdtest mdtest__external"
             );
         }
 

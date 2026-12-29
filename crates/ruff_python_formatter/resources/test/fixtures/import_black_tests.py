@@ -8,6 +8,20 @@ import os
 from pathlib import Path
 
 
+def parse_flags(flags: str) -> argparse.Namespace:
+    """Parse the subset of Black test flags that Ruff supports."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--preview", "--unstable", action="store_true")
+    parser.add_argument("--pyi", action="store_true")
+    parser.add_argument("--line-ranges", action="append")
+    parser.add_argument("--line-length", type=int)
+    parser.add_argument("--minimum-version")
+    parser.add_argument("--target-version")
+    parser.add_argument("--skip-magic-trailing-comma", action="store_true")
+    args, _ = parser.parse_known_args(flags.removeprefix("# flags:").split())
+    return args
+
+
 def import_fixture(fixture: Path, fixture_set: str):
     """
     Imports a single fixture by writing the input and expected output to the black directory.
@@ -17,7 +31,9 @@ def import_fixture(fixture: Path, fixture_set: str):
     output_directory.mkdir(parents=True, exist_ok=True)
 
     with fixture.open("r") as black_file:
-        lines = iter(black_file)
+        # Black uses this marker to preserve the spaces on otherwise empty lines.
+        marker = "# EMPTY LINE WITH WHITESPACE (this comment will be removed)"
+        lines = (line.replace(marker, "") for line in black_file)
         expected = []
         input = []
         flags = None
@@ -39,28 +55,27 @@ def import_fixture(fixture: Path, fixture_set: str):
         extension = "py"
 
         if flags:
-            if "--preview" in flags or "--unstable" in flags:
+            args = parse_flags(flags)
+            if args.preview:
                 black_options["preview"] = "enabled"
 
-            if "--pyi" in flags:
+            if args.pyi:
                 extension = "pyi"
 
-            if "--line-ranges=" in flags:
+            if args.line_ranges:
                 # Black preserves the flags for line-ranges tests to not mess up the line numbers
                 input.insert(0, flags)
 
-            if "--line-length=" in flags:
-                [_, length_and_rest] = flags.split("--line-length=", 1)
-                length = length_and_rest.split(" ", 1)[0]
-                length = int(length)
-                black_options["line_width"] = 1 if length == 0 else length
+            if args.line_length is not None:
+                black_options["line_width"] = max(1, args.line_length)
 
-            if "--minimum-version=" in flags:
-                [_, version] = flags.split("--minimum-version=", 1)
-                version = version.split(" ", 1)[0]
-                black_options["target_version"] = version.strip()
+            if args.target_version:
+                # Black spells target versions as "py310" and minimum versions as "3.10".
+                black_options["target_version"] = args.target_version.replace("py3", "3.", 1)
+            elif args.minimum_version:
+                black_options["target_version"] = args.minimum_version
 
-            if "--skip-magic-trailing-comma" in flags:
+            if args.skip_magic_trailing_comma:
                 black_options["magic_trailing_comma"] = "ignore"
 
         fixture_path = output_directory.joinpath(fixture.name).with_suffix(f".{extension}")

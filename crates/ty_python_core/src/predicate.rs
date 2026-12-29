@@ -7,20 +7,17 @@
 //! - [_Reachability constraints_][crate::reachability_constraints] determine the
 //!   static reachability of a binding, and the reachability of a statement or expression.
 
-use crate::Program;
 use ruff_db::PythonFile;
 use ruff_db::files::File;
 use ruff_index::{FrozenIndexVec, Idx, IndexVec};
 use ruff_python_ast::{self as ast, Singleton, name::Name};
 
-use crate::ProgramFile;
 use crate::ast_ids::ExpressionNodeKey;
 use crate::db::Db;
 use crate::expression::Expression;
-use crate::global_scope;
-use crate::reachability_constraints::ScopedReachabilityConstraintId;
 use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
+use crate::{LoopHeaderId, Program, ProgramFile};
 
 // A scoped identifier for each `Predicate` in a scope.
 #[derive(Clone, Debug, Copy, PartialOrd, Ord, PartialEq, Eq, Hash, get_size2::GetSize)]
@@ -102,9 +99,30 @@ impl PredicateOrLiteral<'_> {
     }
 }
 
-/// A stable key for call-completion queries. Creating it while building predicates lets cached
-/// queries use its ID directly, without looking up its components in Salsa's intern table again.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+/// The inference key for the first evaluation of a `while` condition.
+///
+/// On the first test, assignments from previous iterations of this loop can't reach the
+/// condition. The header identifies which loop's bindings to exclude in a nested loop.
+/// Pairing the [`Expression`] with its header lets us cache the first test separately from
+/// inference across all iterations without storing a header ID on every expression.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+pub struct WhileConditionOnEntry<'db> {
+    #[returns(copy)]
+    pub expression: Expression<'db>,
+    #[returns(copy)]
+    pub header: LoopHeaderId,
+}
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for WhileConditionOnEntry<'_> {}
+
+/// A call-completion query key owned by the semantic index that creates its expressions.
+///
+/// Creating it while building predicates lets cached queries use its ID directly, without looking
+/// up its components in Salsa's intern table again.
+///
+/// Tracking the key keeps unrelated revisions from collecting it and invalidating that index.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct CallableAndCallExpr<'db> {
     #[returns(copy)]
     pub callable: Expression<'db>,
@@ -162,6 +180,9 @@ impl<'ast> StatementCall<'ast> {
 pub enum PredicateNode<'db> {
     /// The truthiness of an expression in its evaluation context.
     Expression(Expression<'db>),
+    /// Whether the loop body is reachable on the first test. Narrowing uses the ordinary
+    /// predicate because the body can see different values on later iterations.
+    WhileConditionOnEntry(WhileConditionOnEntry<'db>),
     /// Whether a context manager's exit return type allows an exception to be suppressed.
     ///
     /// Resolved during type inference because the context manager's type is unavailable during
@@ -169,15 +190,6 @@ pub enum PredicateNode<'db> {
     ContextManagerSuppresses {
         expression: Expression<'db>,
         is_async: bool,
-    },
-    /// Whether semantic evaluation rules out every normal entry into a `finally` suite.
-    ///
-    /// The continuation is captured before constructing this predicate, so its constraint cannot
-    /// depend on the predicate itself. Deferring evaluation preserves terminal cleanup paths when
-    /// a context manager's suppression behavior is unavailable during semantic indexing.
-    FinallyNormalPathImpossible {
-        scope: ScopeId<'db>,
-        continuation: ScopedReachabilityConstraintId,
     },
     /// These predicates are recorded for statements with call expressions. As part of
     /// reachability constraints, they are used to determine whether control flow can
@@ -203,12 +215,28 @@ pub enum PredicateNode<'db> {
     /// semantically during type checking, so calls to a shadowed `range` remain ambiguous.
     IsNonEmptyIterable(Expression<'db>),
     Pattern(PatternPredicate<'db>),
-    /// Whether control flow takes one branch of an OR pattern instead of its remaining
-    /// alternatives. The selected branch is unknown, but recording a predicate and its negation
-    /// preserves the fact that exactly one branch is taken.
-    OrPatternAlternative(ScopeId<'db>),
+    /// An unknown choice between mutually exclusive paths, such as alternatives of an OR
+    /// pattern or different entries into a `finally` suite. A fresh predicate and its negation
+    /// distinguish the paths without requiring a Python expression to test.
+    FlowAlternative(ScopeId<'db>),
     SubjectElementPattern(SubjectElementPatternPredicate<'db>),
     StarImportPlaceholder(StarImportPlaceholderPredicate<'db>),
+}
+
+impl<'db> PredicateNode<'db> {
+    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
+        match self {
+            Self::Expression(expression)
+            | Self::ContextManagerSuppresses { expression, .. }
+            | Self::IsNonEmptyIterable(expression) => expression.scope(db),
+            Self::WhileConditionOnEntry(entry) => entry.expression(db).scope(db),
+            Self::IsNonTerminalCall(call) => call.callable(db).scope(db),
+            Self::Pattern(pattern) => pattern.scope(db),
+            Self::FlowAlternative(scope) => scope,
+            Self::SubjectElementPattern(element) => element.pattern.scope(db),
+            Self::StarImportPlaceholder(predicate) => predicate.import.scope(db),
+        }
+    }
 }
 
 /// A pattern predicate applied to one expression in a sequence-display subject.
@@ -300,7 +328,9 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
-#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+// Print only the Salsa handle. Following all the links would print the same cases over and over.
+#[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
+#[derive(Debug)]
 pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub program_file: ProgramFile<'db>,
@@ -317,9 +347,17 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub guard: Option<Expression<'db>>,
 
-    /// A reference to the pattern of the previous match case
-    #[returns(as_deref)]
-    pub previous_predicate: Option<Box<PatternPredicate<'db>>>,
+    /// The preceding case in the same match.
+    #[returns(copy)]
+    pub previous_predicate: Option<PatternPredicate<'db>>,
+
+    /// The checkpoint for binding inference never skips the input to a capture.
+    #[returns(copy)]
+    pub binding_checkpoint: Option<PatternPredicate<'db>>,
+
+    /// Reachability uses the expanded subject and can cache across captures.
+    #[returns(copy)]
+    pub reachability_checkpoint: Option<PatternPredicate<'db>>,
 }
 
 // The Salsa heap is tracked separately.
@@ -343,6 +381,19 @@ impl<'db> PatternPredicate<'db> {
     }
 }
 
+/// The scope and source module shared by all the predicates for a single `*` import.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+pub struct StarImportContext<'db> {
+    #[returns(copy)]
+    pub scope: ScopeId<'db>,
+
+    #[returns(copy)]
+    pub referenced_file: ProgramFile<'db>,
+}
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for StarImportContext<'_> {}
+
 /// A "placeholder predicate" that is used to model the fact that the boundness of a (possible)
 /// definition or declaration caused by a `*` import cannot be fully determined until type-
 /// inference time. This is essentially the same as a standard reachability constraint, so we reuse
@@ -363,7 +414,7 @@ impl<'db> PatternPredicate<'db> {
 /// from exporter import *
 /// ```
 ///
-/// Since we cannot know whether or not <condition> is true at semantic-index time, we record
+/// Since we cannot know whether `<condition>` is true at semantic-index time, we record
 /// a definition for `A` in `importer.py` as a result of the `from exporter import *` statement,
 /// but place a predicate on it to record the fact that we don't yet know whether this definition
 /// will be visible from all control-flow paths or not. Essentially, we model `importer.py` as
@@ -373,46 +424,16 @@ impl<'db> PatternPredicate<'db> {
 /// A = 1
 ///
 /// if <star_import_placeholder_predicate>:
-///     from a import A
+///     from exporter import A
 /// ```
 ///
-/// At type-check time, the placeholder predicate for the `A` definition is evaluated by attempting
-/// to resolve the `A` symbol in `exporter.py`'s global namespace:
-/// - If it resolves to a definitely bound symbol, then the predicate resolves to [`Truthiness::AlwaysTrue`]
-/// - If it resolves to an unbound symbol, then the predicate resolves to [`Truthiness::AlwaysFalse`]
-/// - If it resolves to a possibly bound symbol, then the predicate resolves to [`Truthiness::Ambiguous`]
-///
-/// [Truthiness]: [crate::types::Truthiness]
-#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+/// At type-check time, the predicate is true if `A` is definitely bound in
+/// `exporter.py`, false if it's unbound, and ambiguous if it's possibly bound.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub struct StarImportPlaceholderPredicate<'db> {
-    #[returns(copy)]
-    pub importing_file: ProgramFile<'db>,
-
-    /// Each symbol imported by a `*` import has a separate predicate associated with it:
-    /// this field identifies which symbol that is.
-    ///
-    /// Note that a [`ScopedPlaceId`] is only meaningful if you also know the scope
-    /// it is relative to. For this specific struct, however, there's no need to store a
-    /// separate field to hold the ID of the scope. `StarImportPredicate`s are only created
-    /// for valid `*`-import definitions, and valid `*`-import definitions can only ever
-    /// exist in the global scope; thus, we know that the `symbol_id` here will be relative
-    /// to the global scope of the importing file.
-    #[returns(copy)]
+    pub import: StarImportContext<'db>,
+    /// The imported symbol in the importing scope.
     pub symbol_id: ScopedSymbolId,
-
-    #[returns(copy)]
-    pub referenced_file: ProgramFile<'db>,
-}
-
-// The Salsa heap is tracked separately.
-impl get_size2::GetSize for StarImportPlaceholderPredicate<'_> {}
-
-impl<'db> StarImportPlaceholderPredicate<'db> {
-    pub fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
-        // See doc-comment above [`StarImportPlaceholderPredicate::symbol_id`]:
-        // valid `*`-import definitions can only take place in the global scope.
-        global_scope(db, self.importing_file(db))
-    }
 }
 
 impl<'db> From<StarImportPlaceholderPredicate<'db>> for PredicateOrLiteral<'db> {

@@ -1,3 +1,9 @@
+"""Module docstring.
+
+......................................................................................
+    """
+
+
 class MyClass:
   """ Multiline
   class docstring

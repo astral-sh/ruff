@@ -69,6 +69,4 @@ Module(
 
   |
 1 | match yield foo:
-  |       ^^^^^^^^^ Syntax Error: Yield expression cannot be used here
-2 |     case _: ...
-  |
+  |       ^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

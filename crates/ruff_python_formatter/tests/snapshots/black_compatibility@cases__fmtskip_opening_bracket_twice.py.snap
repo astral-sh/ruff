@@ -1,0 +1,251 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_opening_bracket_twice.py
+---
+## Input
+
+```python
+# Two `# fmt: skip` comments on opening brackets in the same statement. The
+# second hidden part starts on the line where the first one ends, so it has to
+# stay there.
+
+x = a if (  # fmt: skip
+    b
+) else (  # fmt: skip
+    c
+)
+
+y = (  # fmt: skip
+    a
+) if (  # fmt: skip
+    b
+) else c
+
+z = (  # fmt: skip
+    a
+) if (  # fmt: skip
+    b
+) else (  # fmt: skip
+    c
+)
+
+w = (  # fmt: skip
+    a
+) + (  # fmt: skip
+    b
+)
+
+if (  # fmt: skip
+    a
+) if (  # fmt: skip
+    b
+) else c:
+    x  =  1
+
+
+def f():
+    return (  # fmt: skip
+        a
+    ) if (  # fmt: skip
+        b
+    ) else c
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,24 +2,31 @@
+ # second hidden part starts on the line where the first one ends, so it has to
+ # stay there.
+ 
+-x = a if (  # fmt: skip
+-    b
+-) else (  # fmt: skip
+-    c
++x = (
++    a
++    # fmt: skip
++    if (b)
++    # fmt: skip
++    else (c)
+ )
+ 
+-y = (  # fmt: skip
+-    a
+-) if (  # fmt: skip
+-    b
+-) else c
++y = (
++    (  # fmt: skip
++        a
++    )
++    # fmt: skip
++    if (b)
++    else c
++)
+ 
+-z = (  # fmt: skip
+-    a
+-) if (  # fmt: skip
+-    b
+-) else (  # fmt: skip
+-    c
++z = (
++    (  # fmt: skip
++        a
++    )
++    # fmt: skip
++    if (b)
++    # fmt: skip
++    else (c)
+ )
+ 
+ w = (  # fmt: skip
+@@ -28,17 +35,23 @@
+     b
+ )
+ 
+-if (  # fmt: skip
+-    a
+-) if (  # fmt: skip
+-    b
+-) else c:
++if (
++    (  # fmt: skip
++        a
++    )
++    # fmt: skip
++    if (b)
++    else c
++):
+     x = 1
+ 
+ 
+ def f():
+-    return (  # fmt: skip
+-        a
+-    ) if (  # fmt: skip
+-        b
+-    ) else c
++    return (
++        (  # fmt: skip
++            a
++        )
++        # fmt: skip
++        if (b)
++        else c
++    )
+```
+
+## Ruff Output
+
+```python
+# Two `# fmt: skip` comments on opening brackets in the same statement. The
+# second hidden part starts on the line where the first one ends, so it has to
+# stay there.
+
+x = (
+    a
+    # fmt: skip
+    if (b)
+    # fmt: skip
+    else (c)
+)
+
+y = (
+    (  # fmt: skip
+        a
+    )
+    # fmt: skip
+    if (b)
+    else c
+)
+
+z = (
+    (  # fmt: skip
+        a
+    )
+    # fmt: skip
+    if (b)
+    # fmt: skip
+    else (c)
+)
+
+w = (  # fmt: skip
+    a
+) + (  # fmt: skip
+    b
+)
+
+if (
+    (  # fmt: skip
+        a
+    )
+    # fmt: skip
+    if (b)
+    else c
+):
+    x = 1
+
+
+def f():
+    return (
+        (  # fmt: skip
+            a
+        )
+        # fmt: skip
+        if (b)
+        else c
+    )
+```
+
+## Black Output
+
+```python
+# Two `# fmt: skip` comments on opening brackets in the same statement. The
+# second hidden part starts on the line where the first one ends, so it has to
+# stay there.
+
+x = a if (  # fmt: skip
+    b
+) else (  # fmt: skip
+    c
+)
+
+y = (  # fmt: skip
+    a
+) if (  # fmt: skip
+    b
+) else c
+
+z = (  # fmt: skip
+    a
+) if (  # fmt: skip
+    b
+) else (  # fmt: skip
+    c
+)
+
+w = (  # fmt: skip
+    a
+) + (  # fmt: skip
+    b
+)
+
+if (  # fmt: skip
+    a
+) if (  # fmt: skip
+    b
+) else c:
+    x = 1
+
+
+def f():
+    return (  # fmt: skip
+        a
+    ) if (  # fmt: skip
+        b
+    ) else c
+```

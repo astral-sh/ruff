@@ -61,11 +61,7 @@ Module(
                     parameters: Parameters {
                         range: 76..78,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -85,10 +81,5 @@ Module(
 ## Errors
 
   |
-1 | # Missing orelse expression, followed by a statement
 2 | x if expr else
   |               ^ Syntax Error: Expected an expression
-3 |
-4 | def foo():
-5 |     pass
-  |

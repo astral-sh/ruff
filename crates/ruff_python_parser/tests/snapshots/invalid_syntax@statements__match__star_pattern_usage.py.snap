@@ -220,16 +220,17 @@ Module(
                                     arguments: PatternArguments {
                                         range: 233..237,
                                         node_index: NodeIndex(None),
-                                        patterns: [
-                                            MatchStar(
-                                                PatternMatchStar {
-                                                    node_index: NodeIndex(None),
-                                                    range: 234..236,
-                                                    name: None,
-                                                },
+                                        items: [
+                                            Pattern(
+                                                MatchStar(
+                                                    PatternMatchStar {
+                                                        node_index: NodeIndex(None),
+                                                        range: 234..236,
+                                                        name: None,
+                                                    },
+                                                ),
                                             ),
                                         ],
-                                        keywords: [],
                                     },
                                 },
                             ),
@@ -261,24 +262,25 @@ Module(
                                     arguments: PatternArguments {
                                         range: 264..270,
                                         node_index: NodeIndex(None),
-                                        patterns: [],
-                                        keywords: [
-                                            PatternKeyword {
-                                                range: 265..269,
-                                                node_index: NodeIndex(None),
-                                                attr: Identifier {
-                                                    id: Name("x"),
-                                                    range: 265..266,
+                                        items: [
+                                            Keyword(
+                                                PatternKeyword {
+                                                    range: 265..269,
                                                     node_index: NodeIndex(None),
-                                                },
-                                                pattern: MatchStar(
-                                                    PatternMatchStar {
+                                                    attr: Identifier {
+                                                        id: Name("x"),
+                                                        range: 265..266,
                                                         node_index: NodeIndex(None),
-                                                        range: 267..269,
-                                                        name: None,
                                                     },
-                                                ),
-                                            },
+                                                    pattern: MatchStar(
+                                                        PatternMatchStar {
+                                                            node_index: NodeIndex(None),
+                                                            range: 267..269,
+                                                            name: None,
+                                                        },
+                                                    ),
+                                                },
+                                            ),
                                         ],
                                     },
                                 },
@@ -300,40 +302,39 @@ Module(
                                 PatternMatchMapping {
                                     node_index: NodeIndex(None),
                                     range: 294..298,
-                                    keys: [
-                                        Starred(
-                                            ExprStarred {
-                                                node_index: NodeIndex(None),
-                                                range: 295..297,
-                                                value: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 296..297,
-                                                        id: Name("_"),
-                                                        ctx: Store,
-                                                    },
-                                                ),
-                                                ctx: Store,
-                                            },
-                                        ),
+                                    items: [
+                                        KeyPatternPair {
+                                            key: Starred(
+                                                ExprStarred {
+                                                    node_index: NodeIndex(None),
+                                                    range: 295..297,
+                                                    value: Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 296..297,
+                                                            id: Name("_"),
+                                                            ctx: Store,
+                                                        },
+                                                    ),
+                                                    ctx: Store,
+                                                },
+                                            ),
+                                            pattern: MatchValue(
+                                                PatternMatchValue {
+                                                    node_index: NodeIndex(None),
+                                                    range: 297..297,
+                                                    value: Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 297..297,
+                                                            id: Name(""),
+                                                            ctx: Invalid,
+                                                        },
+                                                    ),
+                                                },
+                                            ),
+                                        },
                                     ],
-                                    patterns: [
-                                        MatchValue(
-                                            PatternMatchValue {
-                                                node_index: NodeIndex(None),
-                                                range: 297..297,
-                                                value: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 297..297,
-                                                        id: Name(""),
-                                                        ctx: Invalid,
-                                                    },
-                                                ),
-                                            },
-                                        ),
-                                    ],
-                                    rest: None,
                                 },
                             ),
                             guard: None,
@@ -353,41 +354,40 @@ Module(
                                 PatternMatchMapping {
                                     node_index: NodeIndex(None),
                                     range: 322..329,
-                                    keys: [
-                                        Starred(
-                                            ExprStarred {
-                                                node_index: NodeIndex(None),
-                                                range: 323..325,
-                                                value: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 324..325,
-                                                        id: Name("_"),
-                                                        ctx: Store,
-                                                    },
-                                                ),
-                                                ctx: Store,
-                                            },
-                                        ),
+                                    items: [
+                                        KeyPatternPair {
+                                            key: Starred(
+                                                ExprStarred {
+                                                    node_index: NodeIndex(None),
+                                                    range: 323..325,
+                                                    value: Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 324..325,
+                                                            id: Name("_"),
+                                                            ctx: Store,
+                                                        },
+                                                    ),
+                                                    ctx: Store,
+                                                },
+                                            ),
+                                            pattern: MatchValue(
+                                                PatternMatchValue {
+                                                    node_index: NodeIndex(None),
+                                                    range: 327..328,
+                                                    value: NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 327..328,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                },
+                                            ),
+                                        },
                                     ],
-                                    patterns: [
-                                        MatchValue(
-                                            PatternMatchValue {
-                                                node_index: NodeIndex(None),
-                                                range: 327..328,
-                                                value: NumberLiteral(
-                                                    ExprNumberLiteral {
-                                                        node_index: NodeIndex(None),
-                                                        range: 327..328,
-                                                        value: Int(
-                                                            1,
-                                                        ),
-                                                    },
-                                                ),
-                                            },
-                                        ),
-                                    ],
-                                    rest: None,
                                 },
                             ),
                             guard: None,
@@ -407,24 +407,23 @@ Module(
                                 PatternMatchMapping {
                                     node_index: NodeIndex(None),
                                     range: 353..363,
-                                    keys: [
-                                        NoneLiteral(
-                                            ExprNoneLiteral {
-                                                node_index: NodeIndex(None),
-                                                range: 354..358,
-                                            },
-                                        ),
+                                    items: [
+                                        KeyPatternPair {
+                                            key: NoneLiteral(
+                                                ExprNoneLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 354..358,
+                                                },
+                                            ),
+                                            pattern: MatchStar(
+                                                PatternMatchStar {
+                                                    node_index: NodeIndex(None),
+                                                    range: 360..362,
+                                                    name: None,
+                                                },
+                                            ),
+                                        },
                                     ],
-                                    patterns: [
-                                        MatchStar(
-                                            PatternMatchStar {
-                                                node_index: NodeIndex(None),
-                                                range: 360..362,
-                                                name: None,
-                                            },
-                                        ),
-                                    ],
-                                    rest: None,
                                 },
                             ),
                             guard: None,
@@ -574,150 +573,77 @@ Module(
 ## Errors
 
   |
-1 | # Star pattern is only allowed inside a sequence pattern
-2 | match subject:
 3 |     case *_:
   |          ^^ Syntax Error: Star pattern cannot be used here
-4 |         pass
-5 |     case *_ as x:
-  |
 
 
   |
-3 |     case *_:
-4 |         pass
 5 |     case *_ as x:
   |          ^^ Syntax Error: Star pattern cannot be used here
-6 |         pass
-7 |     case *foo:
-  |
 
 
   |
-5 |     case *_ as x:
-6 |         pass
 7 |     case *foo:
   |          ^^^^ Syntax Error: Star pattern cannot be used here
-8 |         pass
-9 |     case *foo | 1:
+
+
   |
+9 |     case *foo | 1:
+  |          ^^^^ Syntax Error: Star pattern cannot be used here
 
 
    |
- 7 |     case *foo:
- 8 |         pass
- 9 |     case *foo | 1:
-   |          ^^^^ Syntax Error: Star pattern cannot be used here
-10 |         pass
-11 |     case 1 | *foo:
-   |
-
-
-   |
- 9 |     case *foo | 1:
-10 |         pass
 11 |     case 1 | *foo:
    |              ^^^^ Syntax Error: Star pattern cannot be used here
-12 |         pass
-13 |     case Foo(*_):
-   |
 
 
    |
-11 |     case 1 | *foo:
-12 |         pass
 13 |     case Foo(*_):
    |              ^^ Syntax Error: Star pattern cannot be used here
-14 |         pass
-15 |     case Foo(x=*_):
-   |
 
 
    |
-13 |     case Foo(*_):
-14 |         pass
 15 |     case Foo(x=*_):
    |                ^^ Syntax Error: Star pattern cannot be used here
-16 |         pass
-17 |     case {*_}:
-   |
 
 
    |
-15 |     case Foo(x=*_):
-16 |         pass
 17 |     case {*_}:
    |           ^^ Syntax Error: Star pattern cannot be used here
-18 |         pass
-19 |     case {*_: 1}:
-   |
 
 
    |
-15 |     case Foo(x=*_):
-16 |         pass
 17 |     case {*_}:
    |             ^ Syntax Error: Expected `:`, found `}`
-18 |         pass
-19 |     case {*_: 1}:
-   |
 
 
    |
-17 |     case {*_}:
-18 |         pass
 19 |     case {*_: 1}:
    |           ^^ Syntax Error: Star pattern cannot be used here
-20 |         pass
-21 |     case {None: *_}:
-   |
 
 
    |
-19 |     case {*_: 1}:
-20 |         pass
 21 |     case {None: *_}:
    |                 ^^ Syntax Error: Star pattern cannot be used here
-22 |         pass
-23 |     case 1 + *_:
-   |
 
 
    |
-21 |     case {None: *_}:
-22 |         pass
 23 |     case 1 + *_:
    |              ^^ Syntax Error: Star pattern cannot be used here
-24 |         pass
-   |
 
 
 ## Semantic Syntax Errors
 
-   |
- 7 |     case *foo:
- 8 |         pass
- 9 |     case *foo | 1:
-   |          ^^^^^^^^ Syntax Error: alternative patterns bind different names
-10 |         pass
-11 |     case 1 | *foo:
-   |
+  |
+9 |     case *foo | 1:
+  |          ^^^^^^^^ Syntax Error: alternative patterns bind different names
 
 
    |
- 9 |     case *foo | 1:
-10 |         pass
 11 |     case 1 | *foo:
    |          ^^^^^^^^ Syntax Error: alternative patterns bind different names
-12 |         pass
-13 |     case Foo(*_):
-   |
 
 
    |
-26 | # Sequence pattern can contain at most one star pattern
-27 | match subject:
 28 |     case [*head, middle, *tail]:
    |                          ^^^^^ Syntax Error: multiple starred names in sequence pattern
-29 |         pass
-   |

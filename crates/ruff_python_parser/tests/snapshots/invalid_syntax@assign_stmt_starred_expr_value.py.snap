@@ -189,31 +189,18 @@ Module(
   |
 1 | _ = *[42]
   |     ^^^^^ Syntax Error: Starred expression cannot be used here
-2 | _ = *{42}
-3 | _ = *list()
-  |
 
 
   |
-1 | _ = *[42]
 2 | _ = *{42}
   |     ^^^^^ Syntax Error: Starred expression cannot be used here
-3 | _ = *list()
-4 | _ = *(p + q)
-  |
 
 
   |
-1 | _ = *[42]
-2 | _ = *{42}
 3 | _ = *list()
   |     ^^^^^^^ Syntax Error: Starred expression cannot be used here
-4 | _ = *(p + q)
-  |
 
 
   |
-2 | _ = *{42}
-3 | _ = *list()
 4 | _ = *(p + q)
   |     ^^^^^^^^ Syntax Error: Starred expression cannot be used here

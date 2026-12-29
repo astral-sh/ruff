@@ -1,4 +1,4 @@
-use super::{Bindings, ConstructorCallableKind};
+use super::{BindingsElement, ConstructorCallableKind};
 use crate::db::Db;
 use crate::types::call::CallArguments;
 use crate::types::{
@@ -7,7 +7,7 @@ use crate::types::{
 };
 use itertools::Itertools;
 
-impl<'db> Bindings<'db> {
+impl<'db> BindingsElement<'db> {
     /// Retains the accessors and nominal class when the property initializer is inherited.
     pub(super) fn evaluate_property_calls(
         &mut self,
@@ -84,7 +84,7 @@ impl<'db> Bindings<'db> {
                             .parameters
                             .iter()
                             .find(|parameter| parameter.index == parameter_index)?;
-                        argument.matched_type(None, parameter.argument_type)
+                        argument.default_matched_type(parameter.argument_type)
                     })
                     .filter(|ty| !ty.is_none(db))
             };

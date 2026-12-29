@@ -1,0 +1,44 @@
+name: Sync ruff-dev
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sync-ruff-dev-main
+  cancel-in-progress: false
+
+env:
+  UV_LOCKED: 1
+
+jobs:
+  sync:
+    name: Sync ruff-dev
+    if: github.repository == 'astral-sh/ruff' && github.ref == 'refs/heads/main'
+    runs-on: ${{ github.repository_owner == 'astral-sh' && 'github-ubuntu-24.04-x86_64-2' || 'ubuntu-slim' }}
+    environment:
+      name: automations
+      deployment: false
+    permissions:
+      id-token: write # for the credential broker
+    steps:
+      - name: Get ruff-dev token
+        id: token
+        uses: astral-sh/github-actions/simple-token-service@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21
+        with:
+          exchange-url: ${{ secrets.STS_API_URL }}/exchange
+          audience: ${{ secrets.STS_API_URL }}
+          repository: astral-sh/ruff-dev
+          # Workflow permission is required to sync changes to `.github/workflows`.
+          permissions: |
+            contents: write
+            workflows: write
+
+      - name: Sync main
+        uses: astral-sh/github-actions/sync-fork@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21
+        with:
+          destination-repository: ${{ steps.token.outputs.repository }}
+          token: ${{ steps.token.outputs.token }}

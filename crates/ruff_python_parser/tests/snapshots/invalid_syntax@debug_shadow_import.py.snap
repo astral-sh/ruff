@@ -123,31 +123,18 @@ Module(
   |
 1 | import __debug__
   |        ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-2 | import debug as __debug__
-3 | from x import __debug__
-  |
 
 
   |
-1 | import __debug__
 2 | import debug as __debug__
   |                 ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-3 | from x import __debug__
-4 | from x import debug as __debug__
-  |
 
 
   |
-1 | import __debug__
-2 | import debug as __debug__
 3 | from x import __debug__
   |               ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-4 | from x import debug as __debug__
-  |
 
 
   |
-2 | import debug as __debug__
-3 | from x import __debug__
 4 | from x import debug as __debug__
   |                        ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`

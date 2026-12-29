@@ -1,0 +1,186 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/comments_in_lambda_default.py
+---
+## Input
+
+```python
+help(lambda x=(
+    # comment
+    "bar",
+): False)
+
+result = (lambda x=(
+    # a standalone comment
+    1,
+    2,
+    3,
+): x)
+
+result = (  # comment
+    lambda x=(
+        # a standalone comment
+        1,
+    ): x
+)
+
+result = (  # comment
+    lambda x=[
+        # a standalone comment
+        1,
+    ]: x
+).__name__
+
+
+def f():
+    return (  # comment
+        lambda x=g(
+            # a standalone comment
+            1,
+        ): x
+    )
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,28 +1,30 @@
+ help(
+     lambda x=(
+-    # comment
+-    "bar",
++        # comment
++        "bar",
+     ): False
+ )
+ 
+-result = lambda x=(
+-    # a standalone comment
+-    1,
+-    2,
+-    3,
+-): x
++result = (
++    lambda x=(
++        # a standalone comment
++        1,
++        2,
++        3,
++    ): x
++)
+ 
+ result = (  # comment
+     lambda x=(
+-    # a standalone comment
+-    1,
++        # a standalone comment
++        1,
+     ): x
+ )
+ 
+ result = (  # comment
+     lambda x=[
+-    # a standalone comment
+-    1,
++        # a standalone comment
++        1,
+     ]: x
+ ).__name__
+ 
+@@ -30,7 +32,7 @@
+ def f():
+     return (  # comment
+         lambda x=g(
+-        # a standalone comment
+-        1,
++            # a standalone comment
++            1,
+         ): x
+     )
+```
+
+## Ruff Output
+
+```python
+help(
+    lambda x=(
+        # comment
+        "bar",
+    ): False
+)
+
+result = (
+    lambda x=(
+        # a standalone comment
+        1,
+        2,
+        3,
+    ): x
+)
+
+result = (  # comment
+    lambda x=(
+        # a standalone comment
+        1,
+    ): x
+)
+
+result = (  # comment
+    lambda x=[
+        # a standalone comment
+        1,
+    ]: x
+).__name__
+
+
+def f():
+    return (  # comment
+        lambda x=g(
+            # a standalone comment
+            1,
+        ): x
+    )
+```
+
+## Black Output
+
+```python
+help(
+    lambda x=(
+    # comment
+    "bar",
+    ): False
+)
+
+result = lambda x=(
+    # a standalone comment
+    1,
+    2,
+    3,
+): x
+
+result = (  # comment
+    lambda x=(
+    # a standalone comment
+    1,
+    ): x
+)
+
+result = (  # comment
+    lambda x=[
+    # a standalone comment
+    1,
+    ]: x
+).__name__
+
+
+def f():
+    return (  # comment
+        lambda x=g(
+        # a standalone comment
+        1,
+        ): x
+    )
+```

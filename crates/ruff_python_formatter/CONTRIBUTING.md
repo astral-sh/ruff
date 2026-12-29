@@ -79,11 +79,83 @@ cd playground && npm ci --ignore-scripts && npm run dev:wasm && npm run dev
 
 Run`npm run dev:wasm` and reload the page in the browser to refresh.
 
-**Tests** Running the entire ruff test suite is slow, `cargo test -p ruff_python_formatter` is a
-lot faster. We use [insta](https://insta.rs/) to create snapshots of all tests in
-`crates/ruff_python_formatter/resources/test/fixtures/ruff`. We have copied the majority of tests
-over from Black to check the difference between Ruff and Black output. Whenever we have no more
-differences on a Black input file, the snapshot is deleted.
+**Markdown tests** Add new examples to [resources/mdtest](resources/mdtest).
+Give each scenario a heading and explain what determines the layout. If the current output is a
+known limitation, say what should change.
+Keep that explanation outside the Python block so it can't affect comment placement or line breaks.
+
+Ruff formats each `py` or `pyi` input block independently, even under the same heading.
+The generated output uses a `py {data-mdtest="snapshot"}` fence so Markdown can highlight it
+as Python. The attribute marks it as the expected output of the preceding example. A plain
+`snapshot` fence works too. If any case reports new unsupported syntax errors, the runner uses
+the plain fence for the whole snapshot so the diagnostic stays readable.
+
+In [comments.md](resources/mdtest/comments.md), the first block has a snapshot showing the
+space Ruff inserts after `#`. The second block has no snapshot because Ruff preserves prefixes
+like `#!`. **Only include a snapshot when the output differs from the input.** Updating
+snapshots removes any that repeat the input.
+
+Write the input first, then generate and review the snapshots. From the repository root, run
+
+```shell
+MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ruff_python_formatter --test mdtest -- comments.md
+```
+
+Omit `MDTEST_UPDATE_SNAPSHOTS=1` to check the expectations. Use `MDTEST_TEST_FILTER` with part
+of a heading to run a single scenario.
+
+- A `toml` block sets formatter options for the section and its subsections. A child section can
+    replace those settings. Write option names in kebab-case, as in `ruff.toml`. For example,
+    [lazy_imports.md](resources/mdtest/statement/lazy_imports.md) sets `target-version = "3.15"`
+    to test lazy imports.
+- Ruff runs each example in both stable and preview mode by default. When they disagree,
+    the snapshot shows each changed output under `# --- stable` or `# --- preview`. For example,
+    in [conditional method definitions](resources/mdtest/stub_files/suites.md#conditional-method-definitions),
+    only preview inserts a blank line before `else`, so only `# --- preview` appears.
+    Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
+- Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
+    The snapshot covers the entire example so changes outside the selection are visible.
+    You can mark several selections in one example. If two selections expand to the same edit,
+    the runner applies it once. Put selections with different, overlapping edits in separate blocks.
+- The newline before the closing fence is part of the input. To test a file
+    [without a trailing newline](resources/mdtest/trailing_newline.md), add
+    `{data-mdtest-trailing-newline="false"}` after the language on the opening fence and leave
+    no blank line before the closing fence. The snapshot writer adds this attribute automatically
+    when the formatted output is nonempty and has no trailing newline.
+- If a docstring contains a Markdown example fenced with three backticks, use four backticks
+    around the Python block. Generated snapshots choose a long enough fence automatically.
+
+**Multiple cases** To check the same example with different options, give each `[[case]]` in
+the `toml` block a unique name. Options before the first `[[case]]` apply to every case unless
+overridden. Ruff runs only the listed cases. Here, both cases prefer single quotes, and each
+sets its own line width.
+
+```toml
+quote-style = "single"
+
+[[case]]
+name = "narrow"
+line-width = 60
+
+[[case]]
+name = "wide"
+line-width = 88
+```
+
+Each example still has at most one snapshot. If all cases agree, the usual rules apply.
+When they differ, the snapshot groups identical outputs under their case names and omits
+cases that leave the input unchanged. For example, in [quote_style.md](resources/mdtest/expression/quote_style.md),
+`# --- single, preserve` means both cases produce the code that follows.
+
+Each case can override the section's `preview` setting. When stable and preview produce
+different outputs for a case, the labels include the mode, as in `# --- narrow (preview)`.
+
+**Black compatibility tests** We also run the [fixtures imported from Black](resources/test/fixtures/black).
+We use [Insta](https://insta.rs/) to snapshot differences between Ruff’s output and Black’s
+expected output. When the two agree, we delete the snapshot.
+
+Run `cargo test -p ruff_python_formatter` to run both the Markdown tests and the Black
+compatibility tests.
 
 **Ecosystem checks** `scripts/formatter_ecosystem_checks.sh` runs Black compatibility and stability
 checks on a number of selected projects. It will print the similarity index, the percentage of lines

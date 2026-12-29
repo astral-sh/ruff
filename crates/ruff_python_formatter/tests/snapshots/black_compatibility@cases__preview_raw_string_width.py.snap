@@ -1,0 +1,47 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_raw_string_width.py
+---
+## Input
+
+```python
+wide = r"你你你你你你你你你你你你你你你你你你你你你你你你你" r"好好好好好好好好好好好好好好好好好好好好好好好好好"
+exact = r"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,4 +2,6 @@
+     r"你你你你你你你你你你你你你你你你你你你你你你你你你"
+     r"好好好好好好好好好好好好好好好好好好好好好好好好好"
+ )
+-exact = r"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
++exact = (
++    r"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
++)
+```
+
+## Ruff Output
+
+```python
+wide = (
+    r"你你你你你你你你你你你你你你你你你你你你你你你你你"
+    r"好好好好好好好好好好好好好好好好好好好好好好好好好"
+)
+exact = (
+    r"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+```
+
+## Black Output
+
+```python
+wide = (
+    r"你你你你你你你你你你你你你你你你你你你你你你你你你"
+    r"好好好好好好好好好好好好好好好好好好好好好好好好好"
+)
+exact = r"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+```

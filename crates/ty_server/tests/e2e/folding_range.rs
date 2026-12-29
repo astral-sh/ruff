@@ -118,3 +118,31 @@ x2 = X(
 
     Ok(())
 }
+
+#[test]
+fn folding_range_keeps_import_block_at_end_of_cell() -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let mut builder = NotebookBuilder::virtual_file("test.ipynb");
+    let first_cell = builder.add_python_cell("import os\nimport sys");
+    builder.add_python_cell("import re");
+    builder.open(&mut server);
+    server.collect_publish_diagnostic_notifications(2);
+
+    let ranges = server.folding_range_request(&first_cell);
+    insta::assert_json_snapshot!(ranges, @r#"
+    [
+      {
+        "startLine": 0,
+        "startCharacter": 0,
+        "endLine": 1,
+        "endCharacter": 10,
+        "kind": "imports"
+      }
+    ]
+    "#);
+
+    Ok(())
+}

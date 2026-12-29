@@ -1,5 +1,5 @@
 use ruff_python_ast::helpers::map_callable;
-use ruff_python_ast::{self as ast, ExceptHandler, Stmt};
+use ruff_python_ast::{self as ast, Stmt};
 
 use crate::model::SemanticModel;
 
@@ -127,13 +127,11 @@ impl Terminal {
                     // if the `finally` block raises, the `try` block must also raise.)
                     terminal = terminal.and_then(Self::from_body(finalbody, semantic));
 
-                    let branch_terminal = Terminal::branches(handlers.iter().map(|handler| {
-                        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                            body,
-                            ..
-                        }) = handler;
-                        Self::from_body(body, semantic)
-                    }));
+                    let branch_terminal = Terminal::branches(
+                        handlers
+                            .iter()
+                            .map(|handler| Self::from_body(&handler.body, semantic)),
+                    );
 
                     if orelse.is_empty() {
                         // If there's no `else`, we may fall through, so only mark that this can't
@@ -330,12 +328,9 @@ fn sometimes_breaks(stmts: &[Stmt], semantic: &SemanticModel) -> bool {
                 finalbody,
                 ..
             }) if (sometimes_breaks(body, semantic)
-                || handlers.iter().any(|handler| {
-                    let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                        body, ..
-                    }) = handler;
-                    sometimes_breaks(body, semantic)
-                })
+                || handlers
+                    .iter()
+                    .any(|handler| sometimes_breaks(&handler.body, semantic))
                 || sometimes_breaks(orelse, semantic)
                 || sometimes_breaks(finalbody, semantic)) =>
             {

@@ -2,6 +2,12 @@
 dev = "run --package ruff_dev --bin ruff_dev"
 benchmark = "bench -p ruff_benchmark --bench linter --bench formatter --"
 
+# Run Ruff's linter unit tests and mdtests together.
+test-linter = "test -p ruff_linter -p ruff_mdtest"
+
+# Run ty's semantic unit tests, mdtests, and corpus tests together.
+test-semantic = "test -p ty_python_semantic -p ty_test"
+
 # statically link the C runtime so the executable does not depend on
 # that shared/dynamic library.
 #

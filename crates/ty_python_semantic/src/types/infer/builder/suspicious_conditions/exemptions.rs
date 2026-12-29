@@ -29,8 +29,8 @@ use crate::{
         place_from_bindings,
     },
     place_load::{
-        ImplicitPlaceLoad, PlaceExprPrefixLoad, PlaceLoadMode, PlaceLoadResolutionProcedure,
-        PlaceLoadResolutionStep, PlaceLoadSourceKind,
+        ImplicitPlaceLoad, PlaceLoadMode, PlaceLoadResolutionProcedure, PlaceLoadResolutionStep,
+        PlaceLoadSourceKind,
     },
     types::{
         Type, TypeContext,
@@ -40,8 +40,9 @@ use crate::{
         },
         diagnostic::REDUNDANT_CONDITION_STRICT,
         infer::{
-            TypeInferenceBuilder,
+            InferExpression, TypeInferenceBuilder,
             builder::suspicious_conditions::{SuiteExitKind, suite_ends_with_exit},
+            infer_expression_types_for_key,
         },
         infer_definition_types, infer_expression_types,
     },
@@ -415,15 +416,7 @@ fn place_condition_definition_info<'db>(
             let source = match step {
                 PlaceLoadResolutionStep::Source(source) => source,
                 PlaceLoadResolutionStep::MemberResolutionCondition(prefixes) => {
-                    let use_def = use_def_map(db, prefixes.scope());
-                    if prefixes.iter().any(|prefix| {
-                        let bindings = match prefix {
-                            PlaceExprPrefixLoad::AtUse(id) => use_def.bindings_at_use(id),
-                            PlaceExprPrefixLoad::AllReachable(id) => use_def.reachable_bindings(id),
-                            PlaceExprPrefixLoad::DefinitelyBound => return true,
-                        };
-                        !place_from_bindings(db, &env, bindings).place.is_undefined()
-                    }) {
+                    if prefixes.has_bound_prefix(db, &env, None) {
                         break;
                     }
                     continue;
@@ -494,6 +487,21 @@ impl<'db> ConditionDefinitionInfo<'db> {
         self.contains_special_cased_condition |= other.contains_special_cased_condition;
     }
 
+    /// Only imports can resolve to another definition. For other bindings, the guard query
+    /// already caches everything we need to follow an assignment chain.
+    fn from_binding(db: &'db dyn Db, definition: Definition<'db>) -> Self {
+        if definition.kind(db).is_import() {
+            return imported_condition_definition_info(db, definition);
+        }
+
+        Self {
+            provenance: Provenance::SingleDefinition(definition),
+            contains_special_cased_condition: definition_contains_special_cased_condition(
+                db, definition,
+            ),
+        }
+    }
+
     /// Follow only bindings retained at the read. Keep environment-dependent alternatives even
     /// when their predicates are false for the configured platform or Python version.
     fn from_bindings(db: &'db dyn Db, bindings: BindingWithConstraintsIterator<'_, 'db>) -> Self {
@@ -505,7 +513,7 @@ impl<'db> ConditionDefinitionInfo<'db> {
             let Some(definition) = binding.binding.definition() else {
                 continue;
             };
-            info.merge(resolved_condition_definition_info(db, definition));
+            info.merge(Self::from_binding(db, definition));
         }
         info
     }
@@ -567,12 +575,14 @@ fn definition_reachability<'db>(
     reachability
 }
 
+/// Resolve an import behind a query boundary so callers do not depend directly on the
+/// definitions in the imported file.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| ConditionDefinitionInfo::default(),
+    cycle_initial = |_, _, _, _| ConditionDefinitionInfo::default(),
     heap_size = ruff_memory_usage::heap_size
 )]
-fn resolved_condition_definition_info<'db>(
+fn imported_condition_definition_info<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> ConditionDefinitionInfo<'db> {
@@ -598,7 +608,7 @@ fn resolved_condition_definition_info<'db>(
 /// traversal and boundness analysis so repeated conditions do not rescan all those bindings.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _| (ConditionDefinitionInfo::default(), false),
+    cycle_initial = |_, _, _, _, _| (ConditionDefinitionInfo::default(), false),
     heap_size = ruff_memory_usage::heap_size
 )]
 fn owning_scope_condition_definition_info<'db>(
@@ -610,7 +620,7 @@ fn owning_scope_condition_definition_info<'db>(
     let mut info = ConditionDefinitionInfo::from_bindings(db, use_def.reachable_bindings(place));
     for declaration in use_def.reachable_declarations(place) {
         if let Some(definition) = declaration.declaration.definition() {
-            info.merge(resolved_condition_definition_info(db, definition));
+            info.merge(ConditionDefinitionInfo::from_binding(db, definition));
         }
     }
     let definitely_bound = place_by_id(
@@ -631,7 +641,7 @@ fn owning_scope_condition_definition_info<'db>(
 /// can be quadratic in the number of assignments, even when the per-definition traversal is cached.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _| ConditionDefinitionInfo::default(),
+    cycle_initial = |_, _, _, _, _| ConditionDefinitionInfo::default(),
     heap_size = ruff_memory_usage::heap_size
 )]
 // Salsa copies this attribute to both the query wrapper and its inner function. The wrapper
@@ -655,7 +665,7 @@ fn name_condition_definition_info<'db>(
 /// to. Taking that type from the caller avoids re-entering inference of the use-site scope.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _, _| ConditionDefinitionInfo::default(),
+    cycle_initial = |_, _, _, _, _, _| ConditionDefinitionInfo::default(),
     heap_size = ruff_memory_usage::heap_size
 )]
 // Salsa copies this attribute to both the query wrapper and its inner function. The wrapper
@@ -691,7 +701,7 @@ fn attribute_condition_definition_info<'db>(
 /// callers do not depend directly on another file's syntax tree. Cyclic aliases recover as `false`.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _| false,
+    cycle_initial = |_, _, _, _| false,
     heap_size = ruff_memory_usage::heap_size
 )]
 fn definition_contains_special_cased_condition<'db>(
@@ -747,12 +757,14 @@ fn definition_contains_special_cased_condition<'db>(
                 })
                 .filter_map(|binding| use_def.definition(binding.binding()).definition())
                 .any(|source| {
-                    resolved_condition_definition_info(db, source).contains_special_cased_condition
+                    ConditionDefinitionInfo::from_binding(db, source)
+                        .contains_special_cased_condition
                 });
         }
         DefinitionKind::NestedBindings(nested) => {
             return nested
                 .visible_binding_sources(
+                    db,
                     semantic_index(db, program_file),
                     definition.file_scope(db),
                 )
@@ -783,9 +795,7 @@ fn definition_contains_special_cased_condition<'db>(
         | DefinitionKind::Parameter(_)
         | DefinitionKind::LambdaParameter(_)
         | DefinitionKind::ExceptHandler(_)
-        | DefinitionKind::TypeVar(_)
-        | DefinitionKind::ParamSpec(_)
-        | DefinitionKind::TypeVarTuple(_) => None,
+        | DefinitionKind::TypeParam(_) => None,
     };
     let Some(source_expression) = source_expression else {
         return false;
@@ -794,6 +804,9 @@ fn definition_contains_special_cased_condition<'db>(
     // A version guard can select a different function signature without changing the fact that
     // the function object is always truthy. Only definitions with a source expression above
     // inherit the provenance of their guards.
+    if definition.has_folded_environment_guard(db, &module) {
+        return true;
+    }
     let reachability = definition_reachability(db, definition.scope(db), definition.place(db))
         .get(&definition)
         .copied()
@@ -833,7 +846,7 @@ fn definition_contains_special_cased_condition<'db>(
 /// All three branches contribute, regardless of the configured environment's truthiness.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _| false,
+    cycle_initial = |_, _, _, _, _| false,
     heap_size = ruff_memory_usage::heap_size
 )]
 fn reachability_contains_special_cased_condition<'db>(
@@ -867,7 +880,7 @@ fn reachability_contains_special_cased_condition<'db>(
 /// definitions can share the same guard, and recover as `false` if the guard refers to the definition.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial = |_, _, _, _| false,
+    cycle_initial = |_, _, _, _, _| false,
     heap_size = ruff_memory_usage::heap_size
 )]
 fn predicate_contains_special_cased_condition<'db>(
@@ -875,21 +888,24 @@ fn predicate_contains_special_cased_condition<'db>(
     scope: ScopeId<'db>,
     predicate: ScopedPredicateId,
 ) -> bool {
-    let expression = match use_def_map(db, scope).predicates()[predicate].node {
+    let input = match use_def_map(db, scope).predicates()[predicate].node {
         PredicateNode::Expression(expression) | PredicateNode::IsNonEmptyIterable(expression) => {
-            expression
+            InferExpression::Bare(expression)
         }
-        PredicateNode::Pattern(pattern) => pattern.subject(db),
-        PredicateNode::SubjectElementPattern(element) => element.pattern.subject(db),
+        PredicateNode::WhileConditionOnEntry(entry) => InferExpression::AtLoopEntry(entry),
+        PredicateNode::Pattern(pattern) => InferExpression::Bare(pattern.subject(db)),
+        PredicateNode::SubjectElementPattern(element) => {
+            InferExpression::Bare(element.pattern.subject(db))
+        }
         // These predicates describe implicit control flow rather than a tested value. In
         // particular, a statement such as `print(sys.platform)` should not make every later
         // definition environment-dependent merely because it is reached after that call returns.
         PredicateNode::IsNonTerminalCall(_)
         | PredicateNode::ContextManagerSuppresses { .. }
-        | PredicateNode::FinallyNormalPathImpossible { .. }
-        | PredicateNode::OrPatternAlternative(_)
+        | PredicateNode::FlowAlternative(_)
         | PredicateNode::StarImportPlaceholder(_) => return false,
     };
+    let expression = input.expression(db);
     let file = expression.program_file(db);
     let module = parsed_module(db, expression.python_file(db)).load(db);
     let mut inference = None;
@@ -897,9 +913,7 @@ fn predicate_contains_special_cased_condition<'db>(
     any_over_expr(expression.node_ref(db).node(&module), |subexpression| {
         is_special_cased_condition_expression(db, file, subexpression, |expr| {
             inference
-                .get_or_insert_with(|| {
-                    infer_expression_types(db, expression, TypeContext::default())
-                })
+                .get_or_insert_with(|| infer_expression_types_for_key(db, input))
                 .expression_type(expr)
         })
     })

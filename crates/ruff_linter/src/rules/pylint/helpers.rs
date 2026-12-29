@@ -1,5 +1,4 @@
 use ruff_python_ast as ast;
-use ruff_python_ast::ExceptHandler;
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::visitor::Visitor;
 use ruff_python_ast::{Arguments, Expr, Stmt, visitor};
@@ -47,7 +46,7 @@ pub(super) fn in_dunder_method(
         return false;
     };
 
-    if !matches!(
+    matches!(
         function_type::classify(
             name,
             decorator_list,
@@ -57,10 +56,7 @@ pub(super) fn in_dunder_method(
             &settings.pep8_naming.staticmethod_decorators,
         ),
         function_type::FunctionType::Method
-    ) {
-        return false;
-    }
-    true
+    )
 }
 
 /// Visitor to track reads from an iterable in a loop.
@@ -90,6 +86,9 @@ impl<'a> SequenceIndexVisitor<'a> {
     }
 
     pub(crate) fn into_accesses(self) -> Vec<TextRange> {
+        if self.modified {
+            return Vec::new();
+        }
         self.accesses
     }
 }
@@ -115,6 +114,9 @@ impl SequenceIndexVisitor<'_> {
                     }
                 }
                 false
+            }
+            Expr::Tuple(ast::ExprTuple { elts, .. }) | Expr::List(ast::ExprList { elts, .. }) => {
+                elts.iter().any(|elt| self.is_assignment(elt))
             }
             _ => false,
         }
@@ -382,10 +384,7 @@ pub(super) fn num_statements(stmts: &[Stmt]) -> usize {
                 }
                 for handler in handlers {
                     count += 1;
-                    let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-                        body, ..
-                    }) = handler;
-                    count += num_statements(body);
+                    count += num_statements(&handler.body);
                 }
             }
             Stmt::FunctionDef(ast::StmtFunctionDef { body, .. })

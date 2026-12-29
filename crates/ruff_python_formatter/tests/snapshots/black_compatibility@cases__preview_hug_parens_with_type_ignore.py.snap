@@ -1,0 +1,143 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_hug_parens_with_type_ignore.py
+---
+## Input
+
+```python
+# A `type: ignore` is recorded per line by the AST, so hugging must not join two
+# of them onto one line.
+foo(  # type:ignore
+    [  # type:ignore
+        a
+    ]
+)
+
+items = [  # type: ignore
+    (  # type: ignore
+        {"key1": "val1", "key2": "val2", "key3": "val3"}
+        if some_var == "longstring"
+        else {"key": "val"}
+    )
+]
+
+# One of them is fine, and so are comments that carry no meaning for the AST.
+items = [  # type: ignore
+    (
+        {"key1": "val1", "key2": "val2", "key3": "val3"}
+        if some_var == "longstring"
+        else {"key": "val"}
+    )
+]
+
+func(  # a
+    [  # b
+        "c",
+    ]
+)
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,7 +1,9 @@
+ # A `type: ignore` is recorded per line by the AST, so hugging must not join two
+ # of them onto one line.
+-foo(  # type: ignore
+-    [a]  # type: ignore
++foo(  # type:ignore
++    [  # type:ignore
++        a
++    ]
+ )
+ 
+ items = [  # type: ignore
+@@ -14,11 +16,15 @@
+ 
+ # One of them is fine, and so are comments that carry no meaning for the AST.
+ items = [  # type: ignore
+-    {"key1": "val1", "key2": "val2", "key3": "val3"}
+-    if some_var == "longstring"
+-    else {"key": "val"}
++    (
++        {"key1": "val1", "key2": "val2", "key3": "val3"}
++        if some_var == "longstring"
++        else {"key": "val"}
++    )
+ ]
+ 
+-func([  # a  # b
+-    "c",
+-])
++func(  # a
++    [  # b
++        "c",
++    ]
++)
+```
+
+## Ruff Output
+
+```python
+# A `type: ignore` is recorded per line by the AST, so hugging must not join two
+# of them onto one line.
+foo(  # type:ignore
+    [  # type:ignore
+        a
+    ]
+)
+
+items = [  # type: ignore
+    (  # type: ignore
+        {"key1": "val1", "key2": "val2", "key3": "val3"}
+        if some_var == "longstring"
+        else {"key": "val"}
+    )
+]
+
+# One of them is fine, and so are comments that carry no meaning for the AST.
+items = [  # type: ignore
+    (
+        {"key1": "val1", "key2": "val2", "key3": "val3"}
+        if some_var == "longstring"
+        else {"key": "val"}
+    )
+]
+
+func(  # a
+    [  # b
+        "c",
+    ]
+)
+```
+
+## Black Output
+
+```python
+# A `type: ignore` is recorded per line by the AST, so hugging must not join two
+# of them onto one line.
+foo(  # type: ignore
+    [a]  # type: ignore
+)
+
+items = [  # type: ignore
+    (  # type: ignore
+        {"key1": "val1", "key2": "val2", "key3": "val3"}
+        if some_var == "longstring"
+        else {"key": "val"}
+    )
+]
+
+# One of them is fine, and so are comments that carry no meaning for the AST.
+items = [  # type: ignore
+    {"key1": "val1", "key2": "val2", "key3": "val3"}
+    if some_var == "longstring"
+    else {"key": "val"}
+]
+
+func([  # a  # b
+    "c",
+])
+```

@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["SQLAlchemy==2.0.44"]
+dependencies = ["SQLAlchemy==2.1.10"]
 ```
 
 ## ORM Model
@@ -73,13 +73,13 @@ Finally, we can execute queries:
 
 ```py
 stmt = select(User)
-reveal_type(stmt)  # revealed: Select[tuple[User]]
+reveal_type(stmt)  # revealed: Select[User]
 
 users = session.scalars(stmt).all()
 reveal_type(users)  # revealed: Sequence[User]
 
 for row in session.execute(stmt):
-    reveal_type(row)  # revealed: Row[tuple[User]]
+    reveal_type(row)  # revealed: Row[User]
 
 stmt = select(User).where(User.name == "Alice")
 alice1 = session.scalars(stmt).first()
@@ -107,13 +107,13 @@ We can also specify particular columns to select:
 
 ```py
 stmt = select(User.id, User.name)
-reveal_type(stmt)  # revealed: Select[tuple[int, str]]
+reveal_type(stmt)  # revealed: Select[int, str]
 
 ids_and_names = session.execute(stmt).all()
-reveal_type(ids_and_names)  # revealed: Sequence[Row[tuple[int, str]]]
+reveal_type(ids_and_names)  # revealed: Sequence[Row[int, str]]
 
 for row in session.execute(stmt):
-    reveal_type(row)  # revealed: Row[tuple[int, str]]
+    reveal_type(row)  # revealed: Row[int, str]
 
 for user_id, name in session.execute(stmt).tuples():
     reveal_type(user_id)  # revealed: int
@@ -128,7 +128,7 @@ reveal_type(name)  # revealed: str
 
 stmt = select(User.id).where(User.name == "Alice")
 
-reveal_type(stmt)  # revealed: Select[tuple[int]]
+reveal_type(stmt)  # revealed: Select[int]
 
 alice_id = session.scalars(stmt).first()
 reveal_type(alice_id)  # revealed: int | None
@@ -156,12 +156,12 @@ And similarly when specifying particular columns:
 
 ```py
 query = session.query(User.id, User.name)
-reveal_type(query)  # revealed: RowReturningQuery[tuple[int, str]]
+reveal_type(query)  # revealed: RowReturningQuery[int, str]
 
-reveal_type(query.all())  # revealed: list[Row[tuple[int, str]]]
+reveal_type(query.all())  # revealed: list[Row[int, str]]
 
 for row in query:
-    reveal_type(row)  # revealed: Row[tuple[int, str]]
+    reveal_type(row)  # revealed: Row[int, str]
 ```
 
 ## Async API

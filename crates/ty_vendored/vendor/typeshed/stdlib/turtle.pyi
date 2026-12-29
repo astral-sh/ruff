@@ -13,7 +13,7 @@ without bringing in external libraries.
 """
 
 import sys
-from _typeshed import StrPath
+from _typeshed import FloatInt, StrPath
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from tkinter import Canvas, Frame, Misc, PhotoImage, Scrollbar
@@ -157,7 +157,7 @@ if sys.version_info < (3, 13):
 # alias we use for return types. Really, these two aliases should be the
 # same, but as per the "no union returns" typeshed policy, we'll return
 # Any instead.
-_Color: TypeAlias = str | tuple[float, float, float]
+_Color: TypeAlias = str | tuple[FloatInt, FloatInt, FloatInt]
 _AnyColor: TypeAlias = Any
 
 @type_check_only
@@ -169,13 +169,13 @@ class _PenState(TypedDict):
     pensize: int
     speed: int
     resizemode: Literal["auto", "user", "noresize"]
-    stretchfactor: tuple[float, float]
-    shearfactor: float
+    stretchfactor: tuple[FloatInt, FloatInt]
+    shearfactor: FloatInt
     outline: int
-    tilt: float
+    tilt: FloatInt
 
-_Speed: TypeAlias = str | float
-_PolygonCoords: TypeAlias = Sequence[tuple[float, float]]
+_Speed: TypeAlias = str | FloatInt
+_PolygonCoords: TypeAlias = Sequence[tuple[FloatInt, FloatInt]]
 
 if sys.version_info >= (3, 12):
     class Vec2D(tuple[float, float]):
@@ -192,19 +192,19 @@ if sys.version_info >= (3, 12):
            a.rotate(angle): rotation
         """
 
-        def __new__(cls, x: float, y: float) -> Self: ...
-        def __add__(self, other: tuple[float, float]) -> Vec2D: ...  # type: ignore[override]
+        def __new__(cls, x: FloatInt, y: FloatInt) -> Self: ...
+        def __add__(self, other: tuple[FloatInt, FloatInt]) -> Vec2D: ...  # type: ignore[override]
 
         @overload  # type: ignore[override]
         def __mul__(self, other: Vec2D) -> float: ...
         @overload
-        def __mul__(self, other: float) -> Vec2D: ...
+        def __mul__(self, other: FloatInt) -> Vec2D: ...
 
-        def __rmul__(self, other: float) -> Vec2D: ...  # type: ignore[override]
-        def __sub__(self, other: tuple[float, float]) -> Vec2D: ...
+        def __rmul__(self, other: FloatInt) -> Vec2D: ...  # type: ignore[override]
+        def __sub__(self, other: tuple[FloatInt, FloatInt]) -> Vec2D: ...
         def __neg__(self) -> Vec2D: ...
         def __abs__(self) -> float: ...
-        def rotate(self, angle: float) -> Vec2D:
+        def rotate(self, angle: FloatInt) -> Vec2D:
             """Rotate self counterclockwise by angle."""
 
 else:
@@ -224,19 +224,19 @@ else:
            a.rotate(angle) rotation
         """
 
-        def __new__(cls, x: float, y: float) -> Self: ...
-        def __add__(self, other: tuple[float, float]) -> Vec2D: ...  # type: ignore[override]
+        def __new__(cls, x: FloatInt, y: FloatInt) -> Self: ...
+        def __add__(self, other: tuple[FloatInt, FloatInt]) -> Vec2D: ...  # type: ignore[override]
 
         @overload  # type: ignore[override]
         def __mul__(self, other: Vec2D) -> float: ...
         @overload
-        def __mul__(self, other: float) -> Vec2D: ...
+        def __mul__(self, other: FloatInt) -> Vec2D: ...
 
-        def __rmul__(self, other: float) -> Vec2D: ...  # type: ignore[override]
-        def __sub__(self, other: tuple[float, float]) -> Vec2D: ...
+        def __rmul__(self, other: FloatInt) -> Vec2D: ...  # type: ignore[override]
+        def __sub__(self, other: tuple[FloatInt, FloatInt]) -> Vec2D: ...
         def __neg__(self) -> Vec2D: ...
         def __abs__(self) -> float: ...
-        def rotate(self, angle: float) -> Vec2D:
+        def rotate(self, angle: FloatInt) -> Vec2D:
             """rotate self counterclockwise by angle"""
 
 # Does not actually inherit from Canvas, but dynamically gets all methods of Canvas
@@ -269,8 +269,8 @@ class TurtleScreenBase:
     cv: Canvas
     canvwidth: int
     canvheight: int
-    xscale: float
-    yscale: float
+    xscale: FloatInt
+    yscale: FloatInt
     def __init__(self, cv: Canvas) -> None: ...
     def mainloop(self) -> None:
         """Start the event loop by calling Tkinter's mainloop function.
@@ -296,7 +296,12 @@ class TurtleScreenBase:
         """
 
     def numinput(
-        self, title: str, prompt: str, default: float | None = None, minval: float | None = None, maxval: float | None = None
+        self,
+        title: str,
+        prompt: str,
+        default: FloatInt | None = None,
+        minval: FloatInt | None = None,
+        maxval: FloatInt | None = None,
     ) -> float | None:
         """Pop up a dialog window for input of a number.
 
@@ -371,7 +376,7 @@ class TurtleScreen(TurtleScreenBase):
     """
 
     def __init__(
-        self, cv: Canvas, mode: Literal["standard", "logo", "world"] = "standard", colormode: float = 1.0, delay: int = 10
+        self, cv: Canvas, mode: Literal["standard", "logo", "world"] = "standard", colormode: FloatInt = 1.0, delay: int = 10
     ) -> None: ...
     def clear(self) -> None:
         """Delete all drawings and all turtles from the TurtleScreen.
@@ -417,7 +422,7 @@ class TurtleScreen(TurtleScreenBase):
     @overload
     def mode(self, mode: Literal["standard", "logo", "world"]) -> None: ...
 
-    def setworldcoordinates(self, llx: float, lly: float, urx: float, ury: float) -> None:
+    def setworldcoordinates(self, llx: FloatInt, lly: FloatInt, urx: FloatInt, ury: FloatInt) -> None:
         """Set up a user-defined coordinate system.
 
         llx and lly are the x and y coordinates of the lower left corner of
@@ -499,7 +504,7 @@ class TurtleScreen(TurtleScreenBase):
             >>> turtle.pencolor(240,160,80)
         """
     @overload
-    def colormode(self, cmode: float) -> None: ...
+    def colormode(self, cmode: FloatInt) -> None: ...
 
     def reset(self) -> None:
         """Reset all turtles on the screen to their initial state.
@@ -553,7 +558,7 @@ class TurtleScreen(TurtleScreenBase):
     @overload
     def bgcolor(self, color: _Color) -> None: ...
     @overload
-    def bgcolor(self, r: float, g: float, b: float) -> None: ...
+    def bgcolor(self, r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 
     @overload
     def tracer(self, n: None = None) -> int:
@@ -654,7 +659,7 @@ class TurtleScreen(TurtleScreenBase):
             ['arrow', 'blank', 'circle', ..., 'turtle']
         """
 
-    def onclick(self, fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+    def onclick(self, fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
         """Bind fun to mouse-click events on this screen.
 
         Aliases: onclick | onscreenclick
@@ -703,7 +708,7 @@ class TurtleScreen(TurtleScreenBase):
 
         """
 
-    def listen(self, xdummy: float | None = None, ydummy: float | None = None) -> None:
+    def listen(self, xdummy: FloatInt | None = None, ydummy: FloatInt | None = None) -> None:
         """Set focus on TurtleScreen (in order to collect key-events)
 
         No arguments.
@@ -841,7 +846,7 @@ class TNavigator:
         Will be overwritten by the child class.
         """
 
-    def degrees(self, fullcircle: float = 360.0) -> None:
+    def degrees(self, fullcircle: FloatInt = 360.0) -> None:
         """Set the angle measurement units to degrees.
 
         The number of degrees in a full circle is set to fullcircle, which
@@ -882,13 +887,13 @@ class TNavigator:
         """
 
     if sys.version_info >= (3, 12):
-        def teleport(self, x: float | None = None, y: float | None = None, *, fill_gap: bool = False) -> None:
+        def teleport(self, x: FloatInt | None = None, y: FloatInt | None = None, *, fill_gap: bool = False) -> None:
             """To be overwritten by the child class RawTurtle.
 
             Includes no TPen references.
             """
 
-    def forward(self, distance: float) -> None:
+    def forward(self, distance: FloatInt) -> None:
         """Move the turtle forward by the specified distance.
 
         Aliases: forward | fd
@@ -909,7 +914,7 @@ class TNavigator:
             (-50.00,0.00)
         """
 
-    def back(self, distance: float) -> None:
+    def back(self, distance: FloatInt) -> None:
         """Move the turtle backward by distance.
 
         Aliases: back | backward | bk
@@ -928,7 +933,7 @@ class TNavigator:
             (-30.00,0.00)
         """
 
-    def right(self, angle: float) -> None:
+    def right(self, angle: FloatInt) -> None:
         """Turn the turtle right by the specified angle.
 
         Aliases: right | rt
@@ -948,7 +953,7 @@ class TNavigator:
             337.0
         """
 
-    def left(self, angle: float) -> None:
+    def left(self, angle: FloatInt) -> None:
         """Turn the turtle left by the specified angle.
 
         Aliases: left | lt
@@ -1001,7 +1006,7 @@ class TNavigator:
         """
 
     @overload
-    def goto(self, x: tuple[float, float], y: None = None) -> None:
+    def goto(self, x: tuple[FloatInt, FloatInt], y: None = None) -> None:
         """Move the turtle to an absolute position.
 
         Aliases: goto | setpos | setposition
@@ -1029,7 +1034,7 @@ class TNavigator:
             (0.00,0.00)
         """
     @overload
-    def goto(self, x: float, y: float) -> None: ...
+    def goto(self, x: FloatInt, y: FloatInt) -> None: ...
 
     def home(self) -> None:
         """Move the turtle to the origin, coordinates (0,0).
@@ -1049,7 +1054,7 @@ class TNavigator:
             0.0
         """
 
-    def setx(self, x: float) -> None:
+    def setx(self, x: FloatInt) -> None:
         """Set the turtle's x coordinate to x.
 
         The y coordinate is unchanged.
@@ -1065,7 +1070,7 @@ class TNavigator:
             (10.00,240.00)
         """
 
-    def sety(self, y: float) -> None:
+    def sety(self, y: FloatInt) -> None:
         """Set the turtle's y coordinate to y.
 
         The x coordinate is unchanged.
@@ -1082,7 +1087,7 @@ class TNavigator:
         """
 
     @overload
-    def distance(self, x: TNavigator | tuple[float, float], y: None = None) -> float:
+    def distance(self, x: TNavigator | tuple[FloatInt, FloatInt], y: None = None) -> float:
         """Return the distance from the turtle to (x,y) in turtle step units.
 
         If y is None, x must be a pair of coordinates, a Vec2D, for example
@@ -1104,10 +1109,10 @@ class TNavigator:
             77.0
         """
     @overload
-    def distance(self, x: float, y: float) -> float: ...
+    def distance(self, x: FloatInt, y: FloatInt) -> float: ...
 
     @overload
-    def towards(self, x: TNavigator | tuple[float, float], y: None = None) -> float:
+    def towards(self, x: TNavigator | tuple[FloatInt, FloatInt], y: None = None) -> float:
         """Return the angle of the line from the turtle's position to (x,y).
 
         If y is None, x must be a pair of coordinates, a Vec2D, for example
@@ -1125,7 +1130,7 @@ class TNavigator:
             225.0
         """
     @overload
-    def towards(self, x: float, y: float) -> float: ...
+    def towards(self, x: FloatInt, y: FloatInt) -> float: ...
 
     def heading(self) -> float:
         """Return the turtle's current heading.
@@ -1139,7 +1144,7 @@ class TNavigator:
             67.0
         """
 
-    def setheading(self, to_angle: float) -> None:
+    def setheading(self, to_angle: FloatInt) -> None:
         """Set the turtle's heading to to_angle.
 
         Aliases: setheading | seth
@@ -1162,7 +1167,7 @@ class TNavigator:
             90.0
         """
 
-    def circle(self, radius: float, extent: float | None = None, steps: int | None = None) -> None:
+    def circle(self, radius: FloatInt, extent: FloatInt | None = None, steps: int | None = None) -> None:
         """Draw a circle with the given radius.
 
         The center is radius units left of the turtle; extent, an angle,
@@ -1359,7 +1364,7 @@ class TPen:
     @overload
     def pencolor(self, color: _Color) -> None: ...
     @overload
-    def pencolor(self, r: float, g: float, b: float) -> None: ...
+    def pencolor(self, r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 
     @overload
     def fillcolor(self) -> _AnyColor:
@@ -1397,7 +1402,7 @@ class TPen:
     @overload
     def fillcolor(self, color: _Color) -> None: ...
     @overload
-    def fillcolor(self, r: float, g: float, b: float) -> None: ...
+    def fillcolor(self, r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 
     @overload
     def color(self) -> tuple[_AnyColor, _AnyColor]:
@@ -1431,12 +1436,12 @@ class TPen:
     @overload
     def color(self, color: _Color) -> None: ...
     @overload
-    def color(self, r: float, g: float, b: float) -> None: ...
+    def color(self, r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
     @overload
     def color(self, color1: _Color, color2: _Color) -> None: ...
 
     if sys.version_info >= (3, 12):
-        def teleport(self, x: float | None = None, y: float | None = None, *, fill_gap: bool = False) -> None:
+        def teleport(self, x: FloatInt | None = None, y: FloatInt | None = None, *, fill_gap: bool = False) -> None:
             """To be overwritten by the child class RawTurtle.
 
             Includes no TNavigator references.
@@ -1529,9 +1534,9 @@ class TPen:
         pensize: int = ...,
         speed: int = ...,
         resizemode: Literal["auto", "user", "noresize"] = ...,
-        stretchfactor: tuple[float, float] = ...,
+        stretchfactor: tuple[FloatInt, FloatInt] = ...,
         outline: int = ...,
-        tilt: float = ...,
+        tilt: FloatInt = ...,
     ) -> None: ...
 
     width = pensize
@@ -1681,7 +1686,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
         """
     @overload
     def shapesize(
-        self, stretch_wid: float | None = None, stretch_len: float | None = None, outline: float | None = None
+        self, stretch_wid: FloatInt | None = None, stretch_len: FloatInt | None = None, outline: FloatInt | None = None
     ) -> None: ...
 
     @overload
@@ -1705,7 +1710,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
         >>> 0.5
         """
     @overload
-    def shearfactor(self, shear: float) -> None: ...
+    def shearfactor(self, shear: FloatInt) -> None: ...
 
     # Unsafely overlaps when no arguments are provided
     @overload
@@ -1731,7 +1736,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
         """
     @overload
     def shapetransform(
-        self, t11: float | None = None, t12: float | None = None, t21: float | None = None, t22: float | None = None
+        self, t11: FloatInt | None = None, t12: FloatInt | None = None, t21: FloatInt | None = None, t22: FloatInt | None = None
     ) -> None: ...
 
     def get_shapepoly(self) -> _PolygonCoords | None:
@@ -1749,7 +1754,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
 
     if sys.version_info < (3, 13):
         @deprecated("Deprecated since Python 3.1; removed in Python 3.13. Use `tiltangle()` instead.")
-        def settiltangle(self, angle: float) -> None:
+        def settiltangle(self, angle: FloatInt) -> None:
             """Rotate the turtleshape to point in the specified direction
 
             Argument: angle -- number
@@ -1801,9 +1806,9 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
         >>> turtle.fd(50)
         """
     @overload
-    def tiltangle(self, angle: float) -> None: ...
+    def tiltangle(self, angle: FloatInt) -> None: ...
 
-    def tilt(self, angle: float) -> None:
+    def tilt(self, angle: FloatInt) -> None:
         """Rotate the turtleshape by angle.
 
         Argument:
@@ -1940,7 +1945,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
     @overload
     def dot(self, size: int | None, color: _Color, /) -> None: ...
     @overload
-    def dot(self, size: int | None, r: float, g: float, b: float, /) -> None: ...
+    def dot(self, size: int | None, r: FloatInt, g: FloatInt, b: FloatInt, /) -> None: ...
 
     def write(
         self, arg: object, move: bool = False, align: str = "left", font: tuple[str, int, str] = ("Arial", 8, "normal")
@@ -2038,7 +2043,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
         """
 
     getpen = getturtle
-    def onclick(self, fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+    def onclick(self, fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
         """Bind fun to mouse-click events on this turtle.
 
         fun is called with the coordinates of the clicked point on the
@@ -2060,7 +2065,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
             >>> onclick(None)  # event-binding will be removed
         """
 
-    def onrelease(self, fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+    def onrelease(self, fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
         """Bind fun to mouse-button-release event on this turtle on canvas.
 
         Arguments:
@@ -2083,7 +2088,7 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
         transparent.
         """
 
-    def ondrag(self, fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+    def ondrag(self, fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
         """Bind fun to mouse-move event on this turtle on canvas.
 
         Arguments:
@@ -2124,13 +2129,9 @@ class RawTurtle(TPen, TNavigator):  # type: ignore[misc]  # Conflicting methods 
 
 class _Screen(TurtleScreen):
     def __init__(self) -> None: ...
-    # Note int and float are interpreted differently, hence the Union instead of just float
+    # Note int and float are interpreted differently
     def setup(
-        self,
-        width: int | float = 0.5,  # noqa: Y041
-        height: int | float = 0.75,  # noqa: Y041
-        startx: int | None = None,
-        starty: int | None = None,
+        self, width: int | float = 0.5, height: int | float = 0.75, startx: int | None = None, starty: int | None = None
     ) -> None:
         """Set the size and position of the main window.
 
@@ -2244,7 +2245,7 @@ def textinput(title: str, prompt: str) -> str | None:
     """
 
 def numinput(
-    title: str, prompt: str, default: float | None = None, minval: float | None = None, maxval: float | None = None
+    title: str, prompt: str, default: FloatInt | None = None, minval: FloatInt | None = None, maxval: FloatInt | None = None
 ) -> float | None:
     """Pop up a dialog window for input of a number.
 
@@ -2309,7 +2310,7 @@ def mode(mode: None = None) -> str:
 @overload
 def mode(mode: Literal["standard", "logo", "world"]) -> None: ...
 
-def setworldcoordinates(llx: float, lly: float, urx: float, ury: float) -> None:
+def setworldcoordinates(llx: FloatInt, lly: FloatInt, urx: FloatInt, ury: FloatInt) -> None:
     """Set up a user-defined coordinate system.
 
     llx and lly are the x and y coordinates of the lower left corner of
@@ -2391,7 +2392,7 @@ def colormode(cmode: None = None) -> float:
         >>> turtle.pencolor(240,160,80)
     """
 @overload
-def colormode(cmode: float) -> None: ...
+def colormode(cmode: FloatInt) -> None: ...
 
 def reset() -> None:
     """Delete the turtle's drawings and re-center the
@@ -2454,7 +2455,7 @@ def bgcolor() -> _AnyColor:
 @overload
 def bgcolor(color: _Color) -> None: ...
 @overload
-def bgcolor(r: float, g: float, b: float) -> None: ...
+def bgcolor(r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 
 @overload
 def tracer(n: None = None) -> int:
@@ -2555,7 +2556,7 @@ def getshapes() -> list[str]:
         ['arrow', 'blank', 'circle', ..., 'turtle']
     """
 
-def onclick(fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+def onclick(fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
     """Bind fun to mouse-click events on this
 
     fun is called with the coordinates of the clicked point on the
@@ -2601,7 +2602,7 @@ def onkey(fun: Callable[[], object], key: str) -> None:
 
     """
 
-def listen(xdummy: float | None = None, ydummy: float | None = None) -> None:
+def listen(xdummy: FloatInt | None = None, ydummy: FloatInt | None = None) -> None:
     """Set focus on TurtleScreen (in order to collect key-events)
 
     No arguments.
@@ -2724,7 +2725,7 @@ onkeyrelease = onkey
 
 # Functions copied from _Screen:
 
-def setup(width: float = 0.5, height: float = 0.75, startx: int | None = None, starty: int | None = None) -> None:
+def setup(width: FloatInt = 0.5, height: FloatInt = 0.75, startx: int | None = None, starty: int | None = None) -> None:
     """Set the size and position of the main window.
 
     Arguments:
@@ -2794,7 +2795,7 @@ def Screen() -> _Screen:
 
 # Functions copied from TNavigator:
 
-def degrees(fullcircle: float = 360.0) -> None:
+def degrees(fullcircle: FloatInt = 360.0) -> None:
     """Set the angle measurement units to degrees.
 
     The number of degrees in a full circle is set to fullcircle, which
@@ -2834,7 +2835,7 @@ def radians() -> None:
         1.5707963267948966
     """
 
-def forward(distance: float) -> None:
+def forward(distance: FloatInt) -> None:
     """Move the turtle forward by the specified distance.
 
     Aliases: forward | fd
@@ -2855,7 +2856,7 @@ def forward(distance: float) -> None:
         (-50.00,0.00)
     """
 
-def back(distance: float) -> None:
+def back(distance: FloatInt) -> None:
     """Move the turtle backward by distance.
 
     Aliases: back | backward | bk
@@ -2874,7 +2875,7 @@ def back(distance: float) -> None:
         (-30.00,0.00)
     """
 
-def right(angle: float) -> None:
+def right(angle: FloatInt) -> None:
     """Turn the turtle right by the specified angle.
 
     Aliases: right | rt
@@ -2894,7 +2895,7 @@ def right(angle: float) -> None:
         337.0
     """
 
-def left(angle: float) -> None:
+def left(angle: FloatInt) -> None:
     """Turn the turtle left by the specified angle.
 
     Aliases: left | lt
@@ -2947,7 +2948,7 @@ def ycor() -> float:
     """
 
 @overload
-def goto(x: tuple[float, float], y: None = None) -> None:
+def goto(x: tuple[FloatInt, FloatInt], y: None = None) -> None:
     """Move the turtle to an absolute position.
 
     Aliases: goto | setpos | setposition
@@ -2975,7 +2976,7 @@ def goto(x: tuple[float, float], y: None = None) -> None:
         (0.00,0.00)
     """
 @overload
-def goto(x: float, y: float) -> None: ...
+def goto(x: FloatInt, y: FloatInt) -> None: ...
 
 def home() -> None:
     """Move the turtle to the origin, coordinates (0,0).
@@ -2995,7 +2996,7 @@ def home() -> None:
         0.0
     """
 
-def setx(x: float) -> None:
+def setx(x: FloatInt) -> None:
     """Set the turtle's x coordinate to x.
 
     The y coordinate is unchanged.
@@ -3011,7 +3012,7 @@ def setx(x: float) -> None:
         (10.00,240.00)
     """
 
-def sety(y: float) -> None:
+def sety(y: FloatInt) -> None:
     """Set the turtle's y coordinate to y.
 
     The x coordinate is unchanged.
@@ -3028,7 +3029,7 @@ def sety(y: float) -> None:
     """
 
 @overload
-def distance(x: TNavigator | tuple[float, float], y: None = None) -> float:
+def distance(x: TNavigator | tuple[FloatInt, FloatInt], y: None = None) -> float:
     """Return the distance from the turtle to (x,y) in turtle step units.
 
     If y is None, x must be a pair of coordinates, a Vec2D, for example
@@ -3050,10 +3051,10 @@ def distance(x: TNavigator | tuple[float, float], y: None = None) -> float:
         77.0
     """
 @overload
-def distance(x: float, y: float) -> float: ...
+def distance(x: FloatInt, y: FloatInt) -> float: ...
 
 @overload
-def towards(x: TNavigator | tuple[float, float], y: None = None) -> float:
+def towards(x: TNavigator | tuple[FloatInt, FloatInt], y: None = None) -> float:
     """Return the angle of the line from the turtle's position to (x,y).
 
     If y is None, x must be a pair of coordinates, a Vec2D, for example
@@ -3071,7 +3072,7 @@ def towards(x: TNavigator | tuple[float, float], y: None = None) -> float:
         225.0
     """
 @overload
-def towards(x: float, y: float) -> float: ...
+def towards(x: FloatInt, y: FloatInt) -> float: ...
 
 def heading() -> float:
     """Return the turtle's current heading.
@@ -3085,7 +3086,7 @@ def heading() -> float:
         67.0
     """
 
-def setheading(to_angle: float) -> None:
+def setheading(to_angle: FloatInt) -> None:
     """Set the turtle's heading to to_angle.
 
     Aliases: setheading | seth
@@ -3108,7 +3109,7 @@ def setheading(to_angle: float) -> None:
         90.0
     """
 
-def circle(radius: float, extent: float | None = None, steps: int | None = None) -> None:
+def circle(radius: FloatInt, extent: FloatInt | None = None, steps: int | None = None) -> None:
     """Draw a circle with the given radius.
 
     The center is radius units left of the turtle; extent, an angle,
@@ -3295,7 +3296,7 @@ def pencolor() -> _AnyColor:
 @overload
 def pencolor(color: _Color) -> None: ...
 @overload
-def pencolor(r: float, g: float, b: float) -> None: ...
+def pencolor(r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 
 @overload
 def fillcolor() -> _AnyColor:
@@ -3333,7 +3334,7 @@ def fillcolor() -> _AnyColor:
 @overload
 def fillcolor(color: _Color) -> None: ...
 @overload
-def fillcolor(r: float, g: float, b: float) -> None: ...
+def fillcolor(r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 
 @overload
 def color() -> tuple[_AnyColor, _AnyColor]:
@@ -3367,7 +3368,7 @@ def color() -> tuple[_AnyColor, _AnyColor]:
 @overload
 def color(color: _Color) -> None: ...
 @overload
-def color(r: float, g: float, b: float) -> None: ...
+def color(r: FloatInt, g: FloatInt, b: FloatInt) -> None: ...
 @overload
 def color(color1: _Color, color2: _Color) -> None: ...
 
@@ -3457,9 +3458,9 @@ def pen(
     pensize: int = ...,
     speed: int = ...,
     resizemode: Literal["auto", "user", "noresize"] = ...,
-    stretchfactor: tuple[float, float] = ...,
+    stretchfactor: tuple[FloatInt, FloatInt] = ...,
     outline: int = ...,
-    tilt: float = ...,
+    tilt: FloatInt = ...,
 ) -> None: ...
 
 width = pensize
@@ -3518,7 +3519,7 @@ def shape(name: None = None) -> str:
 def shape(name: str) -> None: ...
 
 if sys.version_info >= (3, 12):
-    def teleport(x: float | None = None, y: float | None = None, *, fill_gap: bool = False) -> None:
+    def teleport(x: FloatInt | None = None, y: FloatInt | None = None, *, fill_gap: bool = False) -> None:
         """Teleport, or instantly move, the turtle to an absolute position.
 
         Unlike goto(), no line is drawn. If x or y is not given, that
@@ -3588,7 +3589,9 @@ def shapesize() -> tuple[float, float, float]:
         (5, 5, 8)
     """
 @overload
-def shapesize(stretch_wid: float | None = None, stretch_len: float | None = None, outline: float | None = None) -> None: ...
+def shapesize(
+    stretch_wid: FloatInt | None = None, stretch_len: FloatInt | None = None, outline: FloatInt | None = None
+) -> None: ...
 
 @overload
 def shearfactor(shear: None = None) -> float:
@@ -3611,7 +3614,7 @@ def shearfactor(shear: None = None) -> float:
     >>> 0.5
     """
 @overload
-def shearfactor(shear: float) -> None: ...
+def shearfactor(shear: FloatInt) -> None: ...
 
 # Unsafely overlaps when no arguments are provided
 @overload
@@ -3637,7 +3640,7 @@ def shapetransform() -> tuple[float, float, float, float]:
     """
 @overload
 def shapetransform(
-    t11: float | None = None, t12: float | None = None, t21: float | None = None, t22: float | None = None
+    t11: FloatInt | None = None, t12: FloatInt | None = None, t21: FloatInt | None = None, t22: FloatInt | None = None
 ) -> None: ...
 
 def get_shapepoly() -> _PolygonCoords | None:
@@ -3655,7 +3658,7 @@ def get_shapepoly() -> _PolygonCoords | None:
 
 if sys.version_info < (3, 13):
     @deprecated("Deprecated since Python 3.1; removed in Python 3.13. Use `tiltangle()` instead.")
-    def settiltangle(angle: float) -> None:
+    def settiltangle(angle: FloatInt) -> None:
         """Rotate the turtleshape to point in the specified direction
 
         Argument: angle -- number
@@ -3707,9 +3710,9 @@ def tiltangle(angle: None = None) -> float:
     >>> fd(50)
     """
 @overload
-def tiltangle(angle: float) -> None: ...
+def tiltangle(angle: FloatInt) -> None: ...
 
-def tilt(angle: float) -> None:
+def tilt(angle: FloatInt) -> None:
     """Rotate the turtleshape by angle.
 
     Argument:
@@ -3846,7 +3849,7 @@ def dot(size: int | _Color | None = None) -> None:
 @overload
 def dot(size: int | None, color: _Color, /) -> None: ...
 @overload
-def dot(size: int | None, r: float, g: float, b: float, /) -> None: ...
+def dot(size: int | None, r: FloatInt, g: FloatInt, b: FloatInt, /) -> None: ...
 
 def write(arg: object, move: bool = False, align: str = "left", font: tuple[str, int, str] = ("Arial", 8, "normal")) -> None:
     """Write text at the current turtle position.
@@ -3943,7 +3946,7 @@ def getturtle() -> Turtle:
 
 getpen = getturtle
 
-def onrelease(fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+def onrelease(fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
     """Bind fun to mouse-button-release event on this turtle on canvas.
 
     Arguments:
@@ -3966,7 +3969,7 @@ def onrelease(fun: Callable[[float, float], object], btn: int = 1, add: bool | N
     transparent.
     """
 
-def ondrag(fun: Callable[[float, float], object], btn: int = 1, add: bool | None = None) -> None:
+def ondrag(fun: Callable[[FloatInt, FloatInt], object], btn: int = 1, add: bool | None = None) -> None:
     """Bind fun to mouse-move event on this turtle on canvas.
 
     Arguments:

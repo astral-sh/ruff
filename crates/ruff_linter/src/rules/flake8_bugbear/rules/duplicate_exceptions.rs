@@ -142,6 +142,8 @@ fn duplicate_handler_exceptions<'a>(
                 seen.entry(name).or_insert(type_);
                 unique_elts.push(type_);
             }
+        } else {
+            unique_elts.push(type_);
         }
     }
 
@@ -193,62 +195,44 @@ fn duplicate_handler_exceptions<'a>(
 /// B025
 pub(crate) fn duplicate_exceptions(checker: &Checker, handlers: &[ExceptHandler]) {
     let mut seen: FxHashSet<UnqualifiedName> = FxHashSet::default();
-    let mut duplicates: FxHashMap<UnqualifiedName, Vec<&Expr>> = FxHashMap::default();
+    let check_duplicates_across_handlers =
+        checker.is_rule_enabled(Rule::DuplicateTryBlockException);
     for handler in handlers {
-        let ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler {
-            type_: Some(type_),
-            ..
-        }) = handler
-        else {
+        let Some(type_) = &handler.type_ else {
             continue;
+        };
+        let mut check_duplicate = |name, expr: &Expr| {
+            if !check_duplicates_across_handlers {
+                return;
+            }
+            if seen.contains(&name) {
+                checker.report_diagnostic(
+                    DuplicateTryBlockException {
+                        name: name.segments().join("."),
+                        is_star: handler.is_star,
+                    },
+                    expr.range(),
+                );
+            } else {
+                seen.insert(name);
+            }
         };
         match type_.as_ref() {
             Expr::Attribute(_) | Expr::Name(_) => {
                 if let Some(name) = UnqualifiedName::from_expr(type_) {
-                    if seen.contains(&name) {
-                        duplicates.entry(name).or_default().push(type_);
-                    } else {
-                        seen.insert(name);
-                    }
+                    check_duplicate(name, type_);
                 }
             }
             Expr::Tuple(ast::ExprTuple { elts, .. }) => {
                 #[expect(
                     clippy::iter_over_hash_type,
-                    reason = "each distinct exception name updates independent set and map entries"
+                    reason = "each distinct exception name is checked independently"
                 )]
                 for (name, expr) in duplicate_handler_exceptions(checker, type_, elts) {
-                    if seen.contains(&name) {
-                        duplicates.entry(name).or_default().push(expr);
-                    } else {
-                        seen.insert(name);
-                    }
+                    check_duplicate(name, expr);
                 }
             }
             _ => {}
-        }
-    }
-
-    if checker.is_rule_enabled(Rule::DuplicateTryBlockException) {
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "iteration order does not affect the diagnostics produced"
-        )]
-        for (name, exprs) in duplicates {
-            for expr in exprs {
-                let is_star = checker
-                    .semantic()
-                    .current_statement()
-                    .as_try_stmt()
-                    .is_some_and(|try_stmt| try_stmt.is_star);
-                checker.report_diagnostic(
-                    DuplicateTryBlockException {
-                        name: name.segments().join("."),
-                        is_star,
-                    },
-                    expr.range(),
-                );
-            }
         }
     }
 }

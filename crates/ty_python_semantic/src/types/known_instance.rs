@@ -1,12 +1,12 @@
-use crate::ProgramEnvironment;
+use crate::{Program, ProgramEnvironment};
 use ruff_python_ast::name::Name;
 
 use crate::{
-    Db, DisplaySettings,
+    Db,
     types::{
-        ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance, CallableType,
-        ClassType, GenericContext, KnownClass, PromotionKind, PromotionMode, StringLiteralType,
-        Type, TypeAliasType, TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
+        ApplyTypeMappingVisitor, BoundTypeVarInstance, CallableType, ClassType, GenericContext,
+        KnownClass, PromotionKind, PromotionMode, StringLiteralType, Type, TypeAliasType,
+        TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
         callable::{CallableTypeKind, CallableTypes},
         class::NamedTupleSpec,
         constraints::{OwnedConstraintSet, TypeVarSolution},
@@ -16,7 +16,7 @@ use crate::{
         newtype::NewType,
         typevar::TypeVarInstance,
         union_type_instance::{UnionTypeInstance, walk_union_type_instance},
-        variance::VarianceInferable,
+        variance::{VarianceContext, VarianceInferable},
         visitor,
     },
 };
@@ -234,7 +234,7 @@ pub enum KnownInstanceType<'db> {
     /// unsubscripted `Generic`.
     SubscriptedGeneric(Option<GenericContext<'db>>),
 
-    /// A single instance of `typing.TypeVar`
+    /// A runtime `TypeVar`, `TypeVarTuple`, or `ParamSpec` object.
     TypeVar(TypeVarInstance<'db>),
 
     /// A single instance of `typing.TypeAliasType` (PEP 695 type alias)
@@ -376,18 +376,13 @@ pub(super) fn walk_known_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Size
 }
 
 impl<'db> VarianceInferable<'db> for KnownInstanceType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            KnownInstanceType::TypeAliasType(type_alias) => {
-                type_alias.raw_value_type(db).variance_of(db, env, typevar)
-            }
+            KnownInstanceType::TypeAliasType(type_alias) => type_alias
+                .raw_value_type(context.db)
+                .build_variance_term(context),
             KnownInstanceType::MethodWrapper(wrapper) => {
-                wrapper.wrapped(db).variance_of(db, env, typevar)
+                wrapper.wrapped(context.db).build_variance_term(context)
             }
             _ => VarianceTerm::BIVARIANT,
         }
@@ -457,10 +452,10 @@ impl<'db> KnownInstanceType<'db> {
                 .recursive_type_normalized_impl(db, env, div, true)
                 .map(Self::NamedTupleSpec),
             Self::FunctoolsPartial(partial) => partial
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env.program(db), div, nested)
                 .map(Self::FunctoolsPartial),
             Self::FunctoolsPartialCall(partial) => partial
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env.program(db), div, nested)
                 .map(Self::FunctoolsPartialCall),
             Self::MethodWrapper(wrapper) => wrapper
                 .recursive_type_normalized_impl(db, env, div, nested)
@@ -576,15 +571,6 @@ impl<'db> KnownInstanceType<'db> {
         self.class(db).is_subclass_of(db, env, class)
     }
 
-    /// Return the repr of the symbol at runtime
-    pub(super) fn repr<'env>(
-        self,
-        db: &'db dyn Db,
-        env: &'env ProgramEnvironment<'db>,
-    ) -> impl std::fmt::Display + 'env {
-        self.display_with(db, env, DisplaySettings::default())
-    }
-
     pub(super) fn apply_type_mapping_impl(
         self,
         db: &'db dyn Db,
@@ -593,6 +579,19 @@ impl<'db> KnownInstanceType<'db> {
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
         match self {
+            KnownInstanceType::TypeVar(_)
+                if matches!(
+                    type_mapping,
+                    TypeMapping::Promote(
+                        PromotionMode::On,
+                        PromotionKind::Regular {
+                            promote_typevars: true
+                        }
+                    )
+                ) =>
+            {
+                self.instance_fallback(db, visitor.env)
+            }
             KnownInstanceType::TypeVar(typevar) => match type_mapping {
                 TypeMapping::BindLegacyTypevars(binding_context) => {
                     Type::TypeVar(BoundTypeVarInstance::new(
@@ -614,7 +613,8 @@ impl<'db> KnownInstanceType<'db> {
                 | TypeMapping::EagerExpansion
                 | TypeMapping::GeneralizeLocalTypes(_)
                 | TypeMapping::RescopeReturnCallables(_)
-                | TypeMapping::ApplyRecursiveSubstitution(_) => Type::KnownInstance(self),
+                | TypeMapping::ApplyRecursiveSubstitution(_)
+                | TypeMapping::WidenRecursiveInference(_) => Type::KnownInstance(self),
             },
             KnownInstanceType::UnionType(instance) => {
                 Type::KnownInstance(KnownInstanceType::UnionType(
@@ -647,7 +647,7 @@ impl<'db> KnownInstanceType<'db> {
                 ))
             }
             KnownInstanceType::Range { .. } => match type_mapping {
-                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular) => {
+                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. }) => {
                     self.instance_fallback(db, visitor.env)
                 }
                 _ => Type::KnownInstance(self),
@@ -672,6 +672,13 @@ impl<'db> KnownInstanceType<'db> {
                 )))
             }
 
+            KnownInstanceType::TypeAliasType(alias)
+                if matches!(type_mapping, TypeMapping::WidenRecursiveInference(_)) =>
+            {
+                Type::KnownInstance(KnownInstanceType::TypeAliasType(
+                    alias.map_stored_specialization(db, type_mapping, visitor),
+                ))
+            }
             KnownInstanceType::SubscriptedProtocol(_)
             | KnownInstanceType::SubscriptedGeneric(_)
             | KnownInstanceType::TypeAliasType(_)
@@ -720,10 +727,26 @@ pub struct DeprecatedInstance<'db> {
     pub(crate) message: Option<StringLiteralType<'db>>,
 }
 
+/// The kind of field object returned by a dataclass field specifier.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub enum FieldInstanceKind {
+    Other,
+    Attrs,
+}
+
+impl FieldInstanceKind {
+    pub(super) fn is_attrs(self) -> bool {
+        matches!(self, Self::Attrs)
+    }
+}
+
 /// Contains information about instances of `dataclasses.Field`, typically created using
 /// `dataclasses.field()`.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct FieldInstance<'db> {
+    #[returns(copy)]
+    pub(crate) kind: FieldInstanceKind,
+
     /// The type of the default value for this field. This is derived from the `default` or
     /// `default_factory` arguments to `dataclasses.field()`.
     #[returns(copy)]
@@ -760,6 +783,29 @@ pub struct FieldInstance<'db> {
 impl get_size2::GetSize for FieldInstance<'_> {}
 
 impl<'db> FieldInstance<'db> {
+    pub(super) fn with_default_type(self, db: &'db dyn Db, default_type: Type<'db>) -> Self {
+        self.with_default_and_converter(db, Some(default_type), self.converter(db))
+    }
+
+    fn with_default_and_converter(
+        self,
+        db: &'db dyn Db,
+        default_type: Option<Type<'db>>,
+        converter: Option<(Type<'db>, Type<'db>)>,
+    ) -> Self {
+        Self::new(
+            db,
+            self.kind(db),
+            default_type,
+            self.init(db),
+            self.kw_only(db),
+            self.alias(db),
+            converter,
+            self.strict(db),
+            self.frozen(db),
+        )
+    }
+
     fn apply_type_mapping_impl(
         self,
         db: &'db dyn Db,
@@ -777,16 +823,7 @@ impl<'db> FieldInstance<'db> {
                 output_ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor),
             )
         });
-        Self::new(
-            db,
-            default_type,
-            self.init(db),
-            self.kw_only(db),
-            self.alias(db),
-            converter,
-            self.strict(db),
-            self.frozen(db),
-        )
+        self.with_default_and_converter(db, default_type, converter)
     }
 
     fn recursive_type_normalized_impl(
@@ -822,28 +859,23 @@ impl<'db> FieldInstance<'db> {
             )),
             None => None,
         };
-        Some(FieldInstance::new(
-            db,
-            default_type,
-            self.init(db),
-            self.kw_only(db),
-            self.alias(db),
-            converter,
-            self.strict(db),
-            self.frozen(db),
-        ))
+        Some(self.with_default_and_converter(db, default_type, converter))
     }
 }
 
+#[salsa::tracked]
 impl<'db> FunctoolsPartialInstance<'db> {
-    /// Normalizes both the wrapped callable and the exposed reduced callable recursively.
+    /// Normalizes the wrapped and reduced callables. Union alternatives can share inner
+    /// partials, so reuse their normalization when walking the chain.
+    #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
     fn recursive_type_normalized_impl(
         self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
+        program: Program<'db>,
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
+        let env = &ProgramEnvironment::from_program(program);
         // Repeated `f = partial(f)` assignments add a new layer to the wrapped callable.
         // Treat it as nested so that cycle recovery can collapse these layers while
         // preserving the reduced signature of the outer partial.

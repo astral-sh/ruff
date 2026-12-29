@@ -1,5 +1,4 @@
 use crate::ProgramEnvironment;
-use char_str::CharStr;
 use ruff_db::parsed::{parsed_module, parsed_string_annotation};
 use ruff_db::source::source_text;
 use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, ExprCall, ExprDict, Keyword, name::Name};
@@ -7,26 +6,32 @@ use rustc_hash::FxHashSet;
 use ty_module_resolver::{KnownModule, file_to_module};
 use ty_python_core::{
     definition::{Definition, DefinitionKind},
-    place_table, use_def_map,
+    place_table,
+    scope::ScopeId,
+    semantic_index, use_def_map,
 };
 
 use crate::Db;
 use crate::diagnostic::format_enumeration;
 use crate::place::{DefinedPlace, Definedness, Place, Provenance, known_module_symbol};
-use crate::reachability::DeclarationsIteratorExtension;
+use crate::reachability::ReachabilityConstraintsExtension;
 use crate::types::call::Bindings;
 use crate::types::class::{CodeGeneratorKind, FieldKind};
 use crate::types::context::InferContext;
 use crate::types::definition_resolution::{ImportAliasResolution, definitions_for_name};
 use crate::types::diagnostic::PYDANTIC_DISCARDED_EXTRA_ARGUMENT;
-use crate::types::infer::{function_known_decorators, infer_definition_types};
+use crate::types::infer::{
+    function_known_decorators, infer_complete_scope_types, infer_definition_types,
+};
 use crate::types::known_instance::FieldInstance;
 use crate::types::member::class_member;
 use crate::types::special_form::SpecialFormType;
+use crate::types::type_alias::PEP695TypeAliasType;
 use crate::types::{
     ClassBase, ClassType, DataclassTransformerParams, FunctionType, KnownClass, KnownFunction,
-    KnownInstanceType, KnownUnion, Parameter, Specialization, StaticClassLiteral, Type, UnionType,
-    definition_expression_type, definition_expression_type_in_scope,
+    KnownInstanceType, KnownUnion, MemberLookupPolicy, Parameter, Parameters, Signature,
+    Specialization, StaticClassLiteral, Type, TypeAliasType, UnionType, definition_expression_type,
+    definition_expression_type_in_scope,
 };
 
 /// Pydantic treats underscore-prefixed annotations as private instance attributes.
@@ -45,6 +50,7 @@ pub(crate) struct ModelMetadata<'db> {
 
 impl get_size2::GetSize for ModelMetadata<'_> {}
 
+#[salsa::tracked]
 impl<'db> ModelMetadata<'db> {
     pub(in crate::types) fn from_class(
         db: &'db dyn Db,
@@ -76,8 +82,53 @@ impl<'db> ModelMetadata<'db> {
         validate_by_name.enabled_or(false)
     }
 
-    fn is_frozen(self, db: &'db dyn Db) -> bool {
+    pub(in crate::types) fn field_is_strict(self, db: &'db dyn Db, field: ConfigBoolean) -> bool {
+        field.or(self.config(db).strict).is_enabled()
+    }
+
+    pub(in crate::types) fn is_frozen(self, db: &'db dyn Db) -> bool {
         self.config(db).frozen.is_enabled()
+    }
+
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+    pub(in crate::types) fn generated_hash(
+        self,
+        db: &'db dyn Db,
+        class: StaticClassLiteral<'db>,
+        specialization: Option<Specialization<'db>>,
+    ) -> Option<Type<'db>> {
+        if !self.is_frozen(db) {
+            return None;
+        }
+        let env = &ProgramEnvironment::from_scope(class.body_scope(db));
+        let inherited = class
+            .class_member_from_mro(
+                db,
+                env,
+                "__hash__",
+                MemberLookupPolicy::default(),
+                class.iter_mro(db, specialization).skip(1),
+            )
+            .place
+            .ignore_possibly_undefined()?;
+        let generated = Type::function_like_callable(
+            db,
+            Signature::new(
+                Parameters::standard([Parameter::positional_or_keyword(Name::new_static("self"))
+                    .with_annotated_type(KnownClass::PydanticBaseModel.to_instance(db, env))]),
+                KnownClass::Int.to_instance(db, env),
+            ),
+        );
+        // Pydantic replaces a disabled, default, or previously generated hash. It leaves
+        // a user-defined hash alone, even if the subclass disables it by defining __eq__.
+        (inherited.is_none(db)
+            || inherited == generated
+            || Some(inherited)
+                == Type::object()
+                    .class_member(db, env, "__hash__")
+                    .place
+                    .ignore_possibly_undefined())
+        .then_some(generated)
     }
 }
 
@@ -147,13 +198,26 @@ impl<'db> FieldMetadata<'db> {
         specialization: Option<Specialization<'db>>,
     ) {
         let module = parsed_module(db, definition.python_file(db)).load(db);
-        let DefinitionKind::AnnotatedAssignment(assignment) = definition.kind(db) else {
-            return;
+        let kind = definition.kind(db);
+        let mut annotation = match &kind {
+            DefinitionKind::AnnotatedAssignment(assignment) => assignment.annotation(&module),
+            DefinitionKind::TypeAlias(alias) => &alias.node(&module).value,
+            _ => return,
         };
-        let mut annotation = assignment.annotation(&module);
+        // Capture the scope before unwrapping quotes. A `type` alias evaluates its value
+        // in its own scope, which also applies to names inside a quoted annotation.
+        let file = definition.program_file(db);
+        let scope = semantic_index(db, file)
+            .expression_scope_id(annotation)
+            .to_scope_id(db, file);
         let mut parsed;
         while let Expr::StringLiteral(string) = annotation {
-            if !infer_definition_types(db, definition).is_string_annotation(annotation) {
+            let is_string_annotation = if scope == definition.scope(db) {
+                infer_definition_types(db, definition).is_string_annotation(annotation)
+            } else {
+                infer_complete_scope_types(db, scope).is_string_annotation(annotation)
+            };
+            if !is_string_annotation {
                 return;
             }
             let Some(literal) = string.as_single_part_string() else {
@@ -167,7 +231,11 @@ impl<'db> FieldMetadata<'db> {
             annotation = parsed.expr();
         }
 
-        if self.collect_from_annotated(db, definition, annotation, specialization) {
+        let origin = ScopedDefinition {
+            id: definition,
+            scope,
+        };
+        if self.collect_from_annotated(db, origin, annotation, specialization) {
             return;
         }
 
@@ -188,7 +256,7 @@ impl<'db> FieldMetadata<'db> {
         // from there.
         let Some(alias_definition) = definitions_for_name(
             db,
-            definition.scope(db),
+            scope,
             name.id.as_str(),
             ImportAliasResolution::ResolveAliases,
         )
@@ -210,14 +278,18 @@ impl<'db> FieldMetadata<'db> {
             _ => return,
         };
 
-        self.collect_from_annotated(db, alias_definition, value, specialization);
+        let origin = ScopedDefinition {
+            id: alias_definition,
+            scope: alias_definition.scope(db),
+        };
+        self.collect_from_annotated(db, origin, value, specialization);
     }
 
     /// Collect Pydantic field metadata from the `Annotated` part of a field's annotation.
     fn collect_from_annotated(
         &mut self,
         db: &'db dyn Db,
-        definition: Definition<'db>,
+        definition: ScopedDefinition<'db>,
         annotation: &Expr,
         specialization: Option<Specialization<'db>>,
     ) -> bool {
@@ -299,7 +371,7 @@ impl<'db> FieldMetadata<'db> {
     fn merge_field_call(
         &mut self,
         db: &'db dyn Db,
-        definition: Definition<'db>,
+        definition: ScopedDefinition<'db>,
         call: &ExprCall,
         call_type: Type<'db>,
         specialization: Option<Specialization<'db>>,
@@ -316,7 +388,7 @@ impl<'db> FieldMetadata<'db> {
 
         if let Some(init) = call.arguments.find_keyword("init") {
             let init = field_expression_type(db, definition, &init.value);
-            let env = ProgramEnvironment::from_definition(definition);
+            let env = ProgramEnvironment::from_scope(definition.scope);
             self.init &= !init.bool(db, &env).is_always_false();
         }
 
@@ -348,20 +420,35 @@ impl<'db> FieldMetadata<'db> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ScopedDefinition<'db> {
+    id: Definition<'db>,
+    scope: ScopeId<'db>,
+}
+
 /// Look up an `Annotated` argument in the scope of the field or type alias that defines it.
 /// Expressions parsed from a quoted annotation have no scope in the semantic index.
 fn field_expression_type<'db>(
     db: &'db dyn Db,
-    definition: Definition<'db>,
+    definition: ScopedDefinition<'db>,
     expression: &Expr,
 ) -> Type<'db> {
-    definition_expression_type_in_scope(db, definition, expression, definition.scope(db))
+    definition_expression_type_in_scope(db, definition.id, expression, definition.scope)
+}
+
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+fn type_alias_strictness<'db>(db: &'db dyn Db, alias: PEP695TypeAliasType<'db>) -> ConfigBoolean {
+    let definition = TypeAliasType::PEP695(alias).definition(db);
+    let mut metadata = FieldMetadata::default();
+    metadata.collect_from_annotation(db, definition, None);
+    metadata.strict
 }
 
 /// Resolve a Pydantic field's metadata from its annotation and right-hand side.
 pub(in crate::types) fn field_metadata<'db>(
     db: &'db dyn Db,
     definition: Option<Definition<'db>>,
+    declared_ty: Type<'db>,
     rhs_type: Option<Type<'db>>,
     specialization: Option<Specialization<'db>>,
 ) -> FieldMetadata<'db> {
@@ -370,6 +457,12 @@ pub(in crate::types) fn field_metadata<'db>(
         metadata.collect_from_annotation(db, definition, specialization);
     }
     metadata.collect_from_rhs_type(db, rhs_type);
+    if metadata.strict.is_unspecified()
+        && let Type::TypeAlias(TypeAliasType::PEP695(alias)) = declared_ty
+    {
+        // Strictness comes from the declaration and is shared by every specialization.
+        metadata.strict = type_alias_strictness(db, alias.unspecialized(db));
+    }
     metadata
 }
 
@@ -547,12 +640,41 @@ pub(in crate::types) fn setattr_behavior(
     ty: Type<'_>,
     attribute: &str,
 ) -> Option<SetAttrBehavior> {
-    let (class, _) = ty
+    let class = ty
         .nominal_class(db, env)
         .and_then(|class| class.static_class_literal(db))?;
     let field_policy = CodeGeneratorKind::from_class(db, class.into())?;
     let metadata = field_policy.pydantic_metadata()?;
 
+    if !uses_base_model_setattr(db, env, class)? {
+        return Some(SetAttrBehavior::CustomSetAttr);
+    }
+
+    // Pydantic only checks the field's own `frozen` setting if the model is not frozen,
+    // so `Field(frozen=False)` cannot make a field of a frozen model mutable. Private
+    // attributes are not model fields, so their assignments are never checked.
+    let is_frozen = metadata.is_frozen(db)
+        || !is_private_attribute(attribute)
+            && class
+                .fields(db, None, field_policy)
+                .get(attribute)
+                .is_some_and(|field| {
+                    matches!(field.kind, FieldKind::Pydantic { frozen: true, .. })
+                });
+    Some(if is_frozen {
+        SetAttrBehavior::Frozen
+    } else {
+        SetAttrBehavior::NonFrozen
+    })
+}
+
+/// Check whether attribute assignments use Pydantic's setter. Return `None` if the MRO does not
+/// resolve to a known setter.
+pub(in crate::types) fn uses_base_model_setattr<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: StaticClassLiteral<'db>,
+) -> Option<bool> {
     // Pydantic checks the receiver's effective config in `BaseModel.__setattr__` rather than
     // generating a setter on each frozen model. A custom setter can replace that behavior.
     for base in class.iter_mro(db, None) {
@@ -560,30 +682,15 @@ pub(in crate::types) fn setattr_behavior(
             continue;
         }
         let base_class = base.into_class()?;
-        let (base, _) = base_class.static_class_literal(db)?;
+        let base = base_class.static_class_literal(db)?;
         if base.is_known(db, KnownClass::PydanticBaseModel) {
-            // Pydantic only checks the field's own `frozen` setting if the model is not frozen,
-            // so `Field(frozen=False)` cannot make a field of a frozen model mutable. Private
-            // attributes are not model fields, so their assignments are never checked.
-            let is_frozen = metadata.is_frozen(db)
-                || !is_private_attribute(attribute)
-                    && class
-                        .fields(db, None, field_policy)
-                        .get(attribute)
-                        .is_some_and(|field| {
-                            matches!(field.kind, FieldKind::Pydantic { frozen: true, .. })
-                        });
-            return Some(if is_frozen {
-                SetAttrBehavior::Frozen
-            } else {
-                SetAttrBehavior::NonFrozen
-            });
+            return Some(true);
         }
         if !base_class
             .own_class_member(db, env, None, "__setattr__")
             .is_undefined()
         {
-            return Some(SetAttrBehavior::CustomSetAttr);
+            return Some(false);
         }
     }
     None
@@ -649,7 +756,6 @@ pub(in crate::types) fn extend_settings_constructor_parameters<'db>(
         .iter_mro(db, None)
         .filter_map(ClassBase::into_class)
         .filter_map(|base| base.static_class_literal(db))
-        .map(|(base, _)| base)
         .find(|base| base.is_known(db, KnownClass::PydanticBaseSettings))
     else {
         return;
@@ -680,7 +786,7 @@ pub(in crate::types) fn extend_settings_constructor_parameters<'db>(
 
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|_, _, _| ModelConfig::unknown(),
+    cycle_initial=|_, _, _, _| ModelConfig::unknown(),
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn model_config<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> ModelConfig {
@@ -722,7 +828,7 @@ fn model_config<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> ModelCo
 
 fn inherited_model_config(db: &dyn Db, class: StaticClassLiteral<'_>) -> Option<ModelConfig> {
     for base in class.iter_mro(db, None).filter_map(ClassBase::into_class) {
-        let Some((base, _)) = base.static_class_literal(db) else {
+        let Some(base) = base.static_class_literal(db) else {
             return Some(ModelConfig::unknown());
         };
         if let Some(config) = own_model_config(db, base) {
@@ -923,35 +1029,44 @@ fn class_keyword_config(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelConf
 pub(in crate::types) fn constructor_parameter_type<'db>(
     db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
+    validated_fields: &FxHashSet<Name>,
     field_name: &Name,
     field_type: Type<'db>,
-    field_strict: ConfigBoolean,
-    metadata: ModelMetadata<'db>,
+    strict: bool,
 ) -> Type<'db> {
-    if has_before_or_plain_field_validator(db, class, field_name.clone()) {
+    if validated_fields.contains(field_name) || validated_fields.contains("*") {
         return Type::any();
     }
 
-    if field_strict.or(metadata.config(db).strict).is_enabled() {
-        return field_type;
+    if strict {
+        return match field_type {
+            Type::TypeAlias(alias @ TypeAliasType::PEP695(_)) => alias.value_type(db),
+            _ => field_type,
+        };
     }
 
     let env = ProgramEnvironment::from_scope(class.body_scope(db));
     lax_input_type(db, &env, field_type)
 }
 
-/// Return whether `field_name` has a Pydantic field validator that receives the raw input.
+/// Return the names targeted by field validators that receive raw input, including `"*"`
+/// if a validator applies to every field.
 ///
 /// A before validator can transform arbitrary values before Pydantic validates them against the
 /// declared field type, while a plain validator bypasses that validation entirely. We therefore
 /// cannot derive a useful input type from the field annotation alone.
-#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-pub(in crate::types) fn has_before_or_plain_field_validator<'db>(
+///
+/// Keying the query by field names rather than field types lets specializations share the
+/// same scan. Keep only names in the model: an inherited validator can target fields that
+/// are absent from many of its subclasses.
+#[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+pub(in crate::types) fn fields_with_raw_input_validators<'db>(
     db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
-    field_name: Name,
-) -> bool {
-    let field_name = CharStr::from(field_name);
+    field_names: Box<[Name]>,
+) -> FxHashSet<Name> {
+    let mut remaining: FxHashSet<_> = field_names.into_iter().collect();
+    let mut fields = FxHashSet::default();
 
     // Pydantic inherits validators unless a subclass defines a symbol with the same method name.
     let mut shadowed_symbols = FxHashSet::default();
@@ -960,7 +1075,7 @@ pub(in crate::types) fn has_before_or_plain_field_validator<'db>(
         if base.is_known(db, KnownClass::PydanticBaseModel) {
             break;
         }
-        let Some((base, _)) = base.static_class_literal(db) else {
+        let Some(base) = base.static_class_literal(db) else {
             continue;
         };
         let body_scope = base.body_scope(db);
@@ -972,71 +1087,86 @@ pub(in crate::types) fn has_before_or_plain_field_validator<'db>(
             if !shadowed_symbols.insert(name) {
                 continue;
             }
-            if declarations.any_reachable(db, |declaration| {
-                declaration.is_defined_and(|definition| {
-                    function_has_before_or_plain_field_validator(
-                        db,
-                        definition,
-                        field_name.as_str(),
-                    )
-                })
-            }) {
-                return true;
+            let predicates = declarations.predicates();
+            let constraints = declarations.reachability_constraints();
+            for declaration in declarations {
+                let Some(definition) = declaration.declaration.definition() else {
+                    continue;
+                };
+                let targets = raw_input_validator_targets(db, definition, &remaining);
+                if !targets.is_empty()
+                    && !constraints
+                        .evaluate(db, predicates, declaration.reachability_constraint)
+                        .is_always_false()
+                {
+                    for target in targets {
+                        if target == "*" {
+                            return FxHashSet::from_iter([Name::new("*")]);
+                        }
+                        if let Some(name) = remaining.take(target) {
+                            fields.insert(name);
+                        }
+                    }
+                    if remaining.is_empty() {
+                        return fields;
+                    }
+                }
             }
         }
     }
 
-    false
+    fields
 }
 
-fn function_has_before_or_plain_field_validator<'db>(
+/// Collect targets of a method's `before` and `plain` validators that can still widen a field.
+fn raw_input_validator_targets<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    field_name: &str,
-) -> bool {
+    remaining: &FxHashSet<Name>,
+) -> Vec<&'db str> {
     let DefinitionKind::Function(function) = definition.kind(db) else {
-        return false;
+        return Vec::new();
     };
     let module = parsed_module(db, definition.python_file(db)).load(db);
     let function_node = function.node(&module);
     if function_node.decorator_list.is_empty() {
-        return false;
+        return Vec::new();
     }
     let decorators = function_known_decorators(db, definition);
 
-    function_node.decorator_list.iter().any(|decorator| {
+    let mut fields = Vec::new();
+    for decorator in &function_node.decorator_list {
         let Some(call) = decorator.expression.as_call_expr() else {
-            return false;
+            continue;
         };
         let Some(Type::FunctionLiteral(function)) = decorators.expression_type(call.func.as_ref())
         else {
-            return false;
+            continue;
         };
         if !function.is_known(db, KnownFunction::PydanticFieldValidator) {
-            return false;
+            continue;
         }
 
         let Some(mode) = call.arguments.find_keyword("mode") else {
-            return false;
+            continue;
         };
         if decorators
             .expression_type(&mode.value)
             .and_then(Type::as_string_literal)
             .is_none_or(|mode| !matches!(mode.value(db), "before" | "plain"))
         {
-            return false;
+            continue;
         }
 
-        call.arguments.args.iter().any(|field| {
-            decorators
-                .expression_type(field)
-                .and_then(Type::as_string_literal)
-                .is_some_and(|field| {
-                    let field = field.value(db);
-                    field == "*" || field == field_name
-                })
-        })
-    })
+        fields.extend(call.arguments.args.iter().filter_map(|field| {
+            let name = decorators
+                .expression_type(field)?
+                .as_string_literal()?
+                .value(db);
+            (name == "*" || remaining.contains(name)).then_some(name)
+        }));
+    }
+    fields
 }
 
 /// Return the documented Python input type accepted by Pydantic for `field_type` in lax mode.
@@ -1114,9 +1244,13 @@ fn lax_input_type_impl<'db>(
             KnownClass::List
                 | KnownClass::Set
                 | KnownClass::FrozenSet
+                | KnownClass::AbstractSet
+                | KnownClass::MutableSet
                 | KnownClass::Deque
                 | KnownClass::Sequence
+                | KnownClass::MutableSequence
                 | KnownClass::Iterable
+                | KnownClass::Generator
                 | KnownClass::Tuple
         )
     ) {
@@ -1132,7 +1266,16 @@ fn lax_input_type_impl<'db>(
         return KnownClass::Iterable.to_specialized_instance(db, env, &[element_type]);
     }
 
-    if matches!(known_class, Some(KnownClass::Dict | KnownClass::Mapping)) {
+    if matches!(
+        known_class,
+        Some(
+            KnownClass::Dict
+                | KnownClass::Mapping
+                | KnownClass::MutableMapping
+                | KnownClass::OrderedDict
+                | KnownClass::DefaultDict
+        )
+    ) {
         let Some(specialization) = known_class
             .and_then(|known_class| field_type.known_specialization(db, env, known_class))
         else {
@@ -1221,7 +1364,7 @@ fn root_model_input_type<'db>(
 ) -> Option<Type<'db>> {
     let (class, specialization) = field_type
         .nominal_class(db, env)?
-        .static_class_literal(db)?;
+        .static_class_literal_and_specialization(db)?;
     if !is_root_model(db, class) {
         return None;
     }
@@ -1263,7 +1406,7 @@ fn model_input_type<'db>(
     env: &ProgramEnvironment<'db>,
     field_type: Type<'db>,
 ) -> Option<Type<'db>> {
-    let (class, _) = field_type
+    let class = field_type
         .nominal_class(db, env)?
         .static_class_literal(db)?;
     if !is_model(db, class) || is_root_model(db, class) {
@@ -1298,7 +1441,7 @@ fn instance_symbol<'db>(
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<(KnownModule, &'db str, StaticClassLiteral<'db>)> {
-    let class = ty.nominal_class(db, env)?.class_literal(db).as_static()?;
+    let class = ty.nominal_class(db, env)?.static_class_literal(db)?;
     let module = file_to_module(db, class.program_file(db).resolver_file(db))?.known(db)?;
     Some((module, class.name(db).as_str(), class))
 }
@@ -1318,8 +1461,9 @@ fn lax_alias<'db>(db: &'db dyn Db, env: &ProgramEnvironment<'db>, name: &str) ->
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModelInitBehavior {
-    /// The model inherits Pydantic's ordinary `BaseModel` initializer.
-    BaseModel,
+    /// A model that inherits Pydantic's ordinary `BaseModel.__init__` function, or has a
+    /// constructor that acts like `BaseModel.__init__` with respect to extra keyword arguments.
+    BaseModelLike,
     /// The model inherits `BaseSettings.__init__`, which accepts settings control parameters
     /// such as `_env_file` as well as model fields. The model's `extra` configuration determines
     /// whether other keyword arguments are stored, discarded, or rejected.
@@ -1337,19 +1481,15 @@ fn model_init_behavior(db: &dyn Db, class: StaticClassLiteral<'_>) -> ModelInitB
         .iter_mro(db, None)
         .filter_map(ClassBase::into_class)
         .filter_map(|base| base.static_class_literal(db))
-        .map(|(base, _)| base)
     {
-        if base.is_known(db, KnownClass::PydanticBaseModel) {
-            return ModelInitBehavior::BaseModel;
-        }
-
-        if base.is_known(db, KnownClass::PydanticBaseSettings) {
-            return ModelInitBehavior::BaseSettings;
-        }
-
-        // Root models use variadic keywords for specialized inputs, not arbitrary extras.
-        if base.is_known(db, KnownClass::PydanticRootModel) {
-            return ModelInitBehavior::Other;
+        match base.known(db) {
+            Some(KnownClass::PydanticBaseModel | KnownClass::SqlModelSqlModel) => {
+                return ModelInitBehavior::BaseModelLike;
+            }
+            Some(KnownClass::PydanticBaseSettings) => return ModelInitBehavior::BaseSettings,
+            // Root models use variadic keywords for specialized inputs, not arbitrary extras.
+            Some(KnownClass::PydanticRootModel) => return ModelInitBehavior::Other,
+            _ => {}
         }
 
         let init = class_member(db, base.body_scope(db), "__init__");
@@ -1393,13 +1533,13 @@ pub(in crate::types) fn model_init_accepts_extra(
     metadata.accepts_extra(db)
         && matches!(
             model_init_behavior(db, class),
-            ModelInitBehavior::BaseModel
+            ModelInitBehavior::BaseModelLike
                 | ModelInitBehavior::BaseSettings
                 | ModelInitBehavior::CustomVariadic
         )
 }
 
-/// Return `true` if extra keywords passed to `class` are silently discarded by Pydantic.
+/// Return `true` if the initializer of `class` silently discards extra keywords.
 fn model_init_discards_extra(
     db: &dyn Db,
     class: StaticClassLiteral<'_>,
@@ -1408,23 +1548,23 @@ fn model_init_discards_extra(
     metadata.discards_extra(db)
         && matches!(
             model_init_behavior(db, class),
-            ModelInitBehavior::BaseModel | ModelInitBehavior::BaseSettings
+            ModelInitBehavior::BaseModelLike | ModelInitBehavior::BaseSettings
         )
 }
 
-/// Report keyword arguments that the Pydantic model constructor silently discards.
+/// Report keyword arguments that the model constructor silently discards.
 pub(in crate::types) fn report_discarded_extra_arguments<'db>(
     context: &InferContext<'db, '_>,
     class: ClassType<'db>,
     arguments: &Arguments,
     bindings: &Bindings<'db>,
 ) {
-    if !context.is_lint_enabled(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT) {
+    let Some(lint) = context.enabled_lint(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT) else {
         return;
-    }
+    };
 
     let db = context.db();
-    let Some((class, _)) = class.static_class_literal(db) else {
+    let Some(class) = class.static_class_literal(db) else {
         return;
     };
     let Some(metadata) = CodeGeneratorKind::from_class(db, class.into())
@@ -1454,7 +1594,7 @@ pub(in crate::types) fn report_discarded_extra_arguments<'db>(
         return;
     }
 
-    let Some(builder) = context.report_lint(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT, arguments) else {
+    let Some(builder) = context.report_enabled_lint(lint, arguments) else {
         return;
     };
 

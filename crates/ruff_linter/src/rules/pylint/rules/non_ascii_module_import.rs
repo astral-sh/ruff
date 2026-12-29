@@ -31,7 +31,7 @@ use crate::codes::Category;
 ///
 /// [PEP 672]: https://peps.python.org/pep-0672/
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "0.5.0", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "0.5.0", category = Category::Restriction)]
 pub(crate) struct NonAsciiImportName {
     name: String,
     kind: Kind,

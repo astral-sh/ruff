@@ -25,21 +25,17 @@ Module(
                     parameters: Parameters {
                         range: 7..15,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 8..14,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
                                     range: 8..9,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: Some(
                                     Starred(
                                         ExprStarred {
@@ -59,9 +55,6 @@ Module(
                                 ),
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -95,21 +88,17 @@ Module(
                     parameters: Parameters {
                         range: 28..38,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 29..37,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
                                     range: 29..30,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 29..30,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: Some(
                                     Starred(
                                         ExprStarred {
@@ -129,9 +118,6 @@ Module(
                                 ),
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -165,21 +151,17 @@ Module(
                     parameters: Parameters {
                         range: 51..62,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 52..61,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
                                     range: 52..53,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 52..53,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: Some(
                                     Yield(
                                         ExprYield {
@@ -200,9 +182,6 @@ Module(
                                 ),
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -230,21 +209,13 @@ Module(
   |
 1 | def foo(x=*int): ...
   |           ^^^^ Syntax Error: Starred expression cannot be used here
-2 | def foo(x=(*int)): ...
-3 | def foo(x=yield y): ...
-  |
 
 
   |
-1 | def foo(x=*int): ...
 2 | def foo(x=(*int)): ...
   |            ^^^^ Syntax Error: Starred expression cannot be used here
-3 | def foo(x=yield y): ...
-  |
 
 
   |
-1 | def foo(x=*int): ...
-2 | def foo(x=(*int)): ...
 3 | def foo(x=yield y): ...
-  |           ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |           ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

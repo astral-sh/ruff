@@ -10,7 +10,7 @@
 //!
 //! This module can be used to identify the [`TextRange`] of the `except` token.
 
-use crate::{self as ast, Alias, ExceptHandler, Parameter, ParameterWithDefault, Stmt};
+use crate::{self as ast, Alias, ExceptHandler, Parameter, Stmt};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use ruff_python_trivia::{Cursor, is_python_whitespace};
@@ -64,28 +64,18 @@ impl Identifier for Stmt {
 }
 
 impl Identifier for Parameter {
-    /// Return the [`TextRange`] for the identifier defining an [`Parameter`].
+    /// Return the [`TextRange`] for the identifier defining a [`Parameter`].
     ///
-    /// For example, return the range of `x` in:
+    /// For example, return the range of `x` in both signatures below.
     /// ```python
     /// def f(x: int):
     ///     ...
-    /// ```
-    fn identifier(&self) -> TextRange {
-        self.name.range()
-    }
-}
-
-impl Identifier for ParameterWithDefault {
-    /// Return the [`TextRange`] for the identifier defining an [`ParameterWithDefault`].
     ///
-    /// For example, return the range of `x` in:
-    /// ```python
     /// def f(x: int = 0):
     ///     ...
     /// ```
     fn identifier(&self) -> TextRange {
-        self.parameter.identifier()
+        self.name.range()
     }
 }
 

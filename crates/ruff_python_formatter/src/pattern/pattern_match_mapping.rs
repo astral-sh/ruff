@@ -1,11 +1,10 @@
 use ruff_formatter::{format_args, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::PatternMatchMapping;
-use ruff_python_ast::{Expr, Identifier, Pattern};
-use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
+use ruff_python_ast::{Expr, Identifier, MappingPatternItem, Pattern};
 use ruff_text_size::{Ranged, TextRange};
 
-use crate::comments::{SourceComment, leading_comments, trailing_comments};
+use crate::comments::{LeadingDanglingTrailingComments, leading_comments, trailing_comments};
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, empty_parenthesized, parenthesized,
 };
@@ -16,79 +15,41 @@ pub struct FormatPatternMatchMapping;
 
 impl FormatNodeRule<PatternMatchMapping> for FormatPatternMatchMapping {
     fn fmt_fields(&self, item: &PatternMatchMapping, f: &mut PyFormatter) -> FormatResult<()> {
-        let PatternMatchMapping {
-            keys,
-            patterns,
-            rest,
-            range: _,
-            node_index: _,
-        } = item;
-
-        debug_assert_eq!(keys.len(), patterns.len());
+        let items = &item.items;
 
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
 
-        if keys.is_empty() && rest.is_none() {
+        if items.is_empty() {
             return empty_parenthesized("{", dangling, "}").fmt(f);
         }
-
-        // This node supports three kinds of dangling comments. Most of the complexity originates
-        // with the rest pattern (`{**rest}`), since we can have comments around the `**`, but
-        // also, the `**rest` itself is not a node (it's an identifier), so comments that trail it
-        // are _also_ dangling.
-        //
-        // Specifically, we have these three sources of dangling comments:
-        // ```python
-        // {  # "open parenthesis comment"
-        //    key: pattern,
-        //    **  # end-of-line "double star comment"
-        //    # own-line "double star comment"
-        //    rest  # end-of-line "after rest comment"
-        //    # own-line "after rest comment"
-        // }
-        // ```
-        let (open_parenthesis_comments, double_star_comments, after_rest_comments) =
-            if let Some((double_star, rest)) = find_double_star(item, f.context().source()) {
-                let (open_parenthesis_comments, dangling) =
-                    dangling.split_at(dangling.partition_point(|comment| {
-                        comment.line_position().is_end_of_line()
-                            && comment.start() < double_star.start()
-                    }));
-                let (double_star_comments, after_rest_comments) = dangling
-                    .split_at(dangling.partition_point(|comment| comment.start() < rest.start()));
-                (
-                    open_parenthesis_comments,
-                    double_star_comments,
-                    after_rest_comments,
-                )
-            } else {
-                (dangling, [].as_slice(), [].as_slice())
-            };
 
         let format_pairs = format_with(|f| {
             let mut joiner = f.join_comma_separated(item.end());
 
-            for (key, pattern) in keys.iter().zip(patterns) {
-                let key_pattern_pair = KeyPatternPair { key, pattern };
-                joiner.entry(&key_pattern_pair, &key_pattern_pair);
+            for entry in items {
+                match entry {
+                    MappingPatternItem::KeyPatternPair { key, pattern } => {
+                        let pair = KeyPatternPair { key, pattern };
+                        joiner.entry(&pair, &pair);
+                    }
+                    MappingPatternItem::Rest(identifier) => {
+                        let rest = RestPattern {
+                            identifier,
+                            comments: comments.leading_dangling_trailing(identifier),
+                        };
+                        joiner.entry(&rest, &rest);
+                    }
+                }
             }
 
-            if let Some(identifier) = rest {
-                let rest_pattern = RestPattern {
-                    identifier,
-                    comments: double_star_comments,
-                };
-                joiner.entry(&rest_pattern, &rest_pattern);
-            }
-
-            joiner.finish()?;
-
-            trailing_comments(after_rest_comments).fmt(f)
+            joiner.finish()
         });
 
+        // Only comments on the opening brace remain dangling on the mapping.
+        // `RestPattern` prints the comments attached to the capture's identifier.
         parenthesized("{", &format_pairs, "}")
-            .with_dangling_comments(open_parenthesis_comments)
+            .with_dangling_comments(dangling)
             .fmt(f)
     }
 }
@@ -107,7 +68,7 @@ impl NeedsParentheses for PatternMatchMapping {
 #[derive(Debug)]
 struct RestPattern<'a> {
     identifier: &'a Identifier,
-    comments: &'a [SourceComment],
+    comments: LeadingDanglingTrailingComments<'a>,
 }
 
 impl Ranged for RestPattern<'_> {
@@ -121,9 +82,10 @@ impl Format<PyFormatContext<'_>> for RestPattern<'_> {
         write!(
             f,
             [
-                leading_comments(self.comments),
+                leading_comments(self.comments.leading),
                 token("**"),
-                self.identifier.format()
+                self.identifier.format(),
+                trailing_comments(self.comments.trailing),
             ]
         )
     }
@@ -154,25 +116,4 @@ impl Format<PyFormatContext<'_>> for KeyPatternPair<'_> {
             ])]
         )
     }
-}
-
-/// Given a [`PatternMatchMapping`], finds the range of the `**` element in the `rest` pattern,
-/// if it exists.
-fn find_double_star(pattern: &PatternMatchMapping, source: &str) -> Option<(TextRange, TextRange)> {
-    let PatternMatchMapping {
-        keys: _,
-        patterns,
-        rest,
-        range: _,
-        node_index: _,
-    } = pattern;
-
-    // If there's no `rest` element, there's no `**`.
-    let rest = rest.as_ref()?;
-
-    let mut tokenizer =
-        SimpleTokenizer::starts_at(patterns.last().map_or(pattern.start(), Ranged::end), source);
-    let double_star = tokenizer.find(|token| token.kind() == SimpleTokenKind::DoubleStar)?;
-
-    Some((double_star.range(), rest.range()))
 }

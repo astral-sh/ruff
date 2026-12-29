@@ -543,27 +543,20 @@ Module(
                                 Parameters {
                                     range: 344..345,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 344..345,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
                                                 range: 344..345,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("x"),
-                                                    range: 344..345,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Name(

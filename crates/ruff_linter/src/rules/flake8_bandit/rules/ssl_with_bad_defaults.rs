@@ -36,7 +36,7 @@ use crate::codes::Category;
 /// def func(version=ssl.PROTOCOL_TLSv1_2): ...
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.2.0", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.2.0", category = Category::Suspicious)]
 pub(crate) struct SslWithBadDefaults {
     protocol: String,
 }
@@ -51,11 +51,7 @@ impl Violation for SslWithBadDefaults {
 
 /// S503
 pub(crate) fn ssl_with_bad_defaults(checker: &Checker, function_def: &StmtFunctionDef) {
-    for default in function_def
-        .parameters
-        .iter_non_variadic_params()
-        .filter_map(|param| param.default.as_deref())
-    {
+    for default in function_def.parameters.iter_defaults() {
         match default {
             Expr::Name(ast::ExprName { id, range, .. }) if is_insecure_protocol(id.as_str()) => {
                 checker.report_diagnostic(

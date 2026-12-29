@@ -7,7 +7,7 @@ use ruff_benchmark::real_world_projects::copy_directory_recursive;
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::{SystemPath, SystemPathBuf, TestSystem};
 use ruff_ranged_value::RangedValue;
-use ty_project::metadata::options::{EnvironmentOptions, Options};
+use ty_project::metadata::options::{EnvironmentOptions, Options, Rules};
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
 use ty_project::{CheckMode, Db, ProjectDatabase, ProjectMetadata};
@@ -33,14 +33,23 @@ pub(super) fn setup_rayon() {
 }
 
 pub(super) fn setup_micro_case(code: &str) -> Case {
-    setup_micro_case_inner(code, None)
+    setup_micro_case_with_options(code, &MicroCaseOptions::default())
 }
 
-pub(super) fn setup_micro_case_inner(code: &str, venv_path: Option<&Path>) -> Case {
+/// Optional virtual environment and rule overrides for a ty microbenchmark.
+#[derive(Debug, Default)]
+pub(super) struct MicroCaseOptions<'a> {
+    pub(super) venv_path: Option<&'a Path>,
+    pub(super) rules: Option<Rules>,
+}
+
+/// Set up a fresh in-memory Python 3.12 project with `code` as its only open file for
+/// one benchmark iteration. The caller runs the check.
+pub(super) fn setup_micro_case_with_options(code: &str, options: &MicroCaseOptions<'_>) -> Case {
     let system = TestSystem::default();
     let fs = system.memory_file_system().clone();
 
-    let python = venv_path.map(|venv_path| {
+    let python = options.venv_path.map(|venv_path| {
         // Copy the on-disk venv into the in-memory filesystem.
         // ProjectMetadata::discover walks up from /src and uses / as the project root,
         // so the venv must be at /.venv for the `python = ".venv"` option to resolve correctly.
@@ -65,6 +74,7 @@ pub(super) fn setup_micro_case_inner(code: &str, venv_path: Option<&Path>) -> Ca
             python,
             ..EnvironmentOptions::default()
         }),
+        rules: options.rules.clone(),
         ..Options::default()
     });
 

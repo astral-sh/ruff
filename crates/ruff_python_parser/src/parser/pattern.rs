@@ -1,8 +1,7 @@
 use ruff_python_ast::name::Name;
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{
-    self as ast, AtomicNodeIndex, Expr, ExprContext, Number, Operator, Pattern, PatternKeys,
-    Patterns, Singleton,
+    self as ast, AtomicNodeIndex, Expr, ExprContext, Number, Operator, Pattern, Singleton,
 };
 use ruff_text_size::{Ranged, TextSize};
 
@@ -143,6 +142,7 @@ impl Parser<'_> {
     fn parse_match_pattern_lhs(&mut self, allow_star_pattern: AllowStarPattern) -> Pattern {
         self.with_recursion(|parser| {
             let start = parser.node_start();
+            let is_parenthesized = parser.at(TokenKind::Lpar);
 
             let mut lhs = match parser.current_token_kind() {
                 TokenKind::Lbrace => Pattern::MatchMapping(parser.parse_match_pattern_mapping()),
@@ -167,7 +167,11 @@ impl Parser<'_> {
                 parser.current_token_kind(),
                 TokenKind::Plus | TokenKind::Minus
             ) {
-                lhs = Pattern::MatchValue(parser.parse_complex_literal_pattern(lhs, start));
+                lhs = Pattern::MatchValue(parser.parse_complex_literal_pattern(
+                    lhs,
+                    start,
+                    is_parenthesized,
+                ));
             }
 
             lhs
@@ -185,28 +189,28 @@ impl Parser<'_> {
         let start = self.node_start();
         self.bump(TokenKind::Lbrace);
 
-        let mut keys = PatternKeys::new();
-        let mut patterns = Patterns::new();
-        let mut rest = None;
+        let mut items = Vec::new();
+        let mut has_rest = false;
 
         self.parse_comma_separated_list(RecoveryContextKind::MatchPatternMapping, |parser| {
             let mapping_item_start = parser.node_start();
 
             if parser.eat(TokenKind::DoubleStar) {
                 let identifier = parser.parse_match_pattern_target();
-                if rest.is_some() {
+                if has_rest {
                     parser.add_error(
                         ParseErrorType::OtherError(
                             "Only one double star pattern is allowed".to_string(),
                         ),
                         parser.node_range(mapping_item_start),
                     );
+                } else {
+                    // In a valid pattern, `**rest` is the last item even with a trailing comma.
+                    // Reserve just one entry-sized slot. Repeated captures use normal growth.
+                    items.reserve_exact(1);
                 }
-                // TODO(dhruvmanila): It's not possible to retain multiple double starred
-                // patterns because of the way the mapping node is represented in the grammar.
-                // The last value will always win. Update the AST representation.
-                // See: https://github.com/astral-sh/ruff/pull/10477#discussion_r1535143536
-                rest = Some(identifier);
+                has_rest = true;
+                items.push(ast::MappingPatternItem::Rest(identifier));
             } else {
                 let key = match parser.parse_match_pattern_lhs(AllowStarPattern::No) {
                     Pattern::MatchValue(ast::PatternMatchValue { value, .. }) => *value,
@@ -237,13 +241,12 @@ impl Parser<'_> {
                         recovery::pattern_to_expr(pattern)
                     }
                 };
-                keys.push(key);
-
                 parser.expect(TokenKind::Colon);
 
-                patterns.push(parser.parse_match_pattern(AllowStarPattern::No));
+                let pattern = parser.parse_match_pattern(AllowStarPattern::No);
+                items.push(ast::MappingPatternItem::KeyPatternPair { key, pattern });
 
-                if rest.is_some() {
+                if has_rest {
                     parser.add_error(
                         ParseErrorType::OtherError(
                             "Pattern cannot follow a double star pattern".to_string(),
@@ -258,9 +261,7 @@ impl Parser<'_> {
 
         ast::PatternMatchMapping {
             range: self.node_range(start),
-            keys,
-            patterns,
-            rest,
+            items,
             node_index: AtomicNodeIndex::NONE,
         }
     }
@@ -611,7 +612,10 @@ impl Parser<'_> {
         &mut self,
         lhs: Pattern,
         start: TextSize,
+        lhs_is_parenthesized: bool,
     ) -> ast::PatternMatchValue {
+        // The pattern nodes exclude grouping parentheses, which are part of the invalid operand.
+        let lhs_range = self.node_range(start);
         let operator = if self.eat(TokenKind::Plus) {
             Operator::Add
         } else {
@@ -619,24 +623,36 @@ impl Parser<'_> {
             Operator::Sub
         };
 
+        // test_ok parenthesized_complex_literal_pattern
+        // match value:
+        //     case (-1 - 2j): ...
+
+        // test_err parenthesized_complex_literal_pattern_operands
+        // match value:
+        //     case (1) + 2j: ...
+        //     case (-1) + 2j: ...
+        //     case 1 + (2j): ...
         let lhs_value = if let Pattern::MatchValue(lhs) = lhs {
-            if !is_real_number(&lhs.value) {
-                self.add_error(ParseErrorType::ExpectedRealNumber, &lhs);
+            if lhs_is_parenthesized || !is_real_number(&lhs.value) {
+                self.add_error(ParseErrorType::ExpectedRealNumber, lhs_range);
             }
             lhs.value
         } else {
-            self.add_error(ParseErrorType::ExpectedRealNumber, &lhs);
+            self.add_error(ParseErrorType::ExpectedRealNumber, lhs_range);
             Box::new(recovery::pattern_to_expr(lhs))
         };
 
+        let rhs_start = self.node_start();
+        let rhs_is_parenthesized = self.at(TokenKind::Lpar);
         let rhs_pattern = self.parse_match_pattern_lhs(AllowStarPattern::No);
+        let rhs_range = self.node_range(rhs_start);
         let rhs_value = if let Pattern::MatchValue(rhs) = rhs_pattern {
-            if !is_complex_number(&rhs.value) {
-                self.add_error(ParseErrorType::ExpectedImaginaryNumber, &rhs);
+            if rhs_is_parenthesized || !is_complex_number(&rhs.value) {
+                self.add_error(ParseErrorType::ExpectedImaginaryNumber, rhs_range);
             }
             rhs.value
         } else {
-            self.add_error(ParseErrorType::ExpectedImaginaryNumber, &rhs_pattern);
+            self.add_error(ParseErrorType::ExpectedImaginaryNumber, rhs_range);
             Box::new(recovery::pattern_to_expr(rhs_pattern))
         };
 
@@ -722,9 +738,7 @@ impl Parser<'_> {
 
         self.bump(TokenKind::Lpar);
 
-        let mut patterns = Patterns::new();
-        let mut keywords = vec![];
-        let mut has_seen_pattern = false;
+        let mut items = Vec::new();
         let mut has_seen_keyword_pattern = false;
 
         self.parse_comma_separated_list(
@@ -734,7 +748,6 @@ impl Parser<'_> {
                 let pattern = parser.parse_match_pattern(AllowStarPattern::No);
 
                 if parser.eat(TokenKind::Equal) {
-                    has_seen_pattern = false;
                     has_seen_keyword_pattern = true;
 
                     let key = if let Pattern::MatchAs(ast::PatternMatchAs {
@@ -760,24 +773,22 @@ impl Parser<'_> {
 
                     let value_pattern = parser.parse_match_pattern(AllowStarPattern::No);
 
-                    keywords.push(ast::PatternKeyword {
+                    items.push(ast::PatternOrKeyword::Keyword(ast::PatternKeyword {
                         attr: key,
                         pattern: value_pattern,
                         range: parser.node_range(pattern_start),
                         node_index: AtomicNodeIndex::NONE,
-                    });
+                    }));
                 } else {
-                    has_seen_pattern = true;
-                    patterns.push(pattern);
-                }
-
-                if has_seen_keyword_pattern && has_seen_pattern {
-                    parser.add_error(
-                        ParseErrorType::OtherError(
-                            "Positional patterns cannot follow keyword patterns".to_string(),
-                        ),
-                        parser.node_range(pattern_start),
-                    );
+                    items.push(ast::PatternOrKeyword::Pattern(pattern));
+                    if has_seen_keyword_pattern {
+                        parser.add_error(
+                            ParseErrorType::OtherError(
+                                "Positional patterns cannot follow keyword patterns".to_string(),
+                            ),
+                            parser.node_range(pattern_start),
+                        );
+                    }
                 }
             },
         );
@@ -787,8 +798,9 @@ impl Parser<'_> {
         ast::PatternMatchClass {
             cls,
             arguments: ast::PatternArguments {
-                patterns,
-                keywords,
+                // Each slot is large enough for a keyword and its pattern. Don't retain
+                // spare slots for the common case of just one or two arguments.
+                items: items.into_boxed_slice(),
                 range: self.node_range(arguments_start),
                 node_index: AtomicNodeIndex::NONE,
             },

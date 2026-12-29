@@ -1,0 +1,145 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtonoff_trailing_whitespace_in_nested_fstring.py
+---
+## Input
+
+```python
+# Trailing whitespace after `# fmt: off` in a field where Python keeps the source
+# as text. Python also keeps the comments of a nested f-string there, so the
+# whitespace has to stay.
+
+x = f"{f'{b
+# fmt: off   
++ c}'=}"
+
+x = f"{f'{b
+    # comment   
+    # fmt: off	
+    +  c}' = }"
+
+x = f"{f'{b
+# fmt: off   
+# fmt: on   
++ c}'=}"
+
+x = f"""{f'''{[a,
+    # fmt: off   
+    b]}'''=!r}"""
+
+x = f"{t'{b
+# fmt: off   
++ c}'=}"
+
+x = t"{f'{b
+# fmt: off   
++ c}'}"
+
+x = f"{b
+# fmt: off   
++ c=}"
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -24,9 +24,13 @@
+ # fmt: off   
+ + c}'=}"
+ 
+-x = t"{f'{b
+-# fmt: off   
+-+ c}'}"
++x = t"{
++    f'{
++        b
++        # fmt: off
++        + c
++    }'
++}"
+ 
+ x = f"{b
+ # fmt: off   
+```
+
+## Ruff Output
+
+```python
+# Trailing whitespace after `# fmt: off` in a field where Python keeps the source
+# as text. Python also keeps the comments of a nested f-string there, so the
+# whitespace has to stay.
+
+x = f"{f'{b
+# fmt: off   
++ c}'=}"
+
+x = f"{f'{b
+    # comment   
+    # fmt: off	
+    +  c}' = }"
+
+x = f"{f'{b
+# fmt: off   
+# fmt: on   
++ c}'=}"
+
+x = f"""{f'''{[a,
+    # fmt: off   
+    b]}'''=!r}"""
+
+x = f"{t'{b
+# fmt: off   
++ c}'=}"
+
+x = t"{
+    f'{
+        b
+        # fmt: off
+        + c
+    }'
+}"
+
+x = f"{b
+# fmt: off   
++ c=}"
+```
+
+## Black Output
+
+```python
+# Trailing whitespace after `# fmt: off` in a field where Python keeps the source
+# as text. Python also keeps the comments of a nested f-string there, so the
+# whitespace has to stay.
+
+x = f"{f'{b
+# fmt: off   
++ c}'=}"
+
+x = f"{f'{b
+    # comment   
+    # fmt: off	
+    +  c}' = }"
+
+x = f"{f'{b
+# fmt: off   
+# fmt: on   
++ c}'=}"
+
+x = f"""{f'''{[a,
+    # fmt: off   
+    b]}'''=!r}"""
+
+x = f"{t'{b
+# fmt: off   
++ c}'=}"
+
+x = t"{f'{b
+# fmt: off   
++ c}'}"
+
+x = f"{b
+# fmt: off   
++ c=}"
+```

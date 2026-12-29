@@ -13,7 +13,7 @@ Module(
             FunctionDef(
                 StmtFunctionDef {
                     node_index: NodeIndex(None),
-                    range: 0..23,
+                    range: 0..29,
                     is_async: false,
                     decorator_list: [],
                     name: Identifier {
@@ -23,90 +23,79 @@ Module(
                     },
                     type_params: None,
                     parameters: Parameters {
-                        range: 7..17,
+                        range: 7..24,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 8..9,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 8..9,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
-                        ],
-                        vararg: Some(
                             Parameter {
-                                range: 11..16,
+                                range: 11..23,
                                 node_index: NodeIndex(None),
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 12..16,
                                     node_index: NodeIndex(None),
                                 },
                                 annotation: None,
+                                default: Some(
+                                    Tuple(
+                                        ExprTuple {
+                                            node_index: NodeIndex(None),
+                                            range: 17..23,
+                                            elts: [
+                                                NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 18..19,
+                                                        value: Int(
+                                                            1,
+                                                        ),
+                                                    },
+                                                ),
+                                                NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 21..22,
+                                                        value: Int(
+                                                            2,
+                                                        ),
+                                                    },
+                                                ),
+                                            ],
+                                            ctx: Load,
+                                            parenthesized: true,
+                                        },
+                                    ),
+                                ),
                             },
-                        ),
-                        kwonlyargs: [],
-                        kwarg: None,
+                        ],
                     },
                     returns: None,
                     body: [
                         Expr(
                             StmtExpr {
                                 node_index: NodeIndex(None),
-                                range: 17..23,
-                                value: Tuple(
-                                    ExprTuple {
+                                range: 26..29,
+                                value: EllipsisLiteral(
+                                    ExprEllipsisLiteral {
                                         node_index: NodeIndex(None),
-                                        range: 17..23,
-                                        elts: [
-                                            NumberLiteral(
-                                                ExprNumberLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 18..19,
-                                                    value: Int(
-                                                        1,
-                                                    ),
-                                                },
-                                            ),
-                                            NumberLiteral(
-                                                ExprNumberLiteral {
-                                                    node_index: NodeIndex(None),
-                                                    range: 21..22,
-                                                    value: Int(
-                                                        2,
-                                                    ),
-                                                },
-                                            ),
-                                        ],
-                                        ctx: Load,
-                                        parenthesized: true,
+                                        range: 26..29,
                                     },
                                 ),
                             },
                         ),
                     ],
-                },
-            ),
-            Expr(
-                StmtExpr {
-                    node_index: NodeIndex(None),
-                    range: 26..29,
-                    value: EllipsisLiteral(
-                        ExprEllipsisLiteral {
-                            node_index: NodeIndex(None),
-                            range: 26..29,
-                        },
-                    ),
                 },
             ),
         ],
@@ -117,19 +106,4 @@ Module(
 
   |
 1 | def foo(a, *args=(1, 2)): ...
-  |                 ^ Syntax Error: Parameter with `*` or `**` cannot have default value
-
-
-  |
-1 | def foo(a, *args=(1, 2)): ...
-  |                  ^ Syntax Error: Expected `)`, found `(`
-
-
-  |
-1 | def foo(a, *args=(1, 2)): ...
-  |                        ^ Syntax Error: Expected newline, found `)`
-
-
-  |
-1 | def foo(a, *args=(1, 2)): ...
-  |                         ^ Syntax Error: Expected a statement
+  |                 ^^^^^^^ Syntax Error: Parameter with `*` or `**` cannot have a default value

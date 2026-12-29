@@ -33,7 +33,7 @@ invalid-syntax: missing closing quote in string literal
 7 | f"" f"" f"
   |
 
-invalid-syntax: f-string: unterminated string
+invalid-syntax: f-string: missing closing quote
  --> ISC_syntax_error_2.py:6:7
   |
 4 | '' '' '
@@ -43,7 +43,7 @@ invalid-syntax: f-string: unterminated string
 7 | f"" f"" f"
   |
 
-invalid-syntax: f-string: unterminated string
+invalid-syntax: f-string: missing closing quote
  --> ISC_syntax_error_2.py:7:11
   |
 5 | "" "" "

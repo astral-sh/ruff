@@ -33,10 +33,11 @@ and convert it to and from XML.
 
 """
 
+import builtins
 import sys
 from _collections_abc import dict_keys
 from _typeshed import FileDescriptorOrPath, ReadableBuffer, SupportsRead, SupportsWrite
-from collections.abc import Callable, Generator, ItemsView, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, ItemsView, Iterable, Iterator, Mapping
 from typing import Any, Final, Generic, Literal, Protocol, SupportsIndex, TypeAlias, TypeGuard, TypeVar, overload, type_check_only
 from typing_extensions import deprecated, disjoint_base
 from xml.parsers.expat import XMLParserType
@@ -149,7 +150,11 @@ class Element(Generic[_Tag]):
     tail: str | None
     """A string of text directly after the end tag, or None"""
 
-    def __init__(self, tag: _Tag, attrib: dict[str, str] = {}, **extra: str) -> None: ...
+    if sys.version_info >= (3, 15):
+        def __init__(self, tag: _Tag, attrib: dict[str, str] | builtins.frozendict[str, str] = {}, **extra: str) -> None: ...
+    else:
+        def __init__(self, tag: _Tag, attrib: dict[str, str] = {}, **extra: str) -> None: ...
+
     def append(self, subelement: Element[Any], /) -> None: ...
     def clear(self) -> None: ...
     def extend(self, elements: Iterable[Element[Any]], /) -> None: ...
@@ -621,7 +626,7 @@ def XMLID(text: str | ReadableBuffer, parser: XMLParser | None = None) -> tuple[
 # This is aliased to XML in the source.
 fromstring = XML
 
-def fromstringlist(sequence: Sequence[str | ReadableBuffer], parser: XMLParser | None = None) -> Element:
+def fromstringlist(sequence: Iterable[str | ReadableBuffer], parser: XMLParser | None = None) -> Element:
     """Parse XML document from sequence of string fragments.
 
     *sequence* is a list of other sequence, *parser* is an optional parser

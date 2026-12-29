@@ -1,3 +1,5 @@
+use itertools::Itertools;
+
 use super::AnnotatedImport;
 use super::settings::Settings;
 use super::types::{AliasData, ImportBlock, ImportFromData, TrailingComma};
@@ -151,6 +153,23 @@ pub(crate) fn normalize_imports<'a>(
                     }
                 }
 
+                let propagate_trailing_comma =
+                    !isolate_aliases && matches!(trailing_comma, TrailingComma::Present);
+                // Whether the statement is split into one statement per aliased member, as in
+                // `from a import (b, c as d,)`. The trailing comma belongs to the original
+                // statement, so it shouldn't force split-out single statements onto multiple
+                // lines, while two or more distinct non-aliased members keep it.
+                let split_with_trailing_comma = propagate_trailing_comma
+                    && !settings.combine_as_imports
+                    && names.len() > 1
+                    && names.iter().any(|alias| alias.asname.is_some());
+                let keep_plain_trailing_comma = split_with_trailing_comma
+                    && !names
+                        .iter()
+                        .filter(|alias| alias.asname.is_none() && alias.name != "*")
+                        .map(|alias| alias.name)
+                        .all_equal();
+
                 // Create an entry for every alias (member) within the statement.
                 for alias in names {
                     let import_from = if alias.name == "*" {
@@ -212,7 +231,12 @@ pub(crate) fn normalize_imports<'a>(
                     }
 
                     // Propagate trailing commas.
-                    if !isolate_aliases && matches!(trailing_comma, TrailingComma::Present) {
+                    let keep_trailing_comma = if split_with_trailing_comma {
+                        keep_plain_trailing_comma && alias.asname.is_none()
+                    } else {
+                        propagate_trailing_comma
+                    };
+                    if keep_trailing_comma {
                         import_from.trailing_comma = TrailingComma::Present;
                     }
                 }

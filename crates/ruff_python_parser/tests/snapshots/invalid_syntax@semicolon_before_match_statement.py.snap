@@ -145,15 +145,8 @@ Module(
   |
 1 | first(); match value:
   |          ^^^^^ Syntax Error: Compound statements are not allowed on the same line as simple statements
-2 |     case _: pass
-3 | first(); match (value):
-  |
 
 
   |
-1 | first(); match value:
-2 |     case _: pass
 3 | first(); match (value):
   |          ^^^^^ Syntax Error: Compound statements are not allowed on the same line as simple statements
-4 |     case _: pass
-  |

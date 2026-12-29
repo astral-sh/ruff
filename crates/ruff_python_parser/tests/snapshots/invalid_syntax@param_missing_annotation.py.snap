@@ -25,27 +25,20 @@ Module(
                     parameters: Parameters {
                         range: 7..11,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 8..10,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
-                                    range: 8..10,
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
+                                    range: 8..9,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -79,27 +72,20 @@ Module(
                     parameters: Parameters {
                         range: 24..29,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 25..27,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
-                                    range: 25..27,
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
+                                    range: 25..26,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 25..26,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -127,11 +113,8 @@ Module(
   |
 1 | def foo(x:): ...
   |           ^ Syntax Error: Expected an expression
-2 | def foo(x:,): ...
-  |
 
 
   |
-1 | def foo(x:): ...
 2 | def foo(x:,): ...
   |           ^ Syntax Error: Expected an expression

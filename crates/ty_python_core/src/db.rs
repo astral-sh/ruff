@@ -7,7 +7,8 @@ use crate::program::{Program, ProgramSettings};
 /// Database giving access to semantic information about a Python program.
 #[salsa::db]
 pub trait Db: ModuleResolverDb {
-    /// Returns `true` if the file should be checked.
+    /// Whether indexing and type inference should collect diagnostics for this file.
+    /// An editor can collect diagnostics for closed files and report them when opened.
     fn should_check_file(&self, file: File) -> bool;
 }
 
@@ -57,7 +58,7 @@ pub(crate) mod tests {
     #[derive(Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
         program_settings: ProgramSettings,
@@ -78,7 +79,7 @@ pub(crate) mod tests {
                 }))),
                 system: TestSystem::default(),
                 vendored,
-                files: Files::default(),
+                files: Arc::default(),
                 program_settings,
             }
         }

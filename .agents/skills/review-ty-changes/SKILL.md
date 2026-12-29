@@ -149,6 +149,11 @@ Check the areas relevant to the change, including:
 - meaningful consistency and style issues that increase future maintenance
   cost.
 
+Whenever a change adds or alters a diagnostic or a diagnostic's documentation,
+check each affected rule against the [documentation requirements in the
+diagnostics skill](../ty-diagnostics/SKILL.md), even if the rule's
+documentation is unchanged.
+
 Treat descriptions of the change and comments as claims to verify, not proof
 that the implementation is correct.
 

@@ -1,0 +1,160 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/unstable_return_annotation_brackets_string.py
+---
+## Input
+
+```python
+# Long string example
+def frobnicate() -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":
+    pass
+
+# split the string even when there are parameters
+def frobnicate(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":
+    pass
+
+# don't split strings followed by pragmas
+def with_type_ignore(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # type: ignore
+    pass
+
+def with_fmt_skip(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # fmt: skip
+    pass
+
+# don't try to split strings without spaces
+def with_unsplittable_string(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassNameWithoutAnySpacesWhatsoeverAndEvenMoreCharacters":
+    pass
+
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassNameThisIsTrulyUnreasonablyExtremelyLong"
+):
+    pass
+
+def frobnicate() -> ("short"):
+    pass
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,21 +1,21 @@
+ # Long string example
+ def frobnicate() -> (
+-    "ThisIsTrulyUnreasonablyExtremelyLongClassName |"
+-    " list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
++    "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+ ):
+     pass
+ 
+ 
+ # split the string even when there are parameters
+-def frobnicate(a) -> (
+-    "ThisIsTrulyUnreasonablyExtremelyLongClassName |"
+-    " list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+-):
++def frobnicate(
++    a,
++) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":
+     pass
+ 
+ 
+ # don't split strings followed by pragmas
+-def with_type_ignore(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # type: ignore
++def with_type_ignore(
++    a,
++) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # type: ignore
+     pass
+ 
+ 
+```
+
+## Ruff Output
+
+```python
+# Long string example
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+):
+    pass
+
+
+# split the string even when there are parameters
+def frobnicate(
+    a,
+) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":
+    pass
+
+
+# don't split strings followed by pragmas
+def with_type_ignore(
+    a,
+) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # type: ignore
+    pass
+
+
+def with_fmt_skip(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # fmt: skip
+    pass
+
+
+# don't try to split strings without spaces
+def with_unsplittable_string(
+    a,
+) -> "ThisIsTrulyUnreasonablyExtremelyLongClassNameWithoutAnySpacesWhatsoeverAndEvenMoreCharacters":
+    pass
+
+
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassNameThisIsTrulyUnreasonablyExtremelyLong"
+):
+    pass
+
+
+def frobnicate() -> "short":
+    pass
+```
+
+## Black Output
+
+```python
+# Long string example
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassName |"
+    " list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+):
+    pass
+
+
+# split the string even when there are parameters
+def frobnicate(a) -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassName |"
+    " list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+):
+    pass
+
+
+# don't split strings followed by pragmas
+def with_type_ignore(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # type: ignore
+    pass
+
+
+def with_fmt_skip(a) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":  # fmt: skip
+    pass
+
+
+# don't try to split strings without spaces
+def with_unsplittable_string(
+    a,
+) -> "ThisIsTrulyUnreasonablyExtremelyLongClassNameWithoutAnySpacesWhatsoeverAndEvenMoreCharacters":
+    pass
+
+
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassNameThisIsTrulyUnreasonablyExtremelyLong"
+):
+    pass
+
+
+def frobnicate() -> "short":
+    pass
+```

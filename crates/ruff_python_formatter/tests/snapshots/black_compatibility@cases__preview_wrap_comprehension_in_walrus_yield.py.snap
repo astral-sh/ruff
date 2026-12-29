@@ -1,0 +1,155 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_wrap_comprehension_in_walrus_yield.py
+---
+## Input
+
+```python
+x = [
+    a
+    for a in (  # comment
+        lambda: 1
+    )
+]
+x = [
+    a
+    for a in (
+        b if c else d  # comment
+    )
+]
+x = [
+    a
+    for a in (
+        b := c  # comment
+    )
+]
+[a for a in (b := c)]
+{a for a in (b := c)}
+{a: a for a in (b := c)}
+(a for a in (b := c))
+print(a for a in (b := c))
+[a for a in ((b := c))]
+
+
+def f():
+    return [a for a in (yield)]
+
+
+def g():
+    return [a for a in ((yield))]
+
+
+def h():
+    return [a for a in (x := (yield))]
+
+
+async def i():
+    return [a async for a in (b := c)]
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,6 +1,21 @@
+-x = [a for a in (lambda: 1)]  # comment
+-x = [a for a in (b if c else d)]  # comment
+-x = [a for a in (b := c)]  # comment
++x = [
++    a
++    for a in (  # comment
++        lambda: 1
++    )
++]
++x = [
++    a
++    for a in (
++        b if c else d  # comment
++    )
++]
++x = [
++    a
++    for a in (
++        b := c  # comment
++    )
++]
+ [a for a in (b := c)]
+ {a for a in (b := c)}
+ {a: a for a in (b := c)}
+```
+
+## Ruff Output
+
+```python
+x = [
+    a
+    for a in (  # comment
+        lambda: 1
+    )
+]
+x = [
+    a
+    for a in (
+        b if c else d  # comment
+    )
+]
+x = [
+    a
+    for a in (
+        b := c  # comment
+    )
+]
+[a for a in (b := c)]
+{a for a in (b := c)}
+{a: a for a in (b := c)}
+(a for a in (b := c))
+print(a for a in (b := c))
+[a for a in (b := c)]
+
+
+def f():
+    return [a for a in (yield)]
+
+
+def g():
+    return [a for a in (yield)]
+
+
+def h():
+    return [a for a in (x := (yield))]
+
+
+async def i():
+    return [a async for a in (b := c)]
+```
+
+## Black Output
+
+```python
+x = [a for a in (lambda: 1)]  # comment
+x = [a for a in (b if c else d)]  # comment
+x = [a for a in (b := c)]  # comment
+[a for a in (b := c)]
+{a for a in (b := c)}
+{a: a for a in (b := c)}
+(a for a in (b := c))
+print(a for a in (b := c))
+[a for a in (b := c)]
+
+
+def f():
+    return [a for a in (yield)]
+
+
+def g():
+    return [a for a in (yield)]
+
+
+def h():
+    return [a for a in (x := (yield))]
+
+
+async def i():
+    return [a async for a in (b := c)]
+```

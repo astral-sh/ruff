@@ -304,6 +304,7 @@ where
 /// - Removes [`lines`](FormatElement::Line) with the mode [`Soft`](LineMode::Soft).
 /// - Replaces [`lines`](FormatElement::Line) with the mode [`Soft`](LineMode::SoftOrSpace) with a [`Space`](FormatElement::Space)
 /// - Removes [`if_group_breaks`](crate::builders::if_group_breaks) and all its content.
+/// - Removes [`token_if_breaks`](crate::builders::token_if_breaks).
 /// - Unwraps the content of [`if_group_fits_on_line`](crate::builders::if_group_fits_on_line) elements (but retains it).
 ///
 /// # Examples
@@ -326,6 +327,7 @@ where
 ///                 token("The next soft line or space gets replaced by a space"),
 ///                 soft_line_break_or_space(),
 ///                 token("and the line here"),
+///                 token_if_breaks(","),
 ///                 soft_line_break(),
 ///                 token("is removed entirely.")
 ///             ]
@@ -349,14 +351,12 @@ where
 pub struct RemoveSoftLinesBuffer<'a, Context> {
     inner: &'a mut dyn Buffer<Context = Context>,
 
-    /// Caches the interned elements after the soft line breaks have been removed.
-    ///
-    /// The `key` is the [Interned] element as it has been passed to [`Self::write_element`] or the child of another
-    /// [Interned] element. The `value` is the matching document of the key where all soft line breaks have been removed.
+    /// Maps each interned element, including nested ones, to its flattened content.
+    /// A cached `None` means that flattening removed all of its content.
     ///
     /// It's fine to not snapshot the cache. The worst that can happen is that it holds on interned elements
     /// that are now unused. But there's little harm in that and the cache is cleaned when dropping the buffer.
-    interned_cache: FxHashMap<Interned, Interned>,
+    interned_cache: FxHashMap<Interned, Option<FormatElement>>,
 
     state: RemoveSoftLineBreaksState,
 }
@@ -372,7 +372,7 @@ impl<'a, Context> RemoveSoftLinesBuffer<'a, Context> {
     }
 
     /// Removes the soft line breaks from an interned element.
-    fn clean_interned(&mut self, interned: &Interned) -> Interned {
+    fn clean_interned(&mut self, interned: &Interned) -> Option<FormatElement> {
         clean_interned(interned, &mut self.interned_cache)
     }
 }
@@ -380,8 +380,8 @@ impl<'a, Context> RemoveSoftLinesBuffer<'a, Context> {
 // Extracted to function to avoid monomorphization
 fn clean_interned(
     interned: &Interned,
-    interned_cache: &mut FxHashMap<Interned, Interned>,
-) -> Interned {
+    interned_cache: &mut FxHashMap<Interned, Option<FormatElement>>,
+) -> Option<FormatElement> {
     if let Some(cleaned) = interned_cache.get(interned) {
         cleaned.clone()
     } else {
@@ -393,25 +393,20 @@ fn clean_interned(
             .iter()
             .enumerate()
             .find_map(|(index, element)| match element {
-                FormatElement::Line(LineMode::SoftOrSpace) => {
-                    let mut cleaned = Vec::new();
-                    let (before, after) = interned.split_at(index);
-                    cleaned.extend_from_slice(before);
-                    Some((cleaned, &after[1..]))
-                }
                 FormatElement::Interned(inner) => {
                     let cleaned_inner = clean_interned(inner, interned_cache);
 
-                    if &cleaned_inner == inner {
+                    if cleaned_inner.as_ref() == Some(element) {
                         None
                     } else {
                         let mut cleaned = Vec::with_capacity(interned.len());
                         cleaned.extend_from_slice(&interned[..index]);
-                        cleaned.push(FormatElement::Interned(cleaned_inner));
+                        cleaned.extend(cleaned_inner);
                         Some((cleaned, &interned[index + 1..]))
                     }
                 }
-                FormatElement::BestFitting { .. } => {
+                FormatElement::Line(LineMode::SoftOrSpace) | FormatElement::BestFitting { .. } => {
+                    // Leave the first element that needs rewriting for the loop below.
                     let mut cleaned = Vec::new();
                     cleaned.extend_from_slice(&interned[..index]);
                     Some((cleaned, &interned[index..]))
@@ -443,10 +438,7 @@ fn clean_interned(
                             cleaned.push(FormatElement::Space);
                         }
                         FormatElement::Interned(interned) => {
-                            cleaned.push(FormatElement::Interned(clean_interned(
-                                interned,
-                                interned_cache,
-                            )));
+                            cleaned.extend(clean_interned(interned, interned_cache));
                         }
                         FormatElement::BestFitting { variants, mode: _ } => {
                             element_stack.extend(variants.most_flat().iter().rev());
@@ -456,10 +448,10 @@ fn clean_interned(
                     }
                 }
 
-                Interned::new(cleaned)
+                FormatElement::intern(cleaned)
             }
             // No change necessary, return existing interned element
-            None => interned.clone(),
+            None => Some(FormatElement::Interned(interned.clone())),
         };
 
         interned_cache.insert(interned.clone(), result.clone());
@@ -476,21 +468,21 @@ impl<Context> Buffer for RemoveSoftLinesBuffer<'_, Context> {
         }
 
         let element = match element {
-            FormatElement::Line(LineMode::SoftOrSpace) => FormatElement::Space,
-            FormatElement::Interned(interned) => {
-                FormatElement::Interned(self.clean_interned(&interned))
-            }
+            FormatElement::Line(LineMode::SoftOrSpace) => Some(FormatElement::Space),
+            FormatElement::Interned(interned) => self.clean_interned(&interned),
             FormatElement::BestFitting { variants, mode: _ } => {
                 for element in variants.most_flat() {
                     self.write_element(element.clone());
                 }
-                return;
+                None
             }
 
-            element => element,
+            element => Some(element),
         };
 
-        self.inner.write_element(element);
+        if let Some(element) = element {
+            self.inner.write_element(element);
+        }
     }
 
     fn elements(&self) -> &[FormatElement] {
@@ -532,7 +524,7 @@ impl RemoveSoftLineBreaksState {
     fn should_drop(&mut self, element: &FormatElement) -> bool {
         match self {
             Self::Default => match element {
-                FormatElement::Line(LineMode::Soft) => true,
+                FormatElement::Line(LineMode::Soft) | FormatElement::TokenIfBreaks { .. } => true,
 
                 // `BestFitting` is resolved to its most-flat entry by this buffer, so we can drop
                 // the start and end tags, leaving only their contents.
@@ -702,5 +694,70 @@ impl Deref for Recorded<'_> {
 
     fn deref(&self) -> &Self::Target {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+    use crate::{FormatState, RemoveSoftLinesBuffer, VecBuffer, format, format_args, write};
+
+    #[test]
+    fn remove_soft_lines_drops_empty_interned_content() -> FormatResult<()> {
+        let content = format_with(|f| {
+            let mut buffer = RemoveSoftLinesBuffer::new(f);
+            let comma = token(",");
+            let conditional = if_group_breaks(&comma).memoized();
+            write!(
+                buffer,
+                [
+                    token("a"),
+                    soft_line_indent_or_space(&conditional),
+                    token("b")
+                ]
+            )
+        });
+
+        let formatted = format!(SimpleFormatContext::default(), [content])?;
+        assert_eq!(formatted.print()?.as_code(), "ab");
+        Ok(())
+    }
+
+    #[test]
+    fn remove_soft_lines_preserves_interned_soft_or_space() -> FormatResult<()> {
+        let content = format_with(|f| {
+            let mut buffer = RemoveSoftLinesBuffer::new(f);
+            write!(
+                buffer,
+                [
+                    token("a"),
+                    soft_line_indent_or_space(
+                        &format_args![soft_line_break_or_space(), soft_line_break()].memoized()
+                    ),
+                    token("b")
+                ]
+            )
+        });
+
+        let formatted = format!(SimpleFormatContext::default(), [content])?;
+        assert_eq!(formatted.print()?.as_code(), "a  b");
+        Ok(())
+    }
+
+    #[test]
+    fn remove_soft_lines_inlines_single_remaining_element() -> FormatResult<()> {
+        let mut state = FormatState::new(SimpleFormatContext::default());
+        let mut output = VecBuffer::new(&mut state);
+        let mut buffer = RemoveSoftLinesBuffer::new(&mut output);
+        let comma = token(",");
+        let conditional = if_group_breaks(&comma).memoized();
+
+        write!(
+            buffer,
+            [format_args![conditional, token("a"), conditional].memoized()]
+        )?;
+
+        assert_eq!(buffer.elements(), &[FormatElement::Token { text: "a" }]);
+        Ok(())
     }
 }

@@ -230,32 +230,19 @@ Module(
 
   |
 1 | call(x = yield y)
-  |          ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |          ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+
+
+  |
 2 | call(x = yield from y)
-3 | call(x = *y)
-  |
+  |          ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 
 
   |
-1 | call(x = yield y)
-2 | call(x = yield from y)
-  |          ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
-3 | call(x = *y)
-4 | call(x = (*y))
-  |
-
-
-  |
-1 | call(x = yield y)
-2 | call(x = yield from y)
 3 | call(x = *y)
   |          ^^ Syntax Error: Starred expression cannot be used here
-4 | call(x = (*y))
-  |
 
 
   |
-2 | call(x = yield from y)
-3 | call(x = *y)
 4 | call(x = (*y))
   |           ^^ Syntax Error: Starred expression cannot be used here

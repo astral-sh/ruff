@@ -1,12 +1,21 @@
 ## What it does
 
-Detects statements other than annotated declarations in `TypedDict` class bodies.
+Detects unsupported statements in `TypedDict` class bodies.
+
+Supported statements must be one of the following:
+
+- An annotated declaration (`x: int`, etc.)
+- A `pass` statement
+- A `...` expression
+- A class or field docstring
+- Or an `if` statement in which every statement in every branch is a supported `TypedDict` statement
 
 ## Why is this bad?
 
-`TypedDict` class bodies aren't allowed to contain any other types of statements. For example,
-method definitions and field values aren't allowed. None of these will be available on "instances of
-the `TypedDict`" at runtime (as `dict` is the runtime class of all "`TypedDict` instances").
+A `TypedDict` class declaration exists primarily for type-checking purposes. At runtime,
+"instantiating" a `TypedDict` simply creates an instance of `dict`. Any methods defined on the
+class, or any values assigned to fields in the class body, will not be available on "instances" of
+the `TypedDict`, and therefore likely indicate a mistake on the part of the author of the code.
 
 ## Example
 

@@ -27,7 +27,7 @@ use crate::codes::Category;
 /// ## Options
 /// - `lint.pylint.max-bool-expr`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.1.1", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "v0.1.1", category = Category::Restriction)]
 pub(crate) struct TooManyBooleanExpressions {
     expressions: usize,
     max_expressions: usize,

@@ -27,77 +27,13 @@ jobs:
     env:
       VERSION: ${{ fromJson(inputs.plan).announcement_tag }}
     steps:
-      - name: "Set branch name"
-        run: echo "BRANCH_NAME=update-versions-$VERSION-$(date +%s)" >> "$GITHUB_ENV"
+      - uses: $/.github/actions/setup-ruff-workspace
 
-      - name: "Get versions token"
-        id: token
-        uses: astral-sh/github-actions/simple-token-service@eb81cf4d13127c3f9539f621c17e4c65327636c8
+      - name: "Publish versions"
+        uses: astral-sh/github-actions/publish-versions@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21
         with:
-          exchange-url: ${{ secrets.RELEASES_STS_API_URL }}/exchange
-          audience: ${{ secrets.RELEASES_STS_API_URL }}
-          repository: astral-sh/versions
-          permissions: |
-            contents: write
-            pull_requests: write
-
-      - name: "Checkout versions repo"
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: astral-sh/versions
-          ref: main
-          path: astral-versions
-          token: ${{ steps.token.outputs.token }}
-          persist-credentials: false
-
-      - name: "Install uv"
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-          enable-cache: false
-
-      - name: "Update versions"
-        env:
-          PLAN: ${{ inputs.plan }}
-        run: printf '%s' "$PLAN" | uv run astral-versions/scripts/convert-cargo-dist-plan.py | uv run astral-versions/scripts/insert-versions.py --name ruff
-
-      - name: "Commit versions"
-        working-directory: astral-versions
-        run: |
-          git config user.name "astral-releases-bot[bot]"
-          git config user.email "328004183+astral-releases-bot[bot]@users.noreply.github.com"
-
-          git checkout -b "$BRANCH_NAME"
-          git add -A
-          git commit -m "Update ruff to version $VERSION"
-
-      - name: "Create Pull Request"
-        working-directory: astral-versions
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          pull_request_title="Add ruff $VERSION"
-
-          gh pr list --state open --json title --jq ".[] | select(.title == \"$pull_request_title\") | .number" | \
-            xargs -I {} gh pr close {}
-
-          gh auth setup-git
-          git push origin "$BRANCH_NAME"
-
-          gh pr create --base main --head "$BRANCH_NAME" \
-            --title "$pull_request_title" \
-            --body "Automated versions update for $VERSION" \
-            --label "automation"
-
-      - name: "Merge Pull Request"
-        if: ${{ !fromJson(inputs.plan).announcement_tag_is_implicit }}
-        working-directory: astral-versions
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          # Wait for PR to be created before merging
-          sleep 10
-          # Use admin to bypass required review
-          gh pr merge --squash --admin "$BRANCH_NAME"
+          project: ruff
+          release: ${{ env.VERSION }}
+          plan: ${{ inputs.plan }}
+          sts-api-url: ${{ secrets.RELEASES_STS_API_URL }}
+          merge-mode: ${{ !fromJson(inputs.plan).announcement_tag_is_implicit && 'admin-squash' || 'review' }}

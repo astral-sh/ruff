@@ -417,27 +417,20 @@ Module(
                                                 Parameters {
                                                     range: 187..188,
                                                     node_index: NodeIndex(None),
-                                                    posonlyargs: [],
-                                                    args: [
-                                                        ParameterWithDefault {
+                                                    items: [
+                                                        Parameter {
                                                             range: 187..188,
                                                             node_index: NodeIndex(None),
-                                                            parameter: Parameter {
+                                                            kind: PositionalOrKeyword,
+                                                            name: Identifier {
+                                                                id: Name("y"),
                                                                 range: 187..188,
                                                                 node_index: NodeIndex(None),
-                                                                name: Identifier {
-                                                                    id: Name("y"),
-                                                                    range: 187..188,
-                                                                    node_index: NodeIndex(None),
-                                                                },
-                                                                annotation: None,
                                                             },
+                                                            annotation: None,
                                                             default: None,
                                                         },
                                                     ],
-                                                    vararg: None,
-                                                    kwonlyargs: [],
-                                                    kwarg: None,
                                                 },
                                             ),
                                             body: Name(
@@ -898,27 +891,20 @@ Module(
                                                     Parameters {
                                                         range: 382..383,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 382..383,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("y"),
                                                                     range: 382..383,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("y"),
-                                                                        range: 382..383,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(
@@ -1092,203 +1078,106 @@ Module(
 ## Errors
 
   |
-1 | # Invalid target
 2 | [x for 1 in y]
   |        ^ Syntax Error: Invalid assignment target
-3 | [x for 'a' in y]
-4 | [x for call() in y]
-  |
 
 
   |
-1 | # Invalid target
-2 | [x for 1 in y]
 3 | [x for 'a' in y]
   |        ^^^ Syntax Error: Invalid assignment target
-4 | [x for call() in y]
-5 | [x for {a, b} in y]
-  |
 
 
   |
-2 | [x for 1 in y]
-3 | [x for 'a' in y]
 4 | [x for call() in y]
   |        ^^^^^^ Syntax Error: Invalid assignment target
-5 | [x for {a, b} in y]
-  |
 
 
   |
-3 | [x for 'a' in y]
-4 | [x for call() in y]
 5 | [x for {a, b} in y]
   |        ^^^^^^ Syntax Error: Invalid assignment target
-6 |
-7 | # Invalid iter
+
+
   |
+8 | [x for x in *y]
+  |             ^^ Syntax Error: Starred expression cannot be used here
+
+
+  |
+9 | [x for x in yield y]
+  |             ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 
 
    |
- 7 | # Invalid iter
- 8 | [x for x in *y]
-   |             ^^ Syntax Error: Starred expression cannot be used here
- 9 | [x for x in yield y]
 10 | [x for x in yield from y]
-   |
+   |             ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 
 
    |
- 7 | # Invalid iter
- 8 | [x for x in *y]
- 9 | [x for x in yield y]
-   |             ^^^^^^^ Syntax Error: Yield expression cannot be used here
-10 | [x for x in yield from y]
-11 | [x for x in lambda y: y]
-   |
-
-
-   |
- 8 | [x for x in *y]
- 9 | [x for x in yield y]
-10 | [x for x in yield from y]
-   |             ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
-11 | [x for x in lambda y: y]
-12 | [**x for x in [{1: 2}]]
-   |
-
-
-   |
- 9 | [x for x in yield y]
-10 | [x for x in yield from y]
 11 | [x for x in lambda y: y]
    |             ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-12 | [**x for x in [{1: 2}]]
-13 | [*x, for x in y]
-   |
 
 
    |
-10 | [x for x in yield from y]
-11 | [x for x in lambda y: y]
 12 | [**x for x in [{1: 2}]]
    |  ^^ Syntax Error: Expected an expression
-13 | [*x, for x in y]
-14 | [*x, *y for x in y]
-   |
 
 
    |
-11 | [x for x in lambda y: y]
-12 | [**x for x in [{1: 2}]]
 13 | [*x, for x in y]
    |      ^^^ Syntax Error: Expected `]`, found `for`
-14 | [*x, *y for x in y]
-   |
 
 
    |
-11 | [x for x in lambda y: y]
-12 | [**x for x in [{1: 2}]]
 13 | [*x, for x in y]
    |                ^ Syntax Error: Expected `:`, found `]`
-14 | [*x, *y for x in y]
-   |
 
 
    |
-11 | [x for x in lambda y: y]
-12 | [**x for x in [{1: 2}]]
 13 | [*x, for x in y]
    |                 ^ Syntax Error: Expected a statement
-14 | [*x, *y for x in y]
-15 |
-16 | # Invalid if
-   |
 
 
    |
-12 | [**x for x in [{1: 2}]]
-13 | [*x, for x in y]
 14 | [*x, *y for x in y]
    |         ^^^ Syntax Error: Expected `]`, found `for`
-15 |
-16 | # Invalid if
-   |
 
 
    |
-12 | [**x for x in [{1: 2}]]
-13 | [*x, for x in y]
 14 | [*x, *y for x in y]
    |                   ^ Syntax Error: Expected `:`, found `]`
-15 |
-16 | # Invalid if
-   |
 
 
    |
-12 | [**x for x in [{1: 2}]]
-13 | [*x, for x in y]
 14 | [*x, *y for x in y]
    |                    ^ Syntax Error: Expected a statement
-15 |
-16 | # Invalid if
-17 | [x for x in data if *y]
-   |
 
 
    |
-16 | # Invalid if
 17 | [x for x in data if *y]
    |                     ^^ Syntax Error: Starred expression cannot be used here
-18 | [x for x in data if yield y]
-19 | [x for x in data if yield from y]
-   |
-
-
-   |
-16 | # Invalid if
-17 | [x for x in data if *y]
-18 | [x for x in data if yield y]
-   |                     ^^^^^^^ Syntax Error: Yield expression cannot be used here
-19 | [x for x in data if yield from y]
-20 | [x for x in data if lambda y: y]
-   |
-
-
-   |
-17 | [x for x in data if *y]
-18 | [x for x in data if yield y]
-19 | [x for x in data if yield from y]
-   |                     ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
-20 | [x for x in data if lambda y: y]
-21 | [*x if x else y for x in z]
-   |
 
 
    |
 18 | [x for x in data if yield y]
+   |                     ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+
+
+   |
 19 | [x for x in data if yield from y]
+   |                     ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+
+
+   |
 20 | [x for x in data if lambda y: y]
    |                     ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-21 | [*x if x else y for x in z]
-22 | [x if x else *y for x in z]
-   |
 
 
    |
-19 | [x for x in data if yield from y]
-20 | [x for x in data if lambda y: y]
 21 | [*x if x else y for x in z]
    |   ^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
-22 | [x if x else *y for x in z]
-   |
 
 
    |
-20 | [x for x in data if lambda y: y]
-21 | [*x if x else y for x in z]
 22 | [x if x else *y for x in z]
    |              ^^ Syntax Error: Starred expression cannot be used here
 
@@ -1296,9 +1185,5 @@ Module(
 ## Unsupported Syntax Errors
 
    |
-19 | [x for x in data if yield from y]
-20 | [x for x in data if lambda y: y]
 21 | [*x if x else y for x in z]
    |  ^^^^^^^^^^^^^^ Syntax Error: Cannot use iterable unpacking in a list comprehension on Python 3.14 (syntax was added in Python 3.15)
-22 | [x if x else *y for x in z]
-   |

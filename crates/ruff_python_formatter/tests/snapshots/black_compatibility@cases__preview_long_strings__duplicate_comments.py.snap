@@ -1,0 +1,62 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_long_strings__duplicate_comments.py
+---
+## Input
+
+```python
+# Regression test for https://github.com/psf/black/issues/3665.
+a = b.c(
+    d,  # comment
+    ("e")
+)
+
+x = "aaa\
+bbb" + y  # comment
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,4 +1,11 @@
+ # Regression test for https://github.com/psf/black/issues/3665.
+-a = b.c(d, "e")  # comment
++a = b.c(
++    d,  # comment
++    ("e"),
++)
+ 
+-x = "aaabbb" + y  # comment
++x = (
++    "aaa\
++bbb"
++    + y
++)  # comment
+```
+
+## Ruff Output
+
+```python
+# Regression test for https://github.com/psf/black/issues/3665.
+a = b.c(
+    d,  # comment
+    ("e"),
+)
+
+x = (
+    "aaa\
+bbb"
+    + y
+)  # comment
+```
+
+## Black Output
+
+```python
+# Regression test for https://github.com/psf/black/issues/3665.
+a = b.c(d, "e")  # comment
+
+x = "aaabbb" + y  # comment
+```

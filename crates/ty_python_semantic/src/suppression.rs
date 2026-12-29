@@ -6,25 +6,27 @@ use smallvec::{SmallVec, smallvec};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 
-use ruff_db::diagnostic::{
-    Annotation, Diagnostic, DiagnosticId, IntoDiagnosticMessage, LintName, Severity, Span,
-};
-use ruff_db::{PythonFile, files::File, parsed::parsed_module, source::source_text};
+use ruff_db::PythonFile;
+use ruff_db::diagnostic::LintName;
+use ruff_db::parsed::parsed_module;
+use ruff_db::source::{script_tag, source_text};
+use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_trivia::indentation_at_offset;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::FxHasher;
 
-use crate::diagnostic::DiagnosticGuard;
-use crate::lint::{GetLintError, Level, LintMetadata, LintRegistry, LintStatus};
+use crate::Db;
+use crate::declare_lint;
+use crate::diagnostic::{LintContext, LintDiagnosticGuardBuilder, LintEnabled};
+use crate::lint::{GetLintError, Level, LintId, LintRegistry, LintStatus};
+
 pub use crate::suppression::add_ignore::suppress_single;
 pub(crate) use crate::suppression::add_ignore::{SuppressFix, suppress_all};
 use crate::suppression::parser::{
     ParseError, ParseErrorKind, SuppressionComment, SuppressionParser,
 };
 use crate::suppression::unused::check_unused_suppressions;
-use crate::types::TypeCheckDiagnostics;
-use crate::{Db, declare_lint, lint::LintId};
 
 declare_lint! {
     #[doc = include_str!("../resources/lint_docs/unused-ignore-comment.md")]
@@ -39,16 +41,25 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/unused-type-ignore-comment.md")]
     pub(crate) static UNUSED_TYPE_IGNORE_COMMENT = {
         summary: "detects unused `type: ignore` comments",
-        status: LintStatus::stable("0.0.14"),
+        status: LintStatus::stable("0.0.15"),
         default_level: Level::Warn,
     }
 }
 
 declare_lint! {
-    #[doc = include_str!("../resources/lint_docs/ignore-comment-unknown-rule.md")]
-    pub(crate) static IGNORE_COMMENT_UNKNOWN_RULE = {
+    #[doc = include_str!("../resources/lint_docs/unknown-rule-in-ignore-comment.md")]
+    pub(crate) static UNKNOWN_RULE_IN_IGNORE_COMMENT = {
         summary: "detects `ty: ignore` comments that reference unknown rules",
         status: LintStatus::stable("0.0.1-alpha.1"),
+        default_level: Level::Warn,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../resources/lint_docs/renamed-rule-in-ignore-comment.md")]
+    pub(crate) static RENAMED_RULE_IN_IGNORE_COMMENT = {
+        summary: "detects ignore comments that use a rule's old name",
+        status: LintStatus::stable("0.0.98"),
         default_level: Level::Warn,
     }
 }
@@ -66,7 +77,7 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/blanket-ignore-comment.md")]
     pub(crate) static BLANKET_IGNORE_COMMENT = {
         summary: "detects blanket `ty: ignore` comments",
-        status: LintStatus::stable("0.0.57"),
+        status: LintStatus::stable("0.0.58"),
         default_level: Level::Ignore,
     }
 }
@@ -88,7 +99,8 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
     let mut builder = SuppressionsBuilder::new(&source, db.lint_registry());
     let mut line_start = TextSize::default();
 
-    for token in parsed.tokens() {
+    let tokens = parsed.tokens(db);
+    for token in tokens {
         if !token.kind().is_trivia() {
             builder.set_seen_non_trivia_token();
         }
@@ -103,10 +115,16 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
                             if comment.kind().is_type_ignore() && !respect_type_ignore {
                                 continue;
                             }
+                            // In PEP 723 metadata, the leading `#` introduces TOML. A second
+                            // `#` can start an inline suppression on that TOML line.
+                            let in_script_metadata = comment.range().start() > token.start()
+                                && script_tag(db, source_file)
+                                    .is_some_and(|tag| tag.range().contains_range(token.range()));
                             builder.add_comment(
                                 comment,
                                 TextRange::new(line_start, token.end()),
-                                parsed.tokens(),
+                                tokens,
+                                in_script_metadata,
                             );
                         }
                         Err(error) => match error.kind {
@@ -138,25 +156,44 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
     builder.finish()
 }
 
-pub(crate) fn check_suppressions(
-    db: &dyn Db,
-    file: PythonFile<'_>,
-    diagnostics: TypeCheckDiagnostics,
-) -> Vec<Diagnostic> {
-    let mut context = CheckSuppressionsContext::new(db, file, diagnostics);
+pub(crate) fn check_suppressions(lints: &LintContext<'_>) {
+    let context = SuppressionContext {
+        lints,
+        suppressions: suppressions(lints.db, lints.python_file()),
+    };
 
-    check_unknown_rule(&mut context);
-    check_invalid_suppression(&mut context);
-    check_blanket_suppressions(&mut context);
-    check_unused_suppressions(&mut context);
-
-    context.diagnostics.into_inner().into_diagnostics()
+    check_unknown_rule(&context);
+    check_renamed_rules(&context);
+    check_invalid_suppression(&context);
+    check_blanket_suppressions(&context);
+    check_unused_suppressions(&context);
 }
 
-fn check_blanket_suppressions(context: &mut CheckSuppressionsContext) {
-    if context.is_lint_disabled(&BLANKET_IGNORE_COMMENT) {
-        return;
+/// The file's ignore comments and the shared context that tracks which ones were used.
+struct SuppressionContext<'ctx, 'db> {
+    lints: &'ctx LintContext<'db>,
+    suppressions: &'db Suppressions,
+}
+
+impl<'db> SuppressionContext<'_, 'db> {
+    /// Reports a diagnostic without checking if the lint at the given range is suppressed or marking
+    /// the suppression as used.
+    ///
+    /// The blanket and unused ignore checks handle both steps themselves so
+    /// that an ignore cannot suppress its own diagnostic.
+    fn report_lint_skip_suppression(
+        &self,
+        lint: LintEnabled,
+        range: TextRange,
+    ) -> LintDiagnosticGuardBuilder<'_, 'db> {
+        self.lints.report_lint_unchecked(lint, range)
     }
+}
+
+fn check_blanket_suppressions(context: &SuppressionContext<'_, '_>) {
+    let Some(lint) = context.lints.enabled_lint(&BLANKET_IGNORE_COMMENT) else {
+        return;
+    };
 
     for suppression in context.suppressions.iter().filter(|suppression| {
         suppression.kind == SuppressionKind::Ty && suppression.target == SuppressionTarget::All
@@ -166,151 +203,86 @@ fn check_blanket_suppressions(context: &mut CheckSuppressionsContext) {
         if let Some(lint_suppression) = select_preferred_suppression(
             context
                 .suppressions
-                .lint_suppressions(suppression.range, LintId::of(&BLANKET_IGNORE_COMMENT))
+                .lint_suppressions(suppression.range, lint.id())
                 .filter(|candidate| candidate.target.is_lint()),
             suppression.range,
         ) {
             context
-                .diagnostics
-                .borrow_mut()
+                .lints
+                .used_suppressions()
                 .mark_used(lint_suppression.id());
-        } else if let Some(diag) =
-            context.report_unchecked(&BLANKET_IGNORE_COMMENT, suppression.range)
-        {
-            diag.into_diagnostic("Use specific rule codes in `ty: ignore`");
+        } else {
+            context
+                .report_lint_skip_suppression(lint, suppression.range)
+                .into_diagnostic("Use specific rule codes in `ty: ignore`");
         }
     }
 }
 
 /// Checks for `ty: ignore` and `type: ignore[ty:<code>]` comments that reference unknown rules.
-fn check_unknown_rule(context: &mut CheckSuppressionsContext) {
-    if context.is_lint_disabled(&IGNORE_COMMENT_UNKNOWN_RULE) {
+fn check_unknown_rule(context: &SuppressionContext<'_, '_>) {
+    let Some(lint) = context.lints.enabled_lint(&UNKNOWN_RULE_IN_IGNORE_COMMENT) else {
         return;
-    }
+    };
 
     for unknown in &context.suppressions.unknown {
-        if let Some(diag) = context.report_lint(&IGNORE_COMMENT_UNKNOWN_RULE, unknown.range) {
-            diag.into_diagnostic(&unknown.reason);
+        if let Some(diag) = context.lints.report_enabled_lint(lint, unknown.range) {
+            let mut diag = diag.into_diagnostic(&unknown.reason);
+            if let Some(info) = unknown.reason.info() {
+                diag.info(info);
+            }
         }
     }
 }
 
-fn check_invalid_suppression(context: &mut CheckSuppressionsContext) {
-    if context.is_lint_disabled(&INVALID_IGNORE_COMMENT) {
+fn check_renamed_rules(context: &SuppressionContext<'_, '_>) {
+    let lints = context.lints;
+    let Some(renamed) = lints.enabled_lint(&RENAMED_RULE_IN_IGNORE_COMMENT) else {
         return;
+    };
+
+    let source = source_text(lints.db, lints.file);
+    for suppression in context.suppressions.iter() {
+        let SuppressionTarget::Lint(lint) = suppression.target else {
+            continue;
+        };
+
+        let range = suppression
+            .range
+            .add_start(suppression.kind.code_prefix().text_len());
+        let name = &source[range];
+        let canonical = lint.name().as_str();
+        if name == canonical {
+            continue;
+        }
+        let Some(diag) = lints.report_enabled_lint(renamed, range) else {
+            continue;
+        };
+        let mut diag = diag.into_diagnostic(format_args!(
+            "Rule `{name}` has been renamed to `{canonical}`"
+        ));
+
+        diag.help(format_args!("Replace `{name}` with `{canonical}`"));
+        diag.set_fix(Fix::safe_edit(Edit::range_replacement(
+            canonical.to_owned(),
+            range,
+        )));
     }
+}
+
+fn check_invalid_suppression(context: &SuppressionContext<'_, '_>) {
+    let Some(lint) = context.lints.enabled_lint(&INVALID_IGNORE_COMMENT) else {
+        return;
+    };
 
     for invalid in &context.suppressions.invalid {
-        if let Some(diag) = context.report_lint(&INVALID_IGNORE_COMMENT, invalid.error.range) {
+        if let Some(diag) = context.lints.report_enabled_lint(lint, invalid.error.range) {
             diag.into_diagnostic(format_args!(
                 "Invalid `{kind}` comment: {reason}",
                 kind = invalid.kind,
                 reason = invalid.error
             ));
         }
-    }
-}
-
-struct CheckSuppressionsContext<'a> {
-    db: &'a dyn Db,
-    python_file: PythonFile<'a>,
-    suppressions: &'a Suppressions,
-    diagnostics: std::cell::RefCell<TypeCheckDiagnostics>,
-}
-
-impl<'a> CheckSuppressionsContext<'a> {
-    fn new(db: &'a dyn Db, python_file: PythonFile<'a>, diagnostics: TypeCheckDiagnostics) -> Self {
-        Self {
-            db,
-            python_file,
-            suppressions: suppressions(db, python_file),
-            diagnostics: diagnostics.into(),
-        }
-    }
-
-    fn file(&self) -> File {
-        self.python_file.file(self.db)
-    }
-
-    fn is_lint_disabled(&self, lint: &'static LintMetadata) -> bool {
-        !self
-            .db
-            .rule_selection(self.file())
-            .is_enabled(LintId::of(lint))
-    }
-
-    fn is_suppression_used(&self, id: FileSuppressionId) -> bool {
-        self.diagnostics.borrow().is_used(id)
-    }
-
-    fn report_lint<'ctx>(
-        &'ctx self,
-        lint: &'static LintMetadata,
-        range: TextRange,
-    ) -> Option<SuppressionDiagnosticGuardBuilder<'ctx, 'a>> {
-        if let Some(suppression) = self.suppressions.find_suppression(range, LintId::of(lint)) {
-            self.diagnostics.borrow_mut().mark_used(suppression.id());
-            return None;
-        }
-
-        self.report_unchecked(lint, range)
-    }
-
-    /// Reports a diagnostic without checking if the lint at the given range is suppressed or marking
-    /// the suppression as used.
-    fn report_unchecked<'ctx>(
-        &'ctx self,
-        lint: &'static LintMetadata,
-        range: TextRange,
-    ) -> Option<SuppressionDiagnosticGuardBuilder<'ctx, 'a>> {
-        SuppressionDiagnosticGuardBuilder::new(self, lint, range)
-    }
-}
-
-/// A builder for constructing a diagnostic guard.
-///
-/// This type exists to separate the phases of "check if a diagnostic should
-/// be reported" and "build the actual diagnostic."
-struct SuppressionDiagnosticGuardBuilder<'ctx, 'db> {
-    ctx: &'ctx CheckSuppressionsContext<'db>,
-    id: DiagnosticId,
-    range: TextRange,
-    severity: Severity,
-}
-
-impl<'ctx, 'db> SuppressionDiagnosticGuardBuilder<'ctx, 'db> {
-    fn new(
-        ctx: &'ctx CheckSuppressionsContext<'db>,
-        lint: &'static LintMetadata,
-        range: TextRange,
-    ) -> Option<Self> {
-        let severity = ctx
-            .db
-            .rule_selection(ctx.file())
-            .severity(LintId::of(lint))?;
-
-        Some(Self {
-            ctx,
-            id: DiagnosticId::Lint(lint.name()),
-            severity,
-            range,
-        })
-    }
-
-    /// Create a new guard.
-    ///
-    /// This initializes a new diagnostic using the given message along with
-    /// the ID and severity used to create this builder.
-    ///
-    /// The diagnostic can be further mutated on the guard via its `DerefMut`
-    /// impl to `Diagnostic`.
-    fn into_diagnostic(self, message: impl IntoDiagnosticMessage) -> DiagnosticGuard<'ctx> {
-        let mut diag = Diagnostic::new(self.id, self.severity, message);
-
-        let file = self.ctx.file();
-        let primary_span = Span::from(file).with_range(self.range);
-        diag.annotate(Annotation::primary(primary_span));
-        DiagnosticGuard::new(file, &self.ctx.diagnostics, diag)
     }
 }
 
@@ -499,6 +471,14 @@ enum SuppressionKind {
 }
 
 impl SuppressionKind {
+    /// In a `type: ignore` comment, only codes prefixed with `ty:` belong to ty.
+    fn code_prefix(self) -> &'static str {
+        match self {
+            Self::Ty => "",
+            Self::TypeIgnore => "ty:",
+        }
+    }
+
     const fn is_type_ignore(self) -> bool {
         matches!(self, SuppressionKind::TypeIgnore)
     }
@@ -611,19 +591,26 @@ impl<'a> SuppressionsBuilder<'a> {
     }
 
     #[expect(clippy::needless_pass_by_value)]
-    fn add_comment(&mut self, comment: SuppressionComment, line_range: TextRange, tokens: &Tokens) {
+    fn add_comment(
+        &mut self,
+        comment: SuppressionComment,
+        line_range: TextRange,
+        tokens: &Tokens,
+        in_script_metadata: bool,
+    ) {
         // ignore comments at the start of the file apply to the entire range.
         // > A # type: ignore comment on a line by itself at the top of a file, before any docstrings,
         // > imports, or other executable code, silences all errors in the file.
         // > Blank lines and other comments, such as shebang lines and coding cookies,
         // > may precede the # type: ignore comment.
         // > https://typing.python.org/en/latest/spec/directives.html#type-ignore-comments
-        let is_file_suppression = !self.seen_non_trivia_token;
+        let is_file_suppression = !self.seen_non_trivia_token && !in_script_metadata;
         let comment_token_start = tokens.token_range(comment.range().start()).start();
 
         let suppressed_range = if is_file_suppression {
             TextRange::new(0.into(), self.source.text_len())
-        } else if !comment.kind().is_type_ignore()
+        } else if !in_script_metadata
+            && !comment.kind().is_type_ignore()
             && indentation_at_offset(comment_token_start, self.source).is_some()
         {
             own_line_suppression_range(comment.range(), tokens)
@@ -665,17 +652,10 @@ impl<'a> SuppressionsBuilder<'a> {
             // `ty: ignore[a, b]` or `type: ignore[a, b]`
             Some(codes) => {
                 for &code_range in codes {
-                    let code = &self.source[code_range];
-
-                    // For `type:ignore`, ignore codes that don't start with `ty:`.
-                    let code = if comment.kind().is_type_ignore() {
-                        if let Some(prefix) = code.strip_prefix("ty:") {
-                            prefix
-                        } else {
-                            continue;
-                        }
-                    } else {
-                        code
+                    let Some(code) =
+                        self.source[code_range].strip_prefix(comment.kind().code_prefix())
+                    else {
+                        continue;
                     };
 
                     match self.lint_registry.get(code) {

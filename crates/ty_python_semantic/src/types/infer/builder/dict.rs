@@ -1,6 +1,5 @@
-use itertools::Itertools;
 use ruff_python_ast::{self as ast, HasNodeIndex};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::{ArgExpr, TypeInferenceBuilder};
 use crate::types::typed_dict::{
@@ -25,7 +24,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // Fast-path dict(...) in TypedDict context: infer keyword values against fields,
         // then validate and return the TypedDict type. This also covers `dict(**src)` when `src`
         // is `TypedDict`-shaped.
-        if let Some(tcx) = call_expression_tcx.annotation
+        if let Some(tcx) = call_expression_tcx.expected_type()
             && let Some(typed_dict) = tcx
                 .filter_union(db, self.program_environment(), Type::is_typed_dict)
                 .as_typed_dict()
@@ -56,13 +55,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             };
 
             if supports_typed_dict_context {
-                self.infer_typed_dict_constructor_keyword_values(typed_dict, arguments);
+                self.infer_typed_dict_constructor_keyword_values(
+                    typed_dict,
+                    arguments,
+                    call_expression_tcx,
+                );
                 validate_typed_dict_constructor(
                     &self.context,
                     typed_dict,
                     arguments,
                     func.into(),
-                    |expr, _| self.expression_type(expr),
+                    |expr| self.expression_type(expr),
                 );
 
                 return Some(Type::TypedDict(typed_dict));
@@ -80,24 +83,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // Lower `dict(a=..., b=...)` to synthetic `(Literal["a"], value)` pairs so we can
         // reuse dict-literal inference. We key the synthetic name off the value node because
         // `infer_collection_literal` operates on expressions rather than keywords.
-        let items = arguments
-            .keywords
-            .iter()
-            .map(|keyword| [Some(&keyword.value), Some(&keyword.value)])
-            .collect_vec();
-        let keyword_names = arguments
-            .keywords
-            .iter()
-            .filter_map(|keyword| {
-                Some((
-                    keyword.value.node_index().load(),
-                    keyword.arg.as_ref()?.id.clone(),
-                ))
-            })
-            .collect::<FxHashMap<_, _>>();
+        let mut items = Vec::with_capacity(arguments.keywords.len());
+        let mut keyword_names =
+            FxHashMap::with_capacity_and_hasher(arguments.keywords.len(), FxBuildHasher);
+        for keyword in &arguments.keywords {
+            let value = &keyword.value;
+            items.push([Some(value), Some(value)]);
+            keyword_names.insert(value.node_index().load(), keyword.arg.as_ref()?.id());
+        }
         let mut infer_elt_ty = |builder: &mut Self, (i, elt, tcx): ArgExpr<'db, '_>| {
             if i == 0 {
-                let key = keyword_names
+                let &key = keyword_names
                     .get(&elt.node_index().load())
                     .expect("keyword-only dict() fast-path requires named keywords");
                 Type::string_literal(builder.db(), key)

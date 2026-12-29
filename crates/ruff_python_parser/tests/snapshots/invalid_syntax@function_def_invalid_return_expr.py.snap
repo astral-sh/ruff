@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..9,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Starred(
@@ -79,11 +75,7 @@ Module(
                     parameters: Parameters {
                         range: 30..32,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Starred(
@@ -133,11 +125,7 @@ Module(
                     parameters: Parameters {
                         range: 55..57,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Yield(
@@ -182,30 +170,20 @@ Module(
   |
 1 | def foo() -> *int: ...
   |              ^^^^ Syntax Error: Starred expression cannot be used here
-2 | def foo() -> (*int): ...
-3 | def foo() -> yield x: ...
-  |
 
 
   |
-1 | def foo() -> *int: ...
 2 | def foo() -> (*int): ...
   |               ^^^^ Syntax Error: Starred expression cannot be used here
-3 | def foo() -> yield x: ...
-  |
 
 
   |
-1 | def foo() -> *int: ...
-2 | def foo() -> (*int): ...
 3 | def foo() -> yield x: ...
-  |              ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |              ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 
 
 ## Semantic Syntax Errors
 
   |
-1 | def foo() -> *int: ...
-2 | def foo() -> (*int): ...
 3 | def foo() -> yield x: ...
   |              ^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation

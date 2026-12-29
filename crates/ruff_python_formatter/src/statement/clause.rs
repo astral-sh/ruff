@@ -1,8 +1,8 @@
 use ruff_formatter::{Argument, Arguments, FormatError, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::{
-    ElifElseClause, ExceptHandlerExceptHandler, MatchCase, StmtClassDef, StmtFor, StmtFunctionDef,
-    StmtIf, StmtMatch, StmtTry, StmtWhile, StmtWith, Suite,
+    ElifElseClause, ExceptHandler, MatchCase, StmtClassDef, StmtFor, StmtFunctionDef, StmtIf,
+    StmtMatch, StmtTry, StmtWhile, StmtWith, Suite,
 };
 use ruff_python_trivia::{SimpleToken, SimpleTokenKind, SimpleTokenizer};
 use ruff_source_file::LineRanges;
@@ -27,7 +27,7 @@ pub(crate) enum ClauseHeader<'a> {
     If(&'a StmtIf),
     ElifElse(&'a ElifElseClause),
     Try(&'a StmtTry),
-    ExceptHandler(&'a ExceptHandlerExceptHandler),
+    ExceptHandler(&'a ExceptHandler),
     TryFinally(&'a StmtTry),
     Match(&'a StmtMatch),
     MatchCase(&'a MatchCase),
@@ -57,7 +57,7 @@ impl<'a> ClauseHeader<'a> {
             | ClauseHeader::For(StmtFor { body, .. })
             | ClauseHeader::While(StmtWhile { body, .. })
             | ClauseHeader::With(StmtWith { body, .. })
-            | ClauseHeader::ExceptHandler(ExceptHandlerExceptHandler { body, .. })
+            | ClauseHeader::ExceptHandler(ExceptHandler { body, .. })
             | ClauseHeader::OrElse(
                 ElseClause::Try(StmtTry { orelse: body, .. })
                 | ElseClause::For(StmtFor { orelse: body, .. })
@@ -175,7 +175,8 @@ impl<'a> ClauseHeader<'a> {
                 }
             }
 
-            ClauseHeader::ExceptHandler(ExceptHandlerExceptHandler {
+            ClauseHeader::ExceptHandler(ExceptHandler {
+                is_star: _,
                 type_: type_expr,
                 range: _,
                 node_index: _,
@@ -381,9 +382,7 @@ impl<'a> From<ClauseHeader<'a>> for AnyNodeRef<'a> {
             ClauseHeader::If(stmt_if) => stmt_if.into(),
             ClauseHeader::ElifElse(elif_else_clause) => elif_else_clause.into(),
             ClauseHeader::Try(stmt_try) => stmt_try.into(),
-            ClauseHeader::ExceptHandler(except_handler_except_handler) => {
-                except_handler_except_handler.into()
-            }
+            ClauseHeader::ExceptHandler(except_handler) => except_handler.into(),
             ClauseHeader::TryFinally(stmt_try) => stmt_try.into(),
             ClauseHeader::Match(stmt_match) => stmt_match.into(),
             ClauseHeader::MatchCase(match_case) => match_case.into(),

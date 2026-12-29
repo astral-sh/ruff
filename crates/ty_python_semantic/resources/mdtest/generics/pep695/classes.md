@@ -313,6 +313,15 @@ factory: type[Box[str]] | None = Box
 reveal_type(factory())  # revealed: Box[str]
 ```
 
+The bare class is also the runtime class of a `Box[str]`. Comparing with it preserves the
+constructor's specialization.
+
+```py
+def construct(factory: type[Box[str]]):
+    if factory == Box:
+        reveal_type(factory())  # revealed: Box[str]
+```
+
 Without a concrete type context, the default still applies:
 
 ```py
@@ -343,6 +352,31 @@ def inspect(generic: BoxAlias[int], default: DefaultBox):
 def invalid(forwarded: ForwardedDefault[int]): ...  # error: [not-subscriptable]
 ```
 
+## Narrowing a protocol specialized with an enclosing `Self`
+
+In `P[Self]`, `Self` refers to the receiver of `check`. When that receiver is a `C`, a `Named`
+instance satisfies `P[C]` and can reach the `isinstance` branch.
+
+```py
+from typing import Protocol, Self
+
+class P[T](Protocol):
+    name: str
+    values: list[T]
+
+class C:
+    values: list["C"]
+
+    def check(self, x: P[Self]):
+        if isinstance(x, C):
+            reveal_type(x)  # revealed: P[Self@check] & C
+
+class Named(C):
+    name: str
+
+C().check(Named())  # ok
+```
+
 ## Narrowing class objects of final generic classes
 
 A specialized alias is distinct from the bare class object, even when the specialization matches the
@@ -358,7 +392,7 @@ class P[U = str]: ...
 def create[T: P[str]](cls: type[T]) -> int:
     if cls is not P:
         reveal_type(cls)  # revealed: type[T@create] & ~<class 'P'>
-        return cls()  # error: [invalid-return-type]
+        return cls()  # error: [invalid-explicit-return]
     return 0
 
 create(P[str])
@@ -382,7 +416,7 @@ class Impl:
 def create[T: Impl](cls: type[T]) -> int:
     if cls is not P:
         reveal_type(cls)  # revealed: type[T@create] & ~<class 'P'>
-        return cls()  # error: [invalid-return-type]
+        return cls()  # error: [invalid-explicit-return]
     return 0
 
 create(Impl)
@@ -405,7 +439,7 @@ class Impl:
     value: int
 
 def as_protocol_class[T: Impl](cls: type[T]) -> TypeOf[P[int]]:
-    return cls  # error: [invalid-return-type]
+    return cls  # error: [invalid-explicit-return]
 ```
 
 ## Narrowing class objects against a final TypedDict
@@ -426,7 +460,7 @@ class Other(TypedDict):
 def create[T: Other](cls: type[T]) -> int:
     if cls is not Shape:
         reveal_type(cls)  # revealed: type[T@create] & ~<class 'Shape'>
-        return "wrong"  # error: [invalid-return-type]
+        return "wrong"  # error: [invalid-explicit-return]
     return 0
 
 create(Other)
@@ -449,15 +483,13 @@ class Other(TypedDict):
     value: int
 
 def as_shape_class[T: Other](cls: type[T]) -> TypeOf[Shape[int]]:
-    return cls  # error: [invalid-return-type]
+    return cls  # error: [invalid-explicit-return]
 ```
 
 ## Diagnostics for bad specializations
 
 We show the user where the type variable was defined if a specialization is given that doesn't
 satisfy the type variable's upper bound or constraints:
-
-<!-- snapshot-diagnostics -->
 
 `library.py`:
 
@@ -474,8 +506,32 @@ class Constrained[U: (int, bytes)]:
 ```py
 from library import Bounded, Constrained
 
-x: Bounded[int]  # error: [invalid-type-arguments]
-y: Constrained[str]  # error: [invalid-type-arguments]
+x: Bounded[int]  # snapshot: invalid-type-arguments
+y: Constrained[str]  # snapshot: invalid-type-arguments
+```
+
+```snapshot
+error[invalid-type-arguments]: Type `int` is not assignable to upper bound `str` of type variable `T@Bounded`
+ --> src/main.py:3:12
+  |
+3 | x: Bounded[int]  # snapshot: invalid-type-arguments
+  |            ^^^
+  |
+ ::: src/library.py:1:15
+  |
+1 | class Bounded[T: str]:
+  |               - Type variable defined here
+
+error[invalid-type-arguments]: Type `str` does not satisfy constraints `int`, `bytes` of type variable `U@Constrained`
+ --> src/main.py:4:16
+  |
+4 | y: Constrained[str]  # snapshot: invalid-type-arguments
+  |                ^^^
+  |
+ ::: src/library.py:4:19
+  |
+4 | class Constrained[U: (int, bytes)]:
+  |                   - Type variable defined here
 ```
 
 ## Inferring generic class parameters
@@ -591,6 +647,67 @@ class D[T]:
         contextual: D[int] = D()
 ```
 
+## Constructor receivers preserve bounds and constraints
+
+An empty call supplies no concrete type for `S`, but its upper bound still constrains the items.
+
+```py
+class Bucket[T]:
+    items: tuple[T, ...]
+
+    def __init__[S: int](self: "Bucket[S]", *items: S) -> None:
+        self.items = items
+
+empty = Bucket()
+integers: tuple[int, ...] = empty.items
+strings: tuple[str, ...] = empty.items  # error: [invalid-assignment]
+reveal_type(Bucket(1, 2))  # revealed: Bucket[int]
+```
+
+The constructor narrows the class's three allowed types to `int` and `str`.
+
+```py
+class Choice[T: (int, str, bytes)]:
+    value: T
+
+    def __init__[S: (int, str)](self: "Choice[S]") -> None: ...
+
+value = Choice().value
+valid: int | str = value
+invalid: bytes = value  # error: [invalid-assignment]
+```
+
+## Inferring a narrower type through a covariant constructor receiver
+
+When a constructor's `self` annotation relates a class typevar to a method typevar, an upper bound
+on the method typevar can also limit the class typevar. We should still infer a narrower type from
+the arguments to the constructor.
+
+```py
+class Failure[S: BaseException]:
+    def __init__[T: Exception](self: "Failure[T]", error: T) -> None: ...
+
+# The receiver gives us S ≤ T, and T is bounded by Exception. Choosing Exception
+# for S would force T = Exception too, even though the argument lets us choose
+# ValueError for both.
+# revealed: Failure[ValueError]
+reveal_type(Failure(ValueError()))
+```
+
+The same applies when we infer the upper bound from a callback's parameter type.
+
+```py
+from collections.abc import Callable
+
+class HandledFailure[S]:
+    def __init__[T](self: "HandledFailure[T]", error: T, handle: Callable[[T], None]) -> None: ...
+
+def handle(error: Exception) -> None: ...
+
+# revealed: HandledFailure[ValueError]
+reveal_type(HandledFailure(ValueError(), handle))
+```
+
 ## Inferring generic class parameters from constructors
 
 If the type of a constructor parameter is a class typevar, we can use that to infer the type
@@ -661,8 +778,8 @@ reveal_type(Explicit(1))  # revealed: Explicit[Literal[1]]
 
 ### Failed constructor inference
 
-A failed constructor call reports its argument error without exposing an unsolved class type
-parameter or producing an additional assignment error.
+A failed constructor call reports an assignability error without exposing an unsolved class type
+parameter or producing an additional argument error.
 
 ```py
 from collections.abc import Callable
@@ -676,7 +793,8 @@ class Consumer[T]:
 
 def accepts_dog(value: Dog) -> None: ...
 
-consumer: Consumer[Animal] = Consumer(accepts_dog)  # error: [invalid-argument-type]
+# error: [invalid-assignment] "Object of type `Consumer[Dog]` is not assignable to `Consumer[Animal]`"
+consumer: Consumer[Animal] = Consumer(accepts_dog)
 ```
 
 ### Constrained constructor inference uses argument evidence
@@ -839,7 +957,7 @@ class Box[T, U]:
         return result
 
     def wrong_wrap(self, value: T) -> "Box[T, T]":
-        return Box[T, Self](value, self)  # error: [invalid-return-type]
+        return Box[T, Self](value, self)  # error: [invalid-explicit-return]
 ```
 
 ### Identical `__new__` and `__init__` signatures
@@ -908,6 +1026,25 @@ reveal_type(D(1))  # revealed: D[int]
 # TODO: The revealed type in the error message should be `D[str]`.
 # error: [invalid-assignment] "Object of type `D[str | int]` is not assignable to `D[int]`"
 wrong_innards: D[int] = D("five")
+```
+
+### Reordered type arguments in `__new__`
+
+```py
+class Pair[T, U]:
+    first: T
+
+    def __new__(cls, x: T, y: U) -> "Pair[U, T]":
+        raise NotImplementedError
+
+    def check(self, x: int, y: str) -> int:
+        # revealed: Pair[str, int]
+        reveal_type(Pair(x, y))
+        return Pair(x, y).first  # error: [invalid-explicit-return]
+
+def check(x: int, y: str) -> None:
+    # revealed: Pair[str, int]
+    reveal_type(Pair(x, y))
 ```
 
 ### Type variable defaults across `__new__` and `__init__`
@@ -1014,6 +1151,12 @@ reveal_type(generic_context(into_regular_callable(D)))
 reveal_type(D(1))  # revealed: C[Unknown, int]
 ```
 
+Through `super(D, D)`, the inherited `__new__` infers the specialization from its `cls` argument.
+
+```py
+reveal_type(super(D, D).__new__(D[str]))  # revealed: C[str, int]
+```
+
 ### Explicit access to constructors of bare generic classes
 
 Bare `__new__` and `__init__` members retain the class type variables in their generic contexts.
@@ -1065,6 +1208,24 @@ reveal_type(generic_context(into_regular_callable(D)))
 
 reveal_type(C(1, "str"))  # revealed: C[Literal[1], Literal["str"]]
 reveal_type(D(1, "str"))  # revealed: D[Literal[1], Literal["str"]]
+```
+
+Passing the bare class to `super` leaves the initializer unbound, so each call can infer its type
+arguments.
+
+```py
+def initialize(child: D[int, str]) -> None:
+    super(D, D).__init__(child, 1, "value")  # ok
+```
+
+Inside a class method, `super()` uses the specialization of `cls`. The initializer's `t` parameter
+expects `T`, which could be a type other than `int`.
+
+```py
+class Child[T](D[T, str]):
+    @classmethod
+    def initialize(cls, child: "Child[T]") -> None:
+        super().__init__(child, 1, "value")  # error: [invalid-argument-type] "Expected `T@Child`"
 ```
 
 ### Generic class inherits `__init__` from `dict`
@@ -1142,6 +1303,98 @@ reveal_type(C(1, True))  # revealed: C[int]
 
 # error: [invalid-assignment] "Object of type `C[str]` is not assignable to `C[int]`"
 wrong_innards: C[int] = C("five", 1)
+```
+
+### Inferring a union from the initializer's receiver
+
+The arguments fix `A` to `bool` and `B` to `int`. The initializer's `self` annotation then gives the
+new box the element type `int`, since `bool` is a subtype of `int`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[bool], right: Box[int]):
+    reveal_type(Box(left, right))  # revealed: Box[int]
+```
+
+The right box can contribute both `str` and `None` to the result without widening the left
+parameter.
+
+```py
+def combine_union(left: Box[int], right: Box[str | None]) -> Box[int | str | None]:
+    # revealed: Box[None | str | int]
+    result = reveal_type(Box(left, right))
+    return result
+```
+
+If the left box contains a union of string literals, each literal already belongs to `A`. We can
+infer `Box[str]` without exploring whether each literal also belongs to `B`.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+
+def combine_literals(left: Box[Letters], right: Box[str]):
+    # revealed: Box[str]
+    reveal_type(Box(left, right))
+```
+
+If the left box carries a caller's type variable, the result keeps it in the union.
+
+```py
+def forward[U](left: Box[U], right: Box[int]):
+    reveal_type(Box(left, right))  # revealed: Box[U@forward | int]
+```
+
+### Calling a generic initializer on an existing instance
+
+An inherited initializer can infer its own type parameters from the arguments. Its explicit `self`
+annotation must also match the specialization of the receiver.
+
+```py
+from collections.abc import Callable
+
+type Factory[T] = Callable[[], T]
+
+class Either[T]:
+    value: T
+
+    def __init__[A, B](
+        self: "Either[A | B]",
+        first: type[A],
+        second: type[B],
+        default: A | B | Factory[A | B],
+    ) -> None: ...
+
+class TextOrNumber[T: str | int](Either[str | int]):
+    def initialize(self, default: T | Factory[T]) -> None:
+        super().__init__(str, int, default)  # ok
+        super().__init__(str, bytes, default)  # error: [invalid-argument-type] "found `Self@initialize`"
+```
+
+An instance of `Either[T]` can accept values of type `T`. Even with the upper bound `str | int`, `T`
+could be `str` alone, so the initializer cannot assume it accepts both types.
+
+```py
+class Child[T: str | int](Either[T]):
+    def initialize(self, cls: type[T], default: T | Factory[T]) -> None:
+        super().__init__(cls, cls, default)  # ok
+        super().__init__(str, int, default)  # error: [invalid-argument-type] "found `Self@initialize`"
+```
+
+For `Either[bytes]`, the receiver is incompatible whether it is bound implicitly or passed
+explicitly to the inherited method.
+
+```py
+class Bytes[T: str | int](Either[bytes]):
+    def initialize(self, default: T | Factory[T]) -> None:
+        super().__init__(str, int, default)  # error: [invalid-argument-type] "found `Self@initialize`"
+        self.__init__(str, int, default)  # error: [invalid-argument-type] "found `Self@initialize`"
+        Bytes.__init__(self, str, int, default)  # error: [invalid-argument-type] "found `Self@initialize`"
 ```
 
 ### Class-scoped type variables in `__init__` receiver annotations
@@ -1360,11 +1613,16 @@ reveal_type(D(1, "string"))  # revealed: D[Literal[1], Literal["string"]]
 
 ```py
 from dataclasses import dataclass
+from typing import Never
 from ty_extensions._internal import generic_context, into_regular_callable
 
 @dataclass
 class A[T]:
     x: T
+
+    def reset(self, x: T) -> None:
+        self.__init__(x)  # ok
+        self.__init__(42)  # error: [invalid-argument-type]
 
 # revealed: ty_extensions._internal.GenericContext[T@A]
 reveal_type(generic_context(A))
@@ -1372,6 +1630,28 @@ reveal_type(generic_context(A))
 reveal_type(generic_context(into_regular_callable(A)))
 
 reveal_type(A(x=1))  # revealed: A[int]
+A[Never](x=1)  # error: [invalid-argument-type]
+```
+
+### Self fields in generic dataclasses
+
+A dataclass constructor infers the class type parameter alongside the `Self` used in its fields.
+
+```py
+from dataclasses import dataclass
+from typing import Self
+
+@dataclass
+class Node[T]:
+    value: T
+    parent: Self | None = None
+
+class IntNode(Node[int]): ...
+
+reveal_type(Node(1, Node(2)))  # revealed: Node[int]
+reveal_type(IntNode(1, IntNode(2)))  # revealed: IntNode
+IntNode("wrong")  # error: [invalid-argument-type]
+reveal_type(IntNode(1, Node(2)))  # revealed: IntNode
 ```
 
 ### Inherited dataclass converters
@@ -1398,7 +1678,7 @@ class Base[T]:
 @model
 class Child(Base[str]): ...
 
-reveal_type(Child.__init__)  # revealed: (self: Child, value: str) -> None
+reveal_type(Child.__init__)  # revealed: (self: Child, /, value: str) -> None
 child = Child("a")
 reveal_type(child.value)  # revealed: str
 Child(1)  # error: [invalid-argument-type]
@@ -1406,7 +1686,7 @@ Child(1)  # error: [invalid-argument-type]
 child.value = "b"  # ok
 child.value = 1  # error: [invalid-assignment]
 
-reveal_type(Child.__replace__)  # revealed: (self: Child, *, value: str = ...) -> Child
+reveal_type(Child.__replace__)  # revealed: (self: Child, /, *, value: str = ...) -> Child
 child.__replace__(value="b")  # ok
 child.__replace__(value=1)  # error: [invalid-argument-type]
 ```
@@ -1420,7 +1700,7 @@ class Nested[U](Base[list[U]]): ...
 @model
 class Indirect(Nested[str]): ...
 
-reveal_type(Indirect.__init__)  # revealed: (self: Indirect, value: list[str]) -> None
+reveal_type(Indirect.__init__)  # revealed: (self: Indirect, /, value: list[str]) -> None
 indirect = Indirect(["a"])
 Indirect([1])  # error: [invalid-argument-type]
 indirect.value = ["b"]  # ok
@@ -1623,6 +1903,102 @@ as_specialized: Base[list[int]] = GenericChild[int]()
 incompatible_specialization: Base[list[str]] = GenericChild[int]()  # error: [unsound-assignment]
 ```
 
+Both `Child` and `Reversed` inherit `Base[int]`, so a value stored in either must be assignable to
+`int`.
+
+```py
+def store[T](value: T, box: Base[T]) -> None:
+    box.value = value
+
+def check[U](value: U, child: Child, reversed_child: Reversed, concrete: Concrete):
+    # TODO: error: [invalid-argument-type]
+    store("wrong", child)
+    # TODO: error: [invalid-argument-type]
+    store(value, child)
+
+    # TODO: error: [invalid-argument-type]
+    store("wrong", reversed_child)
+    # TODO: error: [invalid-argument-type]
+    store(value, reversed_child)
+
+    store("wrong", concrete)  # error: [invalid-argument-type]
+    store(value, concrete)  # error: [invalid-argument-type]
+```
+
+## Overriding a method that returns its receiver type
+
+The base method promises a `Base` at minimum. An override that can return `None` violates that
+promise even when the receiver satisfies the bound on `T`.
+
+```pyi
+class Base:
+    def clone[T: Base](self: T) -> T: ...
+
+class Child(Base):
+    def clone(self) -> Child: ...
+
+class OptionalChild(Base):
+    def clone(self) -> OptionalChild | None: ...  # error: [incompatible-method-override]
+
+class Sibling(Base):
+    # TODO: Reject this override. The bound permits a Child, but the receiver is a Sibling.
+    def clone(self) -> Child: ...
+```
+
+## Invariant parameter and return types with a bounded receiver type variable
+
+The override of `get` returns `list[int]` where the base method promises `list[T]`. The override of
+`put` accepts `list[T]` where the base method accepts `list[int]`. Since `list` is invariant, both
+overrides would require `T` to be `int`, which exceeds its bound of `bool`.
+
+```pyi
+class Buffer[K: bool]:
+    def get[T: bool](self: Buffer[T]) -> list[T]: ...
+    def put(self, values: list[int]) -> None: ...
+
+class Child[K: bool](Buffer[K]):
+    def get(self) -> list[int]: ...  # error: [incompatible-method-override]
+    # error: [incompatible-method-override]
+    def put[T: bool](self: Child[T], values: list[T]) -> None: ...
+```
+
+## Parameter and return types with a constrained receiver type variable
+
+The base methods restrict the receiver's key type to `bool` or `str`. Neither choice allows
+`first_key` to return an arbitrary `int` or `remove` to narrow its parameter from `int` to `T`.
+Returning `K` is valid for every receiver the base method accepts, even though `K` is unbounded.
+
+```pyi
+from typing import Any
+
+class Map[K, V]:
+    def first_key[T: (bool, str)](self: Map[T, Any]) -> T: ...
+    def remove[T: (bool, str)](self: Map[T, Any], key: int) -> None: ...
+
+class ChildMap[K, V](Map[K, V]):
+    def first_key(self) -> int: ...  # error: [incompatible-method-override]
+    # error: [incompatible-method-override]
+    def remove[T: (bool, str)](self: ChildMap[T, Any], key: T) -> None: ...
+
+class KeyMap[K, V](Map[K, V]):
+    def first_key(self) -> K: ...  # ok
+```
+
+## An override with the same receiver restriction as the base method
+
+Although `K` is unbounded, `Box.read` only accepts receivers whose element type satisfies the bound
+on `T`. The override accepts every `Child` for which the base method is defined.
+
+```pyi
+class Box[K]:
+    value: K
+
+    def read[T: int](self: Box[T]) -> T: ...
+
+class Child[K](Box[K]):
+    def read[T: int](self: Child[T]) -> T: ...  # ok
+```
+
 ## Method overrides through gradual and concrete inheritance paths
 
 An override must satisfy the concrete return type inherited through `Concrete`, even when the MRO
@@ -1639,7 +2015,7 @@ class Gradual(Base[Any]): ...
 class Concrete(Base[int]): ...
 
 class Invalid(Gradual, Concrete):
-    # snapshot: invalid-method-override
+    # snapshot: incompatible-method-override
     def method(self) -> str:
         return ""
 
@@ -1649,7 +2025,7 @@ class Valid(Gradual, Concrete):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `method`
+error[incompatible-method-override]: Invalid override of method `method`
   --> src/mdtest_snippet.py:12:9
    |
 12 |     def method(self) -> str:
@@ -1668,7 +2044,7 @@ invalid override produces one diagnostic.
 
 ```py
 class Reversed(Concrete, Gradual):
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def method(self) -> str:
         return ""
 
@@ -1677,7 +2053,7 @@ class Combined(Gradual, Concrete): ...
 reveal_type(Combined().method())  # revealed: Any
 
 class Indirect(Combined):
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def method(self) -> str:
         return ""
 ```
@@ -1701,7 +2077,7 @@ class Strings(Gradual):
         return ""
 
 class Child(Strings, Concrete):
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def method(self) -> str:
         return ""
 
@@ -1717,7 +2093,7 @@ intermediate class.
 class Intermediate(Strings): ...
 
 class IndirectChild(Intermediate, Concrete):
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def method(self) -> str:
         return ""
 ```
@@ -1728,7 +2104,7 @@ Specializing a generic intermediate class also specializes the inherited method'
 class GenericDiamond[T](Gradual, Base[T]): ...
 
 class Specialized(GenericDiamond[int]):
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def method(self) -> str:
         return ""
 ```
@@ -1748,7 +2124,7 @@ class Base[T]:
         raise NotImplementedError
 
 class Invalid(Base[Any]):
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def method(self, value: str) -> Any:
         return value
 
@@ -1878,6 +2254,44 @@ Box.value
 box = Box[int]()
 box.value = 1
 reveal_type(box.value)  # revealed: Literal[1]
+```
+
+## Inferred `ClassVar` types in generic classes
+
+`Cache[int]` and `Cache[str]` share the same list, so its element type cannot depend on the `T`
+bound by `Cache`. For a stored function, the same check allows a type parameter bound by the
+function and rejects a signature that depends on `Cache`'s parameter.
+
+```py
+from typing import ClassVar, Self
+
+def identity[T](value: T) -> T:
+    return value
+
+class Cache[T]:
+    values: ClassVar = list[T]()  # error: [invalid-type-form]
+    pending: ClassVar
+    pending = list[T]()  # error: [invalid-type-form]
+    transform: ClassVar = identity  # ok
+    peers: ClassVar = list[Self]()  # ok
+
+    def echo(self, value: T) -> T:
+        return value
+
+    echo_again: ClassVar = echo  # error: [invalid-type-form]
+```
+
+The same restriction applies when the `ClassVar` declaration follows the assignment or comes from a
+base class.
+
+```py
+class Base:
+    inherited: ClassVar
+
+class OtherCache[T](Base):
+    values = list[T]()  # error: [invalid-type-form]
+    values: ClassVar
+    inherited = list[T]()  # error: [invalid-type-form]
 ```
 
 ## Generic attributes accessed through subclass methods
@@ -2153,7 +2567,7 @@ The returned instance supports known methods, and ty still rejects missing attri
 def _(series: Series[Any]):
     result = series + 1
     reveal_type(result.count())  # revealed: int
-    result.missing()  # error: [unresolved-attribute]
+    result.missing()  # error: [missing-attribute]
 ```
 
 ## Ambiguous overloads returning generic protocols
@@ -2260,13 +2674,59 @@ class Pair[T, U]:
     def __init__(self, first: T, second: U):
         self.first: T = first
         self.second: U = second
+        self.values: list[T] = [first]
 
     def swapped(self, other: "Pair[U, T]"):
         reveal_type(other.first)  # revealed: U@Pair
         reveal_type(other.second)  # revealed: T@Pair
+        # revealed: list[U@Pair]
+        reveal_type(other.values)
 
     def nested(self, other: "Pair[list[T], U]"):
         reveal_type(other.first)  # revealed: list[T@Pair]
+        # revealed: list[list[T@Pair]]
+        reveal_type(other.values)
+```
+
+## Inferred attributes preserve captured type variables
+
+Specializing a local generic class replaces its own type variables in inferred attributes. Type
+variables captured from the enclosing function retain that function's binding.
+
+```py
+def outer[T](captured: T) -> None:
+    class Local[U]:
+        def __init__(self, value: U) -> None:
+            self.value = (value,)
+            self.captured = (captured,)
+
+    local = Local[int](1)
+    # revealed: tuple[int]
+    reveal_type(local.value)
+    unchanged: tuple[T] = local.captured  # ok
+```
+
+## Annotated attributes preserve captured type variables
+
+A local class's attribute and method annotations capture the enclosing function's type variables.
+The class's own parameters remain available for specialization.
+
+```py
+def outer[T](captured: T) -> None:
+    class Local[U]:
+        value: U
+        captured: T
+
+        def __init__(self, value: U, captured: T) -> None:
+            self.value = value  # ok
+            self.captured = captured  # ok
+
+    local = Local[int](1, captured)
+    # revealed: int
+    reveal_type(local.value)
+    unchanged: T = local.captured  # ok
+    Local[int]("wrong", captured)  # error: [invalid-argument-type]
+    Local[int](1, "wrong")  # error: [invalid-argument-type]
 ```
 
 ## Materialized `TypeIs` return types
@@ -2393,21 +2853,19 @@ def protocol_case(x: GenericProtocol[[int], str]) -> None:
 
 ### No back-references
 
-<!-- snapshot-diagnostics -->
-
 Typevar bounds/constraints/defaults are lazy, but cannot refer to later typevars. Furthermore,
 bounds/constraints cannot refer to other type variables, i.e. they must be non-generic.
 
 ```py
-# error: [invalid-type-variable-bound]
+# snapshot: invalid-type-variable-bound
 class C[S: T, T]:
     pass
 
-# error: [invalid-type-variable-bound]
+# snapshot: invalid-type-variable-bound
 class D[S, T: S]:
     pass
 
-# error: [invalid-type-variable-constraints]
+# snapshot: invalid-type-variable-constraints
 class E[S: (int, T), T]:
     pass
 
@@ -2417,17 +2875,55 @@ class F[S: X]:
 X = int
 ```
 
+```snapshot
+error[invalid-type-variable-bound]: TypeVar upper bound cannot be generic
+ --> src/mdtest_snippet.py:2:12
+  |
+2 | class C[S: T, T]:
+  |            ^
+
+error[invalid-type-variable-bound]: TypeVar upper bound cannot be generic
+ --> src/mdtest_snippet.py:6:15
+  |
+6 | class D[S, T: S]:
+  |               ^
+
+error[invalid-type-variable-constraints]: TypeVar constraint cannot be generic
+  --> src/mdtest_snippet.py:10:18
+   |
+10 | class E[S: (int, T), T]:
+   |                  ^
+```
+
 Type variable defaults can reference earlier type variables, but not later ones:
 
 ```py
 # This is fine: U's default references T, which comes before U
 class Good[T, U = T]: ...
 
-# error: [invalid-generic-class] "Default of `S` cannot reference later type parameter `T`"
+# snapshot: invalid-generic-class
 class Bad[S = T, T = int]: ...
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class AlsoBad[S = list[T], T = int]: ...
+```
+
+```snapshot
+error[invalid-generic-class]: Default of `S` cannot reference later type parameter `T`
+  --> src/mdtest_snippet.py:21:7
+   |
+21 | class Bad[S = T, T = int]: ...
+   |       ^^^ -----  ------- `T` defined here
+   |           |
+   |           `S` defined here
+
+error[invalid-generic-class]: Default of `S` cannot reference later type parameter `T`
+  --> src/mdtest_snippet.py:24:7
+   |
+24 | class AlsoBad[S = list[T], T = int]: ...
+   |       ^^^^^^^ -----------  ------- `T` defined here
+   |               |
+   |               `S` defined here
 ```
 
 ## Cyclic class definitions
@@ -2474,6 +2970,57 @@ class Sub(Base[Sub]): ...
 
 ```pyi
 class Derived[T](list[Derived[T]]): ...
+```
+
+### Related class objects in a recursive list base
+
+`Child[int]` inherits from `Parent[int]`, so the list element type simplifies to `type[Parent[int]]`
+even when the type parameter constraints refer to the same union.
+
+```py
+type Kind = type[Parent[int]] | type[Child[int]]
+
+class Parent[T: (int, Kind)](list["type[Parent[int]] | type[Child[int]]"]):
+    value: T
+
+class Child[T: (int, Kind)](Parent[T]): ...
+
+def check(cls: type[Parent[int]]):
+    items = cls([cls])
+    reveal_type(items[0])  # revealed: type[Parent[int]]
+    items.append(1)  # error: [invalid-argument-type]
+```
+
+### Inherited class methods in a recursive list base
+
+`bind` returns the same class method bound to different receivers. Since `B[int]` inherits from
+`A[int]`, the method bound to `type[A[int]]` covers both cases, even while resolving the recursive
+constraint on `T`.
+
+```py
+from __future__ import annotations
+from typing import cast
+from ty_extensions._internal import TypeOf
+
+class Base:
+    @classmethod
+    def hook(cls) -> None: ...
+
+def bind[U: Base](cls: type[U]) -> TypeOf[cast(type[U], Base).hook]:
+    return cls.hook
+
+class A[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](
+    Base,
+    list["TypeOf[bind(A[int])] | TypeOf[bind(B[int])]"],
+):
+    value: T
+
+class B[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](A[T]):
+    extra: T
+
+def check(items: A[int]):
+    reveal_type(items[0])  # revealed: bound method type[A[int]].hook() -> None
+    items.append(0)  # error: [invalid-argument-type]
 ```
 
 ### Direct cyclic inheritance
@@ -2696,40 +3243,117 @@ reveal_type((1, 2, 3))  # revealed: tuple[Literal[1], Literal[2], Literal[3]]
 
 ## Default type parameter after `TypeVarTuple`
 
-<!-- snapshot-diagnostics -->
-
 A `TypeVar` with a default cannot follow a `TypeVarTuple`, even if a required `TypeVar` comes
 between them. A specialization could use the default and bind one more argument to the pack.
 
 ```py
-# error: [invalid-type-variable-default] "Type parameter `T` with a default follows TypeVarTuple `Ts`"
+# snapshot: invalid-type-variable-default
 class Foo[*Ts, T = int]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Bar[T1, *Ts, T2 = int]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Baz[*Ts, T1 = int, T2 = str]: ...
+```
 
-# error: [invalid-type-variable-default]
+```snapshot
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+ --> src/mdtest_snippet.py:2:16
+  |
+2 | class Foo[*Ts, T = int]: ...
+  |           ---  ^^^^^^^ `T` has a default
+  |           |
+  |           `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+ --> src/mdtest_snippet.py:5:20
+  |
+5 | class Bar[T1, *Ts, T2 = int]: ...
+  |               ---  ^^^^^^^^ `T2` has a default
+  |               |
+  |               `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+ --> src/mdtest_snippet.py:8:16
+  |
+8 | class Baz[*Ts, T1 = int, T2 = str]: ...
+  |           ---  ^^^^^^^^  -------- `T2` also has a default
+  |           |    |
+  |           |    `T1` has a default
+  |           `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+```
+
+```py
+# snapshot: invalid-type-variable-default
 class Separated[*Ts, U, T = int]: ...
+```
 
+```snapshot
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+  --> src/mdtest_snippet.py:10:25
+   |
+10 | class Separated[*Ts, U, T = int]: ...
+   |                 ---     ^^^^^^^ `T` has a default
+   |                 |
+   |                 `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+```
+
+```py
 # A parameter list for a ParamSpec is distinguishable from the types that fill the pack.
 # CPython raises TypeError here (https://github.com/python/typing/issues/2211).
 class Qux[*Ts, **P = [int, str]]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Quux[*Ts, T1 = int, **P = [int, str]]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Corge[*Ts, T1 = int, T2 = str, **P = [int, str]]: ...
+```
 
-# error: [invalid-type-form] "Generic class `Grault` cannot have multiple `TypeVarTuple` type parameters"
+```snapshot
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+  --> src/mdtest_snippet.py:16:17
+   |
+16 | class Quux[*Ts, T1 = int, **P = [int, str]]: ...
+   |            ---  ^^^^^^^^ `T1` has a default
+   |            |
+   |            `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+  --> src/mdtest_snippet.py:19:18
+   |
+19 | class Corge[*Ts, T1 = int, T2 = str, **P = [int, str]]: ...
+   |             ---  ^^^^^^^^  -------- `T2` also has a default
+   |             |    |
+   |             |    `T1` has a default
+   |             `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+```
+
+```py
+# snapshot: invalid-type-form
 class Grault[*Us, *Ts = *tuple[int, str]]: ...
 
 # These are fine:
 class Ok1[T, *Ts]: ...
 class Ok3[*Ts]: ...
+```
+
+```snapshot
+error[invalid-type-form]: Generic class `Grault` cannot have multiple `TypeVarTuple` type parameters
+  --> src/mdtest_snippet.py:21:19
+   |
+21 | class Grault[*Us, *Ts = *tuple[int, str]]: ...
+   |              ---  ^^^^^^^^^^^^^^^^^^^^^^ `Ts` is an additional TypeVarTuple
+   |              |
+   |              `Us` is the first TypeVarTuple
+info: See https://typing.python.org/en/latest/spec/generics.html#multiple-type-variable-tuples-not-allowed
 ```
 
 ## Decorated methods on generic classes
@@ -2850,7 +3474,23 @@ def copy(value: Nested) -> Nested:
     return Box(value.value)
 
 def invalid() -> Nested:
-    return Box("wrong")  # error: [invalid-return-type]
+    return Box("wrong")  # error: [invalid-explicit-return]
+```
+
+## Inferring a recursive alias in a constructor receiver
+
+The element type inferred from the argument also specializes recursive references to `Tree`.
+
+```py
+type Tree[T] = T | list[Tree[T]]
+
+class Box[T]:
+    value: T
+
+    def __init__[A](self: "Box[Tree[A]]", values: list[A]) -> None: ...
+
+def from_values(values: list[int]) -> Tree[int]:
+    return Box(values).value
 ```
 
 ## Multiple inherited recursive protocol methods
@@ -2977,6 +3617,27 @@ def check(broad: Broad, incompatible: Incompatible):
     accepts(incompatible)  # error: [invalid-argument-type]
 ```
 
+## Receiver requirements in constructor overloads
+
+Each constructor overload checks its receiver restriction together with its arguments. The receiver
+restriction also applies when every explicit argument has a default.
+
+```py
+from typing import overload
+
+class Required[T]:
+    @overload
+    def __init__(self: "Required[int]", value: int = 0) -> None: ...
+    @overload
+    def __init__(self: "Required[str]", value: str = "") -> None: ...
+    def __init__(self, value: object = 0) -> None: ...
+
+Required[int]()  # ok
+Required[str]()  # ok
+Required[bytes]()  # error: [no-matching-overload]
+Required[int]("wrong")  # error: [no-matching-overload]
+```
+
 ## Aliased `Self` in explicit receivers
 
 Specializing a generic class also specializes the upper bound of `Self` inside type alias arguments.
@@ -3071,7 +3732,7 @@ def inferred_result[T](a: Box[str], b: Box[T], cond: bool):
 
 def wrong_return[T](a: Box[str], b: Box[T], cond: bool) -> tuple[Box[str], str]:
     box = a if cond else b
-    return box.pair()  # error: [invalid-return-type]
+    return box.pair()  # error: [invalid-explicit-return]
 ```
 
 ## Calling a union of generic methods
@@ -3095,7 +3756,7 @@ def call[T, U](a: Box[str], b: Box[T], cond: bool, value: U):
 
 def wrong_return[T, U](a: Box[str], b: Box[T], cond: bool, value: U) -> tuple[Box[str], str, int]:
     pair = a.pair if cond else b.pair
-    return pair(value)  # error: [invalid-return-type]
+    return pair(value)  # error: [invalid-explicit-return]
 ```
 
 ## Dictionary methods on unions
@@ -3137,13 +3798,13 @@ class Same(Base[int]):
         return True
 
 class Narrow(Base[int]):
-    value: bool  # error: [invalid-mutable-override]
+    value: bool  # error: [incompatible-mutable-override]
 
 class Incompatible(Base[int]):
-    value: str  # error: [invalid-attribute-override]
+    value: str  # error: [incompatible-attribute-override]
 
     @property
-    def readonly(self) -> str:  # error: [invalid-property-type-override]
+    def readonly(self) -> str:  # error: [incompatible-property-override]
         return ""
 ```
 
@@ -3152,7 +3813,7 @@ repeat an incompatibility already introduced by the parent.
 
 ```py
 class WithDefault(Base[int]):
-    value: str = ""  # error: [invalid-attribute-override]
+    value: str = ""  # error: [incompatible-attribute-override]
 
 class Grandchild(WithDefault):
     value: str = ""  # ok
@@ -3170,7 +3831,7 @@ class Gradual(Base[Any]):
 class Concrete(Base[int]): ...
 
 class NewConflict(Gradual, Concrete):
-    value: str  # error: [invalid-attribute-override]
+    value: str  # error: [incompatible-attribute-override]
 ```
 
 ## Attribute annotations in generic constructors
@@ -3194,10 +3855,10 @@ fails to preserve the inherited type.
 ```py
 class Narrow(Base[int]):
     def __init__(self) -> None:
-        self.value: bool = True  # error: [invalid-mutable-override]
+        self.value: bool = True  # error: [incompatible-mutable-override]
 
 class Incompatible(Base[int]):
-    value: str  # error: [invalid-attribute-override]
+    value: str  # error: [incompatible-attribute-override]
 ```
 
 ## Specialized declarations after a dynamic base
@@ -3304,7 +3965,7 @@ class String(Base[Any]):  # ok
         return ""
 
 class Integer(Base[int]): ...
-class Conflict(String, Integer): ...  # error: [invalid-property-type-override]
+class Conflict(String, Integer): ...  # error: [incompatible-property-override]
 ```
 
 An explicit override is also checked against `Base[int]`, and the error is reported only at the
@@ -3313,7 +3974,7 @@ override.
 ```py
 class Explicit(String, Integer):
     @property
-    def value(self) -> str:  # error: [invalid-property-type-override]
+    def value(self) -> str:  # error: [incompatible-property-override]
         return ""
 ```
 

@@ -25,13 +25,16 @@ env:
   CARGO_PROFILE_DEV_OPT_LEVEL: 0
   CARGO_TERM_COLOR: always
   # renovate: datasource=github-releases depName=astral-sh/hawk
-  HAWK_VERSION: 0.1.17
+  HAWK_VERSION: 0.1.18
   RUSTUP_MAX_RETRIES: 10
   PACKAGE_NAME: ruff
   PYTHON_VERSION: "3.14"
   # The parser uses the first 501 seeds from ty's corpus.
   FUZZ_CORPUS_SEEDS: 0-20000
   NEXTEST_PROFILE: ci
+  # Nextest runs each test in a separate process. Set the workspace root so
+  # Insta can skip running `cargo metadata` in each snapshot test.
+  INSTA_WORKSPACE_ROOT: ${{ github.workspace }}
   # Enable mdtests that require external dependencies
   MDTEST_EXTERNAL: "1"
 
@@ -39,19 +42,15 @@ jobs:
   security-review:
     needs: determine_changes
     if: ${{ github.event_name == 'pull_request' && github.repository == 'astral-sh/ruff' && github.event.pull_request.head.repo.full_name == github.repository && needs.determine_changes.outputs.code == 'true' }}
-    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@f11dbff15181b71f2cc5e8487b1ac7d7bb03ea7d
+    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
+    secrets:
+      OPENAI_IDENTITY_PROVIDER_ID: ${{ secrets.OPENAI_IDENTITY_PROVIDER_ID }}
+      OPENAI_SERVICE_ACCOUNT_ID: ${{ secrets.OPENAI_SERVICE_ACCOUNT_ID }}
+      STS_API_URL: ${{ secrets.STS_API_URL }}
     with:
-      runner: depot-ubuntu-22.04-16
-      helper-runner: github-ubuntu-24.04-x86_64-4
-      # renovate: datasource=github-release-attachments depName=astral-sh/uv
-      uv-version: "0.13.7"
-      uv-checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-      # Keep the review tools outside the checkout when switching to the PR head.
-      setup-command: |
-        export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/pull-request-review-tools"
-        uv sync --locked --only-dev
-        echo "$UV_PROJECT_ENVIRONMENT/bin" >> "$GITHUB_PATH"
-    secrets: inherit # zizmor: ignore[secrets-inherit]
+      threat-models: .agents/references
+      setup: uv-sync-dev
+      use-depot: true
     permissions:
       contents: read
       id-token: write
@@ -78,6 +77,8 @@ jobs:
       # Flag that is raised when any code is changed
       # This is superset of the linter and formatter
       code: ${{ steps.check_code.outputs.changed }}
+      # Flag that is set to "true" when a change could affect Hawk's analysis of Rust item visibility.
+      hawk: ${{ steps.check_hawk.outputs.changed }}
       # Flag that is raised when any code that affects the fuzzer is changed
       fuzz: ${{ steps.check_fuzzer.outputs.changed }}
       # Flag that is set to "true" when code related to ty changes.
@@ -121,12 +122,7 @@ jobs:
       - name: Set up uv for the fuzz corpus lookup
         if: ${{ github.event_name == 'push' }}
         continue-on-error: true
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-          enable-cache: false
+        uses: $/.github/actions/setup-ruff-workspace
       - name: Find the fuzz corpus on main
         if: ${{ github.event_name == 'push' }}
         id: fuzz_corpus
@@ -167,6 +163,7 @@ jobs:
             ':crates/ruff_python_ast/**' \
             ':crates/ruff_python_parser/**' \
             ':.github/workflows/ci.yaml' \
+            ':.github/actions/setup-ruff-workspace/action.yml' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -191,6 +188,7 @@ jobs:
             ':scripts/*' \
             ':python/**' \
             ':.github/workflows/ci.yaml' \
+            ':.github/actions/setup-ruff-workspace/action.yml' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -218,6 +216,7 @@ jobs:
             ':scripts/*' \
             ':python/**' \
             ':.github/workflows/ci.yaml' \
+            ':.github/actions/setup-ruff-workspace/action.yml' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -235,6 +234,7 @@ jobs:
             ':cargo/config.toml' \
             ':fuzz/fuzz_targets/**' \
             ':.github/workflows/ci.yaml' \
+            ':.github/actions/setup-ruff-workspace/action.yml' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -270,6 +270,27 @@ jobs:
               echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check if Hawk inputs changed
+        id: check_hawk
+        env:
+          MERGE_BASE: ${{ steps.merge_base.outputs.sha }}
+        run: |
+          # Include the Unicode .txt files because ruff_unicode_names2 generates
+          # Rust source from them at build time.
+          if git diff --quiet "${MERGE_BASE}...HEAD" -- \
+            ':*.toml' \
+            ':Cargo.lock' \
+            ':.cargo/config' \
+            ':crates/**/*.rs' \
+            ':crates/ruff_unicode_names2/data/*.txt' \
+            ':.github/workflows/*.yaml' \
+            ':.github/workflows/*.yml' \
+          ; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check if there was any playground related change
         id: check_playground
         env:
@@ -277,6 +298,7 @@ jobs:
         run: |
           if git diff --quiet "${MERGE_BASE}...HEAD" -- \
             ':playground/**' \
+            ':crates/toml_wasm/**' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -303,6 +325,7 @@ jobs:
             ':crates/ruff_source_file/**' \
             ':crates/ruff_text_size/**' \
             ':.github/workflows/ci.yaml' \
+            ':.github/actions/setup-ruff-workspace/action.yml' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -321,6 +344,7 @@ jobs:
             ':cargo/config.toml' \
             ':crates/ruff_benchmark/**' \
             ':.github/workflows/ci.yaml' \
+            ':.github/actions/setup-ruff-workspace/action.yml' \
           ; then
               echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -349,9 +373,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.3"
+          go-version: "1.27.4"
       - name: "Run ShellCheck"
         env:
           GOSUMDB: sum.golang.org
@@ -377,7 +401,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
@@ -387,16 +411,16 @@ jobs:
       - name: "Clippy"
         run: cargo clippy --workspace --all-targets --all-features --locked
       - name: "Clippy (wasm)"
-        run: cargo clippy -p ruff_wasm -p ty_wasm --target wasm32-unknown-unknown --all-features --locked
+        run: cargo clippy -p ruff_wasm -p toml_wasm -p ty_wasm --target wasm32-unknown-unknown --all-features --locked
 
   hawk:
     name: "cargo hawk"
     runs-on: ${{ github.repository == 'astral-sh/ruff' && 'github-ubuntu-24.04-x86_64-4' || 'ubuntu-latest' }}
     needs: determine_changes
-    if: ${{ needs.determine_changes.outputs.code == 'true' || github.ref == 'refs/heads/main' }}
+    if: ${{ needs.determine_changes.outputs.hawk == 'true' || github.ref == 'refs/heads/main' }}
     timeout-minutes: 15
     env:
-      RUSTUP_TOOLCHAIN: "1.99.0"
+      RUSTUP_TOOLCHAIN: "1.100.0"
       RUSTC_BOOTSTRAP: "1"
       CARGO_UNSTABLE_CHECKSUM_FRESHNESS: "true"
     steps:
@@ -405,7 +429,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - uses: astral-sh/github-actions/rust-workspace-cache@ecaa281a478297a7f6ad7ab58da2779de4771ca0
+      - uses: astral-sh/github-actions/rust-workspace-cache@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
         with:
           target-directory: target/hawk
           extra-target-directory: hawk-fragments
@@ -432,7 +456,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "cargo publish dry-run"
@@ -451,50 +475,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ruff-linux-debug
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
         run: rustup show
-      - name: "Install uv"
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
           enable-cache: "true"
           cache-python: true
-      - name: ty mdtests (GitHub annotations)
-        if: ${{ needs.determine_changes.outputs.ty == 'true' }}
-        env:
-          NO_COLOR: 1
-          MDTEST_GITHUB_ANNOTATIONS_FORMAT: 1
-        # Ignore errors if this step fails; we want to continue to later steps in the workflow anyway.
-        # This step is just to get nice GitHub annotations on the PR diff in the files-changed tab.
-        run: cargo test -p ty_python_semantic --test mdtest || true
       - name: "Run tests"
         run: uv run --locked --only-dev cargo insta test --all-features --unreferenced reject --test-runner nextest --disable-nextest-doctest
+        env:
+          MDTEST_GITHUB_ANNOTATIONS_FORMAT: 1
+          NEXTEST_PROFILE: ci-annotations
       - name: "Run doctests"
         run: cargo test --doc --all-features
       # A workspace build enables stacker through the CLI crates' dependencies.
       - name: "Check parser without stacker"
         run: cargo check --locked -p ruff_python_parser --no-default-features --all-targets
-      # On a PR, the annotation mdtests step above can install a Python version
-      # that uv can reuse for py-fuzzer. When the annotation step is skipped (as
-      # on pushes to `main`), uv may select a newer Python for the step below, for
-      # which py-fuzzer's locked dependencies may not have wheels. With source
-      # builds of those dependencies disabled, installation fails. We therefore set
-      # `--python` explicitly to use the version in `PYTHON_VERSION`, even if it
-      # differs from one used by the annotation mdtests.
+      # Reuse the ty binary built by nextest. Running Cargo with the default
+      # features here would recompile ty and its dependencies.
+      # Use the pinned Python version so py-fuzzer's locked dependencies have
+      # wheels available; source builds are disabled.
       - name: Dogfood ty on py-fuzzer
-        run: uv run --quiet --python="${PYTHON_VERSION}" --project=./python/py-fuzzer cargo run --quiet -p ty check --project=./python/py-fuzzer --color=always
+        run: uv run --quiet --python="${PYTHON_VERSION}" --project=./python/py-fuzzer ./target/debug/ty check --project=./python/py-fuzzer --color=always
       - name: Dogfood ty on ty_benchmark
-        run: uv run --quiet --project=./scripts/ty_benchmark cargo run --quiet -p ty check --project=./scripts/ty_benchmark --color=always
+        run: uv run --quiet --project=./scripts/ty_benchmark ./target/debug/ty check --project=./scripts/ty_benchmark --color=always
       - name: Dogfood ty on scripts
         env:
-          # Enable experimental support for installing PEP 723 script dependencies.
-          TY_UV: scripts
           UV_LOCKED: "true"
           # Set `UV_PYTHON` to select the configured Python version for both the
           # uv command below and the uv subprocesses ty uses to install script
@@ -503,7 +513,7 @@ jobs:
           UV_PYTHON: ${{ env.PYTHON_VERSION }}
         run: |
           uv run --locked scripts/check-scripts.py --write-ty-args-file "$RUNNER_TEMP/script-paths.txt"
-          cargo run --quiet -p ty check "@$RUNNER_TEMP/script-paths.txt" --color=always
+          ./target/debug/ty check "@$RUNNER_TEMP/script-paths.txt" --color=always
       # Check for broken links in the documentation.
       - run: cargo doc --all --no-deps
         env:
@@ -534,17 +544,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
         run: rustup show
-      - name: "Install uv"
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
           enable-cache: "true"
           cache-python: true
       - name: "Run tests"
@@ -569,34 +575,19 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - if: runner.os == 'macOS'
-        uses: astral-sh/github-actions/demudhra@7aa50a3def9f5428c532b0ae972d1e5b357de5a5 # 2026.11.03.0
+        uses: astral-sh/github-actions/demudhra@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Fix for https://github.com/Swatinem/rust-cache/issues/341
           cache-bin: "false"
       - name: "Install Rust toolchain"
         run: rustup show
-      # Renovate needs a separate version/checksum pair for each archive.
-      - name: "Install uv (Windows)"
-        if: runner.os == 'Windows'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021"
-          enable-cache: "true"
-          cache-python: true
-      - name: "Install uv (macOS)"
-        if: runner.os == 'macOS'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731"
           enable-cache: "true"
           cache-python: true
       - name: "Run tests"
@@ -614,14 +605,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
         run: rustup target add wasm32-unknown-unknown
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.10.0
+          node-version: 26.13.1
           cache: "npm"
           cache-dependency-path: playground/package-lock.json
       - uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
@@ -654,7 +645,7 @@ jobs:
         with:
           file: "Cargo.toml"
           field: "workspace.package.rust-version"
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
@@ -671,23 +662,23 @@ jobs:
     runs-on: ${{ github.repository == 'astral-sh/ruff' && 'github-ubuntu-24.04-x86_64-4' || 'ubuntu-latest' }}
     needs: determine_changes
     if: ${{ github.ref == 'refs/heads/main' || needs.determine_changes.outputs.fuzz == 'true' || needs.determine_changes.outputs.code == 'true' }}
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "fuzz -> target"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
         run: rustup show
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-      - run: uv run --only-dev cargo fuzz build -s none
+          enable-cache: auto
+      - run: uv run --only-dev cargo fuzz build --dev -s none
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
   fuzz-parser:
     name: "fuzz parser"
@@ -714,12 +705,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+          enable-cache: auto
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ruff-linux-debug
           save-if: false
@@ -765,14 +754,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
       - name: "Install Rust toolchain"
         run: rustup component add rustfmt
       # Run all code generation scripts, and verify that the current output is
@@ -821,18 +808,16 @@ jobs:
           ref: ${{ needs.determine_changes.outputs.comparison_base }}
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           activate-environment: true
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
 
       - name: "Install Rust toolchain"
         run: rustup show
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ruff-linux-debug
           save-if: false
@@ -906,7 +891,7 @@ jobs:
           cat ecosystem-result-format-preview >> ecosystem-result
           echo "" >> ecosystem-result
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         name: Upload Results
         with:
           name: ecosystem-result
@@ -938,7 +923,7 @@ jobs:
           PYTHON
 
       - name: Upload full reports
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ecosystem-html
           path: ecosystem-html/
@@ -980,6 +965,9 @@ jobs:
       - determine_changes
     # Only runs on pull requests, since that is the only we way we can find the base version for comparison.
     if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-test') && github.event_name == 'pull_request' && (needs.determine_changes.outputs.ty == 'true' || needs.determine_changes.outputs.py-fuzzer == 'true') }}
+    outputs:
+      failures: ${{ steps.upload-failures.outputs.artifact-id }}
+      status: ${{ steps.upload-status.outputs.artifact-id }}
     permissions:
       actions: read
       contents: read
@@ -1000,12 +988,10 @@ jobs:
         run: |
           gh auth setup-git
           git fetch --no-tags --filter=blob:none --unshallow origin
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+          enable-cache: auto
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
@@ -1018,6 +1004,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
           seeds: ${{ env.FUZZ_CORPUS_SEEDS }}
       - name: Fuzz
+        id: fuzz
         env:
           FUZZ_CORPUS: ${{ steps.corpus.outputs.path }}
           FORCE_COLOR: 1
@@ -1047,12 +1034,140 @@ jobs:
             --test-executable=ty-new \
             --baseline-executable=ty-old \
             --only-new-bugs \
+            --output-format=github \
+            --save-failures=ty-fuzz-failures \
             ${FUZZ_CORPUS:+--corpus-dir="$FUZZ_CORPUS"} \
             --budget-minutes="${FUZZ_JOB_TIMEOUT_MINUTES}" \
             --job-started-at="${FUZZ_JOB_STARTED_AT}" \
             --bin=ty \
             "$FUZZ_CORPUS_SEEDS"
           )
+      - name: Upload failing inputs and ty binaries
+        id: upload-failures
+        if: ${{ failure() && steps.fuzz.outcome == 'failure' && hashFiles('ty-fuzz-failures/*.py') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ty-fuzz-failures
+          path: |
+            ty-fuzz-failures/*.py
+            ty-fuzz-failures/*.json
+            ty-new
+            ty-old
+          compression-level: 1
+          retention-days: 7
+          overwrite: true
+      - name: Prepare fuzz status messages
+        id: status
+        if: >-
+          !cancelled() && (steps.fuzz.outcome == 'success' || steps.upload-failures.outputs.artifact-id != '') &&
+          github.repository == 'astral-sh/ruff' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          FUZZ_OUTCOME: ${{ steps.fuzz.outcome }}
+          FAILURES_URL: ${{ steps.upload-failures.outputs.artifact-url }}
+        run: |
+          mkdir "$RUNNER_TEMP/ty-fuzz-status"
+          cd "$RUNNER_TEMP/ty-fuzz-status"
+          if [[ "$FUZZ_OUTCOME" == "success" ]]; then
+            echo 'The fuzzer found no new ty panics or timeouts.' > status.md
+          else
+            echo '⚠️ Panic or timeout detected. Minimization in progress…' > status.md
+            printf 'Minimization report unavailable. [Download the failing inputs](%s).\n' "$FAILURES_URL" > ty-fuzz-report.md
+          fi
+      - name: Upload the fuzz status messages
+        id: upload-status
+        if: ${{ !cancelled() && steps.status.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ty-fuzz-status
+          path: ${{ runner.temp }}/ty-fuzz-status
+          overwrite: true
+
+  notify-ty-fuzz:
+    needs: fuzz-ty
+    if: >-
+      !cancelled() && needs.fuzz-ty.outputs.status != '' &&
+      (needs.fuzz-ty.result == 'success' || needs.fuzz-ty.outputs.failures != '')
+    uses: astral-sh/ruff/.github/workflows/publish-pull-request-report.yml@main # zizmor: ignore[unpinned-uses]
+    secrets:
+      KV_API_URL: ${{ secrets.KV_API_URL }}
+      STS_API_URL: ${{ secrets.STS_API_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      report: ty-fuzz
+      artifact: ty-fuzz-status
+      filename: status.md
+      title: ${{ needs.fuzz-ty.result == 'success' && 'ty fuzzing passed ✅' || '❌ ty fuzz failures' }}
+      update-existing-only: ${{ needs.fuzz-ty.result == 'success' }}
+
+  minimize-ty-fuzz:
+    name: Minimize ty fuzz failures
+    needs: fuzz-ty
+    if: ${{ !cancelled() && needs.fuzz-ty.outputs.failures != '' }}
+    runs-on: ${{ github.repository == 'astral-sh/ruff' && 'depot-ubuntu-22.04-16' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 40
+    env:
+      # Keep in sync with the job's timeout-minutes.
+      FUZZ_JOB_TIMEOUT_MINUTES: 40
+    outputs:
+      report: ${{ steps.upload-report.outputs.artifact-id }}
+    steps:
+      - name: Record job start time
+        run: echo "FUZZ_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # renovate: datasource=github-release-attachments depName=astral-sh/uv
+          version: "0.14.0"
+          checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.fuzz-ty.outputs.failures }}
+          path: ${{ runner.temp }}/ty-fuzz
+      - name: Minimize failing inputs
+        run: |
+          cd "$RUNNER_TEMP/ty-fuzz"
+          chmod +x ty-new ty-old
+          uv run --python="$PYTHON_VERSION" --project="$GITHUB_WORKSPACE/python/py-fuzzer" --locked fuzz \
+            --bin=ty --test-executable=ty-new --baseline-executable=ty-old --only-new-bugs \
+            --minimize-failures=ty-fuzz-failures \
+            --budget-minutes="$FUZZ_JOB_TIMEOUT_MINUTES" --job-started-at="$FUZZ_JOB_STARTED_AT" \
+            --write-github-comment="$RUNNER_TEMP/ty-fuzz-report.md"
+      - name: Upload the fuzz report
+        id: upload-report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ty-fuzz-report
+          path: ${{ runner.temp }}/ty-fuzz-report.md
+          if-no-files-found: ignore
+          overwrite: true
+
+  publish-ty-fuzz-report:
+    # The progress notice must finish first so it cannot overwrite the reproducers.
+    needs: [fuzz-ty, notify-ty-fuzz, minimize-ty-fuzz]
+    if: >-
+      always() && needs.fuzz-ty.outputs.failures != '' &&
+      (needs.minimize-ty-fuzz.outputs.report != '' || needs.fuzz-ty.outputs.status != '') &&
+      github.repository == 'astral-sh/ruff' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: astral-sh/ruff/.github/workflows/publish-pull-request-report.yml@main # zizmor: ignore[unpinned-uses]
+    secrets:
+      KV_API_URL: ${{ secrets.KV_API_URL }}
+      STS_API_URL: ${{ secrets.STS_API_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      report: ty-fuzz
+      artifact: ${{ needs.minimize-ty-fuzz.outputs.report != '' && 'ty-fuzz-report' || 'ty-fuzz-status' }}
+      filename: ty-fuzz-report.md
+      title: ❌ ty fuzz failures
 
   cargo-cooldowns:
     name: "crates cooldowns"
@@ -1066,7 +1181,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/github-actions/cargo-cooldowns@4d0d0b9f3efeb82c92183f4423e395b81c3fcf5e
+      - uses: astral-sh/github-actions/cargo-cooldowns@7bbc49eb2b2fb43532bb65b0bc4d74bb073ba10c # 2026.12.21.0
+        with:
+          policy: .github/cargo-cooldowns.toml
 
   cargo-deny:
     name: "cargo deny"
@@ -1078,11 +1195,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
       - name: "Check licenses"
         run: uv run --only-dev cargo deny --locked --all-features check licenses
       - name: "Check sources"
@@ -1101,11 +1216,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
       - run: uv run --only-dev cargo shear --deny-warnings
 
   ty-completion-evaluation:
@@ -1120,12 +1233,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+          enable-cache: auto
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
@@ -1145,11 +1256,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           architecture: x64
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Prep README.md"
@@ -1176,11 +1287,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
           architecture: x64
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install LLVM profiling tools"
@@ -1197,14 +1308,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+          enable-cache: auto
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26
+          node-version: "^26.12.1"
       - name: "Cache prek"
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1230,19 +1339,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
         run: rustup show
-      - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
           # Keep this in sync with the version used for releases in publish-docs.yml.
           python-version: 3.13
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
       - name: "Update README File"
         run: uv run scripts/transform_readme.py --target mkdocs
       - name: "Generate docs"
@@ -1262,7 +1368,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: "Install Rust toolchain"
@@ -1287,12 +1393,12 @@ jobs:
           persist-credentials: false
       - name: "Install Rust toolchain"
         run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 26.10.0
+          node-version: 26.13.1
           cache: "npm"
           cache-dependency-path: |
             playground/package-lock.json
@@ -1313,7 +1419,8 @@ jobs:
         run: npm run dev:build
         working-directory: playground
       - name: "Run TypeScript checks"
-        run: npm run check
+        # dev:build already generated the WASM packages for both playgrounds.
+        run: npm run check:ts
         working-directory: playground
       - name: "Check formatting"
         run: npm run fmt:check
@@ -1342,15 +1449,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
 
       - name: "Install Rust toolchain"
         run: rustup show
@@ -1369,7 +1474,7 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
 
       - name: "Run benchmarks"
-        uses: CodSpeedHQ/action@c4fd08a3a159bd0cc208da1e0edf32b8c47d75e5 # v5.4.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: "simulation,memory"
           run: uv run --only-dev cargo codspeed run
@@ -1392,15 +1497,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
 
       - name: "Install Rust toolchain"
         run: rustup show
@@ -1409,7 +1512,7 @@ jobs:
         run: uv run --only-dev cargo codspeed build -m simulation -m memory --features "codspeed,module_resolution,ty_instrumented" --profile profiling --no-default-features -p ruff_benchmark --bench module_resolution --bench ty --bench ty_constraint_set
 
       - name: "Upload benchmark binary"
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmarks-instrumented-ty-binary
           compression-level: 1
@@ -1429,26 +1532,39 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The r benchmarks dominate runtime, so group them with a-c to balance both modes.
+          # Group benchmarks by initial letter to balance wall time. Simulation
+          # takes longer than memory profiling, so it uses twice as many shards.
           - name: micro-1
             target: ty
-            filter: 'ty_micro\[[a-cr]'
+            filter: 'ty_micro\[[a-g]'
             mode: simulation
           - name: micro-2
             target: ty
-            filter: 'ty_micro\[[^a-cr]'
+            filter: 'ty_micro\[[m-q]'
+            mode: simulation
+          - name: micro-3
+            target: ty
+            filter: 'ty_micro\[r'
+            mode: simulation
+          - name: micro-4
+            target: ty
+            filter: 'ty_micro\[[^a-gm-r]'
             mode: simulation
           - name: micro-1
             target: ty
-            filter: 'ty_micro\[[a-cr]'
+            filter: 'ty_micro\[[m-r]'
             mode: memory
           - name: micro-2
             target: ty
-            filter: 'ty_micro\[[^a-cr]'
+            filter: 'ty_micro\[[^m-r]'
             mode: memory
-          - name: constraint_set
+          - name: constraint_set-1
             target: ty_constraint_set
-            filter: micro
+            filter: 'ty_micro\[[a-l]'
+            mode: simulation
+          - name: constraint_set-2
+            target: ty_constraint_set
+            filter: 'ty_micro\[[^a-l]'
             mode: simulation
           - name: constraint_set
             target: ty_constraint_set
@@ -1471,14 +1587,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83"
+          enable-cache: auto
 
       - name: "Download benchmark binary"
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: benchmarks-instrumented-ty-binary
           path: target/codspeed
@@ -1499,16 +1613,96 @@ jobs:
             | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
 
       - name: "Run benchmarks"
-        uses: CodSpeedHQ/action@c4fd08a3a159bd0cc208da1e0edf32b8c47d75e5 # v5.4.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         with:
           mode: ${{ matrix.mode }}
+          disable-memory-capture-stack: true
           run: uv run --only-dev cargo codspeed run --bench "${{ matrix.target }}" "${{ matrix.filter }}"
 
-  benchmarks-walltime-build:
-    name: "benchmarks walltime (build)"
+  benchmarks-walltime-ruff-build:
+    name: "benchmarks walltime ruff (build)"
+    runs-on: depot-ubuntu-24.04-4
+    needs: determine_changes
+    if: |
+      github.repository == 'astral-sh/ruff' &&
+      (
+        github.ref == 'refs/heads/main' ||
+        needs.determine_changes.outputs.formatter == 'true' ||
+        needs.determine_changes.outputs.linter == 'true' ||
+        needs.determine_changes.outputs.parser == 'true' ||
+        needs.determine_changes.outputs.benchmarks == 'true'
+      )
+    timeout-minutes: 20
+    steps:
+      - name: "Checkout Branch"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: $/.github/actions/setup-ruff-workspace
+        with:
+          enable-cache: auto
+
+      - name: "Install Rust toolchain"
+        run: rustup show
+
+      - name: "Build benchmarks"
+        run: uv run --only-dev cargo codspeed build -m walltime -m memory --features "codspeed,ruff_walltime" --profile profiling --no-default-features -p ruff_benchmark --bench ruff_walltime
+
+      - name: "Upload benchmark binary"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-walltime-ruff-binary
+          compression-level: 1
+          path: target/codspeed
+          if-no-files-found: "error"
+          retention-days: 1
+
+  benchmarks-walltime-ruff-run:
+    name: "benchmarks walltime ruff (x86_64)"
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    needs: benchmarks-walltime-ruff-build
+    timeout-minutes: 20
+    permissions:
+      contents: read # required for actions/checkout
+      id-token: write # required for OIDC authentication with CodSpeed
+    steps:
+      - name: "Checkout Branch"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-ruff-workspace
+        with:
+          enable-cache: auto
+
+      - name: "Download benchmark binary"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: benchmarks-walltime-ruff-binary
+          path: target/codspeed
+
+      - name: "Restore binary permissions"
+        # codspeed keeps changing the paths to the executable, so we have to be a bit more flexible
+        run: find target/codspeed -type f -exec chmod +x {} +
+
+      - name: "Run benchmarks"
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        env:
+          CODSPEED_PERF_ENABLED: false
+          CODSPEED_DISABLE_MEMORY_CAPTURE_STACK: true
+        with:
+          mode: "walltime,memory"
+          run: uv run --locked --only-dev cargo codspeed run --bench ruff_walltime
+
+  benchmarks-walltime-ty-build:
+    name: "benchmarks walltime ty (build)"
     # We only run this job if `github.repository == 'astral-sh/ruff'`,
     # so hardcoding depot here is fine
-    runs-on: depot-ubuntu-22.04-arm-4
+    runs-on: depot-ubuntu-24.04-4
     needs: determine_changes
     if: |
       github.repository == 'astral-sh/ruff' &&
@@ -1527,14 +1721,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc"
+          enable-cache: auto
 
       - name: "Install Rust toolchain"
         run: rustup show
@@ -1543,7 +1735,7 @@ jobs:
         run: uv run --only-dev cargo codspeed build -m walltime --features "codspeed,ty_ide,ty_walltime" --profile profiling --no-default-features -p ruff_benchmark --bench ty_walltime --bench ty_script --bench ty_ide
 
       - name: "Upload benchmark binary"
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: benchmarks-walltime-binary
           compression-level: 1
@@ -1551,48 +1743,26 @@ jobs:
           if-no-files-found: "error"
           retention-days: 1
 
-  benchmarks-walltime-run:
-    name: "benchmarks walltime (${{ matrix.benchmark.name }})"
-    runs-on: codspeed-macro
-    needs: benchmarks-walltime-build
+  benchmarks-walltime-ty-run:
+    name: "benchmarks walltime ty (x86_64)"
+    runs-on: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    needs: benchmarks-walltime-ty-build
     timeout-minutes: 20
     permissions:
       contents: read # required for actions/checkout
       id-token: write # required for OIDC authentication with CodSpeed
-    strategy:
-      matrix:
-        benchmark:
-          - name: script
-            target: ty_script
-          - name: ide
-            target: ty_ide
-            filter: auto_import
-          - name: sympy
-            target: ty_walltime
-            filter: sympy
-          - name: "pandas|tanjun"
-            target: ty_walltime
-            filter: "pandas|tanjun"
-          - name: "colour_science|static_frame"
-            target: ty_walltime
-            filter: "colour_science|static_frame"
-          - name: "pydantic|freqtrade|multithreaded|altair"
-            target: ty_walltime
-            filter: "pydantic|freqtrade|multithreaded|altair"
     steps:
       - name: "Checkout Branch"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: $/.github/actions/setup-ruff-workspace
         with:
-          # renovate: datasource=github-release-attachments depName=astral-sh/uv
-          version: "0.13.7"
-          checksum: "71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc"
+          enable-cache: auto
 
       - name: "Download benchmark binary"
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: benchmarks-walltime-binary
           path: target/codspeed
@@ -1602,7 +1772,7 @@ jobs:
         run: find target/codspeed -type f -exec chmod +x {} +
 
       - name: "Run benchmarks"
-        uses: CodSpeedHQ/action@c4fd08a3a159bd0cc208da1e0edf32b8c47d75e5 # v5.4.0
+        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
         env:
           # enabling walltime flamegraphs adds ~6 minutes to the CI time, and they don't
           # appear to provide much useful insight for our walltime benchmarks right now
@@ -1612,7 +1782,7 @@ jobs:
           UV_LOCKED: 0
         with:
           mode: walltime
-          run: uv run --locked --only-dev cargo codspeed run --bench "${{ matrix.benchmark.target }}" -m walltime "${{ matrix.benchmark.filter }}"
+          run: uv run --locked --only-dev cargo codspeed run -m walltime
 
   required-checks-passed:
     name: "all required checks passed"
@@ -1634,9 +1804,12 @@ jobs:
       - python-package
     runs-on: ${{ github.repository == 'astral-sh/ruff' && 'github-ubuntu-24.04-x86_64-2' || 'ubuntu-slim' }}
     steps:
+      - uses: $/.github/actions/setup-ruff-workspace
+        with:
+          group: jaq
       - name: "Check required jobs passed"
         run: |
-          failing=$(echo "$NEEDS_JSON" | jq -r 'to_entries[] | select(.value.result != "success" and (.value.result != "skipped" or .key == "cargo-cooldowns")) | "\(.key): \(.value.result)"')
+          failing=$(echo "$NEEDS_JSON" | jaq -r 'to_entries[] | select(.value.result != "success" and (.value.result != "skipped" or .key == "cargo-cooldowns")) | "\(.key): \(.value.result)"')
           if [ -n "$failing" ]; then
             echo "$failing"
             exit 1

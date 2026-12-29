@@ -110,16 +110,27 @@ impl<'db> Resolver<'_, 'db> {
                     &TypeMapping::ApplySpecialization(ApplySpecialization::Partial {
                         generic_context: context,
                         types: &types,
-                        skip: None,
                     }),
                     TypeContext::default(),
                 );
                 // Some type forms preserve captured variables when specialized. For example, an
                 // alias changes its explicit arguments but can retain a free variable in its body.
                 // Verify closure on the actual result without performing further substitutions.
-                Dependencies::check(db, self.env, self.inferable, mapped, |_| false)
+                mapped
+                    .is_independent_of_typevars(db, self.env, self.inferable)
                     .then_some(mapped)
             })
+    }
+}
+
+impl<'db> Type<'db> {
+    pub(super) fn is_independent_of_typevars(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        typevars: TypeVarSet<'db>,
+    ) -> bool {
+        Dependencies::check(db, env, typevars, self, |_| false)
     }
 }
 

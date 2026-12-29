@@ -1,20 +1,23 @@
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
-    ImportingFile, Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode,
-    resolve_module, search_paths,
+    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, resolve_module, search_paths,
 };
 
 use crate::{
     TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
     dependency::{DependencyProjectKind, missing_direct_dependency},
-    place::{DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, TypeOrigin},
+    diagnostic::LintEnabled,
+    place::{
+        Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
+        module_may_define_getattr,
+    },
     reachability::evaluate_reachability_with_cache,
     types::{
-        ModuleLiteralType, Type, TypeAndQualifiers,
+        DeclaredType, ModuleLiteralType, ModuleMemberLookup, Type,
         diagnostic::{
-            IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, POSSIBLY_MISSING_IMPORT,
-            hint_if_stdlib_attribute_exists_on_other_versions,
+            IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
+            POSSIBLY_MISSING_IMPORT, hint_if_stdlib_attribute_exists_on_other_versions,
             hint_if_stdlib_submodule_exists_on_other_versions,
         },
         infer::TypeInferenceBuilder,
@@ -48,17 +51,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         qualifiers: TypeQualifiers,
         provenance: Provenance<'db>,
     ) {
-        // Check the imported value before assignment recovery can replace its type.
-        if definition.kind(self.db()).as_star_import().is_none() {
-            self.check_deprecated(alias, ty);
-        }
-
         self.add_binding(alias.into(), definition).insert(self, ty);
 
         if qualifiers.contains(TypeQualifiers::FINAL) {
             self.declarations.insert(
                 definition,
-                TypeAndQualifiers::new(ty, TypeOrigin::Declared, qualifiers)
+                DeclaredType::new(Some(ty), TypeOrigin::Declared, qualifiers)
                     .with_provenance(provenance),
             );
         }
@@ -77,9 +75,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    fn check_direct_dependency(&self, module: Module<'db>, range: TextRange) {
-        if !self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
-            || self.in_stub()
+    fn check_direct_dependency(&self, lint: LintEnabled, module: Module<'db>, range: TextRange) {
+        if self.in_stub()
             || self.is_in_type_checking_block(self.scope(), range)
             || self
                 .settings()
@@ -95,7 +92,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        let Some(builder) = self.context.report_lint(&MISSING_DIRECT_DEPENDENCY, range) else {
+        let Some(builder) = self.context.report_enabled_lint(lint, range) else {
             return;
         };
 
@@ -190,10 +187,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
         } else {
-            let importing_file = ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(db),
-            );
+            let importing_file = self.context.importing_file();
             if let Some(better_level) = (0..level).rev().find(|reduced_level| {
                 let Ok(module_name) =
                     ModuleName::from_identifier_parts(db, importing_file, module, *reduced_level)
@@ -292,8 +286,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        if let Type::ModuleLiteral(module) = full_module_ty {
-            self.check_direct_dependency(module.module(self.db()), alias.range());
+        if let Type::ModuleLiteral(module) = full_module_ty
+            && let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY)
+        {
+            self.check_direct_dependency(lint, module.module(self.db()), alias.range());
         }
 
         let binding_ty = if asname.is_some() {
@@ -332,69 +328,67 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             node_index: _,
         } = import;
 
-        let db = self.db();
-
         let module = self.check_import_from_module_is_resolvable(import);
         let import_range = import.module.as_ref().map_or(import.range(), Ranged::range);
 
         for alias in names {
-            let mut checked_dependency = false;
-            for definition in self.index.definitions(alias) {
-                if let Some(star_import) = definition.kind(db).as_star_import() {
-                    let use_def = self.index.use_def_map(self.scope().file_scope_id(db));
-                    if let Some(binding) = use_def
-                        .reachable_symbol_bindings(star_import.symbol_id())
-                        .find(|binding| {
-                            binding
-                                .binding
-                                .is_defined_and(|candidate| candidate == *definition)
-                        })
-                        && evaluate_reachability_with_cache(
-                            db,
-                            Some(self.reachability_cache()),
-                            use_def.reachability_constraints(),
-                            use_def.predicates(),
-                            binding.reachability_constraint,
-                        )
-                        .is_always_false()
-                    {
-                        continue;
+            if &alias.name == "*" {
+                if let Some(module) = module {
+                    self.infer_star_import(alias, module);
+                    // The dependency matters even when the module exports no names.
+                    if let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY) {
+                        self.check_direct_dependency(lint, module, import_range);
                     }
                 }
-
-                let inferred = infer_definition_types(self.db(), *definition);
-                // Check non-star imports for missing direct dependencies.
-                if definition.kind(db).as_star_import().is_none() {
-                    // Cycle recovery can omit bindings; the fallback below checks the parent module.
-                    for (_, ty) in inferred.bindings(*definition) {
-                        // `from namespace import child` can import a distribution other than the
-                        // namespace's other children. Use inference's attribute-versus-submodule
-                        // decision, and do not follow values re-exported from unrelated modules.
-                        if self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
-                            && let Some(parent) = module
-                        {
-                            let imported_module = if let Type::ModuleLiteral(literal) = ty
-                                && let child = literal.module(db)
-                                && let child_name = child.name(db)
-                                && child_name.parent().as_ref() == Some(parent.name(db))
-                                && child_name.components().next_back() == Some(alias.name.as_str())
-                            {
-                                child
-                            } else {
-                                parent
-                            };
-                            self.check_direct_dependency(imported_module, import_range);
-                            checked_dependency = true;
-                        }
-                    }
-                }
-                self.extend_definition(*definition, inferred);
+                continue;
             }
 
-            // Star imports can have no definitions, and cycle recovery can omit bindings.
-            if !checked_dependency && let Some(parent) = module {
-                self.check_direct_dependency(parent, import_range);
+            self.infer_definition(alias);
+        }
+    }
+
+    /// Check the bindings introduced by `from module import *`. When checking the scope,
+    /// we only need to infer a binding if assigning to the name or calling the module's
+    /// `__getattr__` could produce a diagnostic. Name lookups infer the rest on demand.
+    fn infer_star_import(&mut self, alias: &ast::Alias, module: Module<'db>) {
+        let db = self.db();
+        let definitions = self.index.definitions(db, alias);
+        if definitions.is_empty() {
+            return;
+        }
+
+        let env = self.program_environment();
+        let infer_all =
+            self.region.collects_bindings() || module_may_define_getattr(db, env, module);
+        let declarations = GlobalDeclarations::new(db, env);
+        let scope = self.scope().file_scope_id(db);
+        debug_assert!(scope.is_global());
+        let places = self.index.place_table(scope);
+        let use_def = self.index.use_def_map(db, scope);
+
+        for &definition in definitions {
+            let symbol = definition.place(db).expect_symbol();
+            if !infer_all && !declarations.may_declare(places.symbol(symbol)) {
+                continue;
             }
+
+            let binding = use_def
+                .reachable_symbol_bindings(symbol)
+                .find(|binding| binding.binding.definition() == Some(definition));
+            if let Some(binding) = binding
+                && evaluate_reachability_with_cache(
+                    db,
+                    Some(self.reachability_cache()),
+                    use_def.reachability_constraints(),
+                    use_def.predicates(),
+                    binding.reachability_constraint,
+                )
+                .is_always_false()
+            {
+                continue;
+            }
+
+            self.extend_definition(definition, infer_definition_types(db, definition));
         }
     }
 
@@ -426,10 +420,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             format_import_from_module(*level, module),
             self.file().path(db),
         );
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
         let module_name = ModuleName::from_import_statement(db, importing_file, import_from);
 
         let module_name = match module_name {
@@ -475,10 +466,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) {
         let db = self.db();
 
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
         let Ok(module_name) = ModuleName::from_import_statement(db, importing_file, import_from)
         else {
             self.add_binding(alias.into(), definition)
@@ -486,12 +474,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        if self
-            .settings()
-            .replace_imports_with_any
-            .matches(&module_name)
-            .is_include()
-        {
+        let replacements = &self.settings().replace_imports_with_any;
+        if replacements.matches(&module_name).is_include() {
             self.add_binding(alias.into(), definition)
                 .insert(self, Type::any());
             return;
@@ -503,14 +487,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        let module_literal = ModuleLiteralType::new(
-            db,
-            module,
-            module.kind(db).is_package().then_some(self.program_file()),
-        );
-        let module_ty = Type::ModuleLiteral(module_literal);
-
-        let name = if let Some(star_import) = definition.kind(db).as_star_import() {
+        let star_import = definition.kind(db).as_star_import();
+        let name: &str = if let Some(star_import) = star_import {
             self.index
                 .place_table(self.scope().file_scope_id(db))
                 .symbol(star_import.symbol_id())
@@ -519,15 +497,85 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             &alias.name.id
         };
 
+        let member = self.resolve_import_from_member(module, alias, name);
+        let (ty, provenance) = match member.place {
+            Place::Defined(place) => (place.ty, place.provenance),
+            Place::Undefined => (Type::unknown(), Provenance::Unknown),
+        };
+
+        // Only replace the binding for `from pkg import child` if it imports the submodule
+        // `pkg.child`, not a package attribute or an unrelated re-export.
+        let imported_module = if let Type::ModuleLiteral(literal) = ty
+            && let child = literal.module(db)
+            && child.name(db).relative_to(&module_name).as_deref() == Some(name)
+        {
+            if replacements.matches(child.name(db)).is_include() {
+                self.add_binding(alias.into(), definition)
+                    .insert(self, Type::any());
+                return;
+            }
+            child
+        } else {
+            module
+        };
+
+        // Check the imported value before assignment recovery can replace its type.
+        if star_import.is_none() {
+            if let Some(lint) = self.context.enabled_lint(&MISSING_DIRECT_DEPENDENCY) {
+                // A re-exported submodule may already be `Any`. For the dependency check,
+                // match the imported name without tracing the re-export.
+                let skip_dependency_check = ty == Type::any()
+                    && ModuleName::new(name).is_some_and(|name| {
+                        replacements.matches(&module_name.join(&name)).is_include()
+                    });
+                if !skip_dependency_check {
+                    // A namespace's children can come from different distributions.
+                    let range = import_from
+                        .module
+                        .as_ref()
+                        .map_or(import_from.range(), Ranged::range);
+                    self.check_direct_dependency(lint, imported_module, range);
+                }
+            }
+
+            // TODO: Consider loading _both_ the attribute and any submodule and unioning them
+            // together if the attribute exists but is possibly-unbound.
+            if let Place::Defined(place) = member.place
+                && place.definedness == Definedness::PossiblyUndefined
+                && let Some(builder) = self
+                    .context
+                    .report_lint(&POSSIBLY_MISSING_IMPORT, ast::AnyNodeRef::Alias(alias))
+            {
+                builder.into_diagnostic(format_args!(
+                    "Member `{name}` of module `{module_name}` may be missing",
+                ));
+            }
+            self.check_deprecated(alias, ty);
+        }
+        self.add_imported_binding(alias, definition, ty, member.qualifiers, provenance);
+    }
+
+    /// Resolves a name imported by a `from` statement, preferring a submodule over a
+    /// package's `__getattr__` fallback when there is no explicit attribute.
+    fn resolve_import_from_member(
+        &self,
+        module: Module<'db>,
+        alias: &ast::Alias,
+        name: &str,
+    ) -> PlaceAndQualifiers<'db> {
+        let db = self.db();
+        let module_name = module.name(db);
+        let importing_file = module.kind(db).is_package().then_some(self.program_file());
+        let module_literal = || ModuleLiteralType::new(db, module, importing_file);
+
         // Avoid looking up attributes on a module if a module imports from itself
         // at the module-global scope, where the import definition itself is one of the
         // bindings for the symbol being looked up, which would cause a query cycle.
         //
         // In nested scopes (e.g. function bodies), the module's global-scope definitions
         // are resolved independently, so there is no cycle risk and the lookup is safe.
-        let skip_self_referential_member_lookup = Some(self.file())
-            == module_literal.module(db).file(db)
-            && self.scope().file_scope_id(db).is_global();
+        let skip_self_referential_member_lookup =
+            Some(self.file()) == module.file(db) && self.scope().file_scope_id(db).is_global();
 
         // Although it isn't the runtime semantics, we go to some trouble to prioritize a submodule
         // over module `__getattr__`, because that's what other type checkers do.
@@ -535,111 +583,69 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // First try loading the requested attribute from the module.
         if !skip_self_referential_member_lookup {
-            let result = module_literal.static_member(db, self.program_environment(), name);
+            // The index records every ancestor of an explicit import. If the package is
+            // absent, no explicitly imported child can shadow one of its attributes.
+            // A missing attribute still falls back to submodule resolution below.
+            let lookup = ModuleMemberLookup {
+                module,
+                importing_file: importing_file
+                    .filter(|_| self.index.imported_modules().contains(module_name)),
+            };
+            let result = lookup.static_member(db, self.program_environment(), name);
             let error = result.err();
-            if let PlaceAndQualifiers {
-                place:
-                    Place::Defined(DefinedPlace {
-                        ty,
-                        definedness: boundness,
-                        provenance: source_provenance,
-                        ..
-                    }),
-                qualifiers,
-            } = result
+            let member = result
                 .unwrap_or_else(|error| error.fallback_member(db))
-                .member(db)
+                .member(db);
+            if member
+                .qualifiers
+                .contains(TypeQualifiers::FROM_MODULE_GETATTR)
             {
-                if &alias.name != "*" && boundness == Definedness::PossiblyUndefined {
-                    // TODO: Consider loading _both_ the attribute and any submodule and unioning them
-                    // together if the attribute exists but is possibly-unbound.
-                    if let Some(builder) = self
-                        .context
-                        .report_lint(&POSSIBLY_MISSING_IMPORT, ast::AnyNodeRef::Alias(alias))
-                    {
-                        builder.into_diagnostic(format_args!(
-                            "Member `{name}` of module `{module_name}` may be missing",
-                        ));
-                    }
-                }
-                if qualifiers.contains(TypeQualifiers::FROM_MODULE_GETATTR) {
-                    from_module_getattr = Some((ty, qualifiers, source_provenance, error));
-                } else {
-                    self.add_imported_binding(alias, definition, ty, qualifiers, source_provenance);
-                    return;
-                }
+                from_module_getattr = Some((member, error));
+            } else if !member.is_undefined() {
+                return member;
             }
         }
 
-        // Evaluate whether `X.Y` would constitute a valid submodule name,
-        // given a `from X import Y` statement. If it is valid, this will be `Some()`;
-        // else, it will be `None`.
-        let full_submodule_name = ModuleName::new(name).map(|final_part| {
-            let mut ret = module_name.clone();
-            ret.extend(&final_part);
-            ret
-        });
-
-        // If the module doesn't bind the symbol, check if it's a submodule.  This won't get
-        // handled by the `Type::member` call because it relies on the semantic index's
-        // `imported_modules` set.  The semantic index does not include information about
-        // `from...import` statements because there are two things it cannot determine while only
-        // inspecting the content of the current file:
-        //
-        //   - whether the imported symbol is an attribute or submodule
-        //   - whether the containing file is in a module or a package (needed to correctly resolve
-        //     relative imports)
-        //
-        // The first would be solvable by making it a _potentially_ imported modules set.  The
-        // second is not.
-        //
-        // Regardless, for now, we sidestep all of that by repeating the submodule-or-attribute
-        // check here when inferring types for a `from...import` statement.
+        // Member lookup only sees the submodules in the semantic index's `imported_modules`
+        // set. The index omits `from` imports: without looking at other files, it can't
+        // distinguish attributes from submodules or resolve relative imports. If we didn't
+        // find an explicit attribute, try resolving the submodule now.
+        let full_submodule_name =
+            ModuleName::new(name).map(|final_part| module_name.join(&final_part));
         if let Some(submodule_type) = full_submodule_name
             .as_ref()
             .and_then(|submodule_name| self.module_type_from_name(submodule_name))
         {
-            self.add_binding(alias.into(), definition)
-                .insert(self, submodule_type);
-            return;
+            return Place::bound(submodule_type).into();
         }
 
-        // We've checked for a submodule, so now we can go ahead and use a type from module
-        // `__getattr__`.
-        if let Some((ty, qualifiers, source_provenance, error)) = from_module_getattr {
+        if let Some((member, error)) = from_module_getattr {
             if let Some(error) = error {
                 error.report_module_getattr_import_diagnostic(
                     &self.context,
-                    module_literal,
+                    module_literal(),
                     alias,
                     name,
                 );
             }
-            self.add_imported_binding(alias, definition, ty, qualifiers, source_provenance);
-            return;
+            return member;
         }
 
-        self.add_binding(alias.into(), definition)
-            .insert(self, Type::unknown());
-
-        if &alias.name == "*" {
-            return;
-        }
-
-        if self
-            .settings()
-            .allowed_unresolved_imports
-            .matches(full_submodule_name.as_ref().unwrap_or(&module_name))
-            .is_include()
+        if &alias.name == "*"
+            || self
+                .settings()
+                .allowed_unresolved_imports
+                .matches(full_submodule_name.as_ref().unwrap_or(module_name))
+                .is_include()
         {
-            return;
+            return PlaceAndQualifiers::unbound();
         }
 
         let Some(builder) = self
             .context
-            .report_lint(&IMPORT_NOT_FOUND, ast::AnyNodeRef::Alias(alias))
+            .report_lint(&MISSING_MODULE_MEMBER, ast::AnyNodeRef::Alias(alias))
         else {
-            return;
+            return PlaceAndQualifiers::unbound();
         };
 
         let mut diagnostic = builder.into_diagnostic(format_args!(
@@ -664,11 +670,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 db,
                 self.program_file(),
                 diagnostic,
-                module_ty,
+                Type::ModuleLiteral(module_literal()),
                 name,
                 "resolving imports",
             );
         }
+
+        PlaceAndQualifiers::unbound()
     }
 
     /// Infer the implicit local definition `x = <module 'whatever.thispackage.x'>` that
@@ -690,10 +698,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         definition: Definition<'db>,
     ) {
         let db = self.db();
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
 
         // Get this package's absolute module name by resolving `.`, and make sure it exists
         let Ok(thispackage_name) = ModuleName::package_for_file(db, importing_file) else {

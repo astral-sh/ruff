@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::hint::black_box;
+use std::num::NonZeroUsize;
 
 use divan::Bencher;
 use ruff_db::files::{File, system_path_to_file};
@@ -500,9 +501,12 @@ BENCHMARK_CONSTANT_{index:03} = {index}
 }
 
 fn main() {
+    // The first completion request indexes the project using workers outside Rayon's pool.
+    ruff_db::set_max_parallelism(NonZeroUsize::MIN).expect("parallelism already initialized");
+
     // Run symbol discovery on the current thread to reduce benchmark noise.
     rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
+        .num_threads(ruff_db::max_parallelism().get())
         .use_current_thread()
         .build_global()
         .expect("Initialize benchmark worker pool");

@@ -70,5 +70,3 @@ Module(
   |
 1 | for x in:
   |         ^ Syntax Error: Expected an expression
-2 |     a = 1
-  |

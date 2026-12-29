@@ -484,24 +484,6 @@ def _[T, U]() -> None:
     ~ConstraintSet.range(Sub, T, Base) & ~ConstraintSet.range(Sub, U, Base)
 ```
 
-### Declared bounds of non-inferable typevars
-
-A path is only satisfiable if every type variable on the path satisfies its declared bound,
-including type variables that are not being inferred.
-
-```py
-from ty_extensions._internal import ConstraintSet
-
-def noninferable_declared_bound[T, U: str]() -> None:
-    constraints = ConstraintSet.equality(U, int) & ConstraintSet.equality(T, bytes)
-    # revealed: None
-    reveal_type(constraints.solutions(inferable=tuple[T]))
-
-    reversed_constraints = ConstraintSet.equality(T, bytes) & ConstraintSet.equality(U, int)
-    # revealed: None
-    reveal_type(reversed_constraints.solutions(inferable=tuple[T]))
-```
-
 ### Intersection of two ranges
 
 The intersection of two ranges is where the ranges "overlap".
@@ -1160,6 +1142,69 @@ def f[T]():
     static_assert(c1 == c2)
 ```
 
+### Union bounds with an alias of `object`
+
+Every specialization of `T` is a subtype of both `Top` and `object`, whichever union member we check
+first.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+type Top = object
+
+def check[T, U]() -> None:
+    expected = ConstraintSet.upper_bound(U, tuple[Top, object])
+    forward = ConstraintSet.upper_bound(U, tuple[T, int] | tuple[int, T])
+    reverse = ConstraintSet.upper_bound(U, tuple[int, T] | tuple[T, int])
+
+    # TODO(#31237): no error
+    # error: [static-assert-error]
+    static_assert(forward.satisfies(expected))
+    # TODO(#31237): no error
+    # error: [static-assert-error]
+    static_assert(reverse.satisfies(expected))
+```
+
+### Disjunctive implications
+
+For `list[int] ≤ X ≤ list[A] | list[B]` to hold, at least one of `A` and `B` must be `int`. Either
+alternative can satisfy the implication, including when we check it under negation.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+def check[X, A, B]() -> None:
+    lower = ConstraintSet.lower_bound(list[int], X)
+    upper = ConstraintSet.upper_bound(X, list[A] | list[B])
+    a = ConstraintSet.equality(A, int)
+    b = ConstraintSet.equality(B, int)
+
+    both = lower & upper
+    static_assert(not (both & ~a).is_never_satisfied(inferable=tuple[X, A, B]))
+    static_assert(not (both & ~b).is_never_satisfied(inferable=tuple[X, A, B]))
+    static_assert((both & ~a & ~b).is_never_satisfied(inferable=tuple[X, A, B]))
+    static_assert((~both | a | b).is_always_satisfied(inferable=tuple[X, A, B]))
+
+    # Neither bound alone restricts A or B.
+    static_assert(not ((lower | upper) & ~a & ~b).is_never_satisfied(inferable=tuple[X, A, B]))
+```
+
+An alternative can itself imply another disjunction. Ruling out `list[int] ≤ Z` forces
+`list[int] ≤ Y`, so the upper bound on `Y` again requires `A` or `B` to be `int`.
+
+```py
+def nested[X, Y, Z, A, B]() -> None:
+    bounds = ConstraintSet.range(tuple[list[int]], X, tuple[Y] | tuple[Z])
+    left = ConstraintSet.upper_bound(Y, list[A] | list[B])
+    right = ConstraintSet.lower_bound(list[int], Z)
+    neither = ~ConstraintSet.equality(A, int) & ~ConstraintSet.equality(B, int)
+
+    impossible = bounds & left & ~right & neither
+    static_assert(impossible.is_never_satisfied(inferable=tuple[X, Y, Z, A, B]))
+```
+
 ### Implication with gradual bounds
 
 A constraint implies another when every specialization allowed by the first also satisfies the
@@ -1225,6 +1270,37 @@ def _[T]():
     alternatives = is_constraint_set_assignable_to(Any, T) | ConstraintSet.lower_bound(object, T)
     constraints = alternatives & ConstraintSet.upper_bound(T, int)
     static_assert(constraints.solutions_for(T, inferable=tuple[T]) is not None)
+```
+
+### Gradual upper bounds for unions and overloaded callables
+
+Both members of the union are assignable to `tuple[Any, object]` for every specialization of `T`.
+The first member places `T` in the `Any` position and the second places it in the `object` position.
+
+```pyi
+from collections.abc import Callable
+from typing import Any, overload
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
+
+def check_union[T, U]() -> None:
+    actual = ConstraintSet.equality(U, tuple[T, int] | tuple[int, T])
+    expected = ConstraintSet.upper_bound(U, tuple[Any, object])
+    static_assert(actual.satisfies(expected))
+```
+
+The callable accepts both `int` and `str` arguments. Its return type `T` is assignable to both
+overloads' return types, `Any` and `object`.
+
+```pyi
+@overload
+def callback(x: int, /) -> Any: ...
+@overload
+def callback(x: str, /) -> object: ...
+def check_overloads[T, F]() -> None:
+    actual = ConstraintSet.equality(F, Callable[[object], T])
+    expected = ConstraintSet.upper_bound(F, RegularCallableTypeOf[callback])
+    static_assert(actual.satisfies(expected))
 ```
 
 ### Constraints on the same typevar
@@ -1306,6 +1382,22 @@ def same_paramspec[**P]() -> None:
     static_assert(constraints == expected)
 ```
 
+## Truthiness of a constraint set
+
+A constraint set is truthy when every specialization satisfies it. Any `T` fits in `object`, but
+`U = str` is a counterexample to the conjunction below.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet
+
+def upper_bounds[T, U]() -> None:
+    domain = ConstraintSet.upper_bound(T, object)
+    limited = ConstraintSet.upper_bound(U, int)
+    static_assert(domain)
+    static_assert(not (limited & domain))
+```
+
 ## Satisfiability with inferable typevars
 
 Satisfiability checks validate the inferred lower and upper bounds of the given inferable type
@@ -1330,21 +1422,16 @@ def basic[T]() -> None:
 
 Gradual bounds can still conflict in their static components. There is no specialization between
 `tuple[Any, str]` and `tuple[int, int]`, so the range is never satisfied when `T` is inferable, and
-its negation is always satisfied. An empty or unrelated inferable set leaves `T`'s gradual bounds
-unchecked.
+its negation is always satisfied.
 
 ```py
-def conflicting_bounds[T, U]() -> None:
+def conflicting_bounds[T]() -> None:
     impossible = ConstraintSet.range(tuple[Any, str], T, tuple[int, int])
     static_assert(impossible.solutions(inferable=tuple[T]) is None)
     static_assert(impossible.is_never_satisfied(inferable=tuple[T]))
     static_assert((~impossible).is_always_satisfied(inferable=tuple[T]))
     static_assert(not impossible.is_always_satisfied(inferable=tuple[T]))
     static_assert(not (~impossible).is_never_satisfied(inferable=tuple[T]))
-
-    static_assert(not impossible.is_never_satisfied(inferable=tuple[()]))
-    static_assert(not impossible.is_never_satisfied(inferable=tuple[U]))
-    static_assert(not (~impossible).is_always_satisfied(inferable=tuple[U]))
 ```
 
 An alternative with compatible bounds keeps the constraint set satisfiable.
@@ -1356,6 +1443,28 @@ def alternatives[T]() -> None:
     static_assert(not possible.is_never_satisfied(inferable=tuple[T]))
     static_assert(not (impossible | possible).is_never_satisfied(inferable=tuple[T]))
     static_assert(not (~(impossible | possible)).is_always_satisfied(inferable=tuple[T]))
+```
+
+All upper bounds must admit the same specialization. Both callable comparisons below leave us a
+choice of how to satisfy the return type. We can choose `B = C = int` when only `A ≤ str` is
+required. If we also require `B ≤ str`, neither alternative can satisfy `int ≤ B | A`.
+
+```py
+from typing import Callable
+
+def shared_specialization[X, A, B, C, D]() -> None:
+    lower = ConstraintSet.lower_bound(Callable[[str], int], X)
+    returns = ConstraintSet.upper_bound(X, Callable[[str], B | A])
+
+    # possible = ([str] -> int ≤ X) ∧ (X ≤ [str] -> B | A) ∧ (X ≤ [A] -> C | D)
+    accepts_a = ConstraintSet.upper_bound(X, Callable[[A], C | D])
+    possible = lower & returns & accepts_a
+    static_assert(not possible.is_never_satisfied(inferable=tuple[X, A, B, C, D]))
+
+    # impossible = ([str] -> int ≤ X) ∧ (X ≤ [str] -> B | A) ∧ (X ≤ [A | B] -> C | D)
+    accepts_both = ConstraintSet.upper_bound(X, Callable[[A | B], C | D])
+    impossible = lower & returns & accepts_both
+    static_assert(impossible.is_never_satisfied(inferable=tuple[X, A, B, C, D]))
 ```
 
 These checks do not validate declared type-variable bounds. Solution extraction performs that
@@ -1446,201 +1555,183 @@ def bounded[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]() -> None:
     reveal_type(choices.is_never_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R]))
 ```
 
-## Solutions with inferable and non-inferable typevars
+## Solver scope
 
-Solution extraction receives the type variables that it is allowed to infer. Other type variables
-may still restrict whether a path is feasible, but should not appear as top-level solution bindings.
-References to an unfixed outer variable inside an inferable variable's solution must remain
-symbolic.
-
-### Inferable constraints and non-inferable-only alternatives
+Solving a constraint set and checking its satisfiability require every variable that receives a
+bound to be inferable.
 
 ```py
 from ty_extensions._internal import ConstraintSet
-
-def inferable_only[I, N]() -> None:
-    constraints = ConstraintSet.range(int, I, int)
-    # revealed: tuple[Solution[I=int]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
 
 def noninferable_only[I, N]() -> None:
     constraints = ConstraintSet.range(int, N, int)
-    # revealed: tuple[()]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def independent_noninferable[I, N]() -> None:
-    constraints = ConstraintSet.range(int, N, int) & ConstraintSet.range(str, I, str)
-    # revealed: tuple[Solution[I=str]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def noninferable_alternative[I, N]() -> None:
-    constraints = ConstraintSet.range(int, N, int) | ConstraintSet.range(str, I, str)
-    # revealed: tuple[Solution[], Solution[I=str]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
+    # error: [not-callable] "`inferable` must include every type variable constrained by this set"
+    constraints.solutions(inferable=tuple[I])
+    constraints.is_always_satisfied(inferable=tuple[I])  # error: [not-callable]
+    constraints.is_never_satisfied(inferable=tuple[I])  # error: [not-callable]
 ```
 
-### Independent non-inferable alternatives
+`I ≤ N` gives `I` an upper bound and `N` a lower bound. Filtering the results to one variable with
+`solutions_for` still requires solving for both.
 
-Each independent binary alternative doubles the number of paths through the original constraint set,
-but none of those decisions can refine the inferable type variable. The hidden alternatives use
-types disjoint from the inferable solution so transitivity cannot relate them to that solution.
-Walking the hidden alternatives must not produce duplicates or enumerate their cross product. Both
-source orders exercise the shortcut after an inferable decision and normalized-node reuse when
-non-inferable decisions appear first.
+```py
+def related[I, N]() -> None:
+    constraints = ConstraintSet.lower_bound(I, N)
+    constraints.solutions_for(I, inferable=tuple[I])  # error: [not-callable]
+    constraints.solutions_for(N, inferable=tuple[N])  # error: [not-callable]
+```
+
+A variable can stay fixed if its constraint drops out of the formula.
+
+```py
+def simplified[I, N]() -> None:
+    kept = ConstraintSet.equality(I, int)
+    discarded = ConstraintSet.equality(N, str)
+    constraints = kept | (kept & discarded)
+    reveal_type(constraints.solutions(inferable=tuple[I]))  # revealed: tuple[Solution[I=int]]
+```
+
+## Bounds containing type variables
+
+### Union bounds containing fixed variables
+
+A caller-fixed type variable can remain in a solution when a union containing it is both a lower and
+an upper bound.
 
 ```py
 from ty_extensions._internal import ConstraintSet
 
-def inferable_first[I, N0, N1, N2, N3, N4, N5, N6, N7, N8, N9, N10, N11]() -> None:
-    constraints = ConstraintSet.range(int, I, int)
-    constraints &= ConstraintSet.range(str, N0, str) | ConstraintSet.range(bytes, N0, bytes)
-    constraints &= ConstraintSet.range(str, N1, str) | ConstraintSet.range(bytes, N1, bytes)
-    constraints &= ConstraintSet.range(str, N2, str) | ConstraintSet.range(bytes, N2, bytes)
-    constraints &= ConstraintSet.range(str, N3, str) | ConstraintSet.range(bytes, N3, bytes)
-    constraints &= ConstraintSet.range(str, N4, str) | ConstraintSet.range(bytes, N4, bytes)
-    constraints &= ConstraintSet.range(str, N5, str) | ConstraintSet.range(bytes, N5, bytes)
-    constraints &= ConstraintSet.range(str, N6, str) | ConstraintSet.range(bytes, N6, bytes)
-    constraints &= ConstraintSet.range(str, N7, str) | ConstraintSet.range(bytes, N7, bytes)
-    constraints &= ConstraintSet.range(str, N8, str) | ConstraintSet.range(bytes, N8, bytes)
-    constraints &= ConstraintSet.range(str, N9, str) | ConstraintSet.range(bytes, N9, bytes)
-    constraints &= ConstraintSet.range(str, N10, str) | ConstraintSet.range(bytes, N10, bytes)
-    constraints &= ConstraintSet.range(str, N11, str) | ConstraintSet.range(bytes, N11, bytes)
-    # revealed: tuple[Solution[I=int]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def inferable_last[I, N0, N1, N2, N3, N4, N5, N6, N7, N8, N9, N10, N11]() -> None:
-    constraints = ConstraintSet.range(str, N0, str) | ConstraintSet.range(bytes, N0, bytes)
-    constraints &= ConstraintSet.range(str, N1, str) | ConstraintSet.range(bytes, N1, bytes)
-    constraints &= ConstraintSet.range(str, N2, str) | ConstraintSet.range(bytes, N2, bytes)
-    constraints &= ConstraintSet.range(str, N3, str) | ConstraintSet.range(bytes, N3, bytes)
-    constraints &= ConstraintSet.range(str, N4, str) | ConstraintSet.range(bytes, N4, bytes)
-    constraints &= ConstraintSet.range(str, N5, str) | ConstraintSet.range(bytes, N5, bytes)
-    constraints &= ConstraintSet.range(str, N6, str) | ConstraintSet.range(bytes, N6, bytes)
-    constraints &= ConstraintSet.range(str, N7, str) | ConstraintSet.range(bytes, N7, bytes)
-    constraints &= ConstraintSet.range(str, N8, str) | ConstraintSet.range(bytes, N8, bytes)
-    constraints &= ConstraintSet.range(str, N9, str) | ConstraintSet.range(bytes, N9, bytes)
-    constraints &= ConstraintSet.range(str, N10, str) | ConstraintSet.range(bytes, N10, bytes)
-    constraints &= ConstraintSet.range(str, N11, str) | ConstraintSet.range(bytes, N11, bytes)
-    constraints &= ConstraintSet.range(int, I, int)
-    # revealed: tuple[Solution[I=int]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
+def bounded_caller[T: int, U]() -> None:
+    constraints = ConstraintSet.range(T | str, U, T | str)
+    # revealed: tuple[Solution[U=T@bounded_caller | str]]
+    reveal_type(constraints.solutions_for(U, inferable=tuple[U]))
 ```
 
-### Symbolic relationships and fixed non-inferable bindings
+### Upper bounds from intersections with exclusions
 
-A bare relationship must have the same meaning regardless of which type variable the TDD chooses as
-its constraint subject. Directly related non-inferable variables retain their reverse bindings,
-while unrelated non-inferable constraints do not. An explicit exact constraint fixes a non-inferable
-variable to a concrete type; a one-sided bound does not.
-
-```py
-from typing import Any, Never
-from ty_extensions._internal import ConstraintSet, Unknown
-
-def symbolic_relationship[I, N]() -> None:
-    constraints = ConstraintSet.range(N, I, N)
-    # revealed: tuple[Solution[N=I@symbolic_relationship, I=N@symbolic_relationship]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def symbolic_relationship_reversed[N, I]() -> None:
-    constraints = ConstraintSet.range(N, I, N)
-    # revealed: tuple[Solution[N=I@symbolic_relationship_reversed, I=N@symbolic_relationship_reversed]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def fixed_noninferable[I, N]() -> None:
-    constraints = ConstraintSet.range(int, N, int) & ConstraintSet.range(N, I, N)
-    # revealed: tuple[Solution[I=int]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def fixed_nested_noninferable[I, N]() -> None:
-    constraints = ConstraintSet.range(int, N, int) & ConstraintSet.range(list[N], I, list[N])
-    # revealed: tuple[Solution[I=list[int]]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def gradual_noninferable_any[I, N]() -> None:
-    constraints = ConstraintSet.range(Any, N, Any) & ConstraintSet.range(N, I, N)
-    # revealed: tuple[Solution[I=Any]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def gradual_noninferable_unknown[I, N]() -> None:
-    constraints = ConstraintSet.range(Unknown, N, Unknown) & ConstraintSet.range(N, I, N)
-    # revealed: tuple[Solution[I=Unknown]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def lower_bounded_noninferable[I, N]() -> None:
-    constraints = ConstraintSet.range(int, N, object) & ConstraintSet.range(N, I, N)
-    # TODO: revealed: tuple[Solution[I=N@lower_bounded_noninferable]]
-    # revealed: tuple[Solution[I=int | N@lower_bounded_noninferable]]
-    reveal_type(constraints.solutions_for(I, inferable=tuple[I]))
-
-def upper_bounded_noninferable[I, N]() -> None:
-    constraints = ConstraintSet.range(Never, N, int) & ConstraintSet.range(N, I, N)
-    # revealed: tuple[Solution[I=N@upper_bounded_noninferable, N=I@upper_bounded_noninferable]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-```
-
-### Type variables in union upper bounds
-
-An upper bound on a caller-fixed variable can provide evidence for an inferable variable inside the
-bound. From `U ≤ T | int`, we infer `U & ~int ≤ T`: `T` only needs to accept the portion of `U` that
-the concrete `int` arm does not cover. The solution preserves `U` symbolically without binding it.
+If the part of `U` outside `str` fits in `int | bytes`, then `U` can span all three types. This
+limits the possible specializations even when `U` has a gradual declared bound.
 
 ```py
 from typing import Any
-from ty_extensions._internal import ConstraintSet
+from ty_extensions import Intersection, Not, static_assert
+from ty_extensions._internal import (
+    ConstraintSet,
+    is_assignable_to,
+    is_constraint_set_assignable_to,
+    is_constraint_set_subtype_of,
+    is_subtype_of,
+)
 
-def union_upper[T, U]() -> None:
-    constraints = ConstraintSet.upper_bound(U, T | int) & ConstraintSet.lower_bound(str, T)
-    # revealed: tuple[Solution[T=(U@union_upper & ~int) | str]]
-    reveal_type(constraints.solutions(inferable=tuple[T]))
+def upper[U: Any]() -> None:
+    expected = ConstraintSet.upper_bound(U, int | bytes | str)
+    static_assert(is_constraint_set_assignable_to(Intersection[U, Not[str]], int | bytes) == expected)
+    static_assert(is_constraint_set_subtype_of(Intersection[U, Not[str], Not[bytes]], int) == expected)
 ```
 
-Every other union arm contributes to the residual, even when there is no separate lower-bound
-evidence for `T`.
+The same reasoning applies through an intermediate bound. If `U & ~str ≤ T` and `T ≤ int`, the
+solver derives `U ≤ int | str`.
 
 ```py
-def several_arms[T, U]() -> None:
-    constraints = ConstraintSet.upper_bound(U, T | int | bytes)
-    # revealed: tuple[Solution[T=U@several_arms & ~int & ~bytes]]
-    reveal_type(constraints.solutions(inferable=tuple[T]))
+def implied_upper[T, U]() -> None:
+    bounds = ConstraintSet.lower_bound(Intersection[U, Not[str]], T) & ConstraintSet.upper_bound(T, int)
+    # revealed: tuple[Solution[U=int | str]]
+    reveal_type(bounds.solutions_for(U, inferable=tuple[T, U]))
 ```
 
-We reject the constraint when the remaining portion of `U` cannot satisfy `T`'s declared bound.
+The excluded type can itself be inferable. From `U & ~V ≤ T ≤ int` we derive `U ≤ int | V`.
 
 ```py
-def uncovered[T: str, U: int | bytes]() -> None:
-    constraints = ConstraintSet.upper_bound(U, T | int)
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))  # revealed: None
+def inferable_exclusion[T, U, V]() -> None:
+    bounds = ConstraintSet.lower_bound(Intersection[U, Not[V]], T) & ConstraintSet.upper_bound(T, int)
+    # revealed: tuple[Solution[U=int | V@inferable_exclusion]]
+    reveal_type(bounds.solutions_for(U, inferable=tuple[T, U, V]))
 ```
 
-For a gradual arm, we subtract its top materialization: `U & ~Top[A] ≤ T`. This preserves the
-portion of `U` that the gradual arm cannot accept.
+For a static specialization of `U`, `(U & ~str) ≤ str` holds exactly when `U ≤ str`. With a bound of
+`Any`, assignability can materialize the bound to `str`, making the intersection `Never`. Subtyping
+also considers a bound of `object`, which permits `U = int`.
 
 ```py
-def nested_gradual[T, U]() -> None:
-    constraints = ConstraintSet.upper_bound(U, T | list[Any]) & ConstraintSet.lower_bound(str, T)
-    # revealed: tuple[Solution[T=(U@nested_gradual & ~Top[list[Any]]) | str]]
-    reveal_type(constraints.solutions(inferable=tuple[T]))
+def excluded_target[U: Any]() -> None:
+    when = is_constraint_set_assignable_to(Intersection[U, Not[str]], str)
+    static_assert(when == ConstraintSet.upper_bound(U, str))
+    static_assert(is_assignable_to(Intersection[U, Not[str]], str))
+    static_assert(not is_subtype_of(Intersection[U, Not[str]], str))
+
+def static_bound[U: object]() -> None:
+    static_assert(not is_assignable_to(Intersection[U, Not[str]], str))
 ```
 
-Propagating the residual through `T = U` can produce `T & ~str ≤ T`. This tautology contributes no
-inference evidence: the solution remains `U`, rather than the self-referential `U | (T & ~str)`.
+For `U & ~str` to equal `int`, `U` must contain `int` and may also contain strings. For example,
+`U = int | str` should be a valid binding.
 
 ```py
-def propagated_residual[T, U]() -> None:
-    constraints = ConstraintSet.range(U, T, U) & ConstraintSet.upper_bound(T, U | str)
-    # revealed: tuple[Solution[T=U@propagated_residual]]
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))
+def equivalent[T, U]() -> None:
+    equal = ConstraintSet.equality(T, Intersection[U, Not[str]]) & ConstraintSet.equality(T, int)
+    candidate = equal & ConstraintSet.equality(U, int | str)
+    static_assert(candidate.solutions(inferable=tuple[T, U]) is not None)
 ```
 
-The dual tautology, `T ≤ T | V`, also contributes no evidence. Here, `T = U` satisfies both upper
-bounds without leaving a reference to `T` in its own solution.
+A declared bound can already establish the relation. In that case there is no evidence to override
+the type variable's default.
 
 ```py
-def propagated_union[T, U, V]() -> None:
-    constraints = ConstraintSet.upper_bound(T, U) & ConstraintSet.upper_bound(U, T | V)
-    # revealed: tuple[Solution[T=U@propagated_union]]
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))
+def covered[U: int | str = int]() -> None:
+    constraints = is_constraint_set_assignable_to(Intersection[U, Not[int]], str)
+    reveal_type(constraints.solutions_for(U, inferable=tuple[U]))  # revealed: tuple[()]
+```
+
+```py
+from typing import TypedDict
+
+class StringField(TypedDict):
+    value: str
+```
+
+For `U & ~StringField` to be a subtype of `StringField`, the intersection must be empty. This
+happens exactly when `U` is a subtype of `StringField`.
+
+```py
+def excluded_typed_dict[U]() -> None:
+    when = is_constraint_set_subtype_of(Intersection[U, Not[StringField]], StringField)
+    static_assert(when == ConstraintSet.upper_bound(U, StringField))
+```
+
+Excluding a `TypedDict` with an `Any` field may still leave values of `StringField`: the field could
+materialize to `int`. That exclusion cannot establish that the remainder is a subtype of `int`.
+
+```py
+class GradualField(TypedDict):
+    value: Any
+
+def gradual_exclusion[U]() -> None:
+    when = is_constraint_set_subtype_of(Intersection[U, Not[GradualField]], int)
+    candidate = when & ConstraintSet.equality(U, StringField)
+    static_assert(candidate.solutions(inferable=tuple[U]) is None)
+```
+
+Separate assignments can use different materializations of a gradual upper bound, but simplifying a
+set-theoretic type can't assume multiple different incompatible specializations at once.
+
+```py
+from collections.abc import Sequence
+from typing import Never
+
+type Excluded = Intersection[list[str], Sequence[int]]
+
+def invariant_bound[U: list[Any]](value: U) -> None:
+    # The upper bound on `U` can materialize to `list[str]`, so this assignment is valid.
+    strings: list[str] = value  # ok
+
+    # The upper bound on `U` can also materialize to `list[int]`, which is a subtype of
+    # `Sequence[int]`, so this assignment is valid too.
+    integers: Sequence[int] = value  # ok
+
+    # But even though `U` can be separately assignable to both `list[str]` and `Sequence[int]`,
+    # `U & ~(list[str] & Sequence[int])` is not assignable to `Never`, since `list` is invariant,
+    # meaning that a single materialization of it can't possibly match both `list[str]` and `Sequence[int]`.
+    static_assert(not is_assignable_to(Intersection[U, Not[Excluded]], Never))
 ```
 
 ### Substitution exceeding the derivation budget
@@ -1657,32 +1748,23 @@ def limited_substitution[I, U, V]() -> None:
     reveal_type(constraints.solutions(inferable=tuple[I, U]))
 ```
 
-### Invariant classes containing bounded non-inferable typevars
+### Fixed variables inside invariant bounds
 
-A non-inferable typevar can appear inside an invariant generic class in an inferable typevar's
-bounds. Here `list[N] ≤ I ≤ list[int]` forces `N = int`: invariance does not permit a wider or
-narrower list element type. That derived exact binding must be substituted into `I`, rather than
-leaving `list[N] | list[int]` in its solution. Using `solutions_for` filters the non-inferable
-binding independently, so these cases specifically verify the specialization of `I`.
+An inferable variable can retain a caller-fixed variable inside its solution. If the two bounds
+require `list[N]` to equal `list[int]`, an upper bound of `int` on fixed `N` is insufficient. When
+`N` is inferable, the same range determines both specializations.
 
 ```py
-from typing import Never
 from ty_extensions._internal import ConstraintSet
 
-def invariant_declared_upper[I, N: int]() -> None:
+def invariant_fixed_declared_upper[I, N: int]() -> None:
     constraints = ConstraintSet.range(list[N], I, list[int])
-    # revealed: tuple[Solution[I=list[int]]]
-    reveal_type(constraints.solutions_for(I, inferable=tuple[I]))
+    reveal_type(constraints.solutions_for(I, inferable=tuple[I]))  # revealed: None
 
-def invariant_explicit_upper[I, N]() -> None:
-    constraints = ConstraintSet.range(Never, N, int) & ConstraintSet.range(list[N], I, list[int])
-    # revealed: tuple[Solution[I=list[int]]]
-    reveal_type(constraints.solutions_for(I, inferable=tuple[I]))
-
-def invariant_finite_domain[I, N: (int, str)]() -> None:
+def invariant_inferable[I, N]() -> None:
     constraints = ConstraintSet.range(list[N], I, list[int])
-    # revealed: tuple[Solution[I=list[int]]]
-    reveal_type(constraints.solutions_for(I, inferable=tuple[I]))
+    reveal_type(constraints.solutions_for(I, inferable=tuple[I, N]))  # revealed: tuple[Solution[I=list[int]]]
+    reveal_type(constraints.solutions_for(N, inferable=tuple[I, N]))  # revealed: tuple[Solution[N=int]]
 
 def invariant_unfixed_declared_upper[I, N: int]() -> None:
     constraints = ConstraintSet.range(list[N], I, object)
@@ -1690,143 +1772,95 @@ def invariant_unfixed_declared_upper[I, N: int]() -> None:
     reveal_type(constraints.solutions_for(I, inferable=tuple[I]))
 ```
 
-### Declared non-inferable domains
+### Negative decisions
 
-A positive constraint on a non-inferable variable must be compatible with its declared upper bound
-or finite domain, even though that variable is not returned. Complete reasoning about combinations
-of negative non-inferable constraints is intentionally deferred.
+Negative decisions alone provide no positive inference evidence.
 
 ```py
 from ty_extensions._internal import ConstraintSet
 
-def incompatible_finite_noninferable[I, N: (int, str)]() -> None:
-    constraints = ConstraintSet.range(bytes, N, bytes)
-    # revealed: None
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def incompatible_bounded_noninferable[I, N: str]() -> None:
-    constraints = ConstraintSet.range(int, N, int)
-    # revealed: None
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def negative_finite_noninferable[I, N: (int, str)]() -> None:
-    constraints = ~ConstraintSet.range(int, N, int) & ~ConstraintSet.range(str, N, str)
-    # TODO: Complete reasoning about negative non-inferable constraints would reject this path.
-    # TODO: revealed: None
-    reveal_type(constraints.solutions(inferable=tuple[I]))  # revealed: tuple[()]
-```
-
-### Alternatives with different declared-domain validity
-
-An invalid alternative must not prevent another alternative from producing a solution, even when
-both reach the same remaining constraints. The non-inferable variable's declared domain matters
-regardless of the order of the alternatives.
-
-```py
-from ty_extensions._internal import ConstraintSet
-
-def bounded_alternatives[I, N: str]() -> None:
-    inferred = ConstraintSet.equality(I, bytes)
-    good = ConstraintSet.equality(N, str)
-    bad = ConstraintSet.equality(N, int)
-    # revealed: tuple[Solution[I=bytes]]
-    reveal_type((inferred & (good | bad)).solutions(inferable=tuple[I]))
-    # revealed: tuple[Solution[I=bytes]]
-    reveal_type((inferred & (bad | good)).solutions(inferable=tuple[I]))
-
-def constrained_alternatives[I, N: (int, str)]() -> None:
-    inferred = ConstraintSet.equality(I, bytes)
-    good = ConstraintSet.equality(N, str)
-    bad = ConstraintSet.equality(N, bytes)
-    # revealed: tuple[Solution[I=bytes]]
-    reveal_type((inferred & (good | bad)).solutions(inferable=tuple[I]))
-    # revealed: tuple[Solution[I=bytes]]
-    reveal_type((inferred & (bad | good)).solutions(inferable=tuple[I]))
-```
-
-### Negative inferable decisions and correlated outputs
-
-Negative inferable decisions alone provide no positive inference evidence, while a negative-only
-alternative must not discard a different path that does provide useful bindings. This also applies
-when the inferable variable appears inside a non-inferable variable's nested bound. Different
-non-inferable values must not combine inferable bindings from different alternatives.
-
-```py
-from ty_extensions._internal import ConstraintSet
-
-def negative_inferable[I, N]() -> None:
+def negative_inferable[I]() -> None:
     constraints = ~ConstraintSet.range(int, I, int)
     reveal_type(constraints.solutions(inferable=tuple[I]))  # revealed: tuple[()]
+```
 
-def positive_nested_inferable[I, N]() -> None:
-    constraints = ConstraintSet.range(list[I], N, list[I]) & ConstraintSet.range(int, I, int)
-    # revealed: tuple[Solution[I=int]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
+### Correlated solutions
 
-def negative_nested_inferable[I, N]() -> None:
-    constraints = ~ConstraintSet.range(list[I], N, list[I])
-    reveal_type(constraints.solutions(inferable=tuple[I]))  # revealed: tuple[()]
+Each solution preserves the bindings that occur together on one alternative.
 
-def negative_nested_alternative[I, N]() -> None:
-    constraints = ~ConstraintSet.range(list[I], N, list[I]) | ConstraintSet.range(int, I, int)
-    # revealed: tuple[Solution[], Solution[I=int]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
+```py
+from ty_extensions._internal import ConstraintSet
 
-def correlated_noninferable[I, J, N]() -> None:
-    int_path = ConstraintSet.range(int, N, int) & ConstraintSet.range(int, I, int) & ConstraintSet.range(list[int], J, list[int])
-    str_path = ConstraintSet.range(str, N, str) & ConstraintSet.range(str, I, str) & ConstraintSet.range(list[str], J, list[str])
-    constraints = int_path | str_path
-    # revealed: tuple[Solution[I=int], Solution[I=str]]
-    reveal_type(constraints.solutions_for(I, inferable=tuple[I, J]))
-    # revealed: tuple[Solution[J=list[int]], Solution[J=list[str]]]
-    reveal_type(constraints.solutions_for(J, inferable=tuple[I, J]))
+def correlated[I, J]() -> None:
+    int_path = ConstraintSet.equality(I, int) & ConstraintSet.equality(J, list[int])
+    str_path = ConstraintSet.equality(I, str) & ConstraintSet.equality(J, list[str])
+    # revealed: tuple[Solution[I=int, J=list[int]], Solution[I=str, J=list[str]]]
+    reveal_type((int_path | str_path).solutions(inferable=tuple[I, J]))
 ```
 
 ## Solving declared bounds and constraints
 
-### Fixed type variables
+### Excluding declared choices
 
-An inferred type must satisfy the type variable's declared upper bound or constraints. An unbounded,
-caller-fixed `S` does not satisfy a bound of `str` or select one of the constraints `str` and
-`bytes`, even if the path contains an upper bound on `S`.
+A negative constraint can rule out a declared choice. If only one choice remains, it determines the
+solution.
 
 ```py
-from typing import TypeVar
 from ty_extensions._internal import ConstraintSet
 
-def fixed_upper_bound[S, T: str, U: (str, bytes)]() -> None:
-    constraints = ConstraintSet.lower_bound(S, T) & ConstraintSet.upper_bound(S, str)
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))  # revealed: None
+def choices[T: (int, str)]() -> None:
+    exclude_int = ~ConstraintSet.equality(T, int)
+    exclude_str = ~ConstraintSet.equality(T, str)
 
-    constrained = ConstraintSet.lower_bound(S, U) & ConstraintSet.upper_bound(S, str)
-    reveal_type(constrained.solutions_for(U, inferable=tuple[U]))  # revealed: None
+    # revealed: tuple[Solution[T=str]]
+    reveal_type(exclude_int.solutions(inferable=tuple[T]))
 
-    impossible = ConstraintSet.lower_bound(S, T) & ConstraintSet.equality(S, int)
-    reveal_type(impossible.solutions_for(T, inferable=tuple[T]))  # revealed: None
+    # revealed: None
+    reveal_type((exclude_int & exclude_str).solutions(inferable=tuple[T]))
+```
 
-def bounded_upper_bound[S: str, T: str]() -> None:
-    constraints = ConstraintSet.lower_bound(S, T)
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))  # revealed: tuple[Solution[T=S@bounded_upper_bound]]
+### Excluding a consequence of a declared bound
 
-S = TypeVar("S")
-BoundedS = TypeVar("BoundedS", bound=str)
-T = TypeVar("T", bound=str)
-U = TypeVar("U", str, bytes)
+This example lets us test contradictions involving constraints with different provenances.
 
-def legacy_fixed_upper_bound(source: S, target: T, constrained_target: U) -> None:
-    constraints = ConstraintSet.lower_bound(S, T) & ConstraintSet.upper_bound(S, str)
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))  # revealed: None
+We end up with the overall constraint set `list[A] ≤ X ∧ X ≤ list[int] ∧ A ≠ int`. The constraints
+have different provenances: `X ≤ list[int]` is a _validity_ constraint, since it comes from a
+declared upper bound. The other two are _inferred_ constraints.
 
-    constrained = ConstraintSet.lower_bound(S, U) & ConstraintSet.upper_bound(S, str)
-    reveal_type(constrained.solutions_for(U, inferable=tuple[U]))  # revealed: None
+When solving, transitivity tells us that `list[A] ≤ list[int]`; that, plus `list` being invariant
+lets us derive a fourth constraint, `A = int`. Its provenance records that it was derived from an
+inferred constraint and a validity constraint.
 
-    impossible = ConstraintSet.lower_bound(S, T) & ConstraintSet.equality(S, int)
-    reveal_type(impossible.solutions_for(T, inferable=tuple[T]))  # revealed: None
+This gives us two contradictory constraints, `A = int` and `A ≠ int`, which have different
+provenances. We must be able to detect that contradiction, and report that there are no solutions,
+even with those differing provenances.
 
-def legacy_bounded_upper_bound(source: BoundedS, target: T) -> None:
-    constraints = ConstraintSet.lower_bound(BoundedS, T)
-    # revealed: tuple[Solution[T=BoundedS@legacy_bounded_upper_bound]]
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T]))
+```py
+from ty_extensions._internal import ConstraintSet
+
+def bound[X: list[int], A]() -> None:
+    lower = ConstraintSet.lower_bound(list[A], X)
+    impossible = lower & ~ConstraintSet.equality(A, int)
+    # revealed: None
+    reveal_type(impossible.solutions(inferable=tuple[X, A]))
+```
+
+### A declared bound implies alternative solutions
+
+Validating `X` against its declared upper bound gives two possible specializations of `A`.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def alternatives[X: list[int] | list[str], A]() -> None:
+    lower = ConstraintSet.lower_bound(list[A], X)
+    # revealed: tuple[Solution[A=int], Solution[A=str]]
+    reveal_type(lower.solutions_for(A, inferable=tuple[X, A]))
+
+    # Both exclusions contradict the derived alternatives despite their different provenances.
+    neither = ~ConstraintSet.equality(A, int) & ~ConstraintSet.equality(A, str)
+    # revealed: None
+    reveal_type((lower & neither).solutions(inferable=tuple[X, A]))
 ```
 
 ### Valid alternatives after a declared-bound violation
@@ -1849,6 +1883,25 @@ def legacy_valid_alternative(target: T) -> None:
     valid = ConstraintSet.lower_bound(list[int], T)
     invalid = ConstraintSet.lower_bound(int, T) | ConstraintSet.lower_bound(str, T)
     reveal_type((valid | invalid).solutions(inferable=tuple[T]))  # revealed: tuple[Solution[T=list[int]]]
+```
+
+### A declared bound alone does not determine a solution
+
+In `¬(T ≤ int) ∨ U = str`, the declared bound on `T` rules out the first alternative. The remaining
+path leaves `T` open. We infer `T = int` when that path explicitly requires `T ≤ int`.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def alternatives[T: int, U]() -> None:
+    bound = ConstraintSet.upper_bound(T, int)
+    other = ConstraintSet.equality(U, str)
+
+    # revealed: tuple[Solution[U=str]]
+    reveal_type((~bound | other).solutions(inferable=tuple[T, U]))
+
+    # revealed: tuple[Solution[T=int]]
+    reveal_type((bound & other).solutions_for(T, inferable=tuple[T, U]))
 ```
 
 ### Collecting solutions within the traversal budget
@@ -2381,14 +2434,7 @@ from ty_extensions._internal import ConstraintSet
 def empty[**P]() -> None:
     static_assert(ConstraintSet.range(Callable[..., None], P, Callable[[], None]) != ConstraintSet.never())
     static_assert(ConstraintSet.range(Callable[[], None], P, Callable[..., None]) != ConstraintSet.never())
-    # TODO: These currently fail because we only derive new constraints from fully static
-    # constraints, and so we can't propagate the fact that (Any) is not assignable to ().
-    # Even though the parameter type is dynamic, the arity of the callable should step in and allow
-    # us to compare these two callables via _subtyping_, which would allow us to derive this
-    # information.
-    # error: [static-assert-error]
     static_assert(ConstraintSet.range(Callable[[Any], None], P, Callable[[], None]) == ConstraintSet.never())
-    # error: [static-assert-error]
     static_assert(ConstraintSet.range(Callable[[], None], P, Callable[[Any], None]) == ConstraintSet.never())
 ```
 
@@ -2572,4 +2618,21 @@ def missing_bounds[**P]() -> None:
     reveal_type(ConstraintSet.upper_bound(P, Callable[[int], None]).with_detailed_display())
     # revealed: ConstraintSet[(((...) ≤ P@missing_bounds) ∧ (P@missing_bounds ≤ (int, /)))]
     reveal_type(ConstraintSet.range(Callable[..., None], P, Callable[[int], None]).with_detailed_display())
+```
+
+## Implication between generic callable bounds
+
+`with_int` can return `int`, so it doesn't match the first callable. We still need to check the
+second callable, which matches when we choose `T = int`.
+
+```pyi
+from collections.abc import Callable
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, RegularCallableTypeOf
+
+def with_int[T](arg: T, /) -> T | int: ...
+def check[F]() -> None:
+    expected = ConstraintSet.upper_bound(F, Callable[[bytes], bytes] | Callable[[int], int])
+    actual = ConstraintSet.upper_bound(F, RegularCallableTypeOf[with_int])
+    static_assert(actual.satisfies(expected))
 ```

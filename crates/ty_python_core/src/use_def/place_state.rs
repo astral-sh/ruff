@@ -53,10 +53,11 @@
 
 use itertools::{EitherOrBoth, Itertools};
 use ruff_index::newtype_index;
-use smallvec::{SmallVec, smallvec};
+use thin_vec::{ThinVec, thin_vec};
 
 use crate::ReachabilityConstraintsBuilder;
 use crate::narrowing_constraints::{NarrowingConstraintsBuilder, ScopedNarrowingConstraint};
+use crate::predicate::ScopedPredicateId;
 use crate::reachability_constraints::ScopedReachabilityConstraintId;
 
 /// An index into a scope's use-def history. A combined definition can have separate declaration
@@ -78,16 +79,102 @@ impl ScopedDefinitionId {
     }
 }
 
+/// A place usually has one live definition, even after merging branches that only
+/// change its constraints. Keep that value inline to make branch snapshots cheap.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, get_size2::GetSize)]
+enum LiveDefinitions<T> {
+    #[default]
+    Empty,
+    Single(T),
+    // Always contains at least two definitions so equality is independent of history.
+    Multiple(ThinVec<T>),
+}
+
+impl<T: Copy> LiveDefinitions<T> {
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::Single(value) => std::slice::from_ref(value),
+            Self::Multiple(values) => values,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        match self {
+            Self::Empty => &mut [],
+            Self::Single(value) => std::slice::from_mut(value),
+            Self::Multiple(values) => values,
+        }
+    }
+
+    fn push(&mut self, value: T) {
+        match self {
+            Self::Empty => *self = Self::Single(value),
+            Self::Single(first) => *self = Self::Multiple(thin_vec![*first, value]),
+            Self::Multiple(values) => values.push(value),
+        }
+    }
+
+    fn retain(&mut self, keep: impl Fn(&T) -> bool) {
+        match self {
+            Self::Single(value) if !keep(value) => *self = Self::Empty,
+            Self::Multiple(values) => {
+                values.retain(keep);
+                match values.as_slice() {
+                    [] => *self = Self::Empty,
+                    [value] => *self = Self::Single(*value),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Merges two lists sorted by definition ID, combining constraints for shared definitions.
+fn merge_definitions<T: Copy>(
+    left: &mut LiveDefinitions<T>,
+    right: &[T],
+    id: impl Fn(&T) -> ScopedDefinitionId,
+    mut combine: impl FnMut(&mut T, &T),
+) {
+    // Branches often change only the constraints on a place. When the
+    // definitions line up, keep the existing list and update it in place.
+    let current = left.as_mut_slice();
+    if current.len() == right.len() && current.iter().zip(right).all(|(a, b)| id(a) == id(b)) {
+        for (a, b) in current.iter_mut().zip(right) {
+            combine(a, b);
+        }
+        return;
+    }
+
+    let previous = std::mem::take(left);
+    for pair in previous
+        .as_slice()
+        .iter()
+        .copied()
+        .merge_join_by(right.iter().copied(), |a, b| id(a).cmp(&id(b)))
+    {
+        left.push(match pair {
+            EitherOrBoth::Both(mut a, b) => {
+                combine(&mut a, &b);
+                a
+            }
+            EitherOrBoth::Left(value) | EitherOrBoth::Right(value) => value,
+        });
+    }
+}
+
 /// Live declarations for a single place at some point in control flow, with their
 /// corresponding reachability constraints.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub(super) struct Declarations {
     /// A list of live declarations for this place, sorted by their `ScopedDefinitionId`.
-    live_declarations: SmallVec<[LiveDeclaration; 2]>,
+    live_declarations: LiveDefinitions<LiveDeclaration>,
 }
 
 /// One of the live declarations for a single place at some point in control flow.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub(super) struct LiveDeclaration {
     declaration: PackedDeclarationId,
     pub(super) reachability_constraint: ScopedReachabilityConstraintId,
@@ -140,11 +227,11 @@ impl LiveDeclaration {
         }
     }
 
-    pub(super) const fn declaration(&self) -> ScopedDefinitionId {
+    pub(super) const fn declaration(self) -> ScopedDefinitionId {
         self.declaration.definition()
     }
 
-    pub(super) const fn is_imported_qualifier(&self) -> bool {
+    pub(super) const fn is_imported_qualifier(self) -> bool {
         self.declaration.is_imported_qualifier()
     }
 }
@@ -199,7 +286,7 @@ impl Declarations {
         let initial_declaration =
             LiveDeclaration::new(ScopedDefinitionId::UNBOUND, reachability_constraint, false);
         Self {
-            live_declarations: smallvec![initial_declaration],
+            live_declarations: LiveDefinitions::Single(initial_declaration),
         }
     }
 
@@ -212,7 +299,7 @@ impl Declarations {
     ) {
         if previous_definitions.are_shadowed() {
             // A real declaration replaces all earlier declarations, including imported qualifiers.
-            self.live_declarations.clear();
+            self.live_declarations = LiveDefinitions::Empty;
         }
         self.live_declarations.push(LiveDeclaration::new(
             declaration,
@@ -253,47 +340,27 @@ impl Declarations {
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
         constraint: ScopedReachabilityConstraintId,
     ) {
-        for declaration in &mut self.live_declarations {
+        for declaration in self.live_declarations.as_mut_slice() {
             declaration.reachability_constraint = reachability_constraints
                 .add_and_constraint(declaration.reachability_constraint, constraint);
         }
     }
 
-    /// Return an iterator over live declarations for this place.
-    pub(super) fn iter(&self) -> LiveDeclarationsIterator<'_> {
-        self.live_declarations.iter()
-    }
-
     pub(super) fn as_slice(&self) -> &[LiveDeclaration] {
-        &self.live_declarations
+        self.live_declarations.as_slice()
     }
 
-    fn merge(&mut self, b: Self, reachability_constraints: &mut ReachabilityConstraintsBuilder) {
-        let a = std::mem::take(self);
-
-        // Invariant: merge_join_by consumes the two iterators in sorted order, which ensures that
-        // the merged `live_declarations` vec remains sorted. If a definition is found in both `a`
-        // and `b`, we combine its reachability constraints. If a definition is found in only one
-        // path, it is used as-is.
-        let a = a.live_declarations.into_iter();
-        let b = b.live_declarations.into_iter();
-        for zipped in a.merge_join_by(b, |a, b| a.declaration().cmp(&b.declaration())) {
-            match zipped {
-                EitherOrBoth::Both(a, b) => {
-                    let reachability_constraint = reachability_constraints
-                        .add_or_constraint(a.reachability_constraint, b.reachability_constraint);
-                    debug_assert_eq!(a.is_imported_qualifier(), b.is_imported_qualifier());
-                    self.live_declarations.push(LiveDeclaration {
-                        reachability_constraint,
-                        ..a
-                    });
-                }
-
-                EitherOrBoth::Left(declaration) | EitherOrBoth::Right(declaration) => {
-                    self.live_declarations.push(declaration);
-                }
-            }
-        }
+    fn merge(&mut self, b: &Self, reachability_constraints: &mut ReachabilityConstraintsBuilder) {
+        merge_definitions(
+            &mut self.live_declarations,
+            b.live_declarations.as_slice(),
+            |d| d.declaration(),
+            |a, b| {
+                debug_assert_eq!(a.is_imported_qualifier(), b.is_imported_qualifier());
+                a.reachability_constraint = reachability_constraints
+                    .add_or_constraint(a.reachability_constraint, b.reachability_constraint);
+            },
+        );
     }
 }
 
@@ -312,13 +379,14 @@ pub(super) enum EnclosingSnapshot {
 /// with a set of narrowing constraints and a reachability constraint.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub(super) struct Bindings {
-    /// The narrowing constraint applicable to the "unbound" binding, if we need access to it even
-    /// when it's not visible. This happens in class scopes, where local name bindings are not visible
-    /// to nested scopes, but we still need to know what narrowing constraints were applied to the
-    /// "unbound" binding.
-    unbound_narrowing_constraint: Option<ScopedNarrowingConstraint>,
+    /// Narrowing of the outer name on paths where a class attribute shadows it. Nested
+    /// scopes skip class attributes, so they still need this constraint. On other paths
+    /// the live `UNBOUND` binding continues to accumulate narrowing. A non-shadowing
+    /// binding alone contributes `Some(ALWAYS_FALSE)`, not `None`, so merging it with
+    /// an assignment preserves the narrowing saved on the assignment's path.
+    shadowed_narrowing: Option<ScopedNarrowingConstraint>,
     /// A list of live bindings for this place, sorted by their `ScopedDefinitionId`
-    live_bindings: SmallVec<[LiveBinding; 2]>,
+    live_bindings: LiveDefinitions<LiveBinding>,
 }
 
 impl Bindings {
@@ -326,16 +394,36 @@ impl Bindings {
         let [binding] = self.live_bindings.as_slice() else {
             return false;
         };
-        self.unbound_narrowing_constraint.is_none()
+        self.shadowed_narrowing.is_none()
             && binding.binding() == ScopedDefinitionId::UNBOUND
             && binding.narrowing_constraint == ScopedNarrowingConstraint::ALWAYS_TRUE
             && binding.reachability_constraint == ScopedReachabilityConstraintId::ALWAYS_TRUE
             && binding.can_be_shadowed() == FutureDefinitions::ShadowThisOne
     }
 
-    pub(super) fn unbound_narrowing_constraint(&self) -> ScopedNarrowingConstraint {
-        self.unbound_narrowing_constraint
-            .unwrap_or(self.live_bindings[0].narrowing_constraint)
+    fn live_unbound(&self) -> Option<&LiveBinding> {
+        // Bindings are sorted by definition ID, and `UNBOUND` has ID zero.
+        self.live_bindings
+            .as_slice()
+            .first()
+            .filter(|binding| binding.binding().is_unbound())
+    }
+
+    /// Returns the narrowing visible to a nested scope. A class can shadow the
+    /// outer name on one path while leaving it visible on another.
+    pub(super) fn unbound_narrowing_constraint(
+        &self,
+        narrowing: &mut NarrowingConstraintsBuilder,
+    ) -> ScopedNarrowingConstraint {
+        if let Some(saved) = self.shadowed_narrowing {
+            return self.live_unbound().map_or(saved, |live| {
+                narrowing.add_or_constraint(saved, live.narrowing_constraint)
+            });
+        }
+        self.live_bindings.as_slice().first().map_or(
+            ScopedNarrowingConstraint::ALWAYS_TRUE,
+            LiveBinding::narrowing_constraint,
+        )
     }
 
     pub(super) fn finish(
@@ -343,8 +431,10 @@ impl Bindings {
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
-        self.live_bindings.shrink_to_fit();
-        for binding in &self.live_bindings {
+        if let LiveDefinitions::Multiple(bindings) = &mut self.live_bindings {
+            bindings.shrink_to_fit();
+        }
+        for binding in self.live_bindings.as_slice() {
             reachability_constraints.mark_used(binding.reachability_constraint);
             narrowing_constraints.mark_used(binding.narrowing_constraint);
         }
@@ -441,8 +531,8 @@ impl Bindings {
             FutureDefinitions::ShadowThisOne,
         );
         Self {
-            unbound_narrowing_constraint: None,
-            live_bindings: smallvec![initial_binding],
+            shadowed_narrowing: None,
+            live_bindings: LiveDefinitions::Single(initial_binding),
         }
     }
 
@@ -451,20 +541,9 @@ impl Bindings {
         &mut self,
         binding: ScopedDefinitionId,
         reachability_constraint: ScopedReachabilityConstraintId,
-        is_class_scope: bool,
-        is_place_name: bool,
         previous_definitions: PreviousDefinitions,
         can_be_shadowed: FutureDefinitions,
     ) {
-        // If we are in a class scope, and the unbound name binding was previously visible, but we will
-        // now replace it, record the narrowing constraints on it:
-        if is_class_scope
-            && is_place_name
-            && let Some(binding) = self.live_bindings.first()
-            && binding.binding().is_unbound()
-        {
-            self.unbound_narrowing_constraint = Some(binding.narrowing_constraint);
-        }
         // If the new binding is a shadowing type, it replaces previous live bindings in this path
         // (unless they're marked as not shadowable), and has no constraints.
         if previous_definitions.are_shadowed() {
@@ -485,7 +564,7 @@ impl Bindings {
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         constraint: ScopedNarrowingConstraint,
     ) {
-        for binding in &mut self.live_bindings {
+        for binding in self.live_bindings.as_mut_slice() {
             binding.narrowing_constraint =
                 narrowing_constraints.add_and_constraint(binding.narrowing_constraint, constraint);
         }
@@ -497,7 +576,7 @@ impl Bindings {
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
         constraint: ScopedReachabilityConstraintId,
     ) {
-        for binding in &mut self.live_bindings {
+        for binding in self.live_bindings.as_mut_slice() {
             binding.reachability_constraint = reachability_constraints
                 .add_and_constraint(binding.reachability_constraint, constraint);
         }
@@ -505,60 +584,52 @@ impl Bindings {
 
     /// Iterate over currently live bindings for this place
     pub(super) fn iter(&self) -> LiveBindingsIterator<'_> {
-        self.live_bindings.iter()
+        self.live_bindings.as_slice().iter()
     }
 
     pub(super) fn as_slice(&self) -> &[LiveBinding] {
-        &self.live_bindings
+        self.live_bindings.as_slice()
     }
 
     pub(super) fn merge(
         &mut self,
-        b: Self,
+        b: &Self,
+        alternative: Option<ScopedPredicateId>,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
-        let a = std::mem::take(self);
-
-        if let Some((a, b)) = a
-            .unbound_narrowing_constraint
-            .zip(b.unbound_narrowing_constraint)
-        {
-            self.unbound_narrowing_constraint = Some(narrowing_constraints.add_or_constraint(a, b));
+        let current = self.shadowed_narrowing;
+        let incoming = b.shadowed_narrowing;
+        if current != incoming {
+            // Unlike live bindings, a shadowed name doesn't acquire new path conditions.
+            // If we can later restrict this join, tag its saved narrowing explicitly.
+            // A path without a saved constraint contributes only its live `UNBOUND`.
+            self.shadowed_narrowing = if let Some(predicate) = alternative {
+                Some(narrowing_constraints.add_conditional(
+                    predicate,
+                    incoming.unwrap_or(ScopedNarrowingConstraint::ALWAYS_FALSE),
+                    current.unwrap_or(ScopedNarrowingConstraint::ALWAYS_FALSE),
+                ))
+            } else {
+                current
+                    .zip(incoming)
+                    .map(|(a, b)| narrowing_constraints.add_or_constraint(a, b))
+            };
         }
 
-        // Invariant: merge_join_by consumes the two iterators in sorted order, which ensures that
-        // the merged `live_bindings` vec remains sorted. If a definition is found in both `a` and
-        // `b`, we combine its boolean narrowing constraints and its ternary reachability
-        // constraints. If a definition is found in only one path, it is used as-is.
-        let a = a.live_bindings.into_iter();
-        let b = b.live_bindings.into_iter();
-        for zipped in a.merge_join_by(b, |a, b| a.binding().cmp(&b.binding())) {
-            match zipped {
-                EitherOrBoth::Both(a, b) => {
-                    // If the same definition is visible through both paths, we OR the narrowing
-                    // constraints: the type should be narrowed by whichever path was taken.
-                    let narrowing_constraint = narrowing_constraints
-                        .add_or_constraint(a.narrowing_constraint, b.narrowing_constraint);
-
-                    // For reachability constraints, we also merge using a ternary OR operation:
-                    let reachability_constraint = reachability_constraints
-                        .add_or_constraint(a.reachability_constraint, b.reachability_constraint);
-
-                    debug_assert_eq!(a.can_be_shadowed(), b.can_be_shadowed());
-                    self.live_bindings.push(LiveBinding::new(
-                        a.binding(),
-                        narrowing_constraint,
-                        reachability_constraint,
-                        a.can_be_shadowed(),
-                    ));
-                }
-
-                EitherOrBoth::Left(binding) | EitherOrBoth::Right(binding) => {
-                    self.live_bindings.push(binding);
-                }
-            }
-        }
+        merge_definitions(
+            &mut self.live_bindings,
+            b.live_bindings.as_slice(),
+            LiveBinding::binding,
+            |a, b| {
+                debug_assert_eq!(a.can_be_shadowed(), b.can_be_shadowed());
+                // A shared binding can be reached and narrowed through either path.
+                a.narrowing_constraint = narrowing_constraints
+                    .add_or_constraint(a.narrowing_constraint, b.narrowing_constraint);
+                a.reachability_constraint = reachability_constraints
+                    .add_or_constraint(a.reachability_constraint, b.reachability_constraint);
+            },
+        );
     }
 }
 
@@ -578,21 +649,35 @@ impl PlaceState {
     }
 
     /// Record a newly-encountered binding for this place.
+    ///
+    /// Pass `class_name_narrowing` only for names in class scopes, where nested
+    /// scopes can still see the outer name after this binding shadows it.
     pub(super) fn record_binding(
         &mut self,
         binding_id: ScopedDefinitionId,
         reachability_constraint: ScopedReachabilityConstraintId,
-        is_class_scope: bool,
-        is_place_name: bool,
+        class_name_narrowing: Option<&mut NarrowingConstraintsBuilder>,
         previous_definitions: PreviousDefinitions,
         can_be_shadowed: FutureDefinitions,
     ) {
         debug_assert_ne!(binding_id, ScopedDefinitionId::UNBOUND);
+        if let Some(narrowing) = class_name_narrowing
+            && self.bindings.live_unbound().is_some()
+        {
+            if previous_definitions.are_shadowed() {
+                self.bindings.shadowed_narrowing =
+                    Some(self.bindings.unbound_narrowing_constraint(narrowing));
+            } else {
+                // A loop header keeps `UNBOUND` live. Don't save its narrowing until
+                // an assignment in the loop actually shadows the outer name.
+                self.bindings
+                    .shadowed_narrowing
+                    .get_or_insert(ScopedNarrowingConstraint::ALWAYS_FALSE);
+            }
+        }
         self.bindings.record_binding(
             binding_id,
             reachability_constraint,
-            is_class_scope,
-            is_place_name,
             previous_definitions,
             can_be_shadowed,
         );
@@ -615,7 +700,7 @@ impl PlaceState {
         constraint: ScopedNarrowingConstraint,
         bindings_at_use: &Bindings,
     ) {
-        for binding in &mut self.bindings.live_bindings {
+        for binding in self.bindings.live_bindings.as_mut_slice() {
             if bindings_at_use
                 .iter()
                 .any(|binding_at_use| binding_at_use.binding() == binding.binding())
@@ -626,6 +711,45 @@ impl PlaceState {
         }
     }
 
+    /// Applies a pending join to the current constraint of each live binding.
+    pub(super) fn map_narrowing_constraints(
+        &mut self,
+        mut apply: impl FnMut(ScopedNarrowingConstraint) -> ScopedNarrowingConstraint,
+    ) {
+        for binding in self.bindings.live_bindings.as_mut_slice() {
+            binding.narrowing_constraint = apply(binding.narrowing_constraint);
+        }
+    }
+
+    /// Specializes the live definitions to a single control-flow alternative.
+    pub(super) fn restrict(
+        &mut self,
+        mut reachability: impl FnMut(ScopedReachabilityConstraintId) -> ScopedReachabilityConstraintId,
+        mut narrowing: impl FnMut(ScopedNarrowingConstraint) -> ScopedNarrowingConstraint,
+    ) {
+        for declaration in self.declarations.live_declarations.as_mut_slice() {
+            declaration.reachability_constraint = reachability(declaration.reachability_constraint);
+        }
+        self.declarations.live_declarations.retain(|declaration| {
+            declaration.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+        });
+        for binding in self.bindings.live_bindings.as_mut_slice() {
+            binding.reachability_constraint = reachability(binding.reachability_constraint);
+            binding.narrowing_constraint = narrowing(binding.narrowing_constraint);
+        }
+        self.bindings.live_bindings.retain(|binding| {
+            binding.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+        });
+        self.bindings.shadowed_narrowing = self.bindings.shadowed_narrowing.map(narrowing);
+        // If only the unbound path survives, subsequent checks can narrow it directly.
+        if self.bindings.shadowed_narrowing == Some(ScopedNarrowingConstraint::ALWAYS_FALSE)
+            && let [binding] = self.bindings.as_slice()
+            && binding.binding().is_unbound()
+        {
+            self.bindings.shadowed_narrowing = None;
+        }
+    }
+
     /// Add the given constraint to live bindings selected by definition ID.
     pub(super) fn record_narrowing_constraint_for_bindings(
         &mut self,
@@ -633,7 +757,7 @@ impl PlaceState {
         constraint: ScopedNarrowingConstraint,
         bindings: &[ScopedDefinitionId],
     ) {
-        for binding in &mut self.bindings.live_bindings {
+        for binding in self.bindings.live_bindings.as_mut_slice() {
             if bindings.contains(&binding.binding()) {
                 binding.narrowing_constraint = narrowing_constraints
                     .add_and_constraint(binding.narrowing_constraint, constraint);
@@ -686,14 +810,46 @@ impl PlaceState {
     /// Merge another [`PlaceState`] into this one.
     pub(super) fn merge(
         &mut self,
-        b: PlaceState,
+        b: &PlaceState,
+        alternative: Option<ScopedPredicateId>,
         narrowing_constraints: &mut NarrowingConstraintsBuilder,
         reachability_constraints: &mut ReachabilityConstraintsBuilder,
     ) {
-        self.bindings
-            .merge(b.bindings, narrowing_constraints, reachability_constraints);
+        self.bindings.merge(
+            &b.bindings,
+            alternative,
+            narrowing_constraints,
+            reachability_constraints,
+        );
         self.declarations
-            .merge(b.declarations, reachability_constraints);
+            .merge(&b.declarations, reachability_constraints);
+    }
+
+    /// Updates reachability if every live binding and declaration starts at `previous`.
+    pub(super) fn try_replace_reachability(
+        &mut self,
+        previous: ScopedReachabilityConstraintId,
+        next: ScopedReachabilityConstraintId,
+    ) -> bool {
+        let bindings = self.bindings.live_bindings.as_mut_slice();
+        let declarations = self.declarations.live_declarations.as_mut_slice();
+        if bindings
+            .iter()
+            .any(|b| b.reachability_constraint != previous)
+            || declarations
+                .iter()
+                .any(|d| d.reachability_constraint != previous)
+        {
+            return false;
+        }
+
+        for binding in bindings {
+            binding.reachability_constraint = next;
+        }
+        for declaration in declarations {
+            declaration.reachability_constraint = next;
+        }
+        true
     }
 
     /// Return the sole binding and declaration if they share a reachability constraint and the
@@ -705,7 +861,7 @@ impl PlaceState {
         let [declaration] = self.declarations.live_declarations.as_slice() else {
             return None;
         };
-        (self.bindings.unbound_narrowing_constraint.is_none()
+        (self.bindings.shadowed_narrowing.is_none()
             && binding.reachability_constraint == declaration.reachability_constraint)
             .then_some((binding, declaration))
     }
@@ -741,8 +897,8 @@ impl PlaceState {
         narrowing: &mut NarrowingConstraintsBuilder,
         reachability: &mut ReachabilityConstraintsBuilder,
     ) -> SingletonConstraints {
-        let a = &self.bindings.live_bindings[0];
-        let b = &other.bindings.live_bindings[0];
+        let a = &self.bindings.live_bindings.as_slice()[0];
+        let b = &other.bindings.live_bindings.as_slice()[0];
         let merged = SingletonConstraints {
             narrowing: narrowing.add_or_constraint(a.narrowing_constraint, b.narrowing_constraint),
             reachability: reachability
@@ -754,10 +910,15 @@ impl PlaceState {
 
     /// Apply a merged result to a matching singleton, preserving this place's definition IDs.
     pub(super) fn set_singleton_constraints(&mut self, constraints: SingletonConstraints) {
-        let binding = &mut self.bindings.live_bindings[0];
+        let binding = &mut self.bindings.live_bindings.as_mut_slice()[0];
         binding.narrowing_constraint = constraints.narrowing;
         binding.reachability_constraint = constraints.reachability;
-        self.declarations.live_declarations[0].reachability_constraint = constraints.reachability;
+        self.declarations.live_declarations.as_mut_slice()[0].reachability_constraint =
+            constraints.reachability;
+    }
+
+    pub(super) fn retain_bindings(&mut self, keep: impl Fn(ScopedDefinitionId) -> bool) {
+        self.bindings.live_bindings.retain(|b| keep(b.binding()));
     }
 
     pub(super) fn bindings(&self) -> &Bindings {
@@ -766,10 +927,6 @@ impl PlaceState {
 
     pub(super) fn declarations(&self) -> &Declarations {
         &self.declarations
-    }
-
-    pub(super) fn into_parts(self) -> (Bindings, Declarations) {
-        (self.bindings, self.declarations)
     }
 }
 
@@ -815,6 +972,7 @@ mod tests {
     fn assert_declarations(place: &PlaceState, expected: &[&str]) {
         let actual = place
             .declarations()
+            .as_slice()
             .iter()
             .map(|live_declaration| {
                 let declaration = live_declaration.declaration();
@@ -843,8 +1001,7 @@ mod tests {
         sym.record_binding(
             ScopedDefinitionId::from_u32(1),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -858,16 +1015,14 @@ mod tests {
         sym.record_binding(
             ScopedDefinitionId::from_u32(1),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreKept,
             FutureDefinitions::DontShadowThisOne,
         );
         sym.record_binding(
             ScopedDefinitionId::from_u32(2),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -883,8 +1038,7 @@ mod tests {
         sym.record_binding(
             ScopedDefinitionId::from_u32(3),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -905,8 +1059,7 @@ mod tests {
         sym.record_binding(
             ScopedDefinitionId::from_u32(1),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -926,8 +1079,7 @@ mod tests {
         sym1a.record_binding(
             ScopedDefinitionId::from_u32(1),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -938,15 +1090,15 @@ mod tests {
         sym1b.record_binding(
             ScopedDefinitionId::from_u32(1),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
         sym1b.record_narrowing_constraint(&mut narrowing_constraints, atom0);
 
         sym1a.merge(
-            sym1b,
+            &sym1b,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
@@ -959,8 +1111,7 @@ mod tests {
         sym2a.record_binding(
             ScopedDefinitionId::from_u32(2),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -971,8 +1122,7 @@ mod tests {
         sym1b.record_binding(
             ScopedDefinitionId::from_u32(2),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -980,7 +1130,8 @@ mod tests {
         sym1b.record_narrowing_constraint(&mut narrowing_constraints, atom2);
 
         sym2a.merge(
-            sym1b,
+            &sym1b,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
@@ -997,8 +1148,7 @@ mod tests {
         sym3a.record_binding(
             ScopedDefinitionId::from_u32(3),
             ScopedReachabilityConstraintId::ALWAYS_TRUE,
-            false,
-            true,
+            None,
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -1008,7 +1158,8 @@ mod tests {
         let sym2b = PlaceState::undefined(ScopedReachabilityConstraintId::ALWAYS_TRUE);
 
         sym3a.merge(
-            sym2b,
+            &sym2b,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
@@ -1025,7 +1176,8 @@ mod tests {
 
         // merging different definitions keeps them each with their existing constraints
         sym1.merge(
-            sym3,
+            &sym3,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
@@ -1119,7 +1271,8 @@ mod tests {
         );
 
         imported.merge(
-            declared,
+            &declared,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
@@ -1144,7 +1297,8 @@ mod tests {
         );
 
         sym.merge(
-            sym2,
+            &sym2,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
@@ -1165,11 +1319,32 @@ mod tests {
         let sym2 = PlaceState::undefined(ScopedReachabilityConstraintId::ALWAYS_TRUE);
 
         sym.merge(
-            sym2,
+            &sym2,
+            None,
             &mut narrowing_constraints,
             &mut reachability_constraints,
         );
 
         assert_declarations(&sym, &["undeclared", "1"]);
+    }
+
+    #[test]
+    fn live_definitions_keep_canonical_representation_after_shadowing() {
+        for len in 0..5 {
+            let mut all = LiveDefinitions::default();
+            for id in 0..len {
+                all.push(id);
+            }
+            for mask in 0..(1 << len) {
+                let keep = |id: &i32| mask & (1 << id) != 0;
+                let mut expected = LiveDefinitions::default();
+                for id in (0..len).filter(keep) {
+                    expected.push(id);
+                }
+                let mut actual = all.clone();
+                actual.retain(keep);
+                assert_eq!(actual, expected);
+            }
+        }
     }
 }

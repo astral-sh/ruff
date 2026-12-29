@@ -183,17 +183,13 @@ mod imp {
             QoSClass::Background => libc::qos_class_t::QOS_CLASS_BACKGROUND,
         };
 
+        // SAFETY: Each class above accepts a relative priority of zero.
         #[expect(unsafe_code)]
         let code = unsafe { libc::pthread_set_qos_class_self_np(c, 0) };
 
-        if code == 0 {
-            return;
-        }
-
-        #[expect(unsafe_code)]
-        let errno = unsafe { *libc::__error() };
-
-        match errno {
+        // The pthread QoS functions return the error number directly.
+        match code {
+            0 => {}
             libc::EPERM => {
                 // This thread has been excluded from the QoS system
                 // due to a previous call to a function such as `pthread_setschedparam`
@@ -201,7 +197,7 @@ mod imp {
                 //
                 // Panic instead of returning an error
                 // to maintain the invariant that we only use QoS APIs.
-                panic!("tried to set QoS of thread which has opted out of QoS (os error {errno})")
+                panic!("tried to set QoS of thread which has opted out of QoS (os error {code})")
             }
 
             libc::EINVAL => {
@@ -217,37 +213,27 @@ mod imp {
             _ => {
                 // `pthread_set_qos_class_self_np`’s documentation
                 // does not mention any other errors.
-                unreachable!("`pthread_set_qos_class_self_np` returned unexpected error {errno}")
+                unreachable!("`pthread_set_qos_class_self_np` returned unexpected error {code}")
             }
         }
     }
 
     pub(super) fn get_current_thread_qos_class() -> Option<QoSClass> {
-        #[expect(unsafe_code)]
-        let current_thread = unsafe { libc::pthread_self() };
         let mut qos_class_raw = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+        // SAFETY: The calling thread is live and the class output points to a writable
+        // local for the duration of the call. The relative priority output is optional.
         #[expect(unsafe_code)]
         let code = unsafe {
             libc::pthread_get_qos_class_np(
-                current_thread,
+                libc::pthread_self(),
                 &raw mut qos_class_raw,
                 std::ptr::null_mut(),
             )
         };
 
         if code != 0 {
-            // `pthread_get_qos_class_np`’s documentation states that
-            // an error value is placed into errno if the return code is not zero.
-            // However, it never states what errors are possible.
-            // Inspecting the source[0] shows that, as of this writing, it always returns zero.
-            //
-            // Whatever errors the function could report in future are likely to be
-            // ones which we cannot handle anyway
-            //
-            // 0: https://github.com/apple-oss-distributions/libpthread/blob/67e155c94093be9a204b69637d198eceff2c7c46/src/qos.c#L171-L177
-            #[expect(unsafe_code)]
-            let errno = unsafe { *libc::__error() };
-            unreachable!("`pthread_get_qos_class_np` failed unexpectedly (os error {errno})");
+            // Apple documents no specific errors for this call.
+            unreachable!("`pthread_get_qos_class_np` failed unexpectedly (os error {code})");
         }
 
         match qos_class_raw {

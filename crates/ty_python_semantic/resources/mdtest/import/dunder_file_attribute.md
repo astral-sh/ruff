@@ -26,7 +26,6 @@ reveal_type(no_path)  # revealed: str
 `b.py`:
 
 ```py
-
 ```
 
 `override.py`:

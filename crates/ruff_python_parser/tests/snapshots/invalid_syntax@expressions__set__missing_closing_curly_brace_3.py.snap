@@ -57,11 +57,7 @@ Module(
                     parameters: Parameters {
                         range: 132..134,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -81,11 +77,5 @@ Module(
 ## Errors
 
   |
-2 | # token starts a statement.
-3 |
 4 | {1, 2
   |      ^ Syntax Error: Expected `}`, found newline
-5 |
-6 | def foo():
-7 |     pass
-  |

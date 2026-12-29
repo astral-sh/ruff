@@ -151,33 +151,23 @@ Module(
   |
 1 | x in not y
   |      ^^^^^ Syntax Error: Boolean 'not' expression cannot be used here
-2 |
-3 | # `=>` instead of `>=`
-  |
 
 
   |
-3 | # `=>` instead of `>=`
 4 | x => y
   |    ^ Syntax Error: Expected an expression
-5 |
-6 | # Same here as well, `not` without `in` is considered to be a unary operator
-  |
 
 
   |
-6 | # Same here as well, `not` without `in` is considered to be a unary operator
 7 | x not is y
   |   ^^^ Syntax Error: Simple statements must be separated by newlines or semicolons
 
 
   |
-6 | # Same here as well, `not` without `in` is considered to be a unary operator
 7 | x not is y
   |       ^^ Syntax Error: Expected an identifier, but found a keyword `is` that cannot be used here
 
 
   |
-6 | # Same here as well, `not` without `in` is considered to be a unary operator
 7 | x not is y
   |          ^ Syntax Error: Simple statements must be separated by newlines or semicolons

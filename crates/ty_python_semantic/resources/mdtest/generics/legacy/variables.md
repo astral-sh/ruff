@@ -19,12 +19,45 @@ This was the only way to create type variables prior to PEP 695/Python 3.12. It 
 in newer Python releases.
 
 ```py
-from typing import TypeVar
+from typing import Annotated, TypeVar
 
 T = TypeVar("T")
 reveal_type(type(T))  # revealed: <class 'TypeVar'>
-reveal_type(T)  # revealed: TypeVar
+reveal_type(T)  # revealed: <TypeVar instance 'T'>
+reveal_type([T])  # revealed: list[TypeVar]
 reveal_type(T.__name__)  # revealed: Literal["T"]
+
+# For types containing `T`, ty's display can differ from Python's `repr()`. The spelling of
+# a union varies by Python version, and `repr(Annotated[T, "hi"])` includes the metadata.
+reveal_type(repr(T | None))  # revealed: str
+reveal_type(repr(Annotated[T, "hi"]))  # revealed: str
+```
+
+### Type variables defined in a class body
+
+A type variable defined in a class body can be used in annotations outside the class through its
+qualified name.
+
+```py
+from typing import Callable, ParamSpec, TypeVar, TypeVarTuple
+
+class Names:
+    T = TypeVar("T")
+    Ts = TypeVarTuple("Ts")
+    P = ParamSpec("P")
+
+def identity(x: Names.T) -> Names.T:
+    return x
+
+def pack(*args: *Names.Ts) -> tuple[*Names.Ts]:
+    return args
+
+def forward(f: Callable[Names.P, None], *args: Names.P.args, **kwargs: Names.P.kwargs) -> None:
+    f(*args, **kwargs)
+
+reveal_type(identity)  # revealed: def identity[T](x: T) -> T
+reveal_type(pack)  # revealed: def pack[*Ts](*args: *Ts) -> tuple[*Ts]
+reveal_type(forward)  # revealed: def forward[**P](f: (**P) -> None, *args: P.args, **kwargs: P.kwargs) -> None
 ```
 
 ### Type variable name as a keyword argument
@@ -74,17 +107,44 @@ reveal_type(tuple_with_typevar[1])  # revealed: TypeVar
 ```py
 from typing import Generic, TypeVar
 
-# error: [mismatched-type-name]
+# error: [mismatched-typevar-name]
 T = TypeVar("Q")
+reveal_type(T.__name__)  # revealed: Literal["Q"]
 
 class Box(Generic[T]): ...
 
 reveal_type(Box[int]())  # revealed: Box[int]
 ```
 
-### Shadowing checks use the binding name
+### Name supplied at runtime
 
-<!-- snapshot-diagnostics -->
+When ty cannot verify the name match, it displays the `TypeVar` using the assignment target.
+
+```py
+from typing import TypeVar
+
+def runtime_name() -> str:
+    return "T"
+
+T = TypeVar(runtime_name())  # error: [mismatched-typevar-name]
+
+def as_text(value: T) -> str:
+    # snapshot: invalid-explicit-return
+    return value
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:10:12
+   |
+ 8 | def as_text(value: T) -> str:
+   |                          --- Expected `str` because of return type
+ 9 |     # snapshot: invalid-explicit-return
+10 |     return value
+   |            ^^^^^ expected `str`, found `T@as_text`
+```
+
+### Shadowing checks use the binding name
 
 ```py
 from typing import Generic, TypeVar
@@ -93,14 +153,51 @@ S = TypeVar("S")
 T = TypeVar("T")
 
 # This recovers as the `Q` binding for source-level name resolution.
-# error: [mismatched-type-name]
+# snapshot: mismatched-typevar-name
 Q = TypeVar("T")
 
 class Outer(Generic[Q]):
     class Ok(Generic[S]): ...
-    # error: [shadowed-type-variable]
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
+    # snapshot: shadowed-type-variable
     class Bad(Generic[Q]): ...
+```
+
+```snapshot
+warning[mismatched-typevar-name]: The name passed to `TypeVar` must match the variable it is assigned to
+ --> src/mdtest_snippet.py:8:13
+  |
+8 | Q = TypeVar("T")
+  |             ^^^ Expected "Q", got "T"
+help: Use `"Q"` as the name
+  |
+7 | # snapshot: mismatched-typevar-name
+  - Q = TypeVar("T")
+8 + Q = TypeVar("Q")
+9 |
+  |
+
+error[shadowed-type-variable]: Generic class `Bad` uses type variable `Q` already bound by an enclosing scope
+  --> src/mdtest_snippet.py:14:11
+   |
+10 | class Outer(Generic[Q]):
+   |       ----------------- Type variable `Q` is bound in this enclosing scope
+11 |     class Ok(Generic[S]): ...
+12 |     # snapshot: shadowed-type-variable
+13 |     # snapshot: shadowed-type-variable
+14 |     class Bad(Generic[Q]): ...
+   |           ^^^^^^^^^^^^^^^ `Q` used in class definition here
+
+error[shadowed-type-variable]: Generic class `Bad` uses type variable `Q` already bound by an enclosing scope
+  --> src/mdtest_snippet.py:14:11
+   |
+10 | class Outer(Generic[Q]):
+   |       ----------------- Type variable `Q` is bound in this enclosing scope
+11 |     class Ok(Generic[S]): ...
+12 |     # snapshot: shadowed-type-variable
+13 |     # snapshot: shadowed-type-variable
+14 |     class Bad(Generic[Q]): ...
+   |           ^^^^^^^^^^^^^^^ `Q` used in class definition here
 ```
 
 ### No redefinition
@@ -344,7 +441,7 @@ from typing import TypeVar
 
 T = TypeVar("T", default=int)
 reveal_type(type(T))  # revealed: <class 'TypeVar'>
-reveal_type(T)  # revealed: TypeVar
+reveal_type(T)  # revealed: <TypeVar instance 'T'>
 reveal_type(T.__default__)  # revealed: int
 reveal_type(T.__bound__)  # revealed: None
 reveal_type(T.__constraints__)  # revealed: tuple[()]
@@ -457,44 +554,66 @@ python-version = "3.13"
 
 #### Concrete default with a bound
 
-<!-- snapshot-diagnostics -->
-
 The default must be assignable to the bound:
 
 ```py
 from typing import TypeVar
 
-# error: [invalid-type-variable-default] "TypeVar default is not assignable to the TypeVar's upper bound"
+# snapshot: invalid-type-variable-default
 T = TypeVar("T", bound=str, default=int)
 
 S = TypeVar("S", bound=float, default=int)
 ```
 
-#### Concrete default with constraints
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is not assignable to the TypeVar's upper bound
+ --> src/mdtest_snippet.py:4:37
+  |
+4 | T = TypeVar("T", bound=str, default=int)
+  |                        ---          ^^^ Default of `T`
+  |                        |
+  |                        Upper bound of `T`
+```
 
-<!-- snapshot-diagnostics -->
+#### Concrete default with constraints
 
 The default must be one of the constrained types, even if it is a subtype of one of them:
 
 ```py
 from typing import Any, TypeVar
 
-# error: [invalid-type-variable-default] "TypeVar default is inconsistent with the TypeVar's constraints: `bytes` is not one of the constraints of `T`"
+# snapshot: invalid-type-variable-default
 T = TypeVar("T", int, str, default=bytes)
 
 S = TypeVar("S", int, str, default=int)
 
 # A subtype is not sufficient; the default must be exactly one of the constraints.
-# error: [invalid-type-variable-default] "TypeVar default is inconsistent with the TypeVar's constraints: `bool` is not one of the constraints of `U`"
+# snapshot: invalid-type-variable-default
 U = TypeVar("U", int, str, default=bool)
 
 # `Any` is always allowed as a default, even for constrained TypeVars.
 V = TypeVar("V", int, str, default=Any)
 ```
 
-#### Default TypeVar's bound must be assignable to the outer bound
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
+ --> src/mdtest_snippet.py:4:36
+  |
+4 | T = TypeVar("T", int, str, default=bytes)
+  |                  --------          ^^^^^ `bytes` is not one of the constraints of `T`
+  |                  |
+  |                  Constraints of `T`
 
-<!-- snapshot-diagnostics -->
+error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
+  --> src/mdtest_snippet.py:10:36
+   |
+10 | U = TypeVar("U", int, str, default=bool)
+   |                  --------          ^^^^ `bool` is not one of the constraints of `U`
+   |                  |
+   |                  Constraints of `U`
+```
+
+#### Default TypeVar's bound must be assignable to the outer bound
 
 When the default is a TypeVar, its upper bound must be assignable to the outer TypeVar's bound:
 
@@ -509,13 +628,26 @@ T3 = TypeVar("T3", bound=str)
 # and the upper bound of `T` (`int`) is assignable to `int | float`
 S = TypeVar("S", default=T1, bound=float)
 
-# error: [invalid-type-variable-default] "Default `T3` of TypeVar `U` is not assignable to upper bound `float` of `U` because its upper bound `str` is not assignable to `float`"
+# snapshot: invalid-type-variable-default
 U = TypeVar("U", default=T3, bound=float)
 ```
 
-#### An unbounded default TypeVar has an implicit `object` bound
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is not assignable to the TypeVar's upper bound
+  --> src/mdtest_snippet.py:12:26
+   |
+12 | U = TypeVar("U", default=T3, bound=float)
+   |                          ^^        ----- Upper bound of `U`
+   |                          |
+   |                          Upper bound `str` of default `T3` is not assignable to upper bound of `U`
+   |
+  ::: src/mdtest_snippet.py:5:1
+   |
+ 5 | T3 = TypeVar("T3", bound=str)
+   | ----------------------------- `T3` defined here
+```
 
-<!-- snapshot-diagnostics -->
+#### An unbounded default TypeVar has an implicit `object` bound
 
 An unbounded TypeVar has an implicit upper bound of `object`, which is not assignable to a more
 restrictive bound:
@@ -525,13 +657,25 @@ from typing import Generic, TypeVar
 
 T1 = TypeVar("T1")
 
-# error: [invalid-type-variable-default] "Default `T1` of TypeVar `S` is not assignable to upper bound `int` of `S` because its upper bound `object` is not assignable to `int`"
+# snapshot: invalid-type-variable-default
 S = TypeVar("S", default=T1, bound=int)
 ```
 
-#### A constrained default TypeVar's constraints must all be assignable to the outer bound
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is not assignable to the TypeVar's upper bound
+ --> src/mdtest_snippet.py:6:26
+  |
+3 | T1 = TypeVar("T1")
+  | ------------------ `T1` defined here
+4 |
+5 | # snapshot: invalid-type-variable-default
+6 | S = TypeVar("S", default=T1, bound=int)
+  |                          ^^        --- Upper bound of `S`
+  |                          |
+  |                          Upper bound `object` of default `T1` is not assignable to upper bound of `S`
+```
 
-<!-- snapshot-diagnostics -->
+#### A constrained default TypeVar's constraints must all be assignable to the outer bound
 
 When the default TypeVar has constraints, every constraint must be assignable to the outer bound:
 
@@ -545,7 +689,7 @@ T2 = TypeVar("T2", int, bool)
 # which are both assignable to `object`
 S = TypeVar("S", default=T1, bound=object)
 
-# error: [invalid-type-variable-default] "Default `T1` of TypeVar `U` is not assignable to upper bound `int` of `U` because constraint `str` of `T1` is not assignable to `int`"
+# snapshot: invalid-type-variable-default
 U = TypeVar("U", default=T1, bound=int)
 
 # OK: `T2`'s constraints are `int` and `bool`,
@@ -553,9 +697,22 @@ U = TypeVar("U", default=T1, bound=int)
 V = TypeVar("V", default=T2, bound=int)
 ```
 
-#### A constrained default TypeVar's constraints must be a subset of the outer constraints
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is not assignable to the TypeVar's upper bound
+  --> src/mdtest_snippet.py:11:26
+   |
+11 | U = TypeVar("U", default=T1, bound=int)
+   |                          ^^        --- Upper bound of `U`
+   |                          |
+   |                          Constraint `str` of default `T1` is not assignable to upper bound of `U`
+   |
+  ::: src/mdtest_snippet.py:3:1
+   |
+ 3 | T1 = TypeVar("T1", int, str)
+   | ---------------------------- `T1` defined here
+```
 
-<!-- snapshot-diagnostics -->
+#### A constrained default TypeVar's constraints must be a subset of the outer constraints
 
 When the default TypeVar has constraints, they must all appear in the outer TypeVar's constraint
 list:
@@ -570,13 +727,26 @@ T2 = TypeVar("T2", int, str, bool)
 # of `S`'s constraints ({int, str, bool})
 S = TypeVar("S", int, str, bool, default=T1)
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 U = TypeVar("U", bool, complex, default=T1)
 ```
 
-#### A non-constrained default TypeVar is incompatible with a constrained outer TypeVar
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
+  --> src/mdtest_snippet.py:11:41
+   |
+11 | U = TypeVar("U", bool, complex, default=T1)
+   |                  -------------          ^^ Constraint `int` of default `T1` is not one of the constraints of `U`
+   |                  |
+   |                  Constraints of `U`
+   |
+  ::: src/mdtest_snippet.py:3:1
+   |
+ 3 | T1 = TypeVar("T1", int, str)
+   | ---------------------------- `T1` defined here
+```
 
-<!-- snapshot-diagnostics -->
+#### A non-constrained default TypeVar is incompatible with a constrained outer TypeVar
 
 A bounded or unbounded TypeVar (one without constraints) cannot be used as the default for a
 constrained TypeVar, because there is no guarantee it will satisfy any of the constraints:
@@ -587,11 +757,41 @@ from typing import Generic, TypeVar
 T1 = TypeVar("T1", bound=int)
 T2 = TypeVar("T2")
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 S = TypeVar("S", float, str, default=T1)
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 U = TypeVar("U", str, bytes, default=T2)
+```
+
+```snapshot
+error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
+ --> src/mdtest_snippet.py:7:38
+  |
+7 | S = TypeVar("S", float, str, default=T1)
+  |                  ----------          ^^ Bounded TypeVar cannot be used as the default for a constrained TypeVar
+  |                  |
+  |                  Constraints of `S`
+  |
+ ::: src/mdtest_snippet.py:3:1
+  |
+3 | T1 = TypeVar("T1", bound=int)
+  | ----------------------------- `T1` defined here
+info: `T1` has bound `int` but is not constrained
+
+error[invalid-type-variable-default]: TypeVar default is inconsistent with the TypeVar's constraints
+  --> src/mdtest_snippet.py:10:38
+   |
+10 | U = TypeVar("U", str, bytes, default=T2)
+   |                  ----------          ^^ Unbounded TypeVar cannot be used as the default for a constrained TypeVar
+   |                  |
+   |                  Constraints of `U`
+   |
+  ::: src/mdtest_snippet.py:4:1
+   |
+ 4 | T2 = TypeVar("T2")
+   | ------------------ `T2` defined here
+info: `T2` has no bound or constraints
 ```
 
 ### Type variables with an upper bound
@@ -601,7 +801,7 @@ from typing import TypeVar
 
 T = TypeVar("T", bound=int)
 reveal_type(type(T))  # revealed: <class 'TypeVar'>
-reveal_type(T)  # revealed: TypeVar
+reveal_type(T)  # revealed: <TypeVar instance 'T'>
 reveal_type(T.__bound__)  # revealed: int
 reveal_type(T.__constraints__)  # revealed: tuple[()]
 
@@ -625,7 +825,7 @@ from typing import TypeVar
 
 T = TypeVar("T", int, str)
 reveal_type(type(T))  # revealed: <class 'TypeVar'>
-reveal_type(T)  # revealed: TypeVar
+reveal_type(T)  # revealed: <TypeVar instance 'T'>
 reveal_type(T.__constraints__)  # revealed: tuple[int, str]
 
 S = TypeVar("S")
@@ -654,12 +854,12 @@ reveal_type(S.__constraints__)  # revealed: tuple[float, str]
 ```py
 from typing import TypeVar
 
-# snapshot: invalid-legacy-type-variable
+# snapshot: invalid-type-variable-constraints
 T = TypeVar("T", int)
 ```
 
 ```snapshot
-error[invalid-legacy-type-variable]: A `TypeVar` cannot have exactly one constraint
+error[invalid-type-variable-constraints]: A `TypeVar` cannot have exactly one constraint
  --> src/mdtest_snippet.py:4:18
   |
 4 | T = TypeVar("T", int)
@@ -815,13 +1015,11 @@ error[invalid-legacy-type-variable]: The `covariant` parameter of `TypeVar` cann
 7 | T = TypeVar("T", covariant=cond())
   |                            ^^^^^^
 
-
 error[invalid-legacy-type-variable]: The `contravariant` parameter of `TypeVar` cannot have an ambiguous truthiness
   --> src/mdtest_snippet.py:10:32
    |
 10 | U = TypeVar("U", contravariant=cond())
    |                                ^^^^^^
-
 
 error[invalid-legacy-type-variable]: The `infer_variance` parameter of `TypeVar` cannot have an ambiguous truthiness
   --> src/mdtest_snippet.py:13:33
@@ -929,7 +1127,7 @@ from typing_extensions import TypeVar
 
 T = TypeVar("T", default=int)
 # TODO: should not error, should reveal `int`
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 reveal_type(T.__default__)  # revealed: Unknown
 ```
 
@@ -1144,7 +1342,7 @@ from typing import Literal, TypeVar
 class Custom:
     declared: str
 
-    # error: [invalid-method-override]
+    # error: [incompatible-method-override]
     def __setattr__(self, name: Literal["dynamic"], value: int) -> None:
         pass
 
@@ -1565,10 +1763,120 @@ if f():
 else:
     Default = choose(f())
 
-# error: [invalid-type-form] "Variable of type `type[Unknown]` is not allowed in a type expression"
-T = TypeVar("T", default=Default)
+T = TypeVar("T", default=Default)  # error: [invalid-type-form]
 
-reveal_type(f())  # revealed: Unknown
+reveal_type(f())  # revealed: str | Unknown
+```
+
+### A default that refers to the subclass through an inherited alias
+
+Both classes use the alias that `Child` inherits from `Root` as their default.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+
+R = TypeVar("R")
+P = TypeVar("P", default="Child.Item")
+C = TypeVar("C", default="Child.Item")
+
+class Root(Generic[R]):
+    Item: TypeAlias = "Child[int]"
+
+class Parent(Root["Child[P]"], Generic[P]): ...
+class Child(Parent[C]): ...
+
+reveal_type(Child[int]())  # revealed: Child[int]
+```
+
+### Exhaustive narrowing of an inherited default
+
+`Child.Other` supplies the default for `Root`. Every member of the union is an instance of `Root` or
+`int`, since `Child` inherits from `Root`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+
+T = TypeVar("T", default="Child.Other")
+U = TypeVar("U", default="Root")
+
+class Root(Generic[T]):
+    Item: TypeAlias = "Root[int] | int"
+    Other: TypeAlias = "Item | Child[str]"
+    value: T
+
+class Child(Root[U]): ...
+
+def f(x: Root) -> int:
+    reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
+    if isinstance(x.value, (Root, int)):
+        return 1
+```
+
+### A generic default with an inherited type argument
+
+A bare `Parent` defaults to `Child`, which takes its own default from `Root.Item`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeVar
+
+R = TypeVar("R")
+P = TypeVar("P", default="Child")
+C = TypeVar("C", default="Parent.Item")
+
+class Root(Generic[R]):
+    Item = int
+
+class Parent(Root["Child[P]"], Generic[P]): ...
+class Child(Parent[C]): ...
+
+concrete: Child[int]
+
+def check(x: Parent):
+    reveal_type(x)  # revealed: Parent[Child[int]]
+```
+
+### A default that looks up an alias on a grandchild
+
+Resolving `Leaf.Item` traverses `Parent` while its default is being inferred. The alias still
+supplies the concrete type `Child[int]`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+
+T = TypeVar("T")
+P = TypeVar("P", default="Leaf.Item")
+C = TypeVar("C", default="Parent.Item")
+
+class Root(Generic[T]):
+    Item: TypeAlias = "Child[int]"
+
+class Mid(Root[T]): ...
+class Parent(Mid["Child[P]"], Generic[P]): ...
+class Child(Parent[C]): ...
+class Leaf(Child[T]): ...
+
+def check(p: Parent):
+    reveal_type(p)  # revealed: Parent[Child[int]]
 ```
 
 ### Use of typevar with default inside a function body that binds it

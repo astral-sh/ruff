@@ -1,0 +1,26 @@
+---
+source: crates/ruff_python_formatter/src/comments/mod.rs
+expression: comments.debug(test_case.source_code)
+---
+{
+    Node {
+        kind: StmtExpr,
+        range: 51..54,
+        source: `b()`,
+    }: {
+        "leading": [
+            SourceComment {
+                text: "# before continuation",
+                position: OwnLine,
+                formatted: false,
+            },
+            SourceComment {
+                text: "# after continuation",
+                position: OwnLine,
+                formatted: false,
+            },
+        ],
+        "dangling": [],
+        "trailing": [],
+    },
+}

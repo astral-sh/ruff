@@ -46,6 +46,8 @@ def f0(h0: HeterogeneousSubclass0, i: int):
     # error: [index-out-of-bounds]
     reveal_type(h0[-1])  # revealed: Unknown
 
+    reveal_type(h0[:])  # revealed: tuple[()]
+    reveal_type(h0.__getitem__(slice(None)))  # revealed: tuple[()]
     reveal_type(h0[i])  # revealed: Never
 
 class HeterogeneousSubclass1(tuple[I0]): ...
@@ -517,6 +519,41 @@ def _(c: Tuple, d: Tuple[int, A], e: Tuple[Any, ...]):
     reveal_type(c)  # revealed: tuple[Unknown, ...]
     reveal_type(d)  # revealed: tuple[int, A]
     reveal_type(e)  # revealed: tuple[Any, ...]
+```
+
+### Conditional import with a `tuple` fallback
+
+```py
+try:
+    from typing import Tuple
+except ImportError:
+    Tuple = tuple
+
+def _(pair: Tuple[int, str]):
+    reveal_type(pair)  # revealed: tuple[int, str]
+```
+
+An invalid element type produces one diagnostic.
+
+```py
+pair: Tuple[int, 1]  # error: [invalid-type-form] "Int literals are not allowed"
+```
+
+### Conditional alias with an invalid alternative
+
+When one binding is invalid in a type expression, ty keeps the tuple type from the valid binding.
+
+```py
+from typing import _SpecialForm
+
+def _(flag: bool, form: _SpecialForm):
+    if flag:
+        Alias = tuple
+    else:
+        Alias = form
+
+    def check(pair: Alias[int, str]):  # error: [invalid-type-form]
+        reveal_type(pair)  # revealed: tuple[int, str] | Unknown
 ```
 
 ### Inheritance

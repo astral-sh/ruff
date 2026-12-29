@@ -100,9 +100,10 @@ enum ConditionKind<'db> {
     /// ```
     Boolean,
 
-    /// A condition whose outcome is fixed by short-circuit evaluation, despite the fact that its
-    /// inferred value type does not have fixed truthiness. These conditions are only flagged by
-    /// the opt-in `redundant-condition-strict` rule.
+    /// A condition whose outcome is fixed by short-circuit evaluation or the values of numeric
+    /// literals within it, despite the fact that its inferred value type does not have fixed
+    /// truthiness. These conditions are only flagged by the opt-in `redundant-condition-strict`
+    /// rule.
     ///
     /// ```python
     /// def check(value: object):
@@ -403,7 +404,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         ];
 
         !self.in_string_annotation()
-            && self.db().should_check_file(self.file())
+            && self.context.should_check_file()
             && !self.file().is_stub(self.db())
             && RELEVANT_RULES
                 .iter()
@@ -536,13 +537,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// [`ConditionKind::ContainsWalrus`], such as `assert (value := "foo")`, remain eligible for
     /// `redundant-condition-strict`.
     pub(super) fn check_suite_for_redundant_conditions(&self, suite: &[ast::Stmt]) {
-        if !self.should_check_redundant_conditions() {
-            return;
-        }
-
+        // Only resolve lint settings and enclosing decorators for suites with conditions.
+        let enabled = std::cell::LazyCell::new(|| self.should_check_redundant_conditions());
         for (i, statement) in suite.iter().enumerate() {
             match statement {
                 ast::Stmt::If(if_stmt) => {
+                    if !*enabled {
+                        return;
+                    }
                     let ast::StmtIf {
                         test,
                         body,
@@ -586,6 +588,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
                 }
                 ast::Stmt::Assert(assert_statement) => {
+                    if !*enabled {
+                        return;
+                    }
                     let boolean_test =
                         self.boolean_test(&assert_statement.test, ExpressionContext::Condition);
                     for condition in self
@@ -601,6 +606,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
                 }
                 ast::Stmt::While(while_statement) => {
+                    if !*enabled {
+                        return;
+                    }
                     let boolean_test =
                         self.boolean_test(&while_statement.test, ExpressionContext::Condition);
                     for condition in self
@@ -617,6 +625,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
                 }
                 ast::Stmt::Match(match_statement) => {
+                    if !*enabled {
+                        return;
+                    }
                     for (case_index, case) in match_statement.cases.iter().enumerate() {
                         let Some(guard) = case.guard.as_deref() else {
                             continue;
@@ -650,7 +661,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// We return `Some` if the condition is always truthy, always falsy, or otherwise suspicious
     /// in a boolean context due to it being a `Callable` or `Iterable` type, or a union containing
     /// both `None` and other potentially falsy values. Exemptions are made for literal boolean,
-    /// integer, and `None` expressions: although these can always be determined to be either always
+    /// numeric, and `None` expressions: although these can always be determined to be either always
     /// truthy or always falsy, a condition written as `True`, `False`, `1`, `0`, or `None` is almost
     /// certainly deliberate. A variable with an inferred literal type is still classified, however,
     /// because its truthiness may be less obvious to the author:
@@ -702,12 +713,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         if matches!(
             expression,
-            ast::Expr::BooleanLiteral(_)
-                | ast::Expr::NoneLiteral(_)
-                | ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
-                    value: ast::Number::Int(_),
-                    ..
-                })
+            ast::Expr::BooleanLiteral(_) | ast::Expr::NoneLiteral(_) | ast::Expr::NumberLiteral(_)
         ) {
             // Literal flags such as `if False` and `while 1` are almost certainly deliberate.
             // `assert None` also comes up a weird amount in certain ecosystem projects, too!
@@ -761,6 +767,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<UnionType<'db>> {
         // Only check types that are unions with `None`:
         let union = expanded_type.as_union()?;
+        if !self.context.is_lint_enabled(&TRUTHINESS_TEST_OF_NONE_UNION) {
+            return None;
+        }
 
         let db = self.db();
         let env = self.program_environment();
@@ -902,15 +911,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
 
         let builder = ConstraintSetBuilder::new();
+        let build = builder.unlimited();
 
         let generator = KnownClass::GeneratorType.to_specialized_instance(db, env, BOTTOM_SPEC);
 
         let check = |source: Type<'db>, target: Type<'db>| {
-            source.when_subtype_of(db, env, target, &builder, TypeVarSet::None)
+            source.when_subtype_of(db, env, target, build, TypeVarSet::None)
         };
 
         check(generator, value_type)
-            .and(db, &builder, || {
+            .and(db, build, || {
                 let iterable = KnownClass::Iterable.to_specialized_instance(db, env, TOP_SPEC);
                 check(value_type, iterable)
             })

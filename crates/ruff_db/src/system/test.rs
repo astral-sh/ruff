@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use crate::Db;
 use crate::files::File;
 use crate::system::{
-    Command, CommandExecutor, DirectoryEntry, MemoryFileSystem, Metadata, Result, System,
-    SystemPath, SystemPathBuf, SystemVirtualPath, WhichError, WhichResult,
+    Command, CommandExecutor, DirectoryEntry, MemoryFileSystem, Metadata, ProgramVersion, Result,
+    System, SystemPath, SystemPathBuf, SystemVirtualPath, WhichError, WhichResult,
 };
 
 use super::WritableSystem;
@@ -138,6 +138,10 @@ impl System for TestSystem {
         path: &SystemVirtualPath,
     ) -> std::result::Result<Notebook, NotebookError> {
         self.system().read_virtual_path_to_notebook(path)
+    }
+
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        self.system().program_version()
     }
 
     fn current_directory(&self) -> &SystemPath {
@@ -370,6 +374,7 @@ where
 
 #[derive(Clone, Default, Debug)]
 pub struct InMemorySystem {
+    program_version: Option<ProgramVersion>,
     user_config_directory: Arc<Mutex<Option<SystemPathBuf>>>,
     memory_fs: MemoryFileSystem,
 }
@@ -377,9 +382,17 @@ pub struct InMemorySystem {
 impl InMemorySystem {
     pub fn from_memory_fs(memory_fs: MemoryFileSystem) -> Self {
         Self {
+            program_version: None,
             user_config_directory: Mutex::new(None).into(),
             memory_fs,
         }
+    }
+
+    /// Sets the version reported by [`System::program_version`].
+    #[must_use]
+    pub fn with_program_version(mut self, version: ProgramVersion) -> Self {
+        self.program_version = Some(version);
+        self
     }
 
     pub fn fs(&self) -> &MemoryFileSystem {
@@ -426,6 +439,10 @@ impl System for InMemorySystem {
     ) -> std::result::Result<Notebook, NotebookError> {
         let content = self.read_virtual_path_to_string(path)?;
         Notebook::from_source_code(&content)
+    }
+
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        self.program_version.as_ref()
     }
 
     fn current_directory(&self) -> &SystemPath {

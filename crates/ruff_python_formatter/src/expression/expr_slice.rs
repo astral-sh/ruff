@@ -205,58 +205,6 @@ fn is_simple_expr(expr: &Expr) -> bool {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExprSliceCommentSection {
-    Lower,
-    Upper,
-    Step,
-}
-
-/// Assigns a comment to lower/upper/step in `[lower:upper:step]`.
-///
-/// ```python
-/// "sliceable"[
-///     # lower comment
-///     :
-///     # upper comment
-///     :
-///     # step comment
-/// ]
-/// ```
-pub(crate) fn assign_comment_in_slice(
-    comment: TextRange,
-    contents: &str,
-    expr_slice: &ExprSlice,
-) -> ExprSliceCommentSection {
-    let ExprSlice {
-        lower,
-        upper,
-        step: _,
-        range,
-        node_index: _,
-    } = expr_slice;
-
-    let (first_colon, second_colon) =
-        find_colons(contents, *range, lower.as_deref(), upper.as_deref())
-            .expect("SyntaxError when trying to parse slice");
-
-    if comment.start() < first_colon.start() {
-        ExprSliceCommentSection::Lower
-    } else {
-        // We are to the right of the first colon
-        if let Some(second_colon) = second_colon {
-            if comment.start() < second_colon.start() {
-                ExprSliceCommentSection::Upper
-            } else {
-                ExprSliceCommentSection::Step
-            }
-        } else {
-            // No second colon means there is no step
-            ExprSliceCommentSection::Upper
-        }
-    }
-}
-
 /// Manual spacing for the leading comments of upper and step
 fn leading_comments_spacing(
     f: &mut PyFormatter,

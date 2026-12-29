@@ -29,6 +29,7 @@ help: Convert to lazy `%` formatting
   - logging.info(f"plain {value}")  # snapshot: logging-f-string
 5 + logging.info("plain %s", value)  # snapshot: logging-f-string
   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ## Escape sequences
@@ -58,7 +59,7 @@ help: Convert to lazy `%` formatting
 5 + logging.warning("\n%s", value)  # snapshot: logging-f-string
 6 | logging.warning(f"C:\\{value}")  # snapshot: logging-f-string
   |
-
+note: This is an unsafe fix and may change runtime behavior
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:17
@@ -71,6 +72,7 @@ help: Convert to lazy `%` formatting
   - logging.warning(f"C:\\{value}")  # snapshot: logging-f-string
 6 + logging.warning("C:\\%s", value)  # snapshot: logging-f-string
   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ## Raw f-strings
@@ -100,7 +102,7 @@ help: Convert to lazy `%` formatting
 5 + logging.warning("\\'%s", value)  # snapshot: logging-f-string
 6 | logging.warning(Rf"\d+ {value}")  # snapshot: logging-f-string
   |
-
+note: This is an unsafe fix and may change runtime behavior
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:17
@@ -113,6 +115,7 @@ help: Convert to lazy `%` formatting
   - logging.warning(Rf"\d+ {value}")  # snapshot: logging-f-string
 6 + logging.warning("\\d+ %s", value)  # snapshot: logging-f-string
   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ## Quote style
@@ -142,7 +145,7 @@ help: Convert to lazy `%` formatting
 5 + logging.warning('"%s"', value)  # snapshot: logging-f-string
 6 | logging.warning(f"'{value}'")  # snapshot: logging-f-string
   |
-
+note: This is an unsafe fix and may change runtime behavior
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:17
@@ -155,6 +158,7 @@ help: Convert to lazy `%` formatting
   - logging.warning(f"'{value}'")  # snapshot: logging-f-string
 6 + logging.warning("'%s'", value)  # snapshot: logging-f-string
   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ## Parenthesized messages
@@ -162,6 +166,8 @@ help: Convert to lazy `%` formatting
 The fix replaces any parentheses around the message along with the message itself. Rewriting only
 the f-string would leave the parentheses wrapped around the new argument list, silently turning the
 message into a tuple.
+
+<!-- fmt:off -->
 
 ```py
 import logging
@@ -171,6 +177,8 @@ value = "a"
 logging.warning((f"{value}"))  # snapshot: logging-f-string
 logging.warning(((f"{value}")))  # snapshot: logging-f-string
 ```
+
+<!-- fmt:on -->
 
 ```snapshot
 error[G004]: Logging statement uses f-string
@@ -185,7 +193,7 @@ help: Convert to lazy `%` formatting
 5 + logging.warning("%s", value)  # snapshot: logging-f-string
 6 | logging.warning(((f"{value}")))  # snapshot: logging-f-string
   |
-
+note: This is an unsafe fix and may change runtime behavior
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:19
@@ -198,6 +206,7 @@ help: Convert to lazy `%` formatting
   - logging.warning(((f"{value}")))  # snapshot: logging-f-string
 6 + logging.warning("%s", value)  # snapshot: logging-f-string
   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ## Self-documenting interpolations
@@ -222,14 +231,12 @@ error[G004]: Logging statement uses f-string
   |              ^^^^^^^^^^^
 help: Convert to lazy `%` formatting
 
-
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:14
   |
 6 | logging.info(f"{value = }")  # snapshot: logging-f-string
   |              ^^^^^^^^^^^^^
 help: Convert to lazy `%` formatting
-
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:7:14
@@ -262,7 +269,6 @@ error[G004]: Logging statement uses f-string
 5 | logging.warning(msg=f"{value}")  # snapshot: logging-f-string
   |                     ^^^^^^^^^^
 help: Convert to lazy `%` formatting
-
 
 error[G004]: Logging statement uses f-string
  --> src/mdtest_snippet.py:6:22
@@ -311,8 +317,7 @@ note: This is an unsafe fix and may change runtime behavior
 
 ## Comments outside the replaced range
 
-Only the message and the parentheses around it are replaced, so a comment elsewhere in the call
-leaves the fix safe.
+The fix preserves comments outside the message and its surrounding parentheses.
 
 ```py
 import logging
@@ -337,4 +342,41 @@ help: Convert to lazy `%` formatting
 6 +     "%s", value  # snapshot: logging-f-string
 7 | )
   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+## Existing formatting arguments
+
+```toml
+target-version = "py315"
+lint.select = ["G001", "G002", "G003", "G004", "G010", "G101", "G201", "G202"]
+lint.logger-objects = ["logging_setup.logger"]
+```
+
+Ruff reports the f-string but does not offer a fix when the logging call already has formatting
+arguments: converting the f-string could change their evaluation order. This applies in stable
+and preview mode.
+
+```py
+"""Test f-string argument order."""
+
+import logging
+
+logger = logging.getLogger(__name__)
+
+X = 1
+Y = 2
+# snapshot: logging-f-string
+logger.error(f"{X} -> %s", Y)
+# error: [logging-f-string] "Logging statement uses f-string"
+logger.error(f"{Y} -> %s", X)
+```
+
+```snapshot
+error[G004]: Logging statement uses f-string
+  --> src/mdtest_snippet.py:10:14
+   |
+10 | logger.error(f"{X} -> %s", Y)
+   |              ^^^^^^^^^^^^
+help: Convert to lazy `%` formatting
 ```

@@ -1,0 +1,117 @@
+use ruff_formatter::FormatRuleWithOptions;
+use ruff_formatter::write;
+use ruff_python_ast::{ExceptHandler, Expr, PythonVersion};
+
+use crate::expression::expr_tuple::TupleParentheses;
+use crate::expression::maybe_parenthesize_expression;
+use crate::expression::parentheses::Parenthesize;
+use crate::prelude::*;
+use crate::statement::clause::{ClauseHeader, clause};
+use crate::statement::suite::SuiteKind;
+
+#[derive(Default)]
+pub struct FormatExceptHandler {
+    last_suite_in_statement: bool,
+}
+
+impl FormatRuleWithOptions<ExceptHandler, PyFormatContext<'_>> for FormatExceptHandler {
+    type Options = bool;
+
+    fn with_options(mut self, options: Self::Options) -> Self {
+        self.last_suite_in_statement = options;
+        self
+    }
+}
+
+impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
+    fn fmt_fields(&self, item: &ExceptHandler, f: &mut PyFormatter) -> FormatResult<()> {
+        let ExceptHandler {
+            is_star,
+            range: _,
+            node_index: _,
+            type_,
+            name,
+            body,
+        } = item;
+
+        let comments_info = f.context().comments().clone();
+        let dangling_comments = comments_info.dangling(item);
+
+        write!(
+            f,
+            [clause(
+                ClauseHeader::ExceptHandler(item),
+                &format_with(|f: &mut PyFormatter| {
+                    write!(f, [token(if *is_star { "except*" } else { "except" })])?;
+
+                    match type_.as_deref() {
+                        // For tuples of exception types without an `as` name and on 3.14+, the
+                        // parentheses are optional.
+                        //
+                        // ```py
+                        // try:
+                        //     ...
+                        // except BaseException, Exception:  # Ok
+                        //     ...
+                        // ```
+                        //
+                        // Unless any component of the tuple is starred. This case is actually valid
+                        // syntax on its own but is parsed as `except*`, not a tuple with a starred
+                        // element:
+                        //
+                        // ```py
+                        // try:
+                        //     ...
+                        // except *exceptions, BaseException:
+                        //     ...
+                        // ```
+                        //
+                        // And this case is an outright `SyntaxError`:
+                        //
+                        // ```py
+                        // try:
+                        //     ...
+                        // except BaseException, *exceptions:  # SyntaxError
+                        //     ...
+                        // ```
+                        Some(Expr::Tuple(tuple))
+                            if f.options().target_version() >= PythonVersion::PY314
+                                && name.is_none()
+                                && !tuple.iter().any(Expr::is_starred_expr) =>
+                        {
+                            write!(
+                                f,
+                                [
+                                    space(),
+                                    tuple.format().with_options(TupleParentheses::NeverPreserve)
+                                ]
+                            )?;
+                        }
+                        Some(type_) => {
+                            write!(
+                                f,
+                                [
+                                    space(),
+                                    maybe_parenthesize_expression(
+                                        type_,
+                                        item,
+                                        Parenthesize::IfBreaks
+                                    )
+                                ]
+                            )?;
+                            if let Some(name) = name {
+                                write!(f, [space(), token("as"), space(), name.format()])?;
+                            }
+                        }
+                        _ => {}
+                    }
+
+                    Ok(())
+                }),
+                dangling_comments,
+                body,
+                SuiteKind::other(self.last_suite_in_statement),
+            )]
+        )
+    }
+}

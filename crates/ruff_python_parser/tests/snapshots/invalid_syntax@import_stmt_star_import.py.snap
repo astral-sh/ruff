@@ -106,30 +106,23 @@ Module(
   |
 1 | import *
   |        ^ Syntax Error: Expected one or more symbol names after import
-2 | import x, *, y
-  |
 
 
   |
 1 | import *
   |         ^ Syntax Error: Expected an expression
-2 | import x, *, y
-  |
 
 
   |
-1 | import *
 2 | import x, *, y
   |         ^ Syntax Error: Trailing comma not allowed
 
 
   |
-1 | import *
 2 | import x, *, y
   |           ^ Syntax Error: Simple statements must be separated by newlines or semicolons
 
 
   |
-1 | import *
 2 | import x, *, y
   |            ^ Syntax Error: Expected an expression

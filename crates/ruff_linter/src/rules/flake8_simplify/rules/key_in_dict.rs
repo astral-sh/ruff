@@ -39,7 +39,7 @@ use crate::{Applicability, Edit};
 /// ## References
 /// - [Python documentation: Mapping Types](https://docs.python.org/3/library/stdtypes.html#mapping-types-dict)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.176", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.176", category = Category::Pedantic)]
 pub(crate) struct InDictKeys {
     operator: String,
 }

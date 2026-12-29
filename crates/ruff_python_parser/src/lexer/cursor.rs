@@ -43,6 +43,11 @@ impl<'src> Cursor<'src> {
         self.chars.clone().next().unwrap_or(EOF_CHAR)
     }
 
+    /// Returns the first byte of the next character without consuming it, or `None` at EOF.
+    pub(super) fn first_byte(&self) -> Option<u8> {
+        self.chars.as_str().as_bytes().first().copied()
+    }
+
     /// Peeks the second character from the input stream without consuming it.
     /// Returns [`EOF_CHAR`] if the position is past the end of the file.
     pub(super) fn second(&self) -> char {

@@ -129,6 +129,15 @@ f"""{'''
 
 f"{'\''}"
 f"{f'\''}"
+f"{'\xFF'}"
+f"{r'\xFF'}"
+f"{'\xFF'=}"
+f"outside \xAA {'\xBB'}"
+rf"outside \xAA {'\xBB'}"
+f"{f'hello \xEE'}"
+f"{'\N{ox}'}"
+f"{'\uFaCe'}"
+f"{'\U0001F60E'}"
 
 f'{1}\{{'
 f'{2} foo \{{[\}}'

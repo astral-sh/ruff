@@ -1,0 +1,254 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_consecutive_statements.py
+---
+## Input
+
+```python
+# A statement hidden by `# fmt: skip` takes its newline with it, so a hidden
+# statement right after it must still start on a new line.
+
+foo(a  # fmt: skip
+)
+bar(b  # fmt: skip
+)
+
+x = [1  # fmt: skip
+]
+y = [2  # fmt: skip
+]
+
+x = (  # fmt: skip
+    a
+)
+with (  # fmt: skip
+    b
+):
+    x  =  1
+
+if foo(a  # fmt: skip
+):
+    pass
+if (  # fmt: skip
+    a
+):
+    pass
+
+foo(a  # fmt: skip
+)
+class A(  # fmt: skip
+    b
+): pass
+
+foo(a  # fmt: skip
+)
+@dec(b  # fmt: skip
+)
+def f(): pass
+
+
+def f():
+    foo(a  # fmt: skip
+    )
+    return (b  # fmt: skip
+    )
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,14 +1,18 @@
+ # A statement hidden by `# fmt: skip` takes its newline with it, so a hidden
+ # statement right after it must still start on a new line.
+ 
+-foo(a  # fmt: skip
++foo(
++    a  # fmt: skip
+ )
+-bar(b  # fmt: skip
++bar(
++    b  # fmt: skip
+ )
+ 
+-x = [1  # fmt: skip
++x = [
++    1  # fmt: skip
+ ]
+-y = [2  # fmt: skip
++y = [
++    2  # fmt: skip
+ ]
+ 
+ x = (  # fmt: skip
+@@ -19,7 +23,8 @@
+ ):
+     x = 1
+ 
+-if foo(a  # fmt: skip
++if foo(
++    a  # fmt: skip
+ ):
+     pass
+ if (  # fmt: skip
+@@ -27,21 +32,31 @@
+ ):
+     pass
+ 
+-foo(a  # fmt: skip
++foo(
++    a  # fmt: skip
+ )
++
++
+ class A(  # fmt: skip
+     b
+-): pass
++):
++    pass
++
+ 
+-foo(a  # fmt: skip
++foo(
++    a  # fmt: skip
+ )
+-@dec(b  # fmt: skip
++
++
++@dec(
++    b  # fmt: skip
+ )
+-def f(): pass
++def f():
++    pass
+ 
+ 
+ def f():
+-    foo(a  # fmt: skip
+-    )
+-    return (b  # fmt: skip
++    foo(
++        a  # fmt: skip
+     )
++    return b  # fmt: skip
+```
+
+## Ruff Output
+
+```python
+# A statement hidden by `# fmt: skip` takes its newline with it, so a hidden
+# statement right after it must still start on a new line.
+
+foo(
+    a  # fmt: skip
+)
+bar(
+    b  # fmt: skip
+)
+
+x = [
+    1  # fmt: skip
+]
+y = [
+    2  # fmt: skip
+]
+
+x = (  # fmt: skip
+    a
+)
+with (  # fmt: skip
+    b
+):
+    x = 1
+
+if foo(
+    a  # fmt: skip
+):
+    pass
+if (  # fmt: skip
+    a
+):
+    pass
+
+foo(
+    a  # fmt: skip
+)
+
+
+class A(  # fmt: skip
+    b
+):
+    pass
+
+
+foo(
+    a  # fmt: skip
+)
+
+
+@dec(
+    b  # fmt: skip
+)
+def f():
+    pass
+
+
+def f():
+    foo(
+        a  # fmt: skip
+    )
+    return b  # fmt: skip
+```
+
+## Black Output
+
+```python
+# A statement hidden by `# fmt: skip` takes its newline with it, so a hidden
+# statement right after it must still start on a new line.
+
+foo(a  # fmt: skip
+)
+bar(b  # fmt: skip
+)
+
+x = [1  # fmt: skip
+]
+y = [2  # fmt: skip
+]
+
+x = (  # fmt: skip
+    a
+)
+with (  # fmt: skip
+    b
+):
+    x = 1
+
+if foo(a  # fmt: skip
+):
+    pass
+if (  # fmt: skip
+    a
+):
+    pass
+
+foo(a  # fmt: skip
+)
+class A(  # fmt: skip
+    b
+): pass
+
+foo(a  # fmt: skip
+)
+@dec(b  # fmt: skip
+)
+def f(): pass
+
+
+def f():
+    foo(a  # fmt: skip
+    )
+    return (b  # fmt: skip
+    )
+```

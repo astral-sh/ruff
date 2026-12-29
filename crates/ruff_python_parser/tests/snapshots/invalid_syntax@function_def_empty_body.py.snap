@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..9,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [],
@@ -50,11 +46,7 @@ Module(
                     parameters: Parameters {
                         range: 18..20,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Name(
@@ -101,15 +93,10 @@ Module(
 ## Errors
 
   |
-1 | def foo():
 2 | def foo() -> int:
   | ^^^ Syntax Error: Expected an indented block after function definition
-3 | x = 42
-  |
 
 
   |
-1 | def foo():
-2 | def foo() -> int:
 3 | x = 42
   | ^ Syntax Error: Expected an indented block after function definition

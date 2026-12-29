@@ -74,7 +74,6 @@ help: Move out of type-checking block
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[TC004]: Move import `pathlib.Path` out of type-checking block. Import is used for more than type hinting.
  --> src/mdtest_snippet.py:5:30
   |

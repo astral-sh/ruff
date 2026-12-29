@@ -17,10 +17,10 @@ use crate::rules::ruff::typing::type_hint_resolves_to_any;
 use crate::{Edit, Fix, FixAvailability, Violation};
 
 /// ## What it does
-/// Checks that function arguments have type annotations.
+/// Checks that function parameters have type annotations.
 ///
 /// ## Why is this bad?
-/// Type annotations are a good way to document the types of function arguments. They also
+/// Type annotations are a good way to document the types of function parameters. They also
 /// help catch bugs, when used alongside a type checker, by ensuring that the types of
 /// any provided arguments match expectation.
 ///
@@ -39,24 +39,24 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// ## Options
 /// - `lint.flake8-annotations.suppress-dummy-args`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingTypeFunctionArgument {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct UnannotatedParameter {
     name: String,
 }
 
-impl Violation for MissingTypeFunctionArgument {
+impl Violation for UnannotatedParameter {
     #[derive_message_formats]
     fn message(&self) -> String {
         let Self { name } = self;
-        format!("Missing type annotation for function argument `{name}`")
+        format!("Missing type annotation for function parameter `{name}`")
     }
 }
 
 /// ## What it does
-/// Checks that function `*args` arguments have type annotations.
+/// Checks that variadic positional parameters (`*args`) have type annotations.
 ///
 /// ## Why is this bad?
-/// Type annotations are a good way to document the types of function arguments. They also
+/// Type annotations are a good way to document the types of function parameters. They also
 /// help catch bugs, when used alongside a type checker, by ensuring that the types of
 /// any provided arguments match expectation.
 ///
@@ -75,12 +75,12 @@ impl Violation for MissingTypeFunctionArgument {
 /// ## Options
 /// - `lint.flake8-annotations.suppress-dummy-args`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingTypeArgs {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct UnannotatedArgs {
     name: String,
 }
 
-impl Violation for MissingTypeArgs {
+impl Violation for UnannotatedArgs {
     #[derive_message_formats]
     fn message(&self) -> String {
         let Self { name } = self;
@@ -89,10 +89,10 @@ impl Violation for MissingTypeArgs {
 }
 
 /// ## What it does
-/// Checks that function `**kwargs` arguments have type annotations.
+/// Checks that variadic keyword parameters (`**kwargs`) have type annotations.
 ///
 /// ## Why is this bad?
-/// Type annotations are a good way to document the types of function arguments. They also
+/// Type annotations are a good way to document the types of function parameters. They also
 /// help catch bugs, when used alongside a type checker, by ensuring that the types of
 /// any provided arguments match expectation.
 ///
@@ -111,12 +111,12 @@ impl Violation for MissingTypeArgs {
 /// ## Options
 /// - `lint.flake8-annotations.suppress-dummy-args`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingTypeKwargs {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct UnannotatedKwargs {
     name: String,
 }
 
-impl Violation for MissingTypeKwargs {
+impl Violation for UnannotatedKwargs {
     #[derive_message_formats]
     fn message(&self) -> String {
         let Self { name } = self;
@@ -242,13 +242,13 @@ impl Violation for MissingTypeCls {
 ///
 /// - `lint.typing-extensions`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingReturnTypeUndocumentedPublicFunction {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct MissingReturnAnnotationForPublicFunction {
     name: String,
     annotation: Option<String>,
 }
 
-impl Violation for MissingReturnTypeUndocumentedPublicFunction {
+impl Violation for MissingReturnAnnotationForPublicFunction {
     const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
 
     #[derive_message_formats]
@@ -296,13 +296,13 @@ impl Violation for MissingReturnTypeUndocumentedPublicFunction {
 ///
 /// - `lint.typing-extensions`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingReturnTypePrivateFunction {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct MissingReturnAnnotationForPrivateFunction {
     name: String,
     annotation: Option<String>,
 }
 
-impl Violation for MissingReturnTypePrivateFunction {
+impl Violation for MissingReturnAnnotationForPrivateFunction {
     const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
 
     #[derive_message_formats]
@@ -357,13 +357,13 @@ impl Violation for MissingReturnTypePrivateFunction {
 ///
 /// - `lint.flake8-annotations.mypy-init-return`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingReturnTypeSpecialMethod {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct MissingReturnAnnotationForSpecialMethod {
     name: String,
     annotation: Option<String>,
 }
 
-impl Violation for MissingReturnTypeSpecialMethod {
+impl Violation for MissingReturnAnnotationForSpecialMethod {
     const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
 
     #[derive_message_formats]
@@ -409,13 +409,13 @@ impl Violation for MissingReturnTypeSpecialMethod {
 ///
 /// - `lint.flake8-annotations.suppress-none-returning`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingReturnTypeStaticMethod {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct MissingReturnAnnotationForStaticMethod {
     name: String,
     annotation: Option<String>,
 }
 
-impl Violation for MissingReturnTypeStaticMethod {
+impl Violation for MissingReturnAnnotationForStaticMethod {
     const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
 
     #[derive_message_formats]
@@ -461,13 +461,13 @@ impl Violation for MissingReturnTypeStaticMethod {
 ///
 /// - `lint.flake8-annotations.suppress-none-returning`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
-pub(crate) struct MissingReturnTypeClassMethod {
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
+pub(crate) struct MissingReturnAnnotationForClassMethod {
     name: String,
     annotation: Option<String>,
 }
 
-impl Violation for MissingReturnTypeClassMethod {
+impl Violation for MissingReturnAnnotationForClassMethod {
     const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
 
     #[derive_message_formats]
@@ -664,9 +664,11 @@ pub(crate) fn definition(
     let is_overridden = visibility::is_override(decorator_list, checker.semantic());
 
     // If this is a non-static method, skip `cls` or `self`.
-    for parameter in parameters.iter_non_variadic_params().skip(usize::from(
-        is_method && !visibility::is_staticmethod(decorator_list, checker.semantic()),
-    )) {
+    let mut params = parameters.split_variadic();
+    if is_method && !visibility::is_staticmethod(decorator_list, checker.semantic()) {
+        params.next();
+    }
+    for parameter in &mut params {
         // ANN401 for dynamically typed parameters
         if let Some(annotation) = parameter.annotation() {
             has_any_typed_arg = true;
@@ -685,20 +687,22 @@ pub(crate) fn definition(
                     .dummy_variable_rgx
                     .is_match(parameter.name()))
             {
-                if checker.is_rule_enabled(Rule::MissingTypeFunctionArgument) {
+                if checker.is_rule_enabled(Rule::UnannotatedParameter) {
                     diagnostics.push(checker.report_diagnostic(
-                        MissingTypeFunctionArgument {
+                        UnannotatedParameter {
                             name: parameter.name().to_string(),
                         },
-                        parameter.parameter.range(),
+                        parameter.name.range(),
                     ));
                 }
             }
         }
     }
 
+    let (vararg, kwarg) = params.into_variadics();
+
     // ANN002, ANN401
-    if let Some(arg) = &parameters.vararg {
+    if let Some(arg) = vararg {
         if let Some(expr) = &arg.annotation {
             has_any_typed_arg = true;
             if !checker.settings().flake8_annotations.allow_star_arg_any {
@@ -711,9 +715,9 @@ pub(crate) fn definition(
             if !(checker.settings().flake8_annotations.suppress_dummy_args
                 && checker.settings().dummy_variable_rgx.is_match(&arg.name))
             {
-                if checker.is_rule_enabled(Rule::MissingTypeArgs) {
+                if checker.is_rule_enabled(Rule::UnannotatedArgs) {
                     diagnostics.push(checker.report_diagnostic(
-                        MissingTypeArgs {
+                        UnannotatedArgs {
                             name: arg.name.to_string(),
                         },
                         arg.range(),
@@ -724,7 +728,7 @@ pub(crate) fn definition(
     }
 
     // ANN003, ANN401
-    if let Some(arg) = &parameters.kwarg {
+    if let Some(arg) = kwarg {
         if let Some(expr) = &arg.annotation {
             has_any_typed_arg = true;
             if !checker.settings().flake8_annotations.allow_star_arg_any {
@@ -742,9 +746,9 @@ pub(crate) fn definition(
             if !(checker.settings().flake8_annotations.suppress_dummy_args
                 && checker.settings().dummy_variable_rgx.is_match(&arg.name))
             {
-                if checker.is_rule_enabled(Rule::MissingTypeKwargs) {
+                if checker.is_rule_enabled(Rule::UnannotatedKwargs) {
                     diagnostics.push(checker.report_diagnostic(
-                        MissingTypeKwargs {
+                        UnannotatedKwargs {
                             name: arg.name.to_string(),
                         },
                         arg.range(),
@@ -771,7 +775,7 @@ pub(crate) fn definition(
     ) {
         // ANN206
         if is_method && visibility::is_classmethod(decorator_list, checker.semantic()) {
-            if checker.is_rule_enabled(Rule::MissingReturnTypeClassMethod) {
+            if checker.is_rule_enabled(Rule::MissingReturnAnnotationForClassMethod) {
                 let return_type = if is_stub_function(function, checker) {
                     None
                 } else {
@@ -782,7 +786,7 @@ pub(crate) fn definition(
                         .map(|(return_type, edits)| (checker.generator().expr(&return_type), edits))
                 };
                 let mut diagnostic = checker.report_diagnostic(
-                    MissingReturnTypeClassMethod {
+                    MissingReturnAnnotationForClassMethod {
                         name: name.to_string(),
                         annotation: return_type.clone().map(|(return_type, ..)| return_type),
                     },
@@ -798,7 +802,7 @@ pub(crate) fn definition(
             }
         } else if is_method && visibility::is_staticmethod(decorator_list, checker.semantic()) {
             // ANN205
-            if checker.is_rule_enabled(Rule::MissingReturnTypeStaticMethod) {
+            if checker.is_rule_enabled(Rule::MissingReturnAnnotationForStaticMethod) {
                 let return_type = if is_stub_function(function, checker) {
                     None
                 } else {
@@ -809,7 +813,7 @@ pub(crate) fn definition(
                         .map(|(return_type, edits)| (checker.generator().expr(&return_type), edits))
                 };
                 let mut diagnostic = checker.report_diagnostic(
-                    MissingReturnTypeStaticMethod {
+                    MissingReturnAnnotationForStaticMethod {
                         name: name.to_string(),
                         annotation: return_type.clone().map(|(return_type, ..)| return_type),
                     },
@@ -827,10 +831,10 @@ pub(crate) fn definition(
             // ANN204
             // Allow omission of return annotation in `__init__` functions, as long as at
             // least one argument is typed.
-            if checker.is_rule_enabled(Rule::MissingReturnTypeSpecialMethod) {
+            if checker.is_rule_enabled(Rule::MissingReturnAnnotationForSpecialMethod) {
                 if !(checker.settings().flake8_annotations.mypy_init_return && has_any_typed_arg) {
                     let mut diagnostic = checker.report_diagnostic(
-                        MissingReturnTypeSpecialMethod {
+                        MissingReturnAnnotationForSpecialMethod {
                             name: name.to_string(),
                             annotation: Some("None".to_string()),
                         },
@@ -844,10 +848,10 @@ pub(crate) fn definition(
                 }
             }
         } else if is_method && visibility::is_magic(name) {
-            if checker.is_rule_enabled(Rule::MissingReturnTypeSpecialMethod) {
+            if checker.is_rule_enabled(Rule::MissingReturnAnnotationForSpecialMethod) {
                 let return_type = simple_magic_return_type(name);
                 let mut diagnostic = checker.report_diagnostic(
-                    MissingReturnTypeSpecialMethod {
+                    MissingReturnAnnotationForSpecialMethod {
                         name: name.to_string(),
                         annotation: return_type.map(ToString::to_string),
                     },
@@ -884,7 +888,7 @@ pub(crate) fn definition(
         } else {
             match visibility {
                 visibility::Visibility::Public => {
-                    if checker.is_rule_enabled(Rule::MissingReturnTypeUndocumentedPublicFunction) {
+                    if checker.is_rule_enabled(Rule::MissingReturnAnnotationForPublicFunction) {
                         let return_type = if is_stub_function(function, checker) {
                             None
                         } else {
@@ -898,7 +902,7 @@ pub(crate) fn definition(
                                 })
                         };
                         let mut diagnostic = checker.report_diagnostic(
-                            MissingReturnTypeUndocumentedPublicFunction {
+                            MissingReturnAnnotationForPublicFunction {
                                 name: name.to_string(),
                                 annotation: return_type
                                     .clone()
@@ -919,7 +923,7 @@ pub(crate) fn definition(
                     }
                 }
                 visibility::Visibility::Private => {
-                    if checker.is_rule_enabled(Rule::MissingReturnTypePrivateFunction) {
+                    if checker.is_rule_enabled(Rule::MissingReturnAnnotationForPrivateFunction) {
                         let return_type = if is_stub_function(function, checker) {
                             None
                         } else {
@@ -933,7 +937,7 @@ pub(crate) fn definition(
                                 })
                         };
                         let mut diagnostic = checker.report_diagnostic(
-                            MissingReturnTypePrivateFunction {
+                            MissingReturnAnnotationForPrivateFunction {
                                 name: name.to_string(),
                                 annotation: return_type
                                     .clone()
@@ -965,10 +969,8 @@ pub(crate) fn definition(
         || (is_method
             && !visibility::is_staticmethod(decorator_list, checker.semantic())
             && parameters
-                .posonlyargs
-                .first()
-                .or_else(|| parameters.args.first())
-                .is_some_and(|first_param| first_param.annotation().is_some()));
+                .first_positional()
+                .is_some_and(ast::Parameter::has_annotation));
 
     if !diagnostics_enabled {
         for diagnostic in diagnostics {

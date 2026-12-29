@@ -35,12 +35,11 @@
 use std::cmp::Ordering;
 
 use ruff_index::Idx;
-use rustc_hash::FxHashMap;
 
 use crate::ast_ids::ScopedUseId;
-use crate::interned_nodes::InternedNodes;
+use crate::interned_nodes::{BinaryConstraintCache, ConstraintId, DecisionDiagram, InternedNodes};
 use crate::predicate::ScopedPredicateId;
-use crate::rank::{RankBitBox, RankBitBoxVec};
+use crate::rank::RankBitBox;
 use crate::scope::FileScopeId;
 use crate::use_def::BindingsSnapshotId;
 
@@ -60,6 +59,10 @@ impl ScopedNarrowingConstraint {
     }
 }
 
+impl ConstraintId for ScopedNarrowingConstraint {
+    const EMPTY: Self = ALWAYS_TRUE;
+}
+
 impl Idx for ScopedNarrowingConstraint {
     fn new(value: usize) -> Self {
         assert!(value < Self::ALWAYS_FALSE.0 as usize);
@@ -76,8 +79,8 @@ impl Idx for ScopedNarrowingConstraint {
 const ALWAYS_TRUE: ScopedNarrowingConstraint = ScopedNarrowingConstraint::ALWAYS_TRUE;
 const ALWAYS_FALSE: ScopedNarrowingConstraint = ScopedNarrowingConstraint::ALWAYS_FALSE;
 
-/// Once a scope reaches this limit, operations return `ALWAYS_TRUE`. Dropping narrowing is less
-/// precise, but avoids exponential growth on pathological input.
+/// Once a scope reaches this limit, approximate uncached combinations to avoid exponential
+/// growth on pathological input.
 const MAX_INTERIOR_NODES: usize = 512 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize)]
@@ -114,7 +117,7 @@ impl NarrowingConstraints {
         self.used_interiors.is_empty()
     }
 
-    pub fn get_interior_node(&self, id: ScopedNarrowingConstraint) -> InteriorNode {
+    pub fn get_interior_node(&self, id: ScopedNarrowingConstraint) -> &InteriorNode {
         debug_assert!(!id.is_terminal());
         let raw_index = id.0 as usize;
         if let Some(used_indices) = &self.used_indices {
@@ -122,9 +125,9 @@ impl NarrowingConstraints {
                 used_indices.get_bit(raw_index).unwrap_or(false),
                 "all used narrowing constraints should have been marked as used",
             );
-            self.used_interiors[used_indices.rank(raw_index) as usize]
+            &self.used_interiors[used_indices.rank(raw_index) as usize]
         } else {
-            self.used_interiors[raw_index]
+            &self.used_interiors[raw_index]
         }
     }
 }
@@ -132,42 +135,26 @@ impl NarrowingConstraints {
 #[derive(Debug, Default)]
 pub struct NarrowingConstraintsBuilder {
     interiors: InternedNodes<ScopedNarrowingConstraint, InteriorNode>,
-    interior_used: RankBitBoxVec,
-    and_cache: FxHashMap<
-        (ScopedNarrowingConstraint, ScopedNarrowingConstraint),
-        ScopedNarrowingConstraint,
-    >,
-    or_cache: FxHashMap<
-        (ScopedNarrowingConstraint, ScopedNarrowingConstraint),
-        ScopedNarrowingConstraint,
-    >,
+    and_cache: BinaryConstraintCache<ScopedNarrowingConstraint>,
+    or_cache: BinaryConstraintCache<ScopedNarrowingConstraint>,
 }
 
 impl NarrowingConstraintsBuilder {
+    /// Whether uncached combinations may lose precision at the arena limit.
+    pub(crate) fn is_saturated(&self) -> bool {
+        self.interiors.len() >= MAX_INTERIOR_NODES
+    }
+
     pub(crate) fn build(self) -> NarrowingConstraints {
-        if self.interior_used.first_zero().is_none() {
-            NarrowingConstraints {
-                used_interiors: self.interiors.into_nodes_boxed_slice(),
-                used_indices: None,
-            }
-        } else {
-            let used_interiors = self
-                .interiors
-                .into_node_iterator()
-                .zip(&self.interior_used)
-                .filter_map(|(interior, used)| used.then_some(interior))
-                .collect();
-            let used_indices = RankBitBox::from_bits(self.interior_used);
-            NarrowingConstraints {
-                used_interiors,
-                used_indices: Some(used_indices),
-            }
+        let (used_interiors, used_indices) = self.interiors.into_used_nodes();
+        NarrowingConstraints {
+            used_interiors,
+            used_indices,
         }
     }
 
     pub(crate) fn mark_used(&mut self, node: ScopedNarrowingConstraint) {
-        if !node.is_terminal() && !self.interior_used[node.index()] {
-            self.interior_used.set(node.index(), true);
+        if !node.is_terminal() && self.interiors.mark_used(node) {
             let node = self.interiors[node];
             self.mark_used(node.if_true);
             self.mark_used(node.if_uncertain);
@@ -228,11 +215,7 @@ impl NarrowingConstraintsBuilder {
             });
         }
 
-        let (id, inserted) = self.interiors.intern(node);
-        if inserted {
-            self.interior_used.push(false);
-        }
-        id
+        self.interiors.intern(node)
     }
 
     pub(crate) fn add_atom(&mut self, predicate: ScopedPredicateId) -> ScopedNarrowingConstraint {
@@ -284,7 +267,7 @@ impl NarrowingConstraintsBuilder {
         if let Some(cached) = self.interiors.find(&node) {
             return cached;
         }
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return ALWAYS_TRUE;
         }
 
@@ -305,8 +288,8 @@ impl NarrowingConstraintsBuilder {
         }
 
         let (a, b) = if b.0 < a.0 { (b, a) } else { (a, b) };
-        if let Some(cached) = self.or_cache.get(&(a, b)) {
-            return *cached;
+        if let Some(cached) = self.or_cache.get(a, b) {
+            return cached;
         }
         self.or_uncached(a, b)
     }
@@ -317,7 +300,7 @@ impl NarrowingConstraintsBuilder {
         a: ScopedNarrowingConstraint,
         b: ScopedNarrowingConstraint,
     ) -> ScopedNarrowingConstraint {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
+        if self.is_saturated() {
             return ALWAYS_TRUE;
         }
 
@@ -354,7 +337,7 @@ impl NarrowingConstraintsBuilder {
             }
         };
 
-        self.or_cache.insert((a, b), result);
+        self.or_cache.insert(a, b, result);
         result
     }
 
@@ -372,8 +355,8 @@ impl NarrowingConstraintsBuilder {
         }
 
         let (a, b) = if b.0 < a.0 { (b, a) } else { (a, b) };
-        if let Some(cached) = self.and_cache.get(&(a, b)) {
-            return *cached;
+        if let Some(cached) = self.and_cache.get(a, b) {
+            return cached;
         }
         self.and_uncached(a, b)
     }
@@ -384,8 +367,10 @@ impl NarrowingConstraintsBuilder {
         a: ScopedNarrowingConstraint,
         b: ScopedNarrowingConstraint,
     ) -> ScopedNarrowingConstraint {
-        if self.interiors.len() >= MAX_INTERIOR_NODES {
-            return ALWAYS_TRUE;
+        if self.is_saturated() {
+            // A conjunction implies either operand. Keep the more recently interned one
+            // so a new check can still narrow a binding after a complex merge.
+            return b;
         }
 
         // See the "Lazier BDDs (for intersections)" section for the edge calculations below:
@@ -437,8 +422,42 @@ impl NarrowingConstraintsBuilder {
             }
         };
 
-        self.and_cache.insert((a, b), result);
+        self.and_cache.insert(a, b, result);
         result
+    }
+}
+
+impl DecisionDiagram for NarrowingConstraintsBuilder {
+    type Id = ScopedNarrowingConstraint;
+
+    fn decision(&self, id: Self::Id) -> Option<(ScopedPredicateId, [Self::Id; 3])> {
+        (!id.is_terminal()).then(|| {
+            let node = self.interiors[id];
+            (node.atom, [node.if_true, node.if_uncertain, node.if_false])
+        })
+    }
+
+    fn select(&mut self, id: Self::Id, value: bool) -> Self::Id {
+        let node = self.interiors[id];
+        // The unconditional alternative applies for either value of the predicate.
+        let selected = if value { node.if_true } else { node.if_false };
+        self.add_or_constraint(selected, node.if_uncertain)
+    }
+
+    fn rebuild(
+        &mut self,
+        atom: ScopedPredicateId,
+        [if_true, if_uncertain, if_false]: [Self::Id; 3],
+    ) -> Self::Id {
+        if self.is_saturated() {
+            return ALWAYS_TRUE;
+        }
+        self.add_interior(InteriorNode {
+            atom,
+            if_true,
+            if_uncertain,
+            if_false,
+        })
     }
 }
 
@@ -453,6 +472,7 @@ pub enum ConstraintKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interned_nodes::ConstraintRestriction;
 
     fn predicate(index: usize) -> ScopedPredicateId {
         ScopedPredicateId::new(index)
@@ -479,6 +499,18 @@ mod tests {
     }
 
     #[test]
+    fn conjunction_keeps_new_checks_at_the_node_limit() {
+        let mut constraints = NarrowingConstraintsBuilder::default();
+        let earlier = constraints.add_atom(predicate(0));
+        for i in 1..MAX_INTERIOR_NODES {
+            constraints.add_atom(predicate(i));
+        }
+        let check = constraints.add_negated_atom(predicate(MAX_INTERIOR_NODES));
+        assert_eq!(constraints.add_and_constraint(earlier, check), check);
+        assert_eq!(constraints.add_and_constraint(check, earlier), check);
+    }
+
+    #[test]
     fn boolean_operations_match_their_truth_tables() {
         let mut constraints = NarrowingConstraintsBuilder::default();
         let a = constraints.add_atom(predicate(0));
@@ -494,6 +526,20 @@ mod tests {
                 evaluate(&constraints, formula, &values),
                 (values[0] || values[1]) && !values[2],
             );
+        }
+    }
+
+    #[test]
+    fn restriction_keeps_the_unconditional_alternative() {
+        let mut constraints = NarrowingConstraintsBuilder::default();
+        let [a, b, c] = [0, 1, 2].map(|i| constraints.add_atom(predicate(i)));
+        let a_or_b = constraints.add_or_constraint(a, b);
+        let formula = constraints.add_and_constraint(a_or_b, c);
+        let a_and_c = constraints.add_and_constraint(a, c);
+
+        for (value, expected) in [(true, c), (false, a_and_c)] {
+            let mut restriction = ConstraintRestriction::new(predicate(1), value);
+            assert_eq!(restriction.apply(&mut constraints, formula), expected);
         }
     }
 

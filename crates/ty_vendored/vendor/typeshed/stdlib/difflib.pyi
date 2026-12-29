@@ -28,6 +28,7 @@ Class HtmlDiff:
 
 import re
 import sys
+from _typeshed import FloatInt
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from types import GenericAlias
 from typing import Any, AnyStr, Generic, Literal, NamedTuple, TypeVar, overload
@@ -380,7 +381,7 @@ class SequenceMatcher(Generic[_T]):
         """
 
 @overload
-def get_close_matches(word: AnyStr, possibilities: Iterable[AnyStr], n: int = 3, cutoff: float = 0.6) -> list[AnyStr]:
+def get_close_matches(word: AnyStr, possibilities: Iterable[AnyStr], n: int = 3, cutoff: FloatInt = 0.6) -> list[AnyStr]:
     """Use SequenceMatcher to return list of the best "good enough" matches.
 
     word is a sequence for which close matches are desired (typically a
@@ -410,7 +411,7 @@ def get_close_matches(word: AnyStr, possibilities: Iterable[AnyStr], n: int = 3,
     """
 @overload
 def get_close_matches(
-    word: Sequence[_T], possibilities: Iterable[Sequence[_T]], n: int = 3, cutoff: float = 0.6
+    word: Sequence[_T], possibilities: Iterable[Sequence[_T]], n: int = 3, cutoff: FloatInt = 0.6
 ) -> list[Sequence[_T]]: ...
 
 class Differ:

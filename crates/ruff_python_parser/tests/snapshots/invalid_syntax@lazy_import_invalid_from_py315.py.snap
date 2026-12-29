@@ -79,11 +79,7 @@ Module(
                     parameters: Parameters {
                         range: 115..117,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -124,30 +120,20 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.15"}
 2 | lazy from os import *
   | ^^^^^^^^^^^^^^^^^^^^^ Syntax Error: lazy from ... import * is not allowed
-3 | lazy from __future__ import annotations
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.15"}
-2 | lazy from os import *
 3 | lazy from __future__ import annotations
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: lazy from __future__ import is not allowed
-4 |
-5 | def func():
-  |
 
 
   |
-5 | def func():
 6 |     lazy from sys import *
   |     ^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: lazy from ... import not allowed inside functions
 
 
   |
-5 | def func():
 6 |     lazy from sys import *
   |     ^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: `from sys import *` only allowed at module level

@@ -56,11 +56,11 @@ for order in normal reverse 1 2 3 4 7 8 15; do
 
     log="$log_dir/ty-constraint-order-${order}.log"
     if test "$runner" = nextest; then
-        cargo nextest run -p ty_python_semantic --test mdtest \
+        cargo nextest run -p ty_test --test mdtest \
             --no-fail-fast --status-level fail --failure-output immediate-final \
             >"$log" 2>&1
     else
-        cargo test -p ty_python_semantic --test mdtest >"$log" 2>&1
+        cargo test -p ty_test --test mdtest >"$log" 2>&1
     fi
     status=$?
 

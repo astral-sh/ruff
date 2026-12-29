@@ -106,6 +106,18 @@ out = (obj.attr := obj).attr
 out = (obj[0] := obj).attr
 ```
 
+Unpacking leaves `key` unchanged because it appears only inside the invalid walrus target.
+
+```py
+items = {}
+key = 0
+
+# error: [invalid-syntax] "Assignment expression target must be an identifier"
+items[[key] := 1], other = 2, 3
+reveal_type(key)  # revealed: Literal[0]
+reveal_type(other)  # revealed: Literal[3]
+```
+
 ## Multiple starred assignment targets
 
 Even when a recovered assignment has more than one starred target, unpacking records types for its
@@ -127,6 +139,18 @@ X = Y =
 
 def f(x: X):
     reveal_type(x)  # revealed: Unknown
+```
+
+## Missing tuple element in an enum member
+
+```py
+from enum import Enum, auto
+
+class E(Enum):
+    A = auto()
+    B = (, A)  # error: [invalid-syntax] "Expected an expression"
+
+reveal_type(E.B.value)  # revealed: tuple[Unknown, Literal[1]]
 ```
 
 ## Match-pattern alternatives binding different names
@@ -232,6 +256,57 @@ match 0:
     # error: [invalid-syntax] "Expected `:`, found identifier"
     # error: [invalid-syntax] "Expected an expression"
     case first | second first:
+```
+
+## Repeated variadic parameters
+
+When a signature contains repeated variadic parameters, ty checks every annotation. Only the first
+`*args` and the last `**kwargs` bind names in the function body.
+
+FIXME: Bind all parameter names in the function body, including `other` and `extra`.
+
+```py
+# error: [invalid-syntax] "Only one '*' parameter allowed"
+# error: [invalid-syntax] "Only one '**' parameter allowed"
+# error: [unresolved-reference] "Name `Missing` used when not defined"
+def f(*args: int, *other: Missing, **extra: bytes, **kwargs: bool):
+    reveal_type(args)  # revealed: tuple[int, ...]
+    reveal_type(kwargs)  # revealed: dict[str, bool]
+    other  # error: [unresolved-reference]
+    extra  # error: [unresolved-reference]
+```
+
+## Defaults on variadic parameters
+
+We check invalid default expressions in the enclosing scope, but omit them from the signature.
+
+```py
+# error: [invalid-syntax] "Parameter with `*` or `**` cannot have a default value"
+# error: [unresolved-reference] "Name `args` used when not defined"
+def f(*args: int = args) -> None: ...
+
+reveal_type(f)  # revealed: def f(*args: int) -> None
+```
+
+```py
+# error: [invalid-syntax] "Parameter with `*` or `**` cannot have a default value"
+# error: [unresolved-reference] "Name `kwargs` used when not defined"
+reveal_type(lambda **kwargs=kwargs: kwargs)  # revealed: (**kwargs) -> dict[str, Unknown]
+```
+
+## Global declaration after a repeated variadic parameter
+
+A `global` declaration only conflicts with a parameter that binds its name.
+
+FIXME: Bind `other` to the second variadic parameter and report the conflicting `global`
+declaration.
+
+```py
+other = 1
+
+# error: [invalid-syntax] "Only one '*' parameter allowed"
+def g(*args, *other):
+    global other  # ok
 ```
 
 ## Invalid annotation

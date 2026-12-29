@@ -41,3 +41,51 @@ error[invalid-syntax]: Expected class, function definition or async function def
 2 | @staticmethod
   |              ^
 ```
+
+## IPython escape commands in type alias definitions
+
+In a notebook, the right-hand side of an assignment can be an IPython escape command such as `!pwd`
+or `%ls`. These commands are invalid type expressions, so ty reports `invalid-type-form` in both
+`type` statements and `TypeAlias` declarations. Parameters annotated with either alias have type
+`Unknown`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```ipynb
+{
+  "cells": [
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "# error: [invalid-type-form] \"IPython escape commands are not allowed\"\n",
+        "type T = !pwd"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "from typing import TypeAlias\n",
+        "\n",
+        "# error: [invalid-type-form]\n",
+        "U: TypeAlias = %ls\n",
+        "\n",
+        "def f(x: T, y: U):\n",
+        "    reveal_type(x)  # revealed: Unknown\n",
+        "    reveal_type(y)  # revealed: Unknown"
+      ]
+    }
+  ],
+  "metadata": {},
+  "nbformat": 4,
+  "nbformat_minor": 4
+}
+```

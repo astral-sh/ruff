@@ -75,9 +75,9 @@ from typing import Any as Any, Literal as Literal
 Here, none of the symbols are being re-exported in the stub file.
 
 ```py
-# error: 15 [import-not-found] "Module `b` has no member `foo`"
-# error: 20 [import-not-found] "Module `b` has no member `Any`"
-# error: 25 [import-not-found] "Module `b` has no member `Literal`"
+# error: 15 [missing-module-member] "Module `b` has no member `foo`"
+# error: 20 [missing-module-member] "Module `b` has no member `Any`"
+# error: 25 [missing-module-member] "Module `b` has no member `Literal`"
 from b import foo, Any, Literal
 
 reveal_type(Any)  # revealed: Unknown
@@ -95,7 +95,6 @@ from typing import Any, Literal
 `foo.pyi`:
 
 ```pyi
-
 ```
 
 ## Nested non-exports
@@ -290,13 +289,11 @@ class Foo: ...
 `a/b/__init__.pyi`:
 
 ```pyi
-
 ```
 
 `a/b/c.pyi`:
 
 ```pyi
-
 ```
 
 ## Conditional re-export in stub file

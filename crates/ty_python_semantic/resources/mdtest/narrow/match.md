@@ -141,6 +141,32 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
             reveal_type(value)  # revealed: int | str
 ```
 
+In `case _ if value is None`, the wildcard always matches. The next case can only run when the guard
+fails, so both `value` and `remaining` have type `int`.
+
+```py
+def guard_narrows_subject(value: int | None) -> int:
+    match value:
+        case _ if value is None:
+            return 0
+        case remaining:
+            reveal_type(value)  # revealed: int
+            reveal_type(remaining)  # revealed: int
+            return remaining
+```
+
+If the pattern can fail, the next case also receives values that never reached the guard. Here,
+strings fail the pattern and `None` fails the guard.
+
+```py
+def refutable_pattern(value: int | str | None) -> None:
+    match value:
+        case int() | None if value is not None:
+            pass
+        case remaining:
+            reveal_type(remaining)  # revealed: str | None
+```
+
 ## Previous patterns with short-circuit guards
 
 When a guard is evaluated directly as a condition, short-circuiting can determine its outcome even
@@ -228,8 +254,8 @@ def guard_using_comparison(value: Literal[1, 2]) -> None:
 
 ## Multiple previous guarded patterns
 
-With multiple preceding guarded cases, only a pattern whose guard is always true excludes values
-from a later capture.
+Here, none of the guards narrow the subject, so only the pattern with an always-true guard excludes
+values from the final capture.
 
 ```py
 def mixed_guards(value: int | str | bytes, flag: bool) -> None:
@@ -1100,6 +1126,18 @@ def test_union_class_pattern_uses_members_from_matching_class(
             reveal_type(value)  # revealed: IndirectIntPattern
 ```
 
+Failing to match `PatternClass()` can leave an `IndirectPattern` instance because `PatternClass` may
+be a proper subclass.
+
+```py
+def match_possible_subclass(value: IndirectPattern, PatternClass: type[IndirectPattern]) -> None:
+    match value:
+        case PatternClass():
+            pass
+        case _:
+            reveal_type(value)  # revealed: IndirectPattern
+```
+
 ## Class pattern aliases
 
 The same rule applies outside sequence patterns. A class pattern keeps the generic arguments of a
@@ -1710,7 +1748,7 @@ def test_union_alias_capture(value: AliasPatternBase[Item]) -> None:
             # revealed: int | str
             reveal_type(item)
 
-            # error: [unresolved-attribute] "Object of type `int | str` has no attribute `nonexistent`"
+            # error: [missing-attribute] "Object of type `int | str` has no attribute `nonexistent`"
             item.nonexistent()
 ```
 
@@ -2075,7 +2113,7 @@ class GenericOverlapB(Generic[OverlapT]):
     member: OverlapT
 
 class GenericOverlapC(GenericOverlapB[str], GenericOverlapA):
-    member: str  # error: [invalid-attribute-override]
+    member: str  # error: [incompatible-attribute-override]
 
 class GenericListOverlapA: ...
 
@@ -2634,6 +2672,25 @@ def constrained_typed_dict_pattern_is_exhaustive(value: U) -> int:
             return 1
 ```
 
+Even with `Any` in the union, a failed `Mapping()` pattern rules out all mappings, including
+`Movie`. After `dict()` fails, we exclude `Movie` separately because it isn't a subtype of `dict`.
+
+```py
+from typing import Any
+
+def after_mapping(value: Movie | Any) -> None:
+    match value:
+        case Mapping():
+            return
+    reveal_type(value)  # revealed: Any & ~Top[Mapping[Unknown, object]]
+
+def after_dict(value: Movie | Any) -> None:
+    match value:
+        case dict():
+            return
+    reveal_type(value)  # revealed: Any & ~Movie & ~Top[dict[Unknown, Unknown]]
+```
+
 ## Required `TypedDict` keys
 
 A mapping pattern is exhaustive for a `TypedDict` when every key in the pattern names a required
@@ -2695,7 +2752,7 @@ def intersected_typed_dict_mapping_is_exhaustive(
 
 def optional_key_is_not_exhaustive(
     value: OptionalPayload,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case {"value": _}:
@@ -2703,7 +2760,7 @@ def optional_key_is_not_exhaustive(
 
 def absent_key_is_not_exhaustive(
     value: RequiredPayload,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case {"missing": _}:
@@ -2711,7 +2768,7 @@ def absent_key_is_not_exhaustive(
 
 def non_string_key_is_not_exhaustive(
     value: RequiredPayload,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case {1: _}:
@@ -2802,7 +2859,7 @@ def builtin_subclass_positional_pattern_is_exhaustive(value: MyInt) -> int:
 
 def builtin_positional_literal_is_not_exhaustive(
     value: MyInt,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case MyInt(0):
@@ -2848,7 +2905,7 @@ class IntWithMissingMatchArg(int):
 
 def missing_match_arg_is_not_exhaustive(
     value: IntWithMissingMatchArg,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case IntWithMissingMatchArg(_):
@@ -2861,7 +2918,7 @@ class IntWithMetaclassMatchArgs(int, metaclass=MatchArgsMeta): ...
 
 def metaclass_match_args_is_not_exhaustive(
     value: IntWithMetaclassMatchArgs,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case IntWithMetaclassMatchArgs(_):
@@ -2873,7 +2930,7 @@ class WidenedMatchArgs:
 
 def widened_match_args_is_not_exhaustive(
     value: WidenedMatchArgs,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case WidenedMatchArgs(_):
@@ -2890,7 +2947,7 @@ class ConditionalIntMatchArgs(int):
 
 def conditional_match_args_disables_builtin_behavior(
     value: ConditionalIntMatchArgs,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case ConditionalIntMatchArgs(_):
@@ -3000,7 +3057,7 @@ class IntPlainChild(int, PlainBase): ...
 
 def builtin_positional_behavior_comes_from_pattern_class(
     value: IntPlainChild,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case PlainBase(_):  # error: [invalid-match-pattern]
@@ -3068,7 +3125,7 @@ class PossiblyMissingAttribute:
 
 def possibly_missing_attribute_is_not_exhaustive(
     value: PossiblyMissingAttribute,
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case PossiblyMissingAttribute(x=_):
@@ -3145,6 +3202,13 @@ def nested_sequence_pattern_is_exhaustive(
             pass
         case _:
             assert_never(value)
+
+def tuple_with_gradual_element(value: int | tuple[str, list[Any]]) -> None:
+    match value:
+        case tuple((str(), _)):
+            pass
+        case _:
+            reveal_type(value)  # revealed: int
 ```
 
 ## Sequence exhaustiveness
@@ -3190,7 +3254,7 @@ def test_match_exact_tuple_sequence_is_exhaustive(value: int | tuple[int, int]) 
 # Matching the element would succeed, but a one-element pattern cannot match a two-element tuple.
 def sequence_length_is_still_checked(
     value: tuple[HasX, HasX],
-    # error: [invalid-return-type]
+    # error: [invalid-implicit-return]
 ) -> int:
     match value:
         case [HasX(x=_)]:
@@ -3589,6 +3653,18 @@ def narrow_after_capture(value: int | str | bytes) -> None:
             reveal_type(value)  # revealed: bytes
 ```
 
+The failed guard can also narrow the subject for a later pattern. Here, only the tuple containing an
+integer reaches `case [item]`.
+
+```py
+def narrow_after_element_check(value: tuple[int] | tuple[str]) -> None:
+    match value:
+        case value if isinstance(value[0], str):
+            pass
+        case [item]:
+            reveal_type(item)  # revealed: int
+```
+
 ### Constrained `as` patterns
 
 If the first pattern matches but its guard fails, the captured integer cannot reach the string case.
@@ -3637,9 +3713,21 @@ subject, so their patterns do not narrow that assignment.
 def reassign_capture(value: int | str, flag: bool) -> None:
     match value:
         case value if (value := "changed") and flag:
-            pass
+            return
         case int():
             reveal_type(value)  # revealed: Literal["changed"]
+```
+
+Conversely, a failed guard can narrow the new binding without narrowing the saved subject.
+
+```py
+def reassign_subject(value: int | None, replacement: int | None) -> None:
+    match value:
+        case _ if (value := replacement) is None:
+            pass
+        case remaining:
+            reveal_type(value)  # revealed: int
+            reveal_type(remaining)  # revealed: int | None
 ```
 
 ### Member subjects
@@ -3658,6 +3746,34 @@ def capture_member(holder: Holder) -> None:
             pass
         case int():
             reveal_type(value)  # revealed: int | str
+```
+
+In a class body, as in a function, a failed guard can narrow a member for a later capture.
+
+```py
+def box(value: int | None) -> tuple[tuple[int | None]]:
+    return ((value,),)
+
+class SameOwner:
+    items = box(1)
+    match items[0][0]:
+        case _ if items[0][0] is None:
+            pass
+        case remaining:
+            reveal_type(remaining)  # revealed: int
+```
+
+Rebinding `items` in the guard changes what `items[0][0]` refers to. The guard checks the new tuple,
+but the next case captures the element of the original tuple.
+
+```py
+class ReboundOwner:
+    items = box(None)
+    match items[0][0]:
+        case _ if (items := box(1))[0][0] is None:
+            pass
+        case remaining:
+            reveal_type(remaining)  # revealed: int | None
 ```
 
 ## Named-expression subjects
@@ -3779,6 +3895,30 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 reveal_type(remaining)  # revealed: int | str
                 value = remaining
                 flag = True
+```
+
+The guard reads `prev`, which a later case also binds. Every assignment to `prev` is a string, so
+the guard always succeeds and the final capture excludes integers.
+
+```py
+def guard_with_later_capture(x: int | str) -> None:
+    prev = ""
+    while x and not prev:
+        match x:
+            case int() if prev is not None:  # error: [redundant-condition-strict] "always true"
+                return
+            case "a":
+                return
+            case "b":
+                return
+            case "c":
+                return
+            case "d" as prev:
+                continue
+            case "e":
+                return
+            case x:
+                prev = x.upper()
 ```
 
 ## Value patterns
@@ -3920,19 +4060,19 @@ class ReflexivePatternValues:
     TYPE_VAR = T
     NEW_TYPE = UserId
 
-# error: [invalid-return-type]
+# error: [invalid-implicit-return]
 def generic_alias_value_pattern() -> int:
     match list[int]:
         case ReflexivePatternValues.LIST_INT:
             return 1
 
-# error: [invalid-return-type]
+# error: [invalid-implicit-return]
 def cross_origin_generic_alias_value_pattern() -> int:
     match list[int]:
         case ReflexivePatternValues.LEGACY_LIST_INT:
             return 1
 
-# error: [invalid-return-type]
+# error: [invalid-implicit-return]
 def cross_origin_special_form_value_pattern() -> int:
     match Literal:
         case ReflexivePatternValues.EXTENSIONS_LITERAL:
@@ -3943,13 +4083,13 @@ def singleton_special_form_value_pattern() -> int:
         case ReflexivePatternValues.OPTIONAL:
             return 1
 
-# error: [invalid-return-type]
+# error: [invalid-implicit-return]
 def type_var_value_pattern() -> int:
     match T:
         case ReflexivePatternValues.TYPE_VAR:
             return 1
 
-# error: [invalid-return-type]
+# error: [invalid-implicit-return]
 def new_type_value_pattern() -> int:
     match UserId:
         case ReflexivePatternValues.NEW_TYPE:
@@ -3972,7 +4112,7 @@ def target(value: int) -> int:
 class PartialPatternValues:
     VALUE = partial(target, 1)
 
-# error: [invalid-return-type]
+# error: [invalid-implicit-return]
 def partial_value_pattern() -> int:
     match partial(target, 1):
         case PartialPatternValues.VALUE:
@@ -4009,6 +4149,22 @@ def test_match_value_sequence(value: object) -> None:
     match value:
         case [1]:
             reveal_type(value[0])  # revealed: object
+```
+
+## Ruling out a boolean with an integer pattern
+
+The pattern `0` matches both `0` and `False`. If both alternatives fail, the only remaining value is
+`True`.
+
+```py
+from typing import Literal
+
+def match_zero(value: bool | Literal[0, "stop"]) -> None:
+    match value:
+        case 0 | "stop":
+            pass
+        case other:
+            reveal_type(other)  # revealed: Literal[True]
 ```
 
 ## String-literal origin in value patterns

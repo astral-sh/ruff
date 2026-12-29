@@ -1,4 +1,5 @@
 import sys
+from _typeshed import FloatInt
 from socket import socket
 
 __all__ = ["stop"]
@@ -23,5 +24,5 @@ else:
         def detach(self) -> int:
             """Get the fd.  This should only be called once."""
 
-def stop(timeout: float | None = None) -> None:
+def stop(timeout: FloatInt | None = None) -> None:
     """Stop the background thread and clear registered resources."""

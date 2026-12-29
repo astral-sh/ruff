@@ -1,0 +1,636 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_in_fstring.py
+---
+## Input
+
+```python
+# `# fmt: skip` inside f-string replacement fields must keep the newline after
+# the comment instead of joining the following token onto the comment line.
+
+x = f"{
+    a+b  # fmt: skip
+}"
+
+x = f"{a+b  # fmt: skip
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    + c
+}"
+
+x = f"{
+    a +
+    b+c  # fmt: skip
+}"
+
+x = f"{
+    [
+        1+2,  # fmt: skip
+        3+4,
+    ]
+}"
+
+x = f"{
+    a+b  # fmt: skip
+
+    + c
+}"
+
+x = f"{
+    a+b  # fmt: skip
+
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    # comment 1
+    # comment 2
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    =}"
+
+x = f"{
+    a+b =  # fmt: skip
+}"
+
+x = f"{
+    a+b
+    # fmt: skip
+}"
+
+x = f"{
+    a+b
+    # fmt: skip
+    =}"
+
+x = f"{
+    a+b =
+    # fmt: skip
+}"
+
+x = f"{
+    # fmt: skip
+    a+b
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    !r:>10}"
+
+x = f"{
+    a+b  # fmt: skip
+:10}"
+
+x = f"{val:{
+    w+1  # fmt: skip
+}}"
+
+x = f"{f'{
+    a+b  # fmt: skip
+}'}"
+
+x = f"{
+    a+b  # fmt: skip
+    + c+d  # fmt: skip
+}"
+
+x = f"{
+    a+b#fmt:skip
+}"
+
+x = f"{
+    a+b  # fmt: skip
+}"  # fmt: skip
+
+x = f"{
+    a+b
+    # fmt: skip
+    =}"  # fmt: skip
+
+x = f"""{
+    a  # fmt: skip
+} and {
+    b  # fmt: skip
+}"""
+
+x = f"hello {
+    a+b  # fmt: skip
+} world"
+
+x = f"""{
+    (
+        foo +
+        bar
+    )  # fmt: skip
+}"""
+
+x = [
+    1,
+    2,
+    f"{
+        a+b  # fmt: skip
+    }",
+    3,
+]
+
+# fmt: off
+x = f"{
+    a+b  # fmt: skip
+}"
+# fmt: on
+
+
+def foo():
+    return f"{
+        a+b  # fmt: skip
+    }"
+
+
+x = f"{(
+    a+b  # fmt: skip
+    # fmt: skip
+)}"
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,42 +2,42 @@
+ # the comment instead of joining the following token onto the comment line.
+ 
+ x = f"{
+-    a+b  # fmt: skip
++    a + b  # fmt: skip
+ }"
+ 
+-x = f"{a+b  # fmt: skip
++x = f"{
++    a + b  # fmt: skip
+ }"
+ 
+ x = f"{
+-    a+b  # fmt: skip
++    a
++    + b  # fmt: skip
+     + c
+ }"
+ 
+ x = f"{
+-    a +
+-    b+c  # fmt: skip
++    a + b + c  # fmt: skip
+ }"
+ 
+ x = f"{
+     [
+-        1+2,  # fmt: skip
+-        3+4,
++        1 + 2,  # fmt: skip
++        3 + 4,
+     ]
+ }"
+ 
+ x = f"{
+-    a+b  # fmt: skip
+-
++    a
++    + b  # fmt: skip
+     + c
+ }"
+ 
+ x = f"{
+-    a+b  # fmt: skip
+-
++    a + b  # fmt: skip
+ }"
+ 
+ x = f"{
+-    a+b  # fmt: skip
++    a + b  # fmt: skip
+     # comment 1
+     # comment 2
+ }"
+@@ -51,7 +51,7 @@
+ }"
+ 
+ x = f"{
+-    a+b
++    a + b
+     # fmt: skip
+ }"
+ 
+@@ -67,32 +67,37 @@
+ 
+ x = f"{
+     # fmt: skip
+-    a+b
++    a + b
+ }"
+ 
+ x = f"{
+-    a+b  # fmt: skip
+-    !r:>10}"
++    a + b!r  # fmt: skip
++    :>10}"
+ 
+ x = f"{
+-    a+b  # fmt: skip
+-:10}"
++    a + b  # fmt: skip
++    :10}"
+ 
+-x = f"{val:{
+-    w+1  # fmt: skip
+-}}"
++x = f"{
++    val:{
++        w + 1  # fmt: skip
++    }}"
+ 
+-x = f"{f'{
+-    a+b  # fmt: skip
+-}'}"
++x = f"{
++    f'{
++        a + b  # fmt: skip
++    }'
++}"
+ 
+ x = f"{
+-    a+b  # fmt: skip
+-    + c+d  # fmt: skip
++    a
++    + b  # fmt: skip
++    + c
++    + d  # fmt: skip
+ }"
+ 
+ x = f"{
+-    a+b#fmt:skip
++    a + b  # fmt:skip
+ }"
+ 
+ x = f"{
+@@ -111,21 +116,18 @@
+ }"""
+ 
+ x = f"hello {
+-    a+b  # fmt: skip
++    a + b  # fmt: skip
+ } world"
+ 
+ x = f"""{
+-    (
+-        foo +
+-        bar
+-    )  # fmt: skip
++    (foo + bar)  # fmt: skip
+ }"""
+ 
+ x = [
+     1,
+     2,
+     f"{
+-        a+b  # fmt: skip
++        a + b  # fmt: skip
+     }",
+     3,
+ ]
+@@ -139,11 +141,13 @@
+ 
+ def foo():
+     return f"{
+-        a+b  # fmt: skip
++        a + b  # fmt: skip
+     }"
+ 
+ 
+-x = f"{(
+-    a+b  # fmt: skip
+-    # fmt: skip
+-)}"
++x = f"{
++    (
++        a + b  # fmt: skip
++        # fmt: skip
++    )
++}"
+```
+
+## Ruff Output
+
+```python
+# `# fmt: skip` inside f-string replacement fields must keep the newline after
+# the comment instead of joining the following token onto the comment line.
+
+x = f"{
+    a + b  # fmt: skip
+}"
+
+x = f"{
+    a + b  # fmt: skip
+}"
+
+x = f"{
+    a
+    + b  # fmt: skip
+    + c
+}"
+
+x = f"{
+    a + b + c  # fmt: skip
+}"
+
+x = f"{
+    [
+        1 + 2,  # fmt: skip
+        3 + 4,
+    ]
+}"
+
+x = f"{
+    a
+    + b  # fmt: skip
+    + c
+}"
+
+x = f"{
+    a + b  # fmt: skip
+}"
+
+x = f"{
+    a + b  # fmt: skip
+    # comment 1
+    # comment 2
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    =}"
+
+x = f"{
+    a+b =  # fmt: skip
+}"
+
+x = f"{
+    a + b
+    # fmt: skip
+}"
+
+x = f"{
+    a+b
+    # fmt: skip
+    =}"
+
+x = f"{
+    a+b =
+    # fmt: skip
+}"
+
+x = f"{
+    # fmt: skip
+    a + b
+}"
+
+x = f"{
+    a + b!r  # fmt: skip
+    :>10}"
+
+x = f"{
+    a + b  # fmt: skip
+    :10}"
+
+x = f"{
+    val:{
+        w + 1  # fmt: skip
+    }}"
+
+x = f"{
+    f'{
+        a + b  # fmt: skip
+    }'
+}"
+
+x = f"{
+    a
+    + b  # fmt: skip
+    + c
+    + d  # fmt: skip
+}"
+
+x = f"{
+    a + b  # fmt:skip
+}"
+
+x = f"{
+    a+b  # fmt: skip
+}"  # fmt: skip
+
+x = f"{
+    a+b
+    # fmt: skip
+    =}"  # fmt: skip
+
+x = f"""{
+    a  # fmt: skip
+} and {
+    b  # fmt: skip
+}"""
+
+x = f"hello {
+    a + b  # fmt: skip
+} world"
+
+x = f"""{
+    (foo + bar)  # fmt: skip
+}"""
+
+x = [
+    1,
+    2,
+    f"{
+        a + b  # fmt: skip
+    }",
+    3,
+]
+
+# fmt: off
+x = f"{
+    a+b  # fmt: skip
+}"
+# fmt: on
+
+
+def foo():
+    return f"{
+        a + b  # fmt: skip
+    }"
+
+
+x = f"{
+    (
+        a + b  # fmt: skip
+        # fmt: skip
+    )
+}"
+```
+
+## Black Output
+
+```python
+# `# fmt: skip` inside f-string replacement fields must keep the newline after
+# the comment instead of joining the following token onto the comment line.
+
+x = f"{
+    a+b  # fmt: skip
+}"
+
+x = f"{a+b  # fmt: skip
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    + c
+}"
+
+x = f"{
+    a +
+    b+c  # fmt: skip
+}"
+
+x = f"{
+    [
+        1+2,  # fmt: skip
+        3+4,
+    ]
+}"
+
+x = f"{
+    a+b  # fmt: skip
+
+    + c
+}"
+
+x = f"{
+    a+b  # fmt: skip
+
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    # comment 1
+    # comment 2
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    =}"
+
+x = f"{
+    a+b =  # fmt: skip
+}"
+
+x = f"{
+    a+b
+    # fmt: skip
+}"
+
+x = f"{
+    a+b
+    # fmt: skip
+    =}"
+
+x = f"{
+    a+b =
+    # fmt: skip
+}"
+
+x = f"{
+    # fmt: skip
+    a+b
+}"
+
+x = f"{
+    a+b  # fmt: skip
+    !r:>10}"
+
+x = f"{
+    a+b  # fmt: skip
+:10}"
+
+x = f"{val:{
+    w+1  # fmt: skip
+}}"
+
+x = f"{f'{
+    a+b  # fmt: skip
+}'}"
+
+x = f"{
+    a+b  # fmt: skip
+    + c+d  # fmt: skip
+}"
+
+x = f"{
+    a+b#fmt:skip
+}"
+
+x = f"{
+    a+b  # fmt: skip
+}"  # fmt: skip
+
+x = f"{
+    a+b
+    # fmt: skip
+    =}"  # fmt: skip
+
+x = f"""{
+    a  # fmt: skip
+} and {
+    b  # fmt: skip
+}"""
+
+x = f"hello {
+    a+b  # fmt: skip
+} world"
+
+x = f"""{
+    (
+        foo +
+        bar
+    )  # fmt: skip
+}"""
+
+x = [
+    1,
+    2,
+    f"{
+        a+b  # fmt: skip
+    }",
+    3,
+]
+
+# fmt: off
+x = f"{
+    a+b  # fmt: skip
+}"
+# fmt: on
+
+
+def foo():
+    return f"{
+        a+b  # fmt: skip
+    }"
+
+
+x = f"{(
+    a+b  # fmt: skip
+    # fmt: skip
+)}"
+```

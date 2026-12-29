@@ -14,6 +14,23 @@ def f(x: int, x: str) -> int:
 reveal_type(f(1, x=2))  # revealed: int
 ```
 
+In the function body, the keyword-only parameter `x` shadows the earlier `*x`.
+
+```py
+# error: [invalid-syntax] "Duplicate parameter "x""
+def shadow(*x: float, x: str) -> str:
+    reveal_type(x)  # revealed: str
+    return x
+```
+
+A repeated parameter can also conflict with the earlier parameter's type, even in a stub body.
+
+```py
+# error: [invalid-syntax]
+# error: [invalid-assignment]
+def stub(x: str, x=1): ...
+```
+
 ## Positional after non-positional
 
 When parameter kinds are given in an invalid order, we emit a diagnostic and implicitly reorder them
@@ -26,6 +43,31 @@ def f(**kw: int, x: str) -> int:
 
 # error: 15 [invalid-argument-type] "Argument to function `f` is incorrect: Expected `str`, found `Literal[1]`"
 reveal_type(f(1))  # revealed: int
+```
+
+The diagnostic points to `x` in the original definition even after binding `self` and moving `x`
+before `**kw`.
+
+```py
+class C:
+    # error: [invalid-syntax] "Parameter cannot follow var-keyword parameter"
+    def method(self, **kw: int, x: str) -> None: ...
+
+# snapshot: invalid-argument-type
+C().method(1)
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to bound method `C.method` is incorrect
+  --> src/mdtest_snippet.py:12:12
+   |
+12 | C().method(1)
+   |            ^ Expected `str`, found `Literal[1]`
+info: Method defined here
+ --> src/mdtest_snippet.py:9:9
+  |
+9 |     def method(self, **kw: int, x: str) -> None: ...
+  |         ^^^^^^                  ------ Parameter declared here
 ```
 
 ## Non-defaulted after defaulted

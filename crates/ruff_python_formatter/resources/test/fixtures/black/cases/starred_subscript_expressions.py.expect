@@ -1,0 +1,21 @@
+arr[*idx or (0,)]
+arr[*idx if idx else ()]
+arr[0, *rest if rest else (), 1]
+arr[*a and b, *not c]
+arr[*a == b]
+arr[*a in b]
+arr[*lambda: a]
+arr[*a or b, lower + 1 : upper]
+arr[lower:upper, *a or b]
+arr[*idx or (0,)] = value
+del arr[*idx or (0,)]
+arr[*a | b]
+arr[
+    some_long_prefix_index,
+    *some_long_list_of_indices if some_long_condition else default_indices,
+]
+arr[
+    *some_long_list_of_indices
+    or some_other_long_list_of_indices
+    or yet_another_list_of_indices
+]

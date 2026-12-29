@@ -140,8 +140,7 @@ pub(crate) fn custom_type_var_instead_of_self(checker: &Checker, binding: &Bindi
     let type_params = type_params.as_deref();
 
     // Given, e.g., `def foo(self: _S, arg: bytes)`, extract `_S`.
-    let Some(self_or_cls_parameter) = parameters.posonlyargs.iter().chain(&parameters.args).next()
-    else {
+    let Some(self_or_cls_parameter) = parameters.first_positional() else {
         return;
     };
 
@@ -308,8 +307,9 @@ fn custom_typevar<'a>(
     if binding.kind.is_type_param() {
         return type_params?
             .iter()
-            .filter_map(ast::TypeParam::as_type_var)
-            .any(|ast::TypeParamTypeVar { name, .. }| name.id == typevar_expr.id)
+            .any(|param| {
+                param.kind == ast::TypeParamKind::TypeVar && param.name.id == typevar_expr.id
+            })
             .then_some(TypeVar(binding));
     }
 
@@ -344,7 +344,7 @@ fn replace_custom_typevar_with_self(
     importer: &TypingImporter,
     function_def: &ast::StmtFunctionDef,
     custom_typevar: TypeVar,
-    self_or_cls_parameter: &ast::ParameterWithDefault,
+    self_or_cls_parameter: &ast::Parameter,
     self_or_cls_annotation: &ast::Expr,
 ) -> anyhow::Result<Fix> {
     // (1) Import `Self` (if necessary)

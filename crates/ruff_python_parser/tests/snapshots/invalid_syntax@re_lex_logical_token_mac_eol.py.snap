@@ -84,11 +84,7 @@ Module(
                                 parameters: Parameters {
                                     range: 30..32,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
+                                    items: [],
                                 },
                                 returns: None,
                                 body: [
@@ -113,9 +109,9 @@ Module(
 
   |
 1 | if call(foo, [a, b␍    def bar():␍        pass
-  |                        ^^^ Syntax Error: Expected `]`, found `def`
+  |                   ^ Syntax Error: Expected `)`, found newline
 
 
   |
 1 | if call(foo, [a, b␍    def bar():␍        pass
-  |                   ^ Syntax Error: Expected `)`, found newline
+  |                        ^^^ Syntax Error: Expected `]`, found `def`

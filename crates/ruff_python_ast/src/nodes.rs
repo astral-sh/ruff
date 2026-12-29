@@ -4,6 +4,7 @@ use crate::AtomicNodeIndex;
 use crate::generated::{
     ExprBytesLiteral, ExprCall, ExprCompare, ExprDict, ExprFString, ExprList, ExprName, ExprSet,
     ExprStringLiteral, ExprTString, ExprTuple, PatternMatchAs, PatternMatchOr, StmtClassDef,
+    StmtImportFrom,
 };
 use std::borrow::Cow;
 use std::fmt;
@@ -21,9 +22,10 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use crate::str_prefix::{
     AnyStringPrefix, ByteStringPrefix, FStringPrefix, StringLiteralPrefix, TStringPrefix,
 };
+use crate::token::{TokenKind, Tokens};
 use crate::{
     Expr, ExprRef, InterpolatedStringElement, LiteralExpressionRef, OperatorPrecedence, Pattern,
-    Stmt, TypeParam, int,
+    PythonVersion, Stmt, int,
     name::Name,
     str::{Quote, TripleQuotes},
 };
@@ -43,6 +45,18 @@ impl StmtClassDef {
             Some(arguments) => &arguments.keywords,
             None => &[],
         }
+    }
+}
+
+impl StmtImportFrom {
+    /// Returns `true` if this import statement is a `__future__` import for the given Python version.
+    ///
+    /// In Python < 3.13, relative imports from `.__future__` are treated as future imports.
+    /// In Python >= 3.13, only absolute imports (`level == 0`) from `__future__` are treated as
+    /// future imports.
+    pub fn is_future_import(&self, target_version: PythonVersion) -> bool {
+        self.module.as_deref() == Some("__future__")
+            && (self.level == 0 || target_version < PythonVersion::PY313)
     }
 }
 
@@ -2115,16 +2129,15 @@ impl PartialEq<[u8]> for BytesLiteralValue {
 
 impl<'a> From<&'a BytesLiteralValue> for Cow<'a, [u8]> {
     fn from(value: &'a BytesLiteralValue) -> Self {
-        match &value.inner {
-            BytesLiteralValueInner::Single(BytesLiteral {
-                value: bytes_value, ..
-            }) => Cow::from(bytes_value.as_ref()),
-            BytesLiteralValueInner::Concatenated(bytes_literal_vec) => Cow::Owned(
-                bytes_literal_vec
-                    .iter()
-                    .flat_map(|bytes_literal| bytes_literal.value.to_vec())
-                    .collect::<Vec<u8>>(),
-            ),
+        match value.as_slice() {
+            [part] => Cow::Borrowed(part.as_slice()),
+            parts => {
+                let mut joined = Vec::with_capacity(value.len());
+                for part in parts {
+                    joined.extend_from_slice(part.as_slice());
+                }
+                Cow::Owned(joined)
+            }
         }
     }
 }
@@ -2702,6 +2715,17 @@ pub enum Number {
     Complex { real: f64, imag: f64 },
 }
 
+impl Number {
+    /// Return `true` if `self` represents a number that compares equal to `0` at runtime.
+    pub fn is_equal_to_zero(&self) -> bool {
+        match self {
+            Number::Int(int) => *int == 0,
+            Number::Float(f) => *f == 0.0,
+            Number::Complex { real, imag } => *real == 0.0 && *imag == 0.0,
+        }
+    }
+}
+
 impl ExprName {
     pub fn id(&self) -> &Name {
         &self.id
@@ -2993,7 +3017,12 @@ pub struct Comprehension {
 /// See also [ExceptHandler](https://docs.python.org/3/library/ast.html#ast.ExceptHandler)
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct ExceptHandlerExceptHandler {
+pub struct ExceptHandler {
+    /// Whether this clause uses `except*`.
+    ///
+    /// Python requires all handlers in a `try` statement to agree. During error
+    /// recovery, each handler records what was written in its own header.
+    pub is_star: bool,
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
     pub type_: Option<Box<Expr>>,
@@ -3001,23 +3030,146 @@ pub struct ExceptHandlerExceptHandler {
     pub body: Suite,
 }
 
-/// See also [arg](https://docs.python.org/3/library/ast.html#ast.arg)
+/// The kind of a function or lambda parameter.
+///
+/// In `def f(a, /, b, *args, c, **kwargs): ...`, `a` is positional-only, `b` can be
+/// passed by position or keyword, and `c` is keyword-only. The two variadic parameters
+/// collect any remaining positional arguments (`*args`) and keyword arguments (`**kwargs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum ParameterKind {
+    PositionalOnly,
+    PositionalOrKeyword,
+    Vararg,
+    KeywordOnly,
+    Kwarg,
+}
+
+impl ParameterKind {
+    /// Returns whether the parameter is declared with `*` or `**`.
+    pub const fn is_variadic(self) -> bool {
+        matches!(self, Self::Vararg | Self::Kwarg)
+    }
+}
+
+/// A parameter in a function or lambda signature, including any leading stars and default value.
+///
+/// See also [`Parameters`] and [`ast.arg`](https://docs.python.org/3/library/ast.html#ast.arg).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Parameter {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
+    pub kind: ParameterKind,
     pub name: Identifier,
     pub annotation: Option<Box<Expr>>,
+    /// Variadic parameters can have a default only in invalid syntax.
+    pub default: Option<Box<Expr>>,
 }
 
 impl Parameter {
+    /// Returns the parameter name without any leading `*` or `**`.
     pub const fn name(&self) -> &Identifier {
         &self.name
     }
 
+    /// Returns the annotation expression, if present. In `x: int = 0`, this is `int`.
     pub fn annotation(&self) -> Option<&Expr> {
         self.annotation.as_deref()
+    }
+
+    /// Returns the parameter's default expression, if present.
+    ///
+    /// Python allows defaults on positional-only, positional-or-keyword, and
+    /// keyword-only parameters. A default on `*args` or `**kwargs` is a syntax
+    /// error, but the parser preserves the expression in the AST.
+    pub fn default(&self) -> Option<&Expr> {
+        self.default.as_deref()
+    }
+
+    /// Returns whether the parameter has an annotation expression.
+    pub const fn has_annotation(&self) -> bool {
+        self.annotation.is_some()
+    }
+
+    /// Returns whether the parameter has a [default expression](Self::default).
+    pub const fn has_default(&self) -> bool {
+        self.default.is_some()
+    }
+
+    /// Returns whether the parameter precedes `/` and can only be passed by position.
+    pub const fn is_positional_only(&self) -> bool {
+        matches!(self.kind, ParameterKind::PositionalOnly)
+    }
+
+    /// Returns whether the parameter can be passed either by position or by keyword.
+    pub const fn is_positional_or_keyword(&self) -> bool {
+        matches!(self.kind, ParameterKind::PositionalOrKeyword)
+    }
+
+    /// Returns whether this is the `*args` parameter that collects extra positional arguments.
+    pub const fn is_vararg(&self) -> bool {
+        matches!(self.kind, ParameterKind::Vararg)
+    }
+
+    /// Returns whether this parameter must be passed by keyword, like `x` in `def f(*, x): ...`.
+    pub const fn is_keyword_only(&self) -> bool {
+        matches!(self.kind, ParameterKind::KeywordOnly)
+    }
+
+    /// Returns whether this is the `**kwargs` parameter that collects extra keyword arguments.
+    pub const fn is_kwarg(&self) -> bool {
+        matches!(self.kind, ParameterKind::Kwarg)
+    }
+
+    /// Returns whether this is a variadic parameter, like both `*args` and `**kwargs` below.
+    ///
+    /// ```python
+    /// def foo(*args, **kwargs): pass
+    /// ```
+    pub const fn is_variadic(&self) -> bool {
+        self.kind.is_variadic()
+    }
+
+    /// Returns whether the parameter accepts a positional argument, excluding `*args`.
+    pub const fn is_positional(&self) -> bool {
+        self.is_positional_only() || self.is_positional_or_keyword()
+    }
+
+    /// Returns whether the parameter accepts a keyword argument, excluding `**kwargs`.
+    pub const fn is_keyword(&self) -> bool {
+        self.is_positional_or_keyword() || self.is_keyword_only()
+    }
+
+    /// Returns the range through the name or annotation, excluding the default value and its `=`.
+    pub fn range_without_default(&self, tokens: &Tokens) -> TextRange {
+        let mut end = self
+            .annotation()
+            .map_or_else(|| self.name.end(), Ranged::end);
+        if end == self.range.end() {
+            return self.range;
+        }
+
+        // The annotation range omits surrounding parentheses, so include the closing
+        // `)` in `x: (int)`. For incomplete parameters, keep the `:` in `x:` but
+        // exclude the `=` in `x=`.
+        for token in tokens.after(end) {
+            if token.start() >= self.range.end() || token.kind() == TokenKind::Equal {
+                break;
+            }
+            if !token.kind().is_trivia() {
+                end = token.end();
+            }
+        }
+        TextRange::new(self.range.start(), end)
+    }
+
+    /// Return `true` if the parameter name uses the pre-PEP-570 convention
+    /// (specified in PEP 484) to indicate to a type checker that it should be treated
+    /// as positional-only.
+    pub fn uses_pep_484_positional_only_convention(&self) -> bool {
+        let name = self.name();
+        name.starts_with("__") && !name.ends_with("__")
     }
 }
 
@@ -3062,7 +3214,56 @@ pub struct MatchCase {
     pub body: Suite,
 }
 
+/// A key and its pattern, or the `**name` capture in a mapping pattern.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum MappingPatternItem {
+    KeyPatternPair { key: Expr, pattern: Pattern },
+    Rest(Identifier),
+}
+
+impl crate::PatternMatchMapping {
+    /// Iterates over key-pattern pairs in source order, skipping `**name` captures.
+    pub fn key_pattern_pairs(&self) -> impl DoubleEndedIterator<Item = (&Expr, &Pattern)> {
+        self.items.iter().filter_map(|item| match item {
+            MappingPatternItem::KeyPatternPair { key, pattern } => Some((key, pattern)),
+            MappingPatternItem::Rest(_) => None,
+        })
+    }
+
+    /// Returns the `**name` capture if it is the final item.
+    ///
+    /// This takes constant time. Use [`Self::find_rest`] to include misplaced captures.
+    pub fn rest(&self) -> Option<&Identifier> {
+        match self.items.last()? {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::KeyPatternPair { .. } => None,
+        }
+    }
+
+    /// Searches backward for the last `**name` capture, even if other items follow it.
+    ///
+    /// This can scan every item. For valid syntax, [`Self::rest`] gives the same result.
+    pub fn find_rest(&self) -> Option<&Identifier> {
+        self.items.iter().rev().find_map(|item| match item {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::KeyPatternPair { .. } => None,
+        })
+    }
+}
+
 impl Pattern {
+    /// Returns the name bound by this pattern itself, excluding nested patterns.
+    /// For a recovered mapping pattern, only the last `**name` binds.
+    pub fn capture_name(&self) -> Option<&Identifier> {
+        match self {
+            Self::MatchAs(pattern) => pattern.name.as_ref(),
+            Self::MatchStar(pattern) => pattern.name.as_ref(),
+            Self::MatchMapping(pattern) => pattern.find_rest(),
+            _ => None,
+        }
+    }
+
     /// Checks if the [`Pattern`] is an [irrefutable pattern].
     ///
     /// [irrefutable pattern]: https://peps.python.org/pep-0634/#irrefutable-case-blocks
@@ -3146,8 +3347,18 @@ pub enum IrrefutablePatternKind {
 pub struct PatternArguments {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub patterns: ThinVec<Pattern>,
-    pub keywords: Vec<PatternKeyword>,
+    /// Positional and keyword patterns in source order, including in recovered syntax.
+    pub items: Box<[PatternOrKeyword]>,
+}
+
+impl PatternArguments {
+    /// Iterates over positional patterns, including any that follow a keyword during error recovery.
+    pub fn iter_positionals(&self) -> impl DoubleEndedIterator<Item = &Pattern> {
+        self.items.iter().filter_map(|item| match item {
+            PatternOrKeyword::Pattern(pattern) => Some(pattern),
+            PatternOrKeyword::Keyword(_) => None,
+        })
+    }
 }
 
 /// An AST node to represent the keyword arguments to a [`crate::PatternMatchClass`], i.e., the
@@ -3163,72 +3374,88 @@ pub struct PatternKeyword {
     pub pattern: Pattern,
 }
 
-impl PatternArguments {
-    /// Returns an iterator over the patterns and keywords in source order.
-    pub fn iter_source_order(&self) -> PatternArgumentsSourceOrder<'_> {
-        PatternArgumentsSourceOrder {
-            patterns: &self.patterns,
-            keywords: &self.keywords,
-            next_pattern: 0,
-            next_keyword: 0,
+/// A positional pattern or a named attribute pattern in a class pattern.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum PatternOrKeyword {
+    Pattern(Pattern),
+    Keyword(PatternKeyword),
+}
+
+impl PatternOrKeyword {
+    /// Returns the nested pattern, regardless of whether it was passed by keyword.
+    pub const fn pattern(&self) -> &Pattern {
+        match self {
+            Self::Pattern(pattern) => pattern,
+            Self::Keyword(keyword) => &keyword.pattern,
         }
     }
 }
 
-/// The iterator returned by [`PatternArguments::iter_source_order`].
-#[derive(Clone)]
-pub struct PatternArgumentsSourceOrder<'a> {
-    patterns: &'a [Pattern],
-    keywords: &'a [PatternKeyword],
-    next_pattern: usize,
-    next_keyword: usize,
+/// A type parameter in a function, class, or type alias declaration.
+///
+/// Every type parameter has a name. In valid Python, only a `TypeVar` can have
+/// a bound or constraints. Since Python 3.13, all three kinds can have a default.
+///
+/// | Declaration              | `kind`         | `name` | `bound`  | `default`          |
+/// |--------------------------|----------------|--------|----------|--------------------|
+/// | `T: object = int`        | `TypeVar`      | `T`    | `object` | `int`              |
+/// | `*Ts = *tuple[int, str]` | `TypeVarTuple` | `Ts`   | `None`   | `*tuple[int, str]` |
+/// | `**P = [int, str]`       | `ParamSpec`    | `P`    | `None`   | `[int, str]`       |
+///
+/// See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub struct TypeParam {
+    pub range: TextRange,
+    pub node_index: AtomicNodeIndex,
+    pub kind: TypeParamKind,
+    pub name: Identifier,
+    /// The bound or constraints after `:`. During error recovery, the parser can
+    /// also preserve an invalid bound, e.g. `int` in `*Ts: int` or `**P: int`.
+    pub bound: Option<Box<Expr>>,
+    pub default: Option<Box<Expr>>,
 }
-
-/// An entry in the argument list of a class pattern.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum PatternOrKeyword<'a> {
-    Pattern(&'a Pattern),
-    Keyword(&'a PatternKeyword),
-}
-
-impl<'a> Iterator for PatternArgumentsSourceOrder<'a> {
-    type Item = PatternOrKeyword<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let pattern = self.patterns.get(self.next_pattern);
-        let keyword = self.keywords.get(self.next_keyword);
-
-        if let Some(pattern) = pattern
-            && keyword.is_none_or(|keyword| pattern.start() <= keyword.start())
-        {
-            self.next_pattern += 1;
-            Some(PatternOrKeyword::Pattern(pattern))
-        } else if let Some(keyword) = keyword {
-            self.next_keyword += 1;
-            Some(PatternOrKeyword::Keyword(keyword))
-        } else {
-            None
-        }
-    }
-}
-
-impl FusedIterator for PatternArgumentsSourceOrder<'_> {}
 
 impl TypeParam {
     pub const fn name(&self) -> &Identifier {
-        match self {
-            Self::TypeVar(x) => &x.name,
-            Self::ParamSpec(x) => &x.name,
-            Self::TypeVarTuple(x) => &x.name,
-        }
+        &self.name
     }
 
+    /// Returns the bound or constraints after `:`, if present.
+    ///
+    /// In valid Python, only a `TypeVar` can have a bound (`T: int`) or constraints
+    /// (`T: (int, str)`). During error recovery, the parser also preserves invalid
+    /// bounds on `*Ts` and `**P`.
+    pub fn bound(&self) -> Option<&Expr> {
+        self.bound.as_deref()
+    }
+
+    /// Returns the default after `=`, if present.
+    ///
+    /// Since Python 3.13, all three kinds can have a default, as in `T = int`,
+    /// `*Ts = *tuple[int, str]`, or `**P = [int, str]`.
     pub fn default(&self) -> Option<&Expr> {
-        match self {
-            Self::TypeVar(x) => x.default.as_deref(),
-            Self::ParamSpec(x) => x.default.as_deref(),
-            Self::TypeVarTuple(x) => x.default.as_deref(),
-        }
+        self.default.as_deref()
+    }
+}
+
+/// The kind of a type parameter in a declaration such as `class C[T, *Ts, **P]: ...`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum TypeParamKind {
+    /// A [type variable](https://docs.python.org/3/library/ast.html#ast.TypeVar) (`T`).
+    TypeVar,
+    /// A [type variable tuple](https://docs.python.org/3/library/ast.html#ast.TypeVarTuple) (`*Ts`).
+    TypeVarTuple,
+    /// A [parameter specification](https://docs.python.org/3/library/ast.html#ast.ParamSpec) (`**P`).
+    ParamSpec,
+}
+
+impl TypeParamKind {
+    /// Returns whether the type parameter is declared with `*` or `**`.
+    pub const fn is_variadic(self) -> bool {
+        matches!(self, Self::TypeVarTuple | Self::ParamSpec)
     }
 }
 
@@ -3241,412 +3468,304 @@ pub struct Decorator {
     pub expression: Expr,
 }
 
-/// Enumeration of the two kinds of parameter
-#[derive(Debug, PartialEq, Clone, Copy)]
-pub enum AnyParameterRef<'a> {
-    /// Variadic parameters cannot have default values,
-    /// e.g. both `*args` and `**kwargs` in the following function:
-    ///
-    /// ```python
-    /// def foo(*args, **kwargs): pass
-    /// ```
-    Variadic(&'a Parameter),
-
-    /// Non-variadic parameters can have default values,
-    /// though they won't necessarily always have them:
-    ///
-    /// ```python
-    /// def bar(a=1, /, b=2, *, c=3): pass
-    /// ```
-    NonVariadic(&'a ParameterWithDefault),
-}
-
-impl<'a> AnyParameterRef<'a> {
-    pub const fn as_parameter(self) -> &'a Parameter {
-        match self {
-            Self::NonVariadic(param) => &param.parameter,
-            Self::Variadic(param) => param,
-        }
-    }
-
-    pub const fn name(self) -> &'a Identifier {
-        &self.as_parameter().name
-    }
-
-    pub const fn is_variadic(self) -> bool {
-        matches!(self, Self::Variadic(_))
-    }
-
-    pub fn annotation(self) -> Option<&'a Expr> {
-        self.as_parameter().annotation.as_deref()
-    }
-
-    pub fn default(self) -> Option<&'a Expr> {
-        match self {
-            Self::NonVariadic(param) => param.default.as_deref(),
-            Self::Variadic(_) => None,
-        }
-    }
-}
-
-impl Ranged for AnyParameterRef<'_> {
-    fn range(&self) -> TextRange {
-        match self {
-            Self::NonVariadic(param) => param.range,
-            Self::Variadic(param) => param.range,
-        }
-    }
-}
-
-/// An alternative type of AST `arguments`. This is ruff_python_parser-friendly and human-friendly definition of function arguments.
-/// This form also has advantage to implement pre-order traverse.
+/// Parameters of a function or lambda in source order. Each parameter's kind
+/// records which side of a `/` or `*` separator it belongs to.
 ///
-/// `defaults` and `kw_defaults` fields are removed and the default values are placed under each [`ParameterWithDefault`] typed argument.
-/// `vararg` and `kwarg` are still typed as `arg` because they never can have a default value.
-///
-/// The original Python-style AST type orders `kwonlyargs` fields by default existence; [Parameters] has location-ordered `kwonlyargs` fields.
-///
-/// NOTE: This type differs from the original Python AST. See: [arguments](https://docs.python.org/3/library/ast.html#ast.arguments).
-
+/// See also [`Parameter`] and [`ast.arguments`](https://docs.python.org/3/library/ast.html#ast.arguments).
 #[derive(Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Parameters {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub posonlyargs: ThinVec<ParameterWithDefault>,
-    pub args: ThinVec<ParameterWithDefault>,
-    pub vararg: Option<Box<Parameter>>,
-    pub kwonlyargs: ThinVec<ParameterWithDefault>,
-    pub kwarg: Option<Box<Parameter>>,
+    pub items: Vec<Parameter>,
 }
 
 impl Parameters {
-    /// Returns an iterator over all non-variadic parameters included in this [`Parameters`] node.
+    /// Iterates all parameters in source order, including repeated `*args` and `**kwargs`.
     ///
-    /// The variadic parameters (`.vararg` and `.kwarg`) can never have default values;
-    /// non-variadic parameters sometimes will.
-    pub fn iter_non_variadic_params(&self) -> impl Iterator<Item = &ParameterWithDefault> {
-        self.posonlyargs
+    /// For valid signatures, source order matches binding order.
+    ///
+    /// In `def f(**kwargs, x): ...`, the parser reports that `x` cannot follow
+    /// `**kwargs` but keeps both parameters. This iterator yields `kwargs` then `x`,
+    /// while [`Self::iter_in_binding_order`] yields `x` then `kwargs`.
+    pub fn iter(&self) -> Iter<'_, Parameter> {
+        self.items.iter()
+    }
+
+    /// Iterates all default expressions in source order, including invalid defaults on variadics.
+    pub fn iter_defaults(&self) -> impl DoubleEndedIterator<Item = &Expr> + Clone {
+        self.iter().filter_map(Parameter::default)
+    }
+
+    /// Iterates all parameter annotations in source order.
+    pub fn iter_annotations(&self) -> impl DoubleEndedIterator<Item = &Expr> + Clone {
+        self.iter().filter_map(Parameter::annotation)
+    }
+
+    /// Returns whether any written parameter has a default expression.
+    pub fn any_defaults(&self) -> bool {
+        self.iter().any(Parameter::has_default)
+    }
+
+    /// Returns whether any parameters are positional-only because they precede a `/`.
+    ///
+    /// For valid signatures, this checks only the first parameter. In the invalid
+    /// signature `def f(**kwargs, x, /): ...`, the parser still marks `x` as
+    /// positional-only. This method skips leading `**kwargs` parameters, so it can
+    /// scan the whole list if every parameter starts with `**`.
+    pub fn any_positional_only(&self) -> bool {
+        // The parser marks all positional parameters before the first `/` as positional-only.
+        self.first_positional()
+            .is_some_and(Parameter::is_positional_only)
+    }
+
+    /// Iterates parameters that accept either positional or keyword arguments.
+    pub fn iter_positional_or_keyword(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.is_positional_or_keyword())
+    }
+
+    /// Iterates parameters that accept only keyword arguments.
+    pub fn iter_keyword_only(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.is_keyword_only())
+    }
+
+    /// Returns the first `*args` parameter.
+    ///
+    /// In `def f(*a, *b): ...`, the parser reports an error and keeps both
+    /// parameters. This method returns `*a`.
+    pub fn first_vararg(&self) -> Option<&Parameter> {
+        self.iter().find(|p| p.is_vararg())
+    }
+
+    /// Searches backward for the last `**kwargs` parameter, even if other parameters follow it.
+    ///
+    /// In `def f(**a, **b, x): ...`, the parser reports errors but keeps all
+    /// three parameters. This method returns `**b`.
+    pub fn last_kwarg(&self) -> Option<&Parameter> {
+        self.iter().rfind(|p| p.is_kwarg())
+    }
+
+    /// Returns the first `*args` and last `**kwargs` in a single pass.
+    ///
+    /// Use [`Self::split_variadic`] to also visit the non-variadic parameters.
+    pub fn variadics(&self) -> (Option<&Parameter>, Option<&Parameter>) {
+        self.split_variadic().into_variadics()
+    }
+
+    /// Returns the first positional-only or positional-or-keyword parameter, excluding `*args`.
+    pub fn first_positional(&self) -> Option<&Parameter> {
+        // Skip misplaced `**kwargs` parameters, as in `def f(**kwargs, x): ...`.
+        // After a bare `*` or `*args`, all remaining non-variadic parameters are keyword-only.
+        self.iter()
+            .find(|p| !p.is_kwarg())
+            .filter(|p| p.is_positional())
+    }
+
+    /// Iterates parameters that can receive positional arguments, excluding `*args`.
+    pub fn iter_positionals(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.is_positional())
+    }
+
+    /// Splits off up to `limit` leading positional parameters.
+    ///
+    /// Stops at the first variadic or keyword-only parameter. For example, splitting
+    /// `def f(a, /, b, *args, c): ...` with a limit of three returns `a, b` and `*args, c`.
+    pub fn split_first_positionals(&self, limit: usize) -> (&[Parameter], &[Parameter]) {
+        let count = self
             .iter()
-            .chain(&self.args)
-            .chain(&self.kwonlyargs)
+            .take(limit)
+            .take_while(|p| p.is_positional())
+            .count();
+        self.items.split_at(count)
     }
 
-    /// Returns the [`ParameterWithDefault`] with the given name, or `None` if no such [`ParameterWithDefault`] exists.
-    pub fn find(&self, name: &str) -> Option<&ParameterWithDefault> {
-        self.iter_non_variadic_params()
-            .find(|arg| arg.parameter.name.as_str() == name)
+    /// Iterates parameters that can receive keyword arguments, excluding `**kwargs`.
+    pub fn iter_keywords(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.is_keyword())
     }
 
-    /// Returns the index of the parameter with the given name
-    pub fn index(&self, name: &str) -> Option<usize> {
-        self.iter_non_variadic_params()
-            .position(|arg| arg.parameter.name.as_str() == name)
-    }
-
-    /// Returns an iterator over all parameters included in this [`Parameters`] node.
-    pub fn iter(&self) -> ParametersIterator<'_> {
-        ParametersIterator::new(self)
-    }
-
-    /// Returns the total number of parameters included in this [`Parameters`] node.
-    pub fn len(&self) -> usize {
-        let Parameters {
-            range: _,
-            node_index: _,
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = self;
-        // Safety: a Python function can have an arbitrary number of parameters,
-        // so theoretically this could be a number that wouldn't fit into a usize,
-        // which would lead to a panic. A Python function with that many parameters
-        // is extremely unlikely outside of generated code, however, and it's even
-        // more unlikely that we'd find a function with that many parameters in a
-        // source-code file <=4GB large (Ruff's maximum).
-        posonlyargs
-            .len()
-            .checked_add(args.len())
-            .and_then(|length| length.checked_add(usize::from(vararg.is_some())))
-            .and_then(|length| length.checked_add(kwonlyargs.len()))
-            .and_then(|length| length.checked_add(usize::from(kwarg.is_some())))
-            .expect("Failed to fit the number of parameters into a usize")
-    }
-
-    /// Returns `true` if a parameter with the given name is included in this [`Parameters`].
-    pub fn includes(&self, name: &str) -> bool {
-        self.iter().any(|param| param.name() == name)
-    }
-
-    /// Returns `true` if the [`Parameters`] is empty.
-    pub fn is_empty(&self) -> bool {
-        self.posonlyargs.is_empty()
-            && self.args.is_empty()
-            && self.kwonlyargs.is_empty()
-            && self.vararg.is_none()
-            && self.kwarg.is_none()
-    }
-
-    /// Returns an iterator over all parameters in source order.
+    /// Iterates all parameters except `*args` and `**kwargs`.
     ///
-    /// This differs from [`Parameters::iter`] which returns parameters
-    /// in type-based order (positional-only, regular, variadic, keyword-only,
-    /// keyword). For well-formed Python the two orderings are identical, but
-    /// error recovery can produce ASTs where variadic parameters appear before
-    /// non-variadic ones (e.g. `def foo(**kwargs, a):`).
-    pub fn iter_source_order(&self) -> ParametersSourceOrderIterator<'_> {
-        let mut variadics = [self.vararg.as_deref(), self.kwarg.as_deref()];
-        variadics.sort_by_key(|param| param.map_or(TextSize::new(u32::MAX), Ranged::start));
+    /// In this example, the iterator yields `a`, `b`, and `c` in that order.
+    ///
+    /// ```python
+    /// def bar(a, /, b=2, *args, c, **kwargs): pass
+    /// ```
+    pub fn iter_non_variadic(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
+        self.iter().filter(|p| !p.is_variadic())
+    }
 
-        ParametersSourceOrderIterator {
-            next_non_variadic_peeked: None,
-            posonlyargs: self.posonlyargs.iter(),
-            args: self.args.iter(),
-            kwonlyargs: self.kwonlyargs.iter(),
-            variadics,
-            next_variadic: 0,
+    /// Returns the first non-variadic parameter, which may be keyword-only.
+    pub fn first_non_variadic(&self) -> Option<&Parameter> {
+        self.iter_non_variadic().next()
+    }
+
+    /// Iterates non-variadic parameters in source order, saving the variadics for later.
+    ///
+    /// For `def f(x, *args, y, **kwargs): ...`, the iterator yields `x` and `y`.
+    /// Call [`SplitVariadic::into_variadics`] to retrieve `args` and `kwargs`.
+    pub fn split_variadic(&self) -> SplitVariadic<'_> {
+        SplitVariadic {
+            remaining: self.iter(),
+            vararg: None,
+            kwarg: None,
         }
+    }
+
+    /// Returns the parameter that contains the given source range, if any.
+    pub fn parameter_containing(&self, range: TextRange) -> Option<&Parameter> {
+        // Parameters are in source order and never overlap. A range between
+        // parameters can still end before the next parameter, so check its start too.
+        let index = if self.len() <= 8 {
+            self.iter().position(|item| item.end() >= range.end())?
+        } else {
+            self.items.partition_point(|item| item.end() < range.end())
+        };
+        let item = self.items.get(index)?;
+        item.range().contains_range(range).then_some(item)
+    }
+
+    /// Returns the first parameter with this name in source order, including `*args` and `**kwargs`.
+    ///
+    /// Use the name without the stars. For example, `find("args")` finds `*args`.
+    pub fn find(&self, name: &str) -> Option<&Parameter> {
+        self.iter().find(|parameter| parameter.name() == name)
+    }
+
+    /// Returns the first parameter with this name, excluding `*args` and `**kwargs`.
+    ///
+    /// This includes positional-only parameters. In `def f(x, /, *args): ...`,
+    /// `find_non_variadic("x")` finds `x` and `find_non_variadic("args")` returns `None`.
+    pub fn find_non_variadic(&self, name: &str) -> Option<&Parameter> {
+        self.iter_non_variadic()
+            .find(|parameter| parameter.name() == name)
+    }
+
+    /// Returns the first parameter in [binding order](Self::iter_in_binding_order).
+    ///
+    /// In `def f(**kwargs, x): ...`, this returns `x` even though `**kwargs` appears first.
+    pub fn first_in_binding_order(&self) -> Option<&Parameter> {
+        let first = self.items.first()?;
+        if first.is_positional() || first.is_vararg() {
+            Some(first)
+        } else {
+            self.iter_in_binding_order().next()
+        }
+    }
+
+    /// Iterates parameters in argument-binding order.
+    ///
+    /// This yields positional-only parameters, regular parameters, `*args`,
+    /// keyword-only parameters, and `**kwargs`, in that order.
+    ///
+    /// If the signature repeats variadic parameters, this iterator yields only
+    /// the first `*args` and the last `**kwargs`. For `def f(*a, *b, **c, **d): ...`,
+    /// it yields `a` and `d`. Use [`Self::iter`] to visit all four parameters.
+    pub fn iter_in_binding_order(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &Parameter> + ExactSizeIterator + FusedIterator {
+        self.iter_in_binding_order_with_indices()
+            .map(|(_, parameter)| parameter)
+    }
+
+    /// Iterates parameters in [binding order](Self::iter_in_binding_order) with their
+    /// zero-based indices in source order.
+    ///
+    /// For `def f(**kwargs, x): ...`, this yields `(1, x)` and then `(0, kwargs)`.
+    pub fn iter_in_binding_order_with_indices(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (usize, &Parameter)> + ExactSizeIterator + FusedIterator
+    {
+        // Valid signatures are already in binding order and need no allocation.
+        if self.iter().is_sorted_by(|left, right| match left.kind {
+            ParameterKind::PositionalOnly => true,
+            ParameterKind::PositionalOrKeyword => !right.is_positional_only(),
+            ParameterKind::Vararg | ParameterKind::KeywordOnly => {
+                right.is_keyword_only() || right.is_kwarg()
+            }
+            ParameterKind::Kwarg => false,
+        }) {
+            return itertools::Either::Left(self.iter().enumerate());
+        }
+
+        // Returning a chain of all five groups would make `Either` carry space for
+        // the entire chain even when we only iterate the original slice.
+        let mut recovered = Vec::with_capacity(self.len());
+        recovered.extend(
+            self.iter()
+                .enumerate()
+                .filter(|(_, p)| p.is_positional_only()),
+        );
+        recovered.extend(
+            self.iter()
+                .enumerate()
+                .filter(|(_, p)| p.is_positional_or_keyword()),
+        );
+        recovered.extend(self.iter().enumerate().find(|(_, p)| p.is_vararg()));
+        recovered.extend(self.iter().enumerate().filter(|(_, p)| p.is_keyword_only()));
+        recovered.extend(self.iter().enumerate().rfind(|(_, p)| p.is_kwarg()));
+        itertools::Either::Right(recovered.into_iter())
+    }
+
+    /// Returns the number of written parameters, including repeated variadic parameters.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Returns whether the function or lambda has no parameters.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 }
-
-pub struct ParametersIterator<'a> {
-    posonlyargs: Iter<'a, ParameterWithDefault>,
-    args: Iter<'a, ParameterWithDefault>,
-    vararg: Option<&'a Parameter>,
-    kwonlyargs: Iter<'a, ParameterWithDefault>,
-    kwarg: Option<&'a Parameter>,
-}
-
-impl<'a> ParametersIterator<'a> {
-    fn new(parameters: &'a Parameters) -> Self {
-        let Parameters {
-            range: _,
-            node_index: _,
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = parameters;
-        Self {
-            posonlyargs: posonlyargs.iter(),
-            args: args.iter(),
-            vararg: vararg.as_deref(),
-            kwonlyargs: kwonlyargs.iter(),
-            kwarg: kwarg.as_deref(),
-        }
-    }
-}
-
-impl<'a> Iterator for ParametersIterator<'a> {
-    type Item = AnyParameterRef<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let ParametersIterator {
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = self;
-
-        if let Some(param) = posonlyargs.next() {
-            return Some(AnyParameterRef::NonVariadic(param));
-        }
-        if let Some(param) = args.next() {
-            return Some(AnyParameterRef::NonVariadic(param));
-        }
-        if let Some(param) = vararg.take() {
-            return Some(AnyParameterRef::Variadic(param));
-        }
-        if let Some(param) = kwonlyargs.next() {
-            return Some(AnyParameterRef::NonVariadic(param));
-        }
-        kwarg.take().map(AnyParameterRef::Variadic)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let ParametersIterator {
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = self;
-
-        let posonlyargs_len = posonlyargs.len();
-        let args_len = args.len();
-        let vararg_len = usize::from(vararg.is_some());
-        let kwonlyargs_len = kwonlyargs.len();
-        let kwarg_len = usize::from(kwarg.is_some());
-
-        let lower = posonlyargs_len
-            .saturating_add(args_len)
-            .saturating_add(vararg_len)
-            .saturating_add(kwonlyargs_len)
-            .saturating_add(kwarg_len);
-
-        let upper = posonlyargs_len
-            .checked_add(args_len)
-            .and_then(|length| length.checked_add(vararg_len))
-            .and_then(|length| length.checked_add(kwonlyargs_len))
-            .and_then(|length| length.checked_add(kwarg_len));
-
-        (lower, upper)
-    }
-
-    fn last(mut self) -> Option<Self::Item> {
-        self.next_back()
-    }
-}
-
-impl DoubleEndedIterator for ParametersIterator<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let ParametersIterator {
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = self;
-
-        if let Some(param) = kwarg.take() {
-            return Some(AnyParameterRef::Variadic(param));
-        }
-        if let Some(param) = kwonlyargs.next_back() {
-            return Some(AnyParameterRef::NonVariadic(param));
-        }
-        if let Some(param) = vararg.take() {
-            return Some(AnyParameterRef::Variadic(param));
-        }
-        if let Some(param) = args.next_back() {
-            return Some(AnyParameterRef::NonVariadic(param));
-        }
-        posonlyargs.next_back().map(AnyParameterRef::NonVariadic)
-    }
-}
-
-impl FusedIterator for ParametersIterator<'_> {}
-
-/// We rely on the same invariants outlined in the comment above `Parameters::len()`
-/// in order to implement `ExactSizeIterator` here
-impl ExactSizeIterator for ParametersIterator<'_> {}
 
 impl<'a> IntoIterator for &'a Parameters {
-    type IntoIter = ParametersIterator<'a>;
-    type Item = AnyParameterRef<'a>;
+    type Item = &'a Parameter;
+    type IntoIter = Iter<'a, Parameter>;
+
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
 }
 
-impl<'a> IntoIterator for &'a Box<Parameters> {
-    type IntoIter = ParametersIterator<'a>;
-    type Item = AnyParameterRef<'a>;
-    fn into_iter(self) -> Self::IntoIter {
-        (&**self).into_iter()
+/// The iterator returned by [`Parameters::split_variadic`].
+#[derive(Clone)]
+pub struct SplitVariadic<'a> {
+    remaining: Iter<'a, Parameter>,
+    vararg: Option<&'a Parameter>,
+    kwarg: Option<&'a Parameter>,
+}
+
+impl<'a> SplitVariadic<'a> {
+    /// Returns the first `*args` and last `**kwargs`, even if iteration stopped early.
+    pub fn into_variadics(mut self) -> (Option<&'a Parameter>, Option<&'a Parameter>) {
+        // Finish scanning for variadic parameters if iteration stopped early.
+        self.by_ref().for_each(drop);
+        (self.vararg, self.kwarg)
     }
 }
 
-/// The iterator returned by [`Parameters::iter_source_order`].
-pub struct ParametersSourceOrderIterator<'a> {
-    next_non_variadic_peeked: Option<&'a ParameterWithDefault>,
-    posonlyargs: Iter<'a, ParameterWithDefault>,
-    args: Iter<'a, ParameterWithDefault>,
-    kwonlyargs: Iter<'a, ParameterWithDefault>,
-    variadics: [Option<&'a Parameter>; 2],
-    next_variadic: usize,
-}
-
-impl<'a> ParametersSourceOrderIterator<'a> {
-    /// Returns the next variadic parameter that appears before `before`, if any.
-    fn next_variadic_before(&mut self, before: TextSize) -> Option<&'a Parameter> {
-        let param = self.variadics.get(self.next_variadic).copied().flatten()?;
-        if param.start() < before {
-            self.next_variadic += 1;
-            Some(param)
-        } else {
-            None
-        }
-    }
-
-    fn next_non_variadic(&mut self) -> Option<&'a ParameterWithDefault> {
-        self.next_non_variadic_peeked
-            .take()
-            .or_else(|| self.posonlyargs.next())
-            .or_else(|| self.args.next())
-            .or_else(|| self.kwonlyargs.next())
-    }
-
-    fn peek_next_non_variadic(&mut self) -> Option<&'a ParameterWithDefault> {
-        let next = self.next_non_variadic()?;
-        self.next_non_variadic_peeked = Some(next);
-        Some(next)
-    }
-}
-
-impl<'a> Iterator for ParametersSourceOrderIterator<'a> {
-    type Item = AnyParameterRef<'a>;
+impl<'a> Iterator for SplitVariadic<'a> {
+    type Item = &'a Parameter;
 
     fn next(&mut self) -> Option<Self::Item> {
-        // If there's a variadic parameter that comes before the next
-        // non-variadic parameter, emit it first.
-        let next_non_variadic_start = self
-            .peek_next_non_variadic()
-            .map_or(TextSize::new(u32::MAX), Ranged::start);
-
-        if let Some(variadic) = self.next_variadic_before(next_non_variadic_start) {
-            return Some(AnyParameterRef::Variadic(variadic));
+        for parameter in self.remaining.by_ref() {
+            match parameter.kind {
+                ParameterKind::Vararg => {
+                    self.vararg.get_or_insert(parameter);
+                }
+                ParameterKind::Kwarg => self.kwarg = Some(parameter),
+                ParameterKind::PositionalOnly
+                | ParameterKind::PositionalOrKeyword
+                | ParameterKind::KeywordOnly => return Some(parameter),
+            }
         }
-
-        if let Some(non_variadic) = self.next_non_variadic() {
-            return Some(AnyParameterRef::NonVariadic(non_variadic));
-        }
-
-        // Drain remaining variadics.
-        self.next_variadic_before(TextSize::new(u32::MAX))
-            .map(AnyParameterRef::Variadic)
+        None
     }
 }
 
-impl FusedIterator for ParametersSourceOrderIterator<'_> {}
-
-/// An alternative type of AST `arg`. This is used for each function argument that might have a default value.
-/// Used by `Arguments` original type.
-///
-/// NOTE: This type is different from original Python AST.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct ParameterWithDefault {
-    pub range: TextRange,
-    pub node_index: AtomicNodeIndex,
-    pub parameter: Parameter,
-    pub default: Option<Box<Expr>>,
-}
-
-impl ParameterWithDefault {
-    pub fn default(&self) -> Option<&Expr> {
-        self.default.as_deref()
-    }
-
-    pub const fn name(&self) -> &Identifier {
-        self.parameter.name()
-    }
-
-    pub fn annotation(&self) -> Option<&Expr> {
-        self.parameter.annotation()
-    }
-
-    /// Return `true` if the parameter name uses the pre-PEP-570 convention
-    /// (specified in PEP 484) to indicate to a type checker that it should be treated
-    /// as positional-only.
-    pub fn uses_pep_484_positional_only_convention(&self) -> bool {
-        let name = self.name();
-        name.starts_with("__") && !name.ends_with("__")
-    }
-}
+impl FusedIterator for SplitVariadic<'_> {}
 
 /// An AST node used to represent the arguments passed to a function call or class definition.
 ///
@@ -3780,7 +3899,7 @@ impl Arguments {
             .or_else(|| self.find_positional(position).map(ArgOrKeyword::from))
     }
 
-    /// Iterates over the positional and keyword arguments in the order of declaration.
+    /// Iterates over the positional and keyword arguments in source order.
     ///
     /// Positional arguments are generally before keyword arguments, but star arguments are an
     /// exception:
@@ -3790,10 +3909,10 @@ impl Arguments {
     ///
     /// f(*args, a=2, *args2, **kwargs)
     /// ```
-    /// where `*args` and `args2` are `args` while `a=1` and `kwargs` are `keywords`.
+    /// Here `*args` and `*args2` are positional arguments, while `a=2` and `**kwargs` are keywords.
     ///
-    /// If you would just chain `args` and `keywords` the call would get reordered which we don't
-    /// want. This function instead "merge sorts" them into the correct order.
+    /// The iterator merges the two lists by source offset. It can start at either end
+    /// and always knows the number of arguments left.
     ///
     /// Note that the order of evaluation is always first `args`, then `keywords`:
     /// ```python
@@ -3818,8 +3937,6 @@ impl Arguments {
         ArgumentsSourceOrder {
             args: &self.args,
             keywords: &self.keywords,
-            next_arg: 0,
-            next_keyword: 0,
         }
     }
 
@@ -3841,31 +3958,49 @@ impl Arguments {
 pub struct ArgumentsSourceOrder<'a> {
     args: &'a [Expr],
     keywords: &'a [Keyword],
-    next_arg: usize,
-    next_keyword: usize,
 }
 
 impl<'a> Iterator for ArgumentsSourceOrder<'a> {
     type Item = ArgOrKeyword<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let arg = self.args.get(self.next_arg);
-        let keyword = self.keywords.get(self.next_keyword);
-
-        if let Some(arg) = arg
-            && keyword.is_none_or(|keyword| arg.start() <= keyword.start())
+        if let Some((arg, rest)) = self.args.split_first()
+            && self
+                .keywords
+                .first()
+                .is_none_or(|keyword| arg.start() <= keyword.start())
         {
-            self.next_arg += 1;
+            self.args = rest;
             Some(ArgOrKeyword::Arg(arg))
-        } else if let Some(keyword) = keyword {
-            self.next_keyword += 1;
-            Some(ArgOrKeyword::Keyword(keyword))
         } else {
-            None
+            self.keywords.split_off_first().map(ArgOrKeyword::Keyword)
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.args.len() + self.keywords.len();
+        (len, Some(len))
+    }
+}
+
+impl DoubleEndedIterator for ArgumentsSourceOrder<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        // On equal offsets, next() yields the positional argument first.
+        if let Some((arg, rest)) = self.args.split_last()
+            && self
+                .keywords
+                .last()
+                .is_none_or(|keyword| arg.start() > keyword.start())
+        {
+            self.args = rest;
+            Some(ArgOrKeyword::Arg(arg))
+        } else {
+            self.keywords.split_off_last().map(ArgOrKeyword::Keyword)
         }
     }
 }
 
+impl ExactSizeIterator for ArgumentsSourceOrder<'_> {}
 impl FusedIterator for ArgumentsSourceOrder<'_> {}
 
 /// An AST node used to represent a sequence of type parameters.
@@ -3908,12 +4043,6 @@ impl<'a> IntoIterator for &'a TypeParams {
 pub type Suite = ThinVec<Stmt>;
 
 pub type DecoratorList = ThinVec<Decorator>;
-
-pub type Patterns = ThinVec<Pattern>;
-
-pub type PatternKeys = ThinVec<Expr>;
-
-pub type ParameterWithDefaults = ThinVec<ParameterWithDefault>;
 
 /// The kind of escape command as defined in [IPython Syntax] in the IPython codebase.
 ///
@@ -4086,7 +4215,7 @@ impl From<Identifier> for Name {
     }
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub enum Singleton {
     None,
@@ -4182,8 +4311,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<StmtClassDef>(), 80);
         assert_eq!(std::mem::size_of::<StmtTry>(), 64);
         assert_eq!(std::mem::size_of::<Mod>(), 32);
-        assert_eq!(std::mem::size_of::<Pattern>(), 72);
-        assert_eq!(std::mem::size_of::<Parameters>(), 56);
+        assert_eq!(std::mem::size_of::<Pattern>(), 64);
+        assert_eq!(std::mem::size_of::<Parameters>(), 40);
         assert_eq!(std::mem::size_of::<Arguments>(), 32);
         assert_eq!(std::mem::size_of::<Expr>(), 56);
         assert_eq!(std::mem::size_of::<ExprAttribute>(), 56);

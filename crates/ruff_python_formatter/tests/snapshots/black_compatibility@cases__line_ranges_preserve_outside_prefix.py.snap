@@ -1,0 +1,98 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/line_ranges_preserve_outside_prefix.py
+---
+## Input
+
+```python
+# flags: --line-ranges=2-10
+print("format me"  )
+ # format whitespace
+  # format whitespace
+   # format whitespace
+print( "format me" )
+   # format whitespace
+  # format whitespace
+ # format whitespace
+print(  "format me")
+
+
+
+print("don't format me"  )
+ # don't format whitespace
+  # don't format whitespace
+   # don't format whitespace
+print( "don't format me" )
+   # don't format whitespace
+  # don't format whitespace
+ # don't format whitespace
+print(  "don't format me")
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -10,7 +10,6 @@
+ print("format me")
+ 
+ 
+-
+ print("don't format me"  )
+  # don't format whitespace
+   # don't format whitespace
+```
+
+## Ruff Output
+
+```python
+# flags: --line-ranges=2-10
+print("format me")
+# format whitespace
+# format whitespace
+# format whitespace
+print("format me")
+# format whitespace
+# format whitespace
+# format whitespace
+print("format me")
+
+
+print("don't format me"  )
+ # don't format whitespace
+  # don't format whitespace
+   # don't format whitespace
+print( "don't format me" )
+   # don't format whitespace
+  # don't format whitespace
+ # don't format whitespace
+print(  "don't format me")
+```
+
+## Black Output
+
+```python
+# flags: --line-ranges=2-10
+print("format me")
+# format whitespace
+# format whitespace
+# format whitespace
+print("format me")
+# format whitespace
+# format whitespace
+# format whitespace
+print("format me")
+
+
+
+print("don't format me"  )
+ # don't format whitespace
+  # don't format whitespace
+   # don't format whitespace
+print( "don't format me" )
+   # don't format whitespace
+  # don't format whitespace
+ # don't format whitespace
+print(  "don't format me")
+```

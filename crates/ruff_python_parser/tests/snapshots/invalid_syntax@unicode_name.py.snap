@@ -233,75 +233,40 @@ Module(
 ## Errors
 
   |
-1 | # Named escapes require the registered spaces and hyphens, ignoring ASCII case.
 2 | '\N{LOWLINE}'
   |     ^^^^^^^ Syntax Error: Got unexpected unicode
-3 | '\N{LOW_LINE}'
-4 | '\N{FULL S-T-O-P}'
-  |
 
 
   |
-1 | # Named escapes require the registered spaces and hyphens, ignoring ASCII case.
-2 | '\N{LOWLINE}'
 3 | '\N{LOW_LINE}'
   |     ^^^^^^^^ Syntax Error: Got unexpected unicode
-4 | '\N{FULL S-T-O-P}'
-5 | '\N{ FULL STOP}'
-  |
 
 
   |
-2 | '\N{LOWLINE}'
-3 | '\N{LOW_LINE}'
 4 | '\N{FULL S-T-O-P}'
   |     ^^^^^^^^^^^^ Syntax Error: Got unexpected unicode
-5 | '\N{ FULL STOP}'
-6 | '\N{new_line}'
-  |
 
 
   |
-3 | '\N{LOW_LINE}'
-4 | '\N{FULL S-T-O-P}'
 5 | '\N{ FULL STOP}'
   |     ^^^^^^^^^^ Syntax Error: Got unexpected unicode
-6 | '\N{new_line}'
-7 | '\N{HANGULSYLLABLEGA}'
-  |
 
 
   |
-4 | '\N{FULL S-T-O-P}'
-5 | '\N{ FULL STOP}'
 6 | '\N{new_line}'
   |     ^^^^^^^^ Syntax Error: Got unexpected unicode
-7 | '\N{HANGULSYLLABLEGA}'
-8 | '\N{CJKUNIFIEDIDEOGRAPH4E00}'
-  |
 
 
   |
-5 | '\N{ FULL STOP}'
-6 | '\N{new_line}'
 7 | '\N{HANGULSYLLABLEGA}'
   |     ^^^^^^^^^^^^^^^^ Syntax Error: Got unexpected unicode
-8 | '\N{CJKUNIFIEDIDEOGRAPH4E00}'
-9 | '\N{-}'
-  |
 
 
   |
-6 | '\N{new_line}'
-7 | '\N{HANGULSYLLABLEGA}'
 8 | '\N{CJKUNIFIEDIDEOGRAPH4E00}'
   |     ^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: Got unexpected unicode
-9 | '\N{-}'
-  |
 
 
   |
-7 | '\N{HANGULSYLLABLEGA}'
-8 | '\N{CJKUNIFIEDIDEOGRAPH4E00}'
 9 | '\N{-}'
   |     ^ Syntax Error: Got unexpected unicode

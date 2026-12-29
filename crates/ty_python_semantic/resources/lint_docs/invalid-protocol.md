@@ -21,8 +21,8 @@ TypeError: Protocols can only inherit from other protocols, got <class 'int'>
 ```
 
 A generic protocol's declared type-variable variance must match how that variable is used by its
-protocol members. For example, a type variable that appears only in a method's return type must be
-covariant:
+protocol members. For example, the following protocol uses `T` only as the return type of `read`, so
+it must be covariant:
 
 ```py
 from typing import Protocol, TypeVar

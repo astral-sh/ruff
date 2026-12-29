@@ -107,15 +107,10 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.14"}
 2 | t"{}"
   |    ^ Syntax Error: Expected an expression
-3 | t"{  }"
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.14"}
-2 | t"{}"
 3 | t"{  }"
   |      ^ Syntax Error: Expected an expression

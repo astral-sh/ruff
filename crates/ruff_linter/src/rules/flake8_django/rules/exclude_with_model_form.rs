@@ -37,7 +37,7 @@ use crate::rules::flake8_django::helpers::is_model_form;
 ///         fields = ["title", "content"]
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.253", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.253", category = Category::Pedantic)]
 pub(crate) struct DjangoExcludeWithModelForm;
 
 impl Violation for DjangoExcludeWithModelForm {

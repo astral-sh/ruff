@@ -480,6 +480,15 @@ class WithContains:
 10 in WithContains()
 ```
 
+```snapshot
+error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
+ --> src/mdtest_snippet.py:9:1
+  |
+9 | 10 in WithContains()
+  | ^^^^^^^^^^^^^^^^^^^^
+info: `__bool__` on `NotBoolable` must be callable
+```
+
 TODO: Ideally the message would explain to the user what's wrong. E.g,
 
 ```ignore
@@ -490,15 +499,6 @@ error: [operator] cannot use `in` operator on object of type `WithContains`
 ```
 
 It may also be more appropriate to use `unsupported-operator` as the error code.
-
-```snapshot
-error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
- --> src/mdtest_snippet.py:9:1
-  |
-9 | 10 in WithContains()
-  | ^^^^^^^^^^^^^^^^^^^^
-info: `__bool__` on `NotBoolable` must be callable
-```
 
 ```py
 # snapshot: unsupported-bool-conversion

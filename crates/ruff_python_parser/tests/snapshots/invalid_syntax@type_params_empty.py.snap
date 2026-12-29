@@ -31,11 +31,7 @@ Module(
                     parameters: Parameters {
                         range: 9..11,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -101,13 +97,8 @@ Module(
   |
 1 | def foo[]():
   |         ^ Syntax Error: Type parameter list cannot be empty
-2 |     pass
-3 | type ListOrSet[] = list | set
-  |
 
 
   |
-1 | def foo[]():
-2 |     pass
 3 | type ListOrSet[] = list | set
   |                ^ Syntax Error: Type parameter list cannot be empty

@@ -319,35 +319,20 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.15"}
 2 | {*k: v for k, v in items}
   |  ^^ Syntax Error: Starred expression cannot be used here
-3 | {k: *v for k, v in items}
-4 | {**k: v for k, v in items}
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.15"}
-2 | {*k: v for k, v in items}
 3 | {k: *v for k, v in items}
   |     ^^ Syntax Error: Starred expression cannot be used here
-4 | {**k: v for k, v in items}
-5 | {k: **v for k, v in items}
-  |
 
 
   |
-2 | {*k: v for k, v in items}
-3 | {k: *v for k, v in items}
 4 | {**k: v for k, v in items}
   |  ^^^ Syntax Error: Starred expression cannot be used here
-5 | {k: **v for k, v in items}
-  |
 
 
   |
-3 | {k: *v for k, v in items}
-4 | {**k: v for k, v in items}
 5 | {k: **v for k, v in items}
   |     ^^^ Syntax Error: Starred expression cannot be used here

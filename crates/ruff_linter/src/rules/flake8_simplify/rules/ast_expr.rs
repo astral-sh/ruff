@@ -101,7 +101,7 @@ impl Violation for UncapitalizedEnvironmentVariables {
 /// ## References
 /// - [Python documentation: `dict.get`](https://docs.python.org/3/library/stdtypes.html#dict.get)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.261", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.261", category = Category::Complexity)]
 pub(crate) struct DictGetWithNoneDefault {
     expected: SourceCodeSnippet,
     actual: SourceCodeSnippet,

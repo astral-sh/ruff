@@ -64,11 +64,7 @@ Module(
                     parameters: Parameters {
                         range: 65..67,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -154,11 +150,7 @@ Module(
                     parameters: Parameters {
                         range: 123..125,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -203,36 +195,20 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.14"}
 2 | a: (x := 1)
   |     ^^^^^^ Syntax Error: named expression cannot be used within a type annotation
-3 | def outer():
-4 |     b: (yield 1)
-  |
 
 
   |
-2 | a: (x := 1)
-3 | def outer():
 4 |     b: (yield 1)
   |         ^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
-5 |     c: (yield from 1)
-6 | async def outer():
-  |
 
 
   |
-3 | def outer():
-4 |     b: (yield 1)
 5 |     c: (yield from 1)
   |         ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
-6 | async def outer():
-7 |     d: (await 1)
-  |
 
 
   |
-5 |     c: (yield from 1)
-6 | async def outer():
 7 |     d: (await 1)
   |         ^^^^^^^ Syntax Error: await expression cannot be used within a type annotation

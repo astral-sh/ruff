@@ -68,7 +68,5 @@ Module(
 ## Errors
 
   |
-1 | {x:
-2 |
 3 | 1 + 2
   |      ^ Syntax Error: unexpected EOF while parsing

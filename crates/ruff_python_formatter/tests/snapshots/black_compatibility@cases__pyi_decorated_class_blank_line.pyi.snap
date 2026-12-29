@@ -1,0 +1,204 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/pyi_decorated_class_blank_line.pyi
+---
+## Input
+
+```python
+#
+# Test case for https://github.com/psf/black/issues/4256
+# Blank line should be enforced between a function and a decorated class in stubs.
+
+def foo(): ...
+@decorator
+class Bar: ...
+
+def baz(): ...
+
+@decorator
+class Qux: ...
+
+class Already: ...
+
+@decorator
+class After: ...
+
+@decorator
+class First: ...
+@decorator
+class Second: ...
+
+def before(): ...
+@decorator1
+@decorator2
+class MultiDecorated: ...
+
+@decorator
+def decorated_func(): ...
+@decorator
+class AfterDecoratedFunc: ...
+
+class Outer:
+    def method(self) -> None: ...
+    @decorator
+    class Inner: ...
+
+    @decorator
+    class AnotherInner: ...
+    def after_inner(self) -> None: ...
+
+    @decorator
+    class InnerA: ...
+    @decorator
+    class InnerB: ...
+
+def func(): ...
+@decorator
+class NonStub:
+    x: int
+    y: str
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -37,7 +37,6 @@
+ 
+ class Outer:
+     def method(self) -> None: ...
+-
+     @decorator
+     class Inner: ...
+ 
+```
+
+## Ruff Output
+
+```python
+#
+# Test case for https://github.com/psf/black/issues/4256
+# Blank line should be enforced between a function and a decorated class in stubs.
+
+def foo(): ...
+
+@decorator
+class Bar: ...
+
+def baz(): ...
+
+@decorator
+class Qux: ...
+
+class Already: ...
+
+@decorator
+class After: ...
+
+@decorator
+class First: ...
+
+@decorator
+class Second: ...
+
+def before(): ...
+
+@decorator1
+@decorator2
+class MultiDecorated: ...
+
+@decorator
+def decorated_func(): ...
+
+@decorator
+class AfterDecoratedFunc: ...
+
+class Outer:
+    def method(self) -> None: ...
+    @decorator
+    class Inner: ...
+
+    @decorator
+    class AnotherInner: ...
+
+    def after_inner(self) -> None: ...
+
+    @decorator
+    class InnerA: ...
+
+    @decorator
+    class InnerB: ...
+
+def func(): ...
+
+@decorator
+class NonStub:
+    x: int
+    y: str
+```
+
+## Black Output
+
+```python
+#
+# Test case for https://github.com/psf/black/issues/4256
+# Blank line should be enforced between a function and a decorated class in stubs.
+
+def foo(): ...
+
+@decorator
+class Bar: ...
+
+def baz(): ...
+
+@decorator
+class Qux: ...
+
+class Already: ...
+
+@decorator
+class After: ...
+
+@decorator
+class First: ...
+
+@decorator
+class Second: ...
+
+def before(): ...
+
+@decorator1
+@decorator2
+class MultiDecorated: ...
+
+@decorator
+def decorated_func(): ...
+
+@decorator
+class AfterDecoratedFunc: ...
+
+class Outer:
+    def method(self) -> None: ...
+
+    @decorator
+    class Inner: ...
+
+    @decorator
+    class AnotherInner: ...
+
+    def after_inner(self) -> None: ...
+
+    @decorator
+    class InnerA: ...
+
+    @decorator
+    class InnerB: ...
+
+def func(): ...
+
+@decorator
+class NonStub:
+    x: int
+    y: str
+```

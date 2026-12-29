@@ -215,31 +215,30 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 161..177,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 168..171,
-                                            id: Name("exc"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 161..177,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 168..171,
+                                        id: Name("exc"),
+                                        ctx: Load,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 173..177,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 173..177,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [
                         Pass(
@@ -257,7 +256,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
             Try(
@@ -273,31 +271,30 @@ Module(
                         ),
                     ],
                     handlers: [
-                        ExceptHandler(
-                            ExceptHandlerExceptHandler {
-                                range: 214..230,
-                                node_index: NodeIndex(None),
-                                type_: Some(
-                                    Name(
-                                        ExprName {
-                                            node_index: NodeIndex(None),
-                                            range: 221..224,
-                                            id: Name("exc"),
-                                            ctx: Load,
-                                        },
-                                    ),
+                        ExceptHandler {
+                            is_star: false,
+                            range: 214..230,
+                            node_index: NodeIndex(None),
+                            type_: Some(
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 221..224,
+                                        id: Name("exc"),
+                                        ctx: Load,
+                                    },
                                 ),
-                                name: None,
-                                body: [
-                                    Pass(
-                                        StmtPass {
-                                            node_index: NodeIndex(None),
-                                            range: 226..230,
-                                        },
-                                    ),
-                                ],
-                            },
-                        ),
+                            ),
+                            name: None,
+                            body: [
+                                Pass(
+                                    StmtPass {
+                                        node_index: NodeIndex(None),
+                                        range: 226..230,
+                                    },
+                                ),
+                            ],
+                        },
                     ],
                     orelse: [
                         Pass(
@@ -315,7 +312,6 @@ Module(
                             },
                         ),
                     ],
-                    is_star: false,
                 },
             ),
         ],
@@ -327,100 +323,58 @@ Module(
   |
 1 | if True: pass elif False: pass else: pass
   |               ^^^^ Syntax Error: Expected newline, found `elif`
-2 | if True: pass; elif False: pass; else: pass
-3 | for x in iter: break else: pass
-  |
 
 
   |
 1 | if True: pass elif False: pass else: pass
   |                                ^^^^ Syntax Error: Expected newline, found `else`
-2 | if True: pass; elif False: pass; else: pass
-3 | for x in iter: break else: pass
-  |
 
 
   |
-1 | if True: pass elif False: pass else: pass
 2 | if True: pass; elif False: pass; else: pass
   |                ^^^^ Syntax Error: Expected newline, found `elif`
-3 | for x in iter: break else: pass
-4 | for x in iter: break; else: pass
-  |
 
 
   |
-1 | if True: pass elif False: pass else: pass
 2 | if True: pass; elif False: pass; else: pass
   |                                  ^^^^ Syntax Error: Expected newline, found `else`
-3 | for x in iter: break else: pass
-4 | for x in iter: break; else: pass
-  |
 
 
   |
-1 | if True: pass elif False: pass else: pass
-2 | if True: pass; elif False: pass; else: pass
 3 | for x in iter: break else: pass
   |                      ^^^^ Syntax Error: Expected newline, found `else`
-4 | for x in iter: break; else: pass
-5 | try: pass except exc: pass else: pass finally: pass
-  |
 
 
   |
-2 | if True: pass; elif False: pass; else: pass
-3 | for x in iter: break else: pass
 4 | for x in iter: break; else: pass
   |                       ^^^^ Syntax Error: Expected newline, found `else`
-5 | try: pass except exc: pass else: pass finally: pass
-6 | try: pass; except exc: pass; else: pass; finally: pass
-  |
 
 
   |
-3 | for x in iter: break else: pass
-4 | for x in iter: break; else: pass
 5 | try: pass except exc: pass else: pass finally: pass
   |           ^^^^^^ Syntax Error: Expected newline, found `except`
-6 | try: pass; except exc: pass; else: pass; finally: pass
-  |
 
 
   |
-3 | for x in iter: break else: pass
-4 | for x in iter: break; else: pass
 5 | try: pass except exc: pass else: pass finally: pass
   |                            ^^^^ Syntax Error: Expected newline, found `else`
-6 | try: pass; except exc: pass; else: pass; finally: pass
-  |
 
 
   |
-3 | for x in iter: break else: pass
-4 | for x in iter: break; else: pass
 5 | try: pass except exc: pass else: pass finally: pass
   |                                       ^^^^^^^ Syntax Error: Expected newline, found `finally`
-6 | try: pass; except exc: pass; else: pass; finally: pass
-  |
 
 
   |
-4 | for x in iter: break; else: pass
-5 | try: pass except exc: pass else: pass finally: pass
 6 | try: pass; except exc: pass; else: pass; finally: pass
   |            ^^^^^^ Syntax Error: Expected newline, found `except`
 
 
   |
-4 | for x in iter: break; else: pass
-5 | try: pass except exc: pass else: pass finally: pass
 6 | try: pass; except exc: pass; else: pass; finally: pass
   |                              ^^^^ Syntax Error: Expected newline, found `else`
 
 
   |
-4 | for x in iter: break; else: pass
-5 | try: pass except exc: pass else: pass finally: pass
 6 | try: pass; except exc: pass; else: pass; finally: pass
   |                                          ^^^^^^^ Syntax Error: Expected newline, found `finally`

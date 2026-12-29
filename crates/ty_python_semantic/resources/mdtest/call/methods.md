@@ -154,6 +154,23 @@ reveal_type("foo".encode(encoding="utf-8"))  # revealed: bytes
 reveal_type(b"abcde".startswith(b"abc"))  # revealed: bool
 ```
 
+### Methods bound to a union of literals
+
+A saved method keeps the union of its possible receivers. A method bound to `LiteralString` can also
+cover methods bound to specific strings.
+
+```py
+from typing import Literal
+from typing_extensions import LiteralString
+
+def f(s: Literal["a", "b"], other: LiteralString, flag: bool):
+    method = s.isalpha
+    reveal_type(method.__self__)  # revealed: Literal["a", "b"]
+
+    mixed = method if flag else other.isalpha
+    reveal_type(mixed)  # revealed: bound method LiteralString.isalpha() -> bool
+```
+
 ## Method calls on `LiteralString`
 
 ```py
@@ -304,6 +321,45 @@ def _(
     reveal_type(intersection_internal.f())  # revealed: G1[Self@f] & G2[Self@f]
 ```
 
+### Bound methods with identical signatures
+
+Two methods on the same receiver can expose different functions through `__func__`. When a subclass
+inherits the same function, the method bound to the base can cover both receivers. For sibling
+classes, we need to keep both receivers, even when the signatures are identical.
+
+```py
+from typing import Self
+
+class A:
+    def f(self) -> int:
+        return 1
+
+    def g(self) -> int:
+        return 2
+
+    def wrap(self) -> list[Self]:
+        return [self]
+
+    @classmethod
+    def make(cls) -> Self:
+        return cls()
+
+class B(A): ...
+class C(A): ...
+
+def select(a: A, b: B, flag: bool):
+    method = a.f if flag else a.g
+    reveal_type(method.__func__)  # revealed: (def f(self) -> int) | (def g(self) -> int)
+    reveal_type(a.f if flag else b.f)  # revealed: bound method A.f() -> int
+    reveal_type(a.make if flag else b.make)  # revealed: bound method type[A].make() -> A
+
+def inherited(item: B | C):
+    reveal_type(item.f.__self__)  # revealed: B | C
+    reveal_type(item.wrap())  # revealed: list[B] | list[C]
+    reveal_type(item.make.__self__)  # revealed: type[B | C]
+    reveal_type(item.make())  # revealed: B | C
+```
+
 ### Method defined on a single element
 
 #### Instance methods
@@ -321,14 +377,14 @@ class E1:
 class E2: ...
 
 def _(union_12: E1 | E2, union_21: E2 | E1, intersection_12: E1 & E2, intersection_21: E2 & E1):
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_12.f)  # revealed: bound method E1.f() -> list[E1]
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_12.f())  # revealed: list[E1]
 
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_21.f)  # revealed: bound method E1.f() -> list[E1]
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_21.f())  # revealed: list[E1]
 
     reveal_type(intersection_12.f)  # revealed: bound method (E1 & E2).f() -> list[E1 & E2]
@@ -344,9 +400,9 @@ intersection:
 ```py
 def generic_bounds[U: E1 | E2, I: E1 & E2](union: U, intersection: I):
     # revealed: bound method (U@generic_bounds & E1).f() -> list[U@generic_bounds & E1]
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union.f)
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union.f())  # revealed: list[U@generic_bounds & E1]
 
     # revealed: bound method I@generic_bounds.f() -> list[I@generic_bounds]
@@ -374,14 +430,14 @@ def _(
     intersection_external: type[E1] & type[E2],
     intersection_internal: type[E1 & E2],
 ):
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_external.f)  # revealed: bound method type[E1].f() -> list[E1]
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_external.f())  # revealed: list[E1]
 
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_internal.f)  # revealed: bound method type[E1].f() -> list[E1]
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_internal.f())  # revealed: list[E1]
 
     # revealed: bound method (type[E1] & type[E2]).f() -> list[E1 & E2]
@@ -410,16 +466,16 @@ def _(
     intersection_external: type[P1] & type[Other],
     intersection_internal: type[P1 & Other],
 ):
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     # revealed: () -> list[P1]
     reveal_type(union_external.f)
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_external.f())  # revealed: list[P1]
 
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     # revealed: () -> list[P1]
     reveal_type(union_internal.f)
-    # error: [unresolved-attribute]
+    # error: [missing-union-attribute]
     reveal_type(union_internal.f())  # revealed: list[P1]
 
     # TODO: this should not leak the Self@f type variable
@@ -726,8 +782,6 @@ class C:
         return str(x)
 
     def swap(self) -> None:
-        # TODO: this should not be an error
-        # error: [invalid-assignment]
         self.method = self.some_compatible_method
 
 c = C()
@@ -746,9 +800,6 @@ bound to the instance "again".
 In summary, calling `c.method(42)` works, returns a string, and prints "replaced":
 
 ```py
-# TODO: This works at runtime, so we shouldn't emit an error here
-# error: [invalid-argument-type] "Argument to function `C.method` is incorrect: Expected `C`, found `Literal[42]`"
-# error: [missing-argument] "No argument provided for required parameter `x` of function `C.method`"
 reveal_type(c.method(42))  # revealed: str
 ```
 
@@ -773,24 +824,16 @@ class Correct:
         return str(x)
 
     def swap(self, replacement: Callable[[int], str]) -> None:
-        # TODO: this should not be an error
-        # error: [invalid-assignment]
         self.method = self.compatible_method
 
-        # TODO: this should not be an error
-        # error: [invalid-assignment]
         self.method = replacement
 
-        # TODO: this should not be an error
-        # error: [invalid-assignment]
         self.method = lambda x: str(x)
 
         class CompatibleCallable:
             def __call__(self, x: int) -> str:
                 return str(x)
 
-        # TODO: this should not be an error
-        # error: [invalid-assignment]
         self.method = CompatibleCallable()
 ```
 
@@ -814,8 +857,7 @@ class Wrong:
         self.method = lambda: ""  # error: [invalid-assignment]
         self.method = lambda self, x: ""  # error: [invalid-assignment]
         self.method = lambda x: x  # error: [invalid-assignment]
-        # TODO: This should be an error
-        self.method = Wrong.method
+        self.method = Wrong.method  # error: [invalid-assignment]
 ```
 
 ### Keyword arguments
@@ -829,16 +871,31 @@ class C:
         return str(x)
 
     def swap(self) -> None:
-        # TODO: the first one here should not be an error
-        # error: [invalid-assignment]
         self.method = lambda x: str(x)
+
+    def swap_with_different_keyword(self) -> None:
         self.method = lambda y: str(y)  # error: [invalid-assignment]
 
 c = C()
 c.swap()
-# TODO: this should not be an error
-# error: [missing-argument]
 c.method(x=42)
+```
+
+When a method accepts arguments only by keyword, a shadowing lambda can list those parameters in
+either order. Here, callers pass `y` by name, so the lambda's `y` should be inferred as `int`.
+
+```py
+class D:
+    def method(self, *, x: str, y: int) -> int:
+        return y
+
+    def swap(self) -> None:
+        self.method = lambda x, y: y + 1
+        # TODO: Infer the lambda's parameter types by name for keyword-only arguments.
+        # See https://github.com/astral-sh/ty/issues/4935
+        # error: [invalid-assignment]
+        # error: [unsupported-operator]
+        self.method = lambda y, x: y + 1
 ```
 
 ### Classmethods and static methods
@@ -856,13 +913,9 @@ class C:
         return str(x)
 
     def swap(self) -> None:
-        # TODO: these should not be errors
-        self.class_method = lambda x: str(x)  # error: [invalid-assignment]
-        self.static_method = lambda x: str(x)  # error: [invalid-assignment]
+        self.class_method = lambda x: str(x)
+        self.static_method = lambda x: str(x)
 
-        # TODO: those two errors should not be emitted
-        # error: [invalid-argument-type]
-        # error: [missing-argument]
         reveal_type(self.class_method(42))  # revealed: str
         reveal_type(self.static_method(42))  # revealed: str
 ```
@@ -892,8 +945,6 @@ class Problematic:
             def __call__(self, x: int) -> str:
                 return str(x)
 
-        # TODO: this should not be an error
-        # error: [invalid-assignment]
         self.method = CompatibleCallable()
 
 p = Problematic()
@@ -911,8 +962,7 @@ does not emit an error for the missing `__self__` attribute:
 
 ```py
 p.swap()
-# TODO: we currently emit `unresolved-attribute` here, but this will likely go away once we implement shadowing
-p.method.__self__  # error: [unresolved-attribute]
+p.method.__self__
 ```
 
 Maybe more importantly, consider what happens if the class is subclassed. Since we only checked the
@@ -928,8 +978,7 @@ class C:
         return x
 
     def swap(self) -> None:
-        # TODO: with a proposed strict rule, this should be an error, but not `invalid-assignment`
-        # error: [invalid-assignment]
+        # TODO: with a proposed strict rule, this should be an error
         self.method = self.seemingly_compatible
 
 class D(C):
@@ -944,16 +993,54 @@ instead:
 d = D()
 d.swap()
 
-# TODO: these errors should not occur
-# TODO: the type is currently `object` (which is fine), since we union the return types of `D.method` and `C.method`.
-# This will likely turn into `str` when we allow shadowing, but `d.method(42)` actually returns an `int` after swapping.
-# error: [invalid-argument-type]
-# error: [missing-argument]
-reveal_type(d.method(42))  # revealed: object
+reveal_type(d.method(42))  # revealed: str
 ```
 
 We might therefore consider implementing a stricter check that emits a diagnostic on the problematic
 `self.method = self.seemingly_compatible` assignment above.
+
+### Explicitly annotated instance attributes
+
+When the instance attribute assignment is explicitly annotated with a type that is incompatible with
+the method it shadows, we assume that shadowing is intentional, and prefer the annotation over the
+method's type:
+
+```py
+class C:
+    def f(self) -> int:
+        return 1
+
+    def __init__(self) -> None:
+        self.f: str = "foo"
+
+# TODO: The explicit annotation should make this a `str`.
+reveal_type(C().f)  # revealed: bound method C.f() -> int
+# TODO: This should emit `not-callable`.
+C().f()
+```
+
+### Identity of a shadowed static method
+
+A static method that can optionally be replaced should not retain its identity as a singleton type
+that refers to `def format`:
+
+```py
+from typing import Callable
+
+class Formatter:
+    @staticmethod
+    def format(text: str, /) -> str:
+        return text
+
+    def __init__(self, custom: Callable[[str], str] | None = None) -> None:
+        if custom is not None:
+            self.format = custom
+
+def check(formatter: Formatter) -> None:
+    reveal_type(formatter.format("hello"))  # revealed: str
+    # TODO: This should be `bool` because the instance may hold the custom callable.
+    reveal_type(formatter.format is Formatter.format)  # revealed: Literal[True]
+```
 
 ## Error cases: Calling `__get__` for methods
 
@@ -1033,7 +1120,7 @@ reveal_type(C.f(1))  # revealed: str
 The method `f` cannot be accessed from an instance of the class:
 
 ```py
-# error: [unresolved-attribute] "Object of type `C` has no attribute `f`"
+# error: [missing-attribute] "Object of type `C` has no attribute `f`"
 C().f
 ```
 
@@ -1342,7 +1429,6 @@ info: Parameter declared here
    |
 13 |     def __init_subclass__(cls, arg: int): ...
    |                                ^^^^^^^^
-
 
 error[unknown-argument]: Argument `not_arg` does not match any known parameter of function `RequiresArg.__init_subclass__`
   --> src/mdtest_snippet.py:24:33
@@ -1811,7 +1897,7 @@ class Item:
     def __new__(cls) -> Self:
         result = object.__new__(cls)
         reveal_type(result)  # revealed: Self@__new__
-        # error: [unresolved-attribute]
+        # error: [missing-attribute]
         result.nonexistent()
         return result
 ```
@@ -1840,7 +1926,7 @@ class Baz(Bar):
     def __new__(cls) -> Self:
         result = Bar.__new__(cls)
         reveal_type(result)  # revealed: Self@__new__
-        # error: [unresolved-attribute]
+        # error: [missing-attribute]
         result.nonexistent()
         return result
 ```

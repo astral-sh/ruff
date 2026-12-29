@@ -6,16 +6,13 @@ expression: trace
   - StmtFunctionDef
     - Identifier
     - Parameters
-      - ParameterWithDefault
-        - Parameter
-          - Identifier
-      - ParameterWithDefault
-        - Parameter
-          - Identifier
+      - Parameter
+        - Identifier
+      - Parameter
+        - Identifier
         - ExprNumberLiteral
-      - ParameterWithDefault
-        - Parameter
-          - Identifier
+      - Parameter
+        - Identifier
         - ExprNumberLiteral
       - Parameter
         - Identifier

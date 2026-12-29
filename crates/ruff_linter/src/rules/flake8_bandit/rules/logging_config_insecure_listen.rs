@@ -26,7 +26,7 @@ use crate::codes::Category;
 /// ## References
 /// - [Python documentation: `logging.config.listen()`](https://docs.python.org/3/library/logging.config.html#logging.config.listen)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.231", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.231", category = Category::Pedantic)]
 pub(crate) struct LoggingConfigInsecureListen;
 
 impl Violation for LoggingConfigInsecureListen {
@@ -44,10 +44,7 @@ pub(crate) fn logging_config_insecure_listen(checker: &Checker, call: &ast::Expr
 
     if checker
         .semantic()
-        .resolve_qualified_name(&call.func)
-        .is_some_and(|qualified_name| {
-            matches!(qualified_name.segments(), ["logging", "config", "listen"])
-        })
+        .matches_qualified_name(&call.func, &["logging", "config", "listen"])
     {
         if call.arguments.find_keyword("verify").is_some() {
             return;

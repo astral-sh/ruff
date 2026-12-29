@@ -2,7 +2,7 @@
 The 'interpreters' module provides a more convenient interface.
 """
 
-from _typeshed import structseq
+from _typeshed import FloatInt, structseq
 from typing import Any, Final, Literal, SupportsIndex, final
 from typing_extensions import Buffer, Self
 
@@ -152,14 +152,14 @@ def list_interpreters(cid: SupportsIndex, *, send: bool) -> list[int]:
     receive end.
     """
 
-def send(cid: SupportsIndex, obj: object, *, blocking: bool = True, timeout: float | None = None) -> None:
+def send(cid: SupportsIndex, obj: object, *, blocking: bool = True, timeout: FloatInt | None = None) -> None:
     """channel_send(cid, obj, *, blocking=True, timeout=None)
 
     Add the object's data to the channel's queue.
     By default this waits for the object to be received.
     """
 
-def send_buffer(cid: SupportsIndex, obj: Buffer, *, blocking: bool = True, timeout: float | None = None) -> None:
+def send_buffer(cid: SupportsIndex, obj: Buffer, *, blocking: bool = True, timeout: FloatInt | None = None) -> None:
     """channel_send_buffer(cid, obj, *, blocking=True, timeout=None)
 
     Add the object's buffer to the channel's queue.

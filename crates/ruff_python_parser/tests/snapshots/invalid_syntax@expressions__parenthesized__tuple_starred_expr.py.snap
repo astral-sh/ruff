@@ -463,27 +463,20 @@ Module(
                                                     Parameters {
                                                         range: 296..297,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 296..297,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("x"),
                                                                     range: 296..297,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("x"),
-                                                                        range: 296..297,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(
@@ -519,27 +512,20 @@ Module(
                                                     Parameters {
                                                         range: 313..314,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 313..314,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("x"),
                                                                     range: 313..314,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("x"),
-                                                                        range: 313..314,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(
@@ -1099,27 +1085,20 @@ Module(
                                                     Parameters {
                                                         range: 491..492,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 491..492,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("x"),
                                                                     range: 491..492,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("x"),
-                                                                        range: 491..492,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(
@@ -1155,27 +1134,20 @@ Module(
                                                     Parameters {
                                                         range: 508..509,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 508..509,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("x"),
                                                                     range: 508..509,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("x"),
-                                                                        range: 508..509,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(
@@ -1283,260 +1255,140 @@ Module(
 ## Errors
 
   |
-2 | # Test the first and any other element as there are two separate calls.
-3 |
 4 | (*x in y, z, *x in y)
   |   ^^^^^^ Syntax Error: Comparison expression cannot be used here
-5 | (*not x, z, *not x)
-6 | (*x and y, z, *x and y)
-  |
 
 
   |
-2 | # Test the first and any other element as there are two separate calls.
-3 |
 4 | (*x in y, z, *x in y)
   |               ^^^^^^ Syntax Error: Comparison expression cannot be used here
-5 | (*not x, z, *not x)
-6 | (*x and y, z, *x and y)
-  |
 
 
   |
-4 | (*x in y, z, *x in y)
 5 | (*not x, z, *not x)
   |   ^^^^^ Syntax Error: Boolean expression cannot be used here
-6 | (*x and y, z, *x and y)
-7 | (*x or y, z, *x or y)
-  |
 
 
   |
-4 | (*x in y, z, *x in y)
 5 | (*not x, z, *not x)
   |              ^^^^^ Syntax Error: Boolean expression cannot be used here
-6 | (*x and y, z, *x and y)
-7 | (*x or y, z, *x or y)
-  |
 
 
   |
-4 | (*x in y, z, *x in y)
-5 | (*not x, z, *not x)
 6 | (*x and y, z, *x and y)
   |   ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-7 | (*x or y, z, *x or y)
-8 | (*x if True else y, z, *x if True else y)
-  |
 
 
   |
-4 | (*x in y, z, *x in y)
-5 | (*not x, z, *not x)
 6 | (*x and y, z, *x and y)
   |                ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-7 | (*x or y, z, *x or y)
-8 | (*x if True else y, z, *x if True else y)
-  |
 
 
   |
-5 | (*not x, z, *not x)
-6 | (*x and y, z, *x and y)
 7 | (*x or y, z, *x or y)
   |   ^^^^^^ Syntax Error: Boolean expression cannot be used here
-8 | (*x if True else y, z, *x if True else y)
-9 | (*lambda x: x, z, *lambda x: x)
-  |
 
 
   |
-5 | (*not x, z, *not x)
-6 | (*x and y, z, *x and y)
 7 | (*x or y, z, *x or y)
   |               ^^^^^^ Syntax Error: Boolean expression cannot be used here
-8 | (*x if True else y, z, *x if True else y)
-9 | (*lambda x: x, z, *lambda x: x)
+
+
   |
+8 | (*x if True else y, z, *x if True else y)
+  |   ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
+
+
+  |
+8 | (*x if True else y, z, *x if True else y)
+  |                         ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
+
+
+  |
+9 | (*lambda x: x, z, *lambda x: x)
+  |   ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
+
+
+  |
+9 | (*lambda x: x, z, *lambda x: x)
+  |                    ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
 
 
    |
- 6 | (*x and y, z, *x and y)
- 7 | (*x or y, z, *x or y)
- 8 | (*x if True else y, z, *x if True else y)
-   |   ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
- 9 | (*lambda x: x, z, *lambda x: x)
-10 | (*x := 2, z, *x := 2)
-   |
-
-
-   |
- 6 | (*x and y, z, *x and y)
- 7 | (*x or y, z, *x or y)
- 8 | (*x if True else y, z, *x if True else y)
-   |                         ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
- 9 | (*lambda x: x, z, *lambda x: x)
-10 | (*x := 2, z, *x := 2)
-   |
-
-
-   |
- 7 | (*x or y, z, *x or y)
- 8 | (*x if True else y, z, *x if True else y)
- 9 | (*lambda x: x, z, *lambda x: x)
-   |   ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-10 | (*x := 2, z, *x := 2)
-   |
-
-
-   |
- 7 | (*x or y, z, *x or y)
- 8 | (*x if True else y, z, *x if True else y)
- 9 | (*lambda x: x, z, *lambda x: x)
-   |                    ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-10 | (*x := 2, z, *x := 2)
-   |
-
-
-   |
- 8 | (*x if True else y, z, *x if True else y)
- 9 | (*lambda x: x, z, *lambda x: x)
 10 | (*x := 2, z, *x := 2)
    |  ^^ Syntax Error: Assignment expression target must be an identifier
 
 
    |
- 8 | (*x if True else y, z, *x if True else y)
- 9 | (*lambda x: x, z, *lambda x: x)
 10 | (*x := 2, z, *x := 2)
    |              ^^ Syntax Error: Assignment expression target must be an identifier
 
 
    |
-13 | # Non-parenthesized
 14 | *x in y, z, *x in y
    |  ^^^^^^ Syntax Error: Comparison expression cannot be used here
-15 | *not x, z, *not x
-16 | *x and y, z, *x and y
-   |
 
 
    |
-13 | # Non-parenthesized
 14 | *x in y, z, *x in y
    |              ^^^^^^ Syntax Error: Comparison expression cannot be used here
-15 | *not x, z, *not x
-16 | *x and y, z, *x and y
-   |
 
 
    |
-13 | # Non-parenthesized
-14 | *x in y, z, *x in y
 15 | *not x, z, *not x
    |  ^^^^^ Syntax Error: Boolean expression cannot be used here
-16 | *x and y, z, *x and y
-17 | *x or y, z, *x or y
-   |
 
 
    |
-13 | # Non-parenthesized
-14 | *x in y, z, *x in y
 15 | *not x, z, *not x
    |             ^^^^^ Syntax Error: Boolean expression cannot be used here
-16 | *x and y, z, *x and y
-17 | *x or y, z, *x or y
-   |
 
 
    |
-14 | *x in y, z, *x in y
-15 | *not x, z, *not x
 16 | *x and y, z, *x and y
    |  ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-17 | *x or y, z, *x or y
-18 | *x if True else y, z, *x if True else y
-   |
 
 
    |
-14 | *x in y, z, *x in y
-15 | *not x, z, *not x
 16 | *x and y, z, *x and y
    |               ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-17 | *x or y, z, *x or y
-18 | *x if True else y, z, *x if True else y
-   |
 
 
    |
-15 | *not x, z, *not x
-16 | *x and y, z, *x and y
 17 | *x or y, z, *x or y
    |  ^^^^^^ Syntax Error: Boolean expression cannot be used here
-18 | *x if True else y, z, *x if True else y
-19 | *lambda x: x, z, *lambda x: x
-   |
 
 
    |
-15 | *not x, z, *not x
-16 | *x and y, z, *x and y
 17 | *x or y, z, *x or y
    |              ^^^^^^ Syntax Error: Boolean expression cannot be used here
-18 | *x if True else y, z, *x if True else y
-19 | *lambda x: x, z, *lambda x: x
-   |
 
 
    |
-16 | *x and y, z, *x and y
-17 | *x or y, z, *x or y
 18 | *x if True else y, z, *x if True else y
    |  ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
-19 | *lambda x: x, z, *lambda x: x
-20 | *x := 2, z, *x := 2
-   |
 
 
    |
-16 | *x and y, z, *x and y
-17 | *x or y, z, *x or y
 18 | *x if True else y, z, *x if True else y
    |                        ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
-19 | *lambda x: x, z, *lambda x: x
-20 | *x := 2, z, *x := 2
-   |
 
 
    |
-17 | *x or y, z, *x or y
-18 | *x if True else y, z, *x if True else y
 19 | *lambda x: x, z, *lambda x: x
    |  ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-20 | *x := 2, z, *x := 2
-   |
 
 
    |
-17 | *x or y, z, *x or y
-18 | *x if True else y, z, *x if True else y
 19 | *lambda x: x, z, *lambda x: x
    |                   ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-20 | *x := 2, z, *x := 2
-   |
 
 
    |
-18 | *x if True else y, z, *x if True else y
-19 | *lambda x: x, z, *lambda x: x
 20 | *x := 2, z, *x := 2
    |    ^^ Syntax Error: Expected a statement
 
 
    |
-18 | *x if True else y, z, *x if True else y
-19 | *lambda x: x, z, *lambda x: x
 20 | *x := 2, z, *x := 2
    |                ^^ Syntax Error: Expected `,`, found `:=`

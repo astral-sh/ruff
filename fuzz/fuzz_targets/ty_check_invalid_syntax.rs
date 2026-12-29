@@ -11,7 +11,7 @@ use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::{File, Files, system_path_to_file};
 use ruff_db::system::{
-    DbWithTestSystem, DbWithWritableSystem as _, System, SystemPathBuf, TestSystem,
+    DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
 };
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
@@ -33,7 +33,7 @@ use ty_python_semantic::{
 #[derive(Clone)]
 struct TestDb {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: TestSystem,
     vendored: VendoredFileSystem,
     rule_selection: Arc<RuleSelection>,
@@ -53,7 +53,7 @@ impl TestDb {
             }))),
             system: TestSystem::default(),
             vendored,
-            files: Files::default(),
+            files: Arc::default(),
             rule_selection: RuleSelection::from_registry(default_lint_registry()).into(),
             analysis_settings: AnalysisSettings::default().into(),
             program_settings,
@@ -121,6 +121,10 @@ impl SemanticDb for TestDb {
 
     fn program_file(&self, file: File) -> ProgramFile<'_> {
         self.program().program_file(self, file)
+    }
+
+    fn project_root(&self, _file: File) -> &SystemPath {
+        SystemPath::new("/src")
     }
 
     fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {

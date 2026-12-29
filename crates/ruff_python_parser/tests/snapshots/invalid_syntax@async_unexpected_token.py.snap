@@ -107,11 +107,7 @@ Module(
                     parameters: Parameters {
                         range: 74..76,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -182,44 +178,23 @@ Module(
   |
 1 | async class Foo: ...
   |       ^^^^^ Syntax Error: Expected `def`, `with` or `for` to follow `async`, found `class`
-2 | async while test: ...
-3 | async x = 1
-  |
 
 
   |
-1 | async class Foo: ...
 2 | async while test: ...
   |       ^^^^^ Syntax Error: Expected `def`, `with` or `for` to follow `async`, found `while`
-3 | async x = 1
-4 | async async def foo(): ...
-  |
 
 
   |
-1 | async class Foo: ...
-2 | async while test: ...
 3 | async x = 1
   |       ^ Syntax Error: Expected `def`, `with` or `for` to follow `async`, found identifier
-4 | async async def foo(): ...
-5 | async match test:
-  |
 
 
   |
-2 | async while test: ...
-3 | async x = 1
 4 | async async def foo(): ...
   |       ^^^^^ Syntax Error: Expected `def`, `with` or `for` to follow `async`, found `async`
-5 | async match test:
-6 |     case _: ...
-  |
 
 
   |
-3 | async x = 1
-4 | async async def foo(): ...
 5 | async match test:
   |       ^^^^^ Syntax Error: Expected `def`, `with` or `for` to follow `async`, found `match`
-6 |     case _: ...
-  |

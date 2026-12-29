@@ -42,6 +42,16 @@ assert "A format string: %s" % "This long string should be split at some point r
 msg += "This long string should be wrapped in parens at some point right around hereeeee"
 msg += "This long string should be split at some point right close to or around hereeeeeeee"
 msg += "This long string should not be split at any point ever since it is just righttt"
+# Unsplittable strings in call/collection should not get extra parentheses (issue #3466)
+f(
+    f'longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }',
+)
+f(
+    "l ongstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbitherelollol",
+)
+[
+    f'longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }',
+]
 ```
 
 ## Black Differences
@@ -125,7 +135,7 @@ msg += "This long string should not be split at any point ever since it is just 
  )
  return (
      f"{x}/b/c/d/d/d/dadfjsadjsaidoaisjdsfjaofjdfijaidfjaodfjaoifjodjafojdoajaaaaaaaaaaa"
-@@ -74,25 +54,19 @@
+@@ -74,35 +54,29 @@
  return f"{x}/b/c/d/d/d/dadfjsadjsaidoaisjdsfjaofjdfijaidfjaodfjaoifjodjafojdoajaaaaaaaaaaaa"
  assert (
      str(result)
@@ -148,13 +158,25 @@ msg += "This long string should not be split at any point ever since it is just 
  )
  msg += (
      "This long string should be wrapped in parens at some point right around hereeeee"
- )
+-)
 -msg += (
 -    "This long string should be split at some point right close to or around"
 -    " hereeeeeeee"
--)
+ )
 +msg += "This long string should be split at some point right close to or around hereeeeeeee"
  msg += "This long string should not be split at any point ever since it is just righttt"
+ # Unsplittable strings in call/collection should not get extra parentheses (issue #3466)
+ f(
+-    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }",
++    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{1}",
+ )
+ f(
+     "l ongstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbitherelollol",
+ )
+ [
+-    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }",
++    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{1}",
+ ]
 ```
 
 ## Ruff Output
@@ -232,6 +254,16 @@ msg += (
 )
 msg += "This long string should be split at some point right close to or around hereeeeeeee"
 msg += "This long string should not be split at any point ever since it is just righttt"
+# Unsplittable strings in call/collection should not get extra parentheses (issue #3466)
+f(
+    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{1}",
+)
+f(
+    "l ongstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbitherelollol",
+)
+[
+    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{1}",
+]
 ```
 
 ## Black Output
@@ -335,4 +367,14 @@ msg += (
     " hereeeeeeee"
 )
 msg += "This long string should not be split at any point ever since it is just righttt"
+# Unsplittable strings in call/collection should not get extra parentheses (issue #3466)
+f(
+    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }",
+)
+f(
+    "l ongstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbitherelollol",
+)
+[
+    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }",
+]
 ```

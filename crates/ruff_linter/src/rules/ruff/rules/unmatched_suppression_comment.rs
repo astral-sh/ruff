@@ -13,20 +13,20 @@ use crate::codes::Category;
 /// ## Example
 /// ```python
 /// def foo():
-///     # ruff: disable[E501]  # unmatched
-///     REALLY_LONG_VALUES = [...]
+///     # ruff: disable[F841]  # unmatched
+///     unused = 1
 ///
-///     print(REALLY_LONG_VALUES)
+///     return 2
 /// ```
 ///
 /// Use instead:
 /// ```python
 /// def foo():
-///     # ruff: disable[E501]
-///     REALLY_LONG_VALUES = [...]
-///     # ruff: enable[E501]
+///     # ruff: disable[F841]
+///     unused = 1
+///     # ruff: enable[F841]
 ///
-///     print(REALLY_LONG_VALUES)
+///     return 2
 /// ```
 ///
 /// ## References

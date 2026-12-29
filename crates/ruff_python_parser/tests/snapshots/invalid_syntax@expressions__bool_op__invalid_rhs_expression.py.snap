@@ -36,27 +36,20 @@ Module(
                                             Parameters {
                                                 range: 13..14,
                                                 node_index: NodeIndex(None),
-                                                posonlyargs: [],
-                                                args: [
-                                                    ParameterWithDefault {
+                                                items: [
+                                                    Parameter {
                                                         range: 13..14,
                                                         node_index: NodeIndex(None),
-                                                        parameter: Parameter {
+                                                        kind: PositionalOrKeyword,
+                                                        name: Identifier {
+                                                            id: Name("y"),
                                                             range: 13..14,
                                                             node_index: NodeIndex(None),
-                                                            name: Identifier {
-                                                                id: Name("y"),
-                                                                range: 13..14,
-                                                                node_index: NodeIndex(None),
-                                                            },
-                                                            annotation: None,
                                                         },
+                                                        annotation: None,
                                                         default: None,
                                                     },
                                                 ],
-                                                vararg: None,
-                                                kwonlyargs: [],
-                                                kwarg: None,
                                             },
                                         ),
                                         body: Name(
@@ -122,13 +115,8 @@ Module(
   |
 1 | x and lambda y: y
   |       ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-2 |
-3 | x or yield y
-  |
 
 
   |
-1 | x and lambda y: y
-2 |
 3 | x or yield y
-  |      ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |      ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here

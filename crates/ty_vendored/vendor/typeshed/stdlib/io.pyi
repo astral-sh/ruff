@@ -55,7 +55,7 @@ from _io import (
     open as open,
     open_code as open_code,
 )
-from typing import Final, Protocol, TypeVar
+from typing import Final, Protocol, TypeVar, runtime_checkable
 
 __all__ = [
     "BlockingIOError",
@@ -156,6 +156,7 @@ class TextIOBase(_TextIOBase, IOBase):
     """
 
 if sys.version_info >= (3, 14):
+    @runtime_checkable
     class Reader(Protocol[_T_co]):
         """Protocol for simple I/O reader instances.
 
@@ -170,6 +171,7 @@ if sys.version_info >= (3, 14):
             read.
             """
 
+    @runtime_checkable
     class Writer(Protocol[_T_contra]):
         """Protocol for simple I/O writer instances.
 

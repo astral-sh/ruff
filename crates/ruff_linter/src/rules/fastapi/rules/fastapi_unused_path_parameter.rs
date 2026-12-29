@@ -5,7 +5,7 @@ use regex::{CaptureMatches, Regex};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
-use ruff_python_ast::{Arguments, Expr, ExprCall, ExprSubscript, Parameter, ParameterWithDefault};
+use ruff_python_ast::{Arguments, Expr, ExprCall, ExprSubscript, Parameter};
 use ruff_python_semantic::{BindingKind, Modules, ScopeKind, SemanticModel};
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextSize};
@@ -138,23 +138,22 @@ pub(crate) fn fastapi_unused_path_parameter(
     };
 
     // Extract the path parameters from the route path.
-    let path_params = PathParamIterator::new(path.to_str());
+    let mut path_params = PathParamIterator::new(path.to_str()).peekable();
+    if path_params.peek().is_none() {
+        return;
+    }
 
     // Extract the arguments from the function signature
     let mut named_args = vec![];
 
-    for parameter_with_default in non_posonly_non_variadic_parameters(function_def) {
-        let ParameterWithDefault { parameter, .. } = parameter_with_default;
-
+    for parameter in function_def.parameters.iter_keywords() {
         if let Some(alias) = parameter_alias(parameter, checker.semantic()) {
             named_args.push(alias);
         } else {
             named_args.push(parameter.name.as_str());
         }
 
-        let Some(dependency) =
-            Dependency::from_parameter(parameter_with_default, checker.semantic())
-        else {
+        let Some(dependency) = Dependency::from_parameter(parameter, checker.semantic()) else {
             continue;
         };
 
@@ -179,9 +178,8 @@ pub(crate) fn fastapi_unused_path_parameter(
         // to make the parameter non-positional-only.
         let is_positional = function_def
             .parameters
-            .posonlyargs
-            .iter()
-            .any(|param| param.name() == path_param);
+            .find_non_variadic(path_param)
+            .is_some_and(Parameter::is_positional_only);
 
         let mut diagnostic = checker.report_diagnostic(
             FastApiUnusedPathParameter {
@@ -204,17 +202,6 @@ pub(crate) fn fastapi_unused_path_parameter(
             }
         }
     }
-}
-
-/// Returns an iterator over the non-positional-only, non-variadic parameters of a function.
-fn non_posonly_non_variadic_parameters(
-    function_def: &ast::StmtFunctionDef,
-) -> impl Iterator<Item = &ParameterWithDefault> {
-    function_def
-        .parameters
-        .args
-        .iter()
-        .chain(&function_def.parameters.kwonlyargs)
 }
 
 #[derive(Debug, is_macro::Is)]
@@ -256,15 +243,14 @@ impl<'a> Dependency<'a> {
     ///     #                 ^^^^^^^^^^^^
     ///     a: str = Depends(foo),
     ///     #        ^^^^^^^^^^^^
+    ///     a: foo = Depends(),
+    ///     #  ^^^   ^^^^^^^^^
     /// ): ...
     /// ```
-    fn from_parameter(
-        parameter: &'a ParameterWithDefault,
-        semantic: &SemanticModel<'a>,
-    ) -> Option<Self> {
+    fn from_parameter(parameter: &'a Parameter, semantic: &SemanticModel<'a>) -> Option<Self> {
         if let Some(dependency) = parameter
             .default()
-            .and_then(|default| Self::from_default(default, semantic))
+            .and_then(|default| Self::from_default(default, parameter.annotation(), semantic))
         {
             return Some(dependency);
         }
@@ -301,10 +287,21 @@ impl<'a> Dependency<'a> {
         }
     }
 
-    fn from_default(expr: &'a Expr, semantic: &SemanticModel<'a>) -> Option<Self> {
+    fn from_default(
+        expr: &'a Expr,
+        annotation: Option<&'a Expr>,
+        semantic: &SemanticModel<'a>,
+    ) -> Option<Self> {
         let arguments = depends_arguments(expr, semantic)?;
 
-        Self::from_depends_call(arguments, semantic)
+        if !arguments.is_empty() {
+            return Self::from_depends_call(arguments, semantic);
+        }
+
+        // Arguments to `Depends` can be empty if the dependency class is inferred
+        // from the parameter type annotation.
+        // https://fastapi.tiangolo.com/tutorial/dependencies/classes-as-dependencies/#shortcut
+        Self::from_dependency_name(annotation?.as_name_expr()?, semantic)
     }
 
     fn from_depends_call(arguments: &'a Arguments, semantic: &SemanticModel<'a>) -> Option<Self> {
@@ -342,7 +339,9 @@ impl<'a> Dependency<'a> {
                     return Some(Self::Unknown);
                 };
 
-                let parameter_names = non_posonly_non_variadic_parameters(function_def)
+                let parameter_names = function_def
+                    .parameters
+                    .iter_keywords()
                     .map(|param| param.name().as_str())
                     .collect();
 
@@ -407,7 +406,9 @@ impl<'a> Dependency<'a> {
                 .filter_map(|stmt| stmt.as_function_def_stmt())
                 .find(|func_def| func_def.name.as_str() == method_name)?;
             // Skip `self` parameter
-            non_posonly_non_variadic_parameters(method_def)
+            method_def
+                .parameters
+                .iter_keywords()
                 .skip(1)
                 .map(|param| param.name().as_str())
                 .collect()
@@ -433,17 +434,11 @@ fn depends_arguments<'a>(expr: &'a Expr, semantic: &SemanticModel) -> Option<&'a
 }
 
 fn is_fastapi_depends(expr: &Expr, semantic: &SemanticModel) -> bool {
-    semantic
-        .resolve_qualified_name(expr)
-        .is_some_and(|qualified_name| matches!(qualified_name.segments(), ["fastapi", "Depends"]))
+    semantic.matches_qualified_name(expr, &["fastapi", "Depends"])
 }
 
 fn is_pydantic_base_model(expr: &Expr, semantic: &SemanticModel) -> bool {
-    semantic
-        .resolve_qualified_name(expr)
-        .is_some_and(|qualified_name| {
-            matches!(qualified_name.segments(), ["pydantic", "BaseModel"])
-        })
+    semantic.matches_qualified_name(expr, &["pydantic", "BaseModel"])
 }
 
 /// Extract the expected in-route name for a given parameter, if it has an alias.
@@ -482,10 +477,7 @@ fn parameter_alias<'a>(parameter: &'a Parameter, semantic: &SemanticModel) -> Op
     }
 
     // Verify that the call was a `fastapi.Path`.
-    if !semantic
-        .resolve_qualified_name(&path.func)
-        .is_some_and(|qualified_name| matches!(qualified_name.segments(), ["fastapi", "Path"]))
-    {
+    if !semantic.matches_qualified_name(&path.func, &["fastapi", "Path"]) {
         return None;
     }
 

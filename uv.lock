@@ -1,6 +1,7 @@
 version = 1
 revision = 5
 requires-python = ">=3.7"
+requires-preview-features = ["lock-without-metadata"]
 resolution-markers = [
     "python_full_version >= '3.13'",
     "python_full_version == '3.12.*'",
@@ -14,7 +15,7 @@ exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for 
 exclude-newer-span = "P7D"
 
 [options.exclude-newer-package]
-astral-dev-toolchain-cargo-codspeed = "2026-08-27T00:00:00Z"
+astral-dev-toolchain-cargo-codspeed = "2026-10-30T18:01:00Z"
 astral-dev-toolchain-cargo-deny = "2026-09-15T19:10:00Z"
 astral-dev-toolchain-cargo-fuzz = "2026-09-01T00:00:00Z"
 astral-dev-toolchain-cargo-insta = "2026-08-27T00:00:00Z"
@@ -81,15 +82,15 @@ wheels = [
 
 [[package]]
 name = "astral-dev-toolchain-cargo-codspeed"
-version = "5.0.1"
+version = "6.0.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/0e/a7d82d3b80efb376676ad9e08b8d5b397fd2993fe436a012d116480edfe0/astral_dev_toolchain_cargo_codspeed-5.0.1-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:dd304fbc053073e6e8e1b68283d36731788908ce49599e7680582cd87864f11b", size = 962023, upload-time = "2026-08-25T22:20:29.839Z" },
-    { url = "https://files.pythonhosted.org/packages/18/1c/a972d08a06e2646a3642a398a607608510a1ca8e3fae8c609806d783dbd7/astral_dev_toolchain_cargo_codspeed-5.0.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:4e04158926ee6c6ff6cdaaa6df46c05d7855e00b5b0c1550a747772cdcdc60c2", size = 941050, upload-time = "2026-08-25T22:20:31.607Z" },
-    { url = "https://files.pythonhosted.org/packages/d8/86/e803608dbe08ba83a2361dc21fa4f97c7c6b5e84a478637ddd9269aacb2d/astral_dev_toolchain_cargo_codspeed-5.0.1-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:6e7196c632bb0103ebbf60a75ab076677ad03038fe92a88cbe27b1eb56e63d2b", size = 871539, upload-time = "2026-08-25T22:20:33.397Z" },
-    { url = "https://files.pythonhosted.org/packages/23/11/fb3246e194a1699f2a4493ba9501da8d65d3f49074330cce4244e3ded8c7/astral_dev_toolchain_cargo_codspeed-5.0.1-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:15e1005b0a7e4eb750172f2d3d7c6ccb3e78e9b55fa4bcd62f54350181dca6a1", size = 922701, upload-time = "2026-08-25T22:20:34.902Z" },
-    { url = "https://files.pythonhosted.org/packages/c1/d9/bfb2f45e36c1525f0c9810405f605f39d7c8b4dcf250629b141b89eb89e6/astral_dev_toolchain_cargo_codspeed-5.0.1-py3-none-win_amd64.whl", hash = "sha256:ac995814067402b6604c6d8d9ab76700288f015494c53c4e75da09d5bc2ee5f7", size = 824114, upload-time = "2026-08-25T22:20:36.338Z" },
-    { url = "https://files.pythonhosted.org/packages/ce/34/cc139216c71c1bcb67c1623420843646a36748b7ab13d3ae502b5fdbb84d/astral_dev_toolchain_cargo_codspeed-5.0.1-py3-none-win_arm64.whl", hash = "sha256:4bb1b696762454f924a85e0949ab8da1e788124683b644d3b997115d61455700", size = 783231, upload-time = "2026-08-25T22:20:37.889Z" },
+    { url = "https://files.pythonhosted.org/packages/74/b3/80c51b078540b8661cb1f5a39e5f95e111960cb0df3d52a9bdf43f244ea5/astral_dev_toolchain_cargo_codspeed-6.0.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:7c8909cc0d667e7b7dff0b3f80462cb08dcc1fe865a4c3ece55a5b16ef991eef", size = 964749, upload-time = "2026-10-30T18:00:42.596Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/cc/67577c3d8085fc84fae345c772ecc1b007b0b367d7637c58d52eacb5f4f4/astral_dev_toolchain_cargo_codspeed-6.0.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:7072ef5528ccf4629cef1bd02e3115505fb047bc96e229fdd799f6eb21609452", size = 941771, upload-time = "2026-10-30T18:00:44.344Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/62/b370ff6c36ca80a421ab9cfa87630b2d62b64de43924c0485f78450ba712/astral_dev_toolchain_cargo_codspeed-6.0.0-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:86771cc538d3f999c9bf8507fbd6023705110d0b2cb54aa9df40b7d94a6f6c6f", size = 875659, upload-time = "2026-10-30T18:00:45.729Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/b9/bf706c985d8fdef9ebab92624822acc72272f9f8141e71d02840e7473d94/astral_dev_toolchain_cargo_codspeed-6.0.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:eee9a3a1180fe54fa263556b1447f6df721f4e60b786468cade0075f9ed0f6d6", size = 920562, upload-time = "2026-10-30T18:00:47.101Z" },
+    { url = "https://files.pythonhosted.org/packages/a4/09/09bb56d3a29d5d8689db01a6fa61e1556ce407608f7712cef76198caf362/astral_dev_toolchain_cargo_codspeed-6.0.0-py3-none-win_amd64.whl", hash = "sha256:a108a412a4c7e463042c4621f195799cb385f67b4e8f741b31c0c0b66cc50fb1", size = 818031, upload-time = "2026-10-30T18:00:48.404Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/fa/7e287b82940ea85562e3b03c94f1665f0d02649f76250694f4a866e565cc/astral_dev_toolchain_cargo_codspeed-6.0.0-py3-none-win_arm64.whl", hash = "sha256:30c2963e45ba4d6c75cc8b817b5c0c238aa3911d339e2f99d092036458d8c931", size = 777940, upload-time = "2026-10-30T18:00:49.753Z" },
 ]
 
 [[package]]
@@ -168,6 +169,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/50/5e/b1318e8fd7b66d5c47ca79cf4b9ea9e24e135f6c03dd4387c3e65ee5dbc9/astral_dev_toolchain_hyperfine-2.0.0-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:ca06019e2064799b1c69f756ec2666d63a3e3a5f6c1277c29097f508a74d2eed", size = 700573, upload-time = "2026-10-08T08:10:13.062Z" },
     { url = "https://files.pythonhosted.org/packages/5d/5f/163ad1062456a66821b10e5507a5c2e7bc46a22d6da9311b25b648d904c5/astral_dev_toolchain_hyperfine-2.0.0-py3-none-win_amd64.whl", hash = "sha256:b9e5af78f045aa6e73a1a1cec2cc681c28531b56e4b4e90ada6ff124a23b207b", size = 646496, upload-time = "2026-10-08T08:10:14.509Z" },
     { url = "https://files.pythonhosted.org/packages/8f/24/dfb55c4cec42e777ba1327cfecffdf09cf1da245735a5ee8f0e933d8428d/astral_dev_toolchain_hyperfine-2.0.0-py3-none-win_arm64.whl", hash = "sha256:77db7b13877b8d3820a32c71bcca56e4068ba11f820ab99caa8ae84ac838dfd8", size = 603453, upload-time = "2026-10-08T08:10:16.179Z" },
+]
+
+[[package]]
+name = "astral-dev-toolchain-jaq"
+version = "3.1.1"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/dc/c7/ca474bf0d9c04b92c5e4438309a29c801b5924095185a0fb2ec85ceab377/astral_dev_toolchain_jaq-3.1.1-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:a4d330756f9a8775375712a05625fa5c346ffd71cd97f8efa21c0d036923505d", size = 1920036, upload-time = "2026-10-19T21:12:37.971Z" },
+    { url = "https://files.pythonhosted.org/packages/21/fc/325af79867bea71a5bf5a2a9bff40907889eb439437e88a26b86062cd4aa/astral_dev_toolchain_jaq-3.1.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:bb672c250fcec7b474543b6a6f6cb3a8d97aea6a83ac9b60007b33baf705ebab", size = 1817651, upload-time = "2026-10-19T21:12:39.756Z" },
+    { url = "https://files.pythonhosted.org/packages/52/af/ca085faab5f4e725673b128c99d81ca2173eda498d449e7402c3406fcbea/astral_dev_toolchain_jaq-3.1.1-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:93521b9c26d236fd27336c65800d99c87153e3febf176e4bf607dad551d81a29", size = 1856606, upload-time = "2026-10-19T21:12:41.515Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/96/10de5a69915bc1e4da8cbbfe2b67c3cddefc542b3fcfae956f0bb4df2d89/astral_dev_toolchain_jaq-3.1.1-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:60d334352cab2fb506dcbb67875d2e9c867d8056893b49811f713ba1544bba40", size = 1976787, upload-time = "2026-10-19T21:12:43.225Z" },
+    { url = "https://files.pythonhosted.org/packages/66/e0/e536c1169a3cfe19a0ff6ec13bd63b1e5ff458b4090e5ae2983002fd8481/astral_dev_toolchain_jaq-3.1.1-py3-none-win_amd64.whl", hash = "sha256:46b559fea76bad1b599ec5ff9aea012ed6e0e951fe23f822c5d2027b57a1dc6f", size = 1992370, upload-time = "2026-10-19T21:12:44.941Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/49/4e1fcc9c97fbfffbadfdc35b13fc64ec19b562791513ef5777b746fba84c/astral_dev_toolchain_jaq-3.1.1-py3-none-win_arm64.whl", hash = "sha256:799d451a2c47af8573c62e8443fb7a442553211f25ef6600f6358c9524c60e58", size = 1879577, upload-time = "2026-10-19T21:12:47.133Z" },
 ]
 
 [[package]]
@@ -503,15 +517,33 @@ dependencies = [
     { name = "uv" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "rich-argparse", specifier = ">=1.7" },
+    { name = "termcolor", specifier = ">=3.1" },
+    { name = "tomli", specifier = ">=2.2.1" },
+    { name = "typeshed-client", git = "https://github.com/JelleZijlstra/typeshed_client?rev=9d4b258bbad66421ee2d9ea8cf02768ffb782a1a" },
+    { name = "typing-extensions", specifier = ">=4.16rc1" },
+    { name = "uv" },
+]
+
 [[package]]
 name = "ecosystem-analyzer"
 version = "0.1.0"
-source = { git = "https://github.com/astral-sh/ecosystem-analyzer#ebec9bd301f36aa1308fc2e0c743129ff23581fc" }
+source = { git = "https://github.com/astral-sh/ecosystem-analyzer#c9c7d691f1a8ffcc551b44ab12b7b21ec4a210e6" }
 dependencies = [
     { name = "click", version = "8.5.0", source = { registry = "https://pypi.org/simple" } },
     { name = "jinja2" },
     { name = "mypy-primer" },
     { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = "==8.5" },
+    { name = "jinja2", specifier = "==3.1.6" },
+    { name = "mypy-primer", git = "https://github.com/hauntsaninja/mypy_primer?rev=1abcf34f58c5658e72803cc0bc629ec5fe1d4663" },
+    { name = "typing-extensions", specifier = ">=4.16" },
 ]
 
 [[package]]
@@ -1016,10 +1048,13 @@ wheels = [
 [[package]]
 name = "mypy-primer"
 version = "0.1.0"
-source = { git = "https://github.com/hauntsaninja/mypy_primer?rev=e1f6fe93da5de0cbaf0ab00341d05968a0331fae#e1f6fe93da5de0cbaf0ab00341d05968a0331fae" }
+source = { git = "https://github.com/hauntsaninja/mypy_primer?rev=1abcf34f58c5658e72803cc0bc629ec5fe1d4663#1abcf34f58c5658e72803cc0bc629ec5fe1d4663" }
 dependencies = [
     { name = "tomlkit" },
 ]
+
+[package.metadata]
+requires-dist = [{ name = "tomlkit", specifier = ">=0.13.2" }]
 
 [[package]]
 name = "packaging"
@@ -1059,19 +1094,19 @@ wheels = [
 
 [[package]]
 name = "prek"
-version = "0.5.5"
+version = "0.5.11"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/9b/7b/11538b8e6cd7e269261feae62a2d08818fdcf8f43c3b1a253cec01a5488d/prek-0.5.5.tar.gz", hash = "sha256:16bf596768bb754779c7d42317e9ca16ac609c0cce7d13bae0829944ab40a26a", size = 570428, upload-time = "2026-10-05T06:08:59.165Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/19/0d/8f661ef91334d8afe883a51f586628bb0a18c5077b39dc7c2754bc5335da/prek-0.5.11.tar.gz", hash = "sha256:99c8363ca07b881dc49cf71eb3c362670c95d0d554fc375ceee0245548081829", size = 619436, upload-time = "2026-11-16T06:42:02.693Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/77/189e554ea92baf6c1d33733b3e9d1ed819ab7d77e57eb2e3ead0bb1d8060/prek-0.5.5-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:50fbceb0f728b504023f6e6c9037ac0656436949d94f7a85bac5542e6c1a4a75", size = 6038669, upload-time = "2026-10-05T06:08:39.368Z" },
-    { url = "https://files.pythonhosted.org/packages/63/ea/fc857c6b3f1e3fdb4d81bdca2051076de82e986cb1455a01b351ac7a5cd1/prek-0.5.5-py3-none-macosx_11_0_arm64.whl", hash = "sha256:2f610927b95e84b28173a4c810892a7b5d5bb55bee792ddf97178fa97654633e", size = 5548955, upload-time = "2026-10-05T06:08:41.428Z" },
-    { url = "https://files.pythonhosted.org/packages/47/c3/2bab54f6393fb9f247225681d476086e24fa6242f329e9ca1e5bd638ec50/prek-0.5.5-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl", hash = "sha256:120ef7d4b6bb58155e74827743c266e48501efb0e4c37ff726b14fe6e86a126b", size = 5848228, upload-time = "2026-10-05T06:08:44.051Z" },
-    { url = "https://files.pythonhosted.org/packages/aa/f9/1279e1c83819de5904db1a09f4afc589932a2e62c7063713b1fe3a54ee46/prek-0.5.5-py3-none-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:2f6c453a12c21757b23bbbc97415aef78527841ad3f9e61f52cb35cf012f93e5", size = 6371296, upload-time = "2026-10-05T06:08:46.278Z" },
-    { url = "https://files.pythonhosted.org/packages/93/fc/e566be5919eaffef4cc22488f16e4bbfd08961734bd67c06f85d405e4cbc/prek-0.5.5-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:73d509c0d9556171de2502bada4962be7a25871e7b23e782549074e1416dc850", size = 6269922, upload-time = "2026-10-05T06:08:48.645Z" },
-    { url = "https://files.pythonhosted.org/packages/d2/39/a48d8e6203055bff7bb734b1f2f9aede4a4539bee6ab4c9273dbc01fa546/prek-0.5.5-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:76c867fdbd4e4f19e6b6b2988bd1e1407d1324170ebcf1428e4e34f8f0751a99", size = 5861518, upload-time = "2026-10-05T06:08:50.808Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/03/690fba9543033e25ea2e7b2ae1cca1ae8d8c2e32295f0d66f4b50934b8c7/prek-0.5.5-py3-none-musllinux_1_1_x86_64.whl", hash = "sha256:c69f60c2b3b4d481e38d0eab3b97ac05ec05d7648ae690925ae95ca9d22c7643", size = 6383685, upload-time = "2026-10-05T06:08:52.868Z" },
-    { url = "https://files.pythonhosted.org/packages/8c/04/1e9ccf3a61a3bfd4107b83973f7afde9177b6ff8f2d5d4b00125e77c2100/prek-0.5.5-py3-none-win_amd64.whl", hash = "sha256:15bff9039349466ea9bf6b0c173b822ff08f8ae4cfbfdea782492e519c06d874", size = 5784759, upload-time = "2026-10-05T06:08:55.056Z" },
-    { url = "https://files.pythonhosted.org/packages/41/d9/bb6811e438d3c74d26cb5d72e6343606e0a7a6283fee87521189f4ba1191/prek-0.5.5-py3-none-win_arm64.whl", hash = "sha256:3db3191d2509830c75438e20956a47c2259867d18a4106064ed75088b968a0c6", size = 5517355, upload-time = "2026-10-05T06:08:57.193Z" },
+    { url = "https://files.pythonhosted.org/packages/26/33/b56b4898fe9a81e250d31e39cce0ae5705ee07609aa5f013cd22cfd781bc/prek-0.5.11-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:95da482d8f1d3323beea219e95b6bbe31a27d3b14943148d3c4eac94e9f7d7ee", size = 5916762, upload-time = "2026-11-16T06:41:46.081Z" },
+    { url = "https://files.pythonhosted.org/packages/ad/24/ef97844954e5a89c79de675d22fad0aa549db21c32226dde4a12eef5da6b/prek-0.5.11-py3-none-macosx_11_0_arm64.whl", hash = "sha256:2e530bd4c8975c6ac6eae20c70fa54c50714d56279040cc3c2b0bce279c0c84e", size = 5565126, upload-time = "2026-11-16T06:41:48.031Z" },
+    { url = "https://files.pythonhosted.org/packages/15/53/57e487d315e1fe7b1b11b1df01233f3c9cda14502f61ba76c34991d80358/prek-0.5.11-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl", hash = "sha256:1cce91fe6524e1b2dfc4e5f40353caa0b62e2db9ae4b2bab314958027663a712", size = 5699656, upload-time = "2026-11-16T06:41:49.768Z" },
+    { url = "https://files.pythonhosted.org/packages/19/25/96988fbaf7bb960028fc4161ed734d0950bfda720c37206b3c6d07e044c4/prek-0.5.11-py3-none-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl", hash = "sha256:c343b4e40e5aa5851fd0526c49ad8f52c4c688cde848fa95f57db91c15c67215", size = 6130515, upload-time = "2026-11-16T06:41:51.727Z" },
+    { url = "https://files.pythonhosted.org/packages/02/f0/35e94ecd6eab935705e68cfb33af06d27db4693a49214171a9adfcecb756/prek-0.5.11-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ca78936abfb2793ba9d6b9b4ac0e4eb13189bcfabd16d94c29aa573963bac87f", size = 5991609, upload-time = "2026-11-16T06:41:53.625Z" },
+    { url = "https://files.pythonhosted.org/packages/f9/44/a63b178a08d5bca1f4cfdef7305344195015fb6d5ff19be514b3a8a24f52/prek-0.5.11-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:c90b274d8eb35f28d6b70907b9d757072e20dccde1bdb7d19eeb85aac9c37ee3", size = 5682010, upload-time = "2026-11-16T06:41:55.592Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/d6/0c8f2770bf03408e6c35ebea6e858d2f33d0e4037562a8f6092f73fd4223/prek-0.5.11-py3-none-musllinux_1_1_x86_64.whl", hash = "sha256:e5cbd96ed40c04a7909d98a9b8cd1d38e8e63d52e97932f09e1733b9f51bd6ac", size = 6146351, upload-time = "2026-11-16T06:41:57.479Z" },
+    { url = "https://files.pythonhosted.org/packages/06/a5/88d4df7a4cd2d53626031beb3be69017b688a9e13828d0e8c6e1c1c3aae2/prek-0.5.11-py3-none-win_amd64.whl", hash = "sha256:96503d57ea00e3f2b10942b340031396c7956b602ebb3719d090a401653800da", size = 5570867, upload-time = "2026-11-16T06:41:59.119Z" },
+    { url = "https://files.pythonhosted.org/packages/ae/d1/e502bce18ae966dbf4c8a11ceb4157bde87da0bd0ee1d47bcecc0fe6cca0/prek-0.5.11-py3-none-win_arm64.whl", hash = "sha256:e74faafdaf9512580c5d0fefa2891d5a092f92a4ff4e996cae6869922d830e32", size = 5515058, upload-time = "2026-11-16T06:42:01.215Z" },
 ]
 
 [[package]]
@@ -1555,7 +1590,7 @@ wheels = [
 
 [[package]]
 name = "ruff"
-version = "0.17.3"
+version = "0.17.8"
 source = { editable = "." }
 
 [package.dev-dependencies]
@@ -1567,6 +1602,7 @@ dev = [
     { name = "astral-dev-toolchain-cargo-nextest", marker = "python_full_version >= '3.12'" },
     { name = "astral-dev-toolchain-cargo-shear", marker = "python_full_version >= '3.12'" },
     { name = "astral-dev-toolchain-hyperfine", marker = "python_full_version >= '3.12'" },
+    { name = "astral-dev-toolchain-jaq", marker = "python_full_version >= '3.12'" },
     { name = "prek", marker = "python_full_version >= '3.12'" },
 ]
 docs = [
@@ -1576,6 +1612,9 @@ docs = [
     { name = "mkdocs-material", marker = "python_full_version >= '3.12'" },
     { name = "mkdocs-redirects", marker = "python_full_version >= '3.12'" },
     { name = "pyyaml", marker = "python_full_version >= '3.12'" },
+]
+jaq = [
+    { name = "astral-dev-toolchain-jaq" },
 ]
 release = [
     { name = "rooster", marker = "python_full_version >= '3.12'" },
@@ -1598,32 +1637,6 @@ ty-ecosystem = ">=3.13"
 typeshed-docstrings = ">=3.10"
 typeshed-formatting = ">=3.10"
 
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "astral-dev-toolchain-cargo-codspeed", marker = "python_full_version >= '3.12'", specifier = ">=5.0.1" },
-    { name = "astral-dev-toolchain-cargo-deny", marker = "python_full_version >= '3.12'", specifier = ">=0.20.2" },
-    { name = "astral-dev-toolchain-cargo-fuzz", marker = "python_full_version >= '3.12'", specifier = ">=0.13.2" },
-    { name = "astral-dev-toolchain-cargo-insta", marker = "python_full_version >= '3.12'", specifier = ">=1.48.0" },
-    { name = "astral-dev-toolchain-cargo-nextest", marker = "python_full_version >= '3.12'", specifier = ">=0.9.143" },
-    { name = "astral-dev-toolchain-cargo-shear", marker = "python_full_version >= '3.12'", specifier = ">=1.13.4" },
-    { name = "astral-dev-toolchain-hyperfine", marker = "python_full_version >= '3.12'", specifier = ">=2.0.0" },
-    { name = "prek", marker = "python_full_version >= '3.12'", specifier = "==0.5.5" },
-]
-docs = [
-    { name = "mkdocs", marker = "python_full_version >= '3.12'", specifier = ">=1.6.1" },
-    { name = "mkdocs-github-admonitions-plugin", marker = "python_full_version >= '3.12'", specifier = ">=0.1.1" },
-    { name = "mkdocs-llmstxt", marker = "python_full_version >= '3.12'", specifier = ">=0.2.0" },
-    { name = "mkdocs-material", marker = "python_full_version >= '3.12'", specifier = ">=9.7.7" },
-    { name = "mkdocs-redirects", marker = "python_full_version >= '3.12'", specifier = ">=1.2.3" },
-    { name = "pyyaml", marker = "python_full_version >= '3.12'", specifier = ">=6.0.3" },
-]
-release = [{ name = "rooster", marker = "python_full_version >= '3.12'", specifier = "==0.1.1" }]
-ty-ecosystem = [{ name = "ecosystem-analyzer", marker = "python_full_version >= '3.13'", git = "https://github.com/astral-sh/ecosystem-analyzer" }]
-typeshed-docstrings = [{ name = "docstring-adder", marker = "python_full_version >= '3.10'", git = "https://github.com/astral-sh/docstring-adder.git" }]
-typeshed-formatting = [{ name = "black", marker = "python_full_version >= '3.10'", specifier = ">=26.10.0" }]
-
 [[package]]
 name = "shellingham"
 version = "1.5.4"
@@ -1644,11 +1657,11 @@ wheels = [
 
 [[package]]
 name = "soupsieve"
-version = "2.9.2"
+version = "4.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/69/99/a6ca3beb3ccacb41fb3321d8a60e5566f9e6467601ef8eba6a17e1b89778/soupsieve-2.9.2.tar.gz", hash = "sha256:4a55d8cf158a9c2e587fa4922f1bbb91d68ac829e2d6f25403a85747c71daf74", size = 122445, upload-time = "2026-08-07T00:57:24.801Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7d/5e/19b7c5d20bc2f226c44f33a9d9aab9740efed7555b96e656231fd564e514/soupsieve-4.0.tar.gz", hash = "sha256:ccd6470b256394ac44b08b86fd94b30a17d335a5335c8a3d15565f7b03d3c8cf", size = 151929, upload-time = "2026-11-03T14:28:55.388Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/dc/ad025c1ee131eba60c69f4dd5779b18fcf1e6b21a343e2162a84d5d133c7/soupsieve-2.9.2-py3-none-any.whl", hash = "sha256:8089a26fd974ca7a1f30276d3d8492ab266ab15af581642dfe8aa162e0c1c823", size = 37370, upload-time = "2026-08-07T00:57:23.524Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/18/d24df2f733ee0655c58717d51add4118a70e64692d0e47d403b9aac4cf98/soupsieve-4.0-py3-none-any.whl", hash = "sha256:5e7494bfce90e06676cfb4c5c2cf22243e98e5cf24646bb1ecdda46d318550a0", size = 50158, upload-time = "2026-11-03T14:28:53.988Z" },
 ]
 
 [[package]]
@@ -1757,6 +1770,12 @@ source = { git = "https://github.com/JelleZijlstra/typeshed_client?rev=9d4b258bb
 dependencies = [
     { name = "importlib-resources" },
     { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "importlib-resources", specifier = ">=1.4" },
+    { name = "typing-extensions", specifier = ">=4.5" },
 ]
 
 [[package]]

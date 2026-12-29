@@ -58,21 +58,15 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"mode": "ipython"}
 2 | with (a, ?b
   |          ^ Syntax Error: Expected an expression or a ')'
-3 | ?
-  |
 
 
   |
-1 | # parse_options: {"mode": "ipython"}
-2 | with (a, ?b
 3 | ?
   | ^ Syntax Error: Expected `,`, found `?`
 
 
   |
-2 | with (a, ?b
 3 | ?
   |  ^ Syntax Error: unexpected EOF while parsing

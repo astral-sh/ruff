@@ -24,7 +24,7 @@ expression: comments.debug(test_case.source_code)
         "trailing": [],
     },
     Node {
-        kind: ParameterWithDefault,
+        kind: Parameter,
         range: 15..19,
         source: `a=10`,
     }: {
@@ -39,7 +39,7 @@ expression: comments.debug(test_case.source_code)
         ],
     },
     Node {
-        kind: ParameterWithDefault,
+        kind: Parameter,
         range: 173..177,
         source: `b=20`,
     }: {

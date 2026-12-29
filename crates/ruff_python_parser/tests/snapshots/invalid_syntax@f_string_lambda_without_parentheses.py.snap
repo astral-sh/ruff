@@ -36,27 +36,20 @@ Module(
                                                                 Parameters {
                                                                     range: 10..11,
                                                                     node_index: NodeIndex(None),
-                                                                    posonlyargs: [],
-                                                                    args: [
-                                                                        ParameterWithDefault {
+                                                                    items: [
+                                                                        Parameter {
                                                                             range: 10..11,
                                                                             node_index: NodeIndex(None),
-                                                                            parameter: Parameter {
+                                                                            kind: PositionalOrKeyword,
+                                                                            name: Identifier {
+                                                                                id: Name("x"),
                                                                                 range: 10..11,
                                                                                 node_index: NodeIndex(None),
-                                                                                name: Identifier {
-                                                                                    id: Name("x"),
-                                                                                    range: 10..11,
-                                                                                    node_index: NodeIndex(None),
-                                                                                },
-                                                                                annotation: None,
                                                                             },
+                                                                            annotation: None,
                                                                             default: None,
                                                                         },
                                                                     ],
-                                                                    vararg: None,
-                                                                    kwonlyargs: [],
-                                                                    kwarg: None,
                                                                 },
                                                             ),
                                                             body: Name(
@@ -103,12 +96,12 @@ Module(
 
   |
 1 | f"{lambda x: x}"
-  |             ^^ Syntax Error: Expected an expression
+  |    ^^^^^^^^^ Syntax Error: f-string: lambda expressions are not allowed without parentheses
 
 
   |
 1 | f"{lambda x: x}"
-  |    ^^^^^^^^^ Syntax Error: f-string: lambda expressions are not allowed without parentheses
+  |             ^^ Syntax Error: Expected an expression
 
 
   |

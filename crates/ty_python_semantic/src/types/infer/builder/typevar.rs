@@ -1,45 +1,38 @@
-use crate::{
-    reachability::is_reachable,
-    types::{
-        BindingContext, KnownClass, KnownInstanceType, LintDiagnosticGuard, Truthiness, Type,
-        TypeContext, TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance,
-        context::InferContext,
-        diagnostic::{
-            INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
-            INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT,
-            report_mismatched_type_name,
-        },
-        infer::{
-            InferenceFlags, TypeExpressionFlags, TypeInferenceBuilder,
-            builder::{BoundOrConstraintsNodes, DeclaredAndInferredType, DeferredExpressionState},
-        },
-        typevar::{
-            TypeVarBoundOrConstraintsEvaluation, TypeVarConstraints, TypeVarDefaultEvaluation,
-            TypeVarIdentity, TypeVarInstance,
-        },
-        visitor::find_over_type,
+use crate::types::{
+    BindingContext, KnownClass, KnownInstanceType, LintDiagnosticGuard, Type, TypeContext,
+    TypeVarBoundOrConstraints, TypeVarKind,
+    diagnostic::{
+        INVALID_LEGACY_TYPE_VARIABLE, INVALID_PARAMSPEC, INVALID_TYPE_VARIABLE_BOUND,
+        INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT,
     },
+    infer::{
+        InferenceFlags, TypeExpressionFlags, TypeInferenceBuilder,
+        builder::{DeclaredAndInferredType, DeferredExpressionState},
+    },
+    typevar::{
+        TypeVarBoundOrConstraintsEvaluation, TypeVarConstraints, TypeVarDefaultEvaluation,
+        TypeVarIdentity, TypeVarInstance,
+    },
+    visitor::find_over_type,
 };
 use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
 };
-use ruff_python_ast::{self as ast, PythonVersion};
+use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
-use ty_python_core::{
-    definition::{Definition, DefinitionKind},
-    scope::NodeWithScopeKind,
-};
+use ty_python_core::{definition::Definition, scope::NodeWithScopeKind};
 
 impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
-    pub(super) fn infer_typevar_definition(
+    pub(super) fn infer_type_parameter_definition(
         &mut self,
-        node: &ast::TypeParamTypeVar,
+        node: &ast::TypeParam,
         definition: Definition<'db>,
     ) {
-        let ast::TypeParamTypeVar {
+        let ast::TypeParam {
             range: _,
             node_index: _,
+            kind,
             name,
             bound,
             default,
@@ -48,6 +41,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let db = self.db();
 
         let bound_or_constraint = match bound.as_deref() {
+            Some(_) if kind.is_variadic() => None,
             Some(expr @ ast::Expr::Tuple(ast::ExprTuple { elts, .. })) => {
                 if elts.len() < 2 {
                     if let Some(builder) = self
@@ -64,11 +58,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Some(_) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
             None => None,
         };
-        if bound_or_constraint.is_some() || default.is_some() {
+        if bound.is_some() || default.is_some() {
             self.deferred.insert(definition);
         }
         let identity =
-            TypeVarIdentity::new(db, &name.id, Some(definition), TypeVarKind::Pep695TypeVar);
+            TypeVarIdentity::new(db, &name.id, Some(definition), TypeVarKind::from(*kind));
         let ty = Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
             db,
             identity,
@@ -83,11 +77,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         );
     }
 
-    pub(super) fn infer_typevar_deferred(&mut self, node: &'ast ast::TypeParamTypeVar) {
+    pub(super) fn infer_type_parameter_deferred(&mut self, node: &'ast ast::TypeParam) {
         let env = self.program_environment();
-        let ast::TypeParamTypeVar {
+        let ast::TypeParam {
             range: _,
             node_index: _,
+            kind,
             name,
             bound,
             default,
@@ -99,6 +94,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.replace_deferred_state(DeferredExpressionState::Deferred);
         let bound_node = bound.as_deref();
         let bound_or_constraints = match bound_node {
+            // Recovery keeps the expression after `*Ts:` or `**P:`. Check it as a
+            // value so that a constraint list like `(int, str)` doesn't trigger
+            // a second diagnostic about tuple literals in type expressions.
+            Some(expr) if kind.is_variadic() => {
+                self.infer_expression(expr, TypeContext::default());
+                None
+            }
             Some(expr @ ast::Expr::Tuple(ast::ExprTuple { elts, .. })) => {
                 // Here, we interpret `bound` as a heterogeneous tuple and convert it to `TypeVarConstraints`
                 // in `TypeVarInstance::lazy_constraints`.
@@ -119,7 +121,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
                 let tuple_ty = Type::heterogeneous_tuple(db, env, constraint_tys.clone());
                 self.store_expression_type(expr, tuple_ty);
-                // Mirror the `< 2` guard from `infer_typevar_definition` to avoid
+                // Mirror the `< 2` guard from `infer_type_parameter_definition` to avoid
                 // a cascading `invalid-type-variable-default` diagnostic for tuples
                 // that have already been flagged as invalid constraints.
                 if elts.len() < 2 {
@@ -143,21 +145,33 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
             None => None,
         };
-        if let Some(default_expr) = default.as_deref() {
-            let default_ty = self.infer_type_expression(default_expr);
-            if !self.check_default_for_outer_scope_typevars(default_ty, default_expr, &name.id) {
-                let bound_node = bound_node.map(|n| match n {
-                    ast::Expr::Tuple(tuple) => BoundOrConstraintsNodes::Constraints(&tuple.elts),
-                    _ => BoundOrConstraintsNodes::Bound(n),
-                });
-                self.validate_typevar_default(
-                    Some(&name.id),
-                    bound_or_constraints,
-                    default_ty,
-                    default_expr,
-                    bound_node,
-                );
+        match (kind, default.as_deref()) {
+            (ast::TypeParamKind::TypeVar, Some(default_expr)) => {
+                let default_ty = self.infer_type_expression(default_expr);
+                if !self.check_default_for_outer_scope_typevars(default_ty, default_expr, &name.id)
+                {
+                    let bound_node = bound_node.map(|n| match n {
+                        ast::Expr::Tuple(tuple) => {
+                            BoundOrConstraintsNodes::Constraints(&tuple.elts)
+                        }
+                        _ => BoundOrConstraintsNodes::Bound(n),
+                    });
+                    self.validate_typevar_default(
+                        Some(&name.id),
+                        bound_or_constraints,
+                        default_ty,
+                        default_expr,
+                        bound_node,
+                    );
+                }
             }
+            (ast::TypeParamKind::ParamSpec, Some(default)) => {
+                self.infer_paramspec_default(default, Some(&name.id));
+            }
+            (ast::TypeParamKind::TypeVarTuple, Some(default)) => {
+                self.infer_typevartuple_default(default, Some(&name.id));
+            }
+            (_, None) => {}
         }
         self.deferred_state = previous_deferred_state;
     }
@@ -481,10 +495,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // when processing the class definition.
         let expected_binding_def = match self.scope().node(db) {
             NodeWithScopeKind::FunctionTypeParameters(function) => {
-                self.index.expect_single_definition(function)
+                self.index.expect_single_definition(db, function)
             }
             NodeWithScopeKind::TypeAliasTypeParameters(type_alias) => {
-                self.index.expect_single_definition(type_alias)
+                self.index.expect_single_definition(db, type_alias)
             }
             _ => return false,
         };
@@ -533,55 +547,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         diagnostic.info("See https://typing.python.org/en/latest/spec/generics.html#scoping-rules");
 
         true
-    }
-
-    pub(super) fn infer_paramspec_definition(
-        &mut self,
-        node: &ast::TypeParamParamSpec,
-        definition: Definition<'db>,
-    ) {
-        let ast::TypeParamParamSpec {
-            range: _,
-            node_index: _,
-            name,
-            default,
-        } = node;
-
-        let db = self.db();
-
-        if default.is_some() {
-            self.deferred.insert(definition);
-        }
-        let identity =
-            TypeVarIdentity::new(db, &name.id, Some(definition), TypeVarKind::Pep695ParamSpec);
-        let ty = Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
-            db,
-            identity,
-            None, // ParamSpec, when declared using PEP 695 syntax, has no bounds or constraints
-            None, // explicit_variance
-            default.as_deref().map(|_| TypeVarDefaultEvaluation::Lazy),
-        )));
-        self.add_declaration_with_binding(
-            node.into(),
-            definition,
-            &DeclaredAndInferredType::are_the_same_type(ty),
-        );
-    }
-
-    pub(super) fn infer_paramspec_deferred(&mut self, node: &ast::TypeParamParamSpec) {
-        let ast::TypeParamParamSpec {
-            range: _,
-            node_index: _,
-            name,
-            default: Some(default),
-        } = node
-        else {
-            return;
-        };
-        let previous_deferred_state =
-            self.replace_deferred_state(DeferredExpressionState::Deferred);
-        self.infer_paramspec_default(default, Some(&name.id));
-        self.deferred_state = previous_deferred_state;
     }
 
     pub(super) fn infer_paramspec_default(
@@ -660,59 +625,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    pub(super) fn infer_typevartuple_definition(
-        &mut self,
-        node: &ast::TypeParamTypeVarTuple,
-        definition: Definition<'db>,
-    ) {
-        let ast::TypeParamTypeVarTuple {
-            range: _,
-            node_index: _,
-            name,
-            default,
-        } = node;
-
-        let db = self.db();
-
-        if default.is_some() {
-            self.deferred.insert(definition);
-        }
-        let identity = TypeVarIdentity::new(
-            db,
-            &name.id,
-            Some(definition),
-            TypeVarKind::Pep695TypeVarTuple,
-        );
-        let ty = Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
-            db,
-            identity,
-            None,
-            None, // explicit_variance
-            default.as_deref().map(|_| TypeVarDefaultEvaluation::Lazy),
-        )));
-        self.add_declaration_with_binding(
-            node.into(),
-            definition,
-            &DeclaredAndInferredType::are_the_same_type(ty),
-        );
-    }
-
-    pub(super) fn infer_typevartuple_deferred(&mut self, node: &ast::TypeParamTypeVarTuple) {
-        let ast::TypeParamTypeVarTuple {
-            range: _,
-            node_index: _,
-            name,
-            default: Some(default),
-        } = node
-        else {
-            return;
-        };
-        let previous_deferred_state =
-            self.replace_deferred_state(DeferredExpressionState::Deferred);
-        self.infer_typevartuple_default(default, Some(&name.id));
-        self.deferred_state = previous_deferred_state;
-    }
-
     pub(super) fn infer_typevartuple_default(
         &mut self,
         default_expr: &ast::Expr,
@@ -751,876 +663,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             );
         }
     }
+}
 
-    pub(super) fn infer_legacy_typevartuple(
-        &mut self,
-        target: &ast::Expr,
-        call_expr: &ast::ExprCall,
-        definition: Definition<'db>,
-        known_class: KnownClass,
-    ) -> Type<'db> {
-        fn error<'db>(
-            context: &InferContext<'db, '_>,
-            message: impl std::fmt::Display,
-            node: impl Ranged,
-        ) -> Type<'db> {
-            let db = context.db();
-            if let Some(builder) = context.report_lint(&INVALID_LEGACY_TYPE_VARIABLE, node) {
-                builder.into_diagnostic(message);
-            }
-            KnownClass::TypeVarTuple.to_instance(db, context.program_environment())
-        }
-
-        let env = self.program_environment();
-        let db = self.db();
-        let arguments = &call_expr.arguments;
-        let is_typing_extensions = known_class == KnownClass::ExtensionsTypeVarTuple;
-        let assume_all_features = self.in_stub() || is_typing_extensions;
-
-        let mut default = None;
-        let mut covariant = false;
-        let mut contravariant = false;
-        let mut infer_variance = false;
-        let mut name_param_ty = None;
-        let mut name_param_node = None;
-
-        if arguments.args.len() > 1 {
-            return error(
-                &self.context,
-                "`TypeVarTuple` can only have one positional argument",
-                call_expr,
-            );
-        }
-
-        if let Some(starred) = arguments.args.iter().find(|arg| arg.is_starred_expr()) {
-            return error(
-                &self.context,
-                "Starred arguments are not supported in `TypeVarTuple` creation",
-                starred,
-            );
-        }
-
-        for kwarg in &arguments.keywords {
-            let Some(identifier) = kwarg.arg.as_ref() else {
-                return error(
-                    &self.context,
-                    "Starred arguments are not supported in `TypeVarTuple` creation",
-                    kwarg,
-                );
-            };
-            match identifier.id().as_str() {
-                "name" => {
-                    if !arguments.args.is_empty() {
-                        return error(
-                            &self.context,
-                            "The `name` parameter of `TypeVarTuple` can only be provided once",
-                            kwarg,
-                        );
-                    }
-                    name_param_node = Some(&kwarg.value);
-                    name_param_ty =
-                        Some(self.infer_expression(&kwarg.value, TypeContext::default()));
-                }
-                "default" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY313
-                    {
-                        error(
-                            &self.context,
-                            "The `default` parameter of `typing.TypeVarTuple` was added in Python 3.13",
-                            kwarg,
-                        );
-                    }
-                    default = Some(TypeVarDefaultEvaluation::Lazy);
-                }
-                "bound" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY315
-                    {
-                        return error(
-                            &self.context,
-                            "The `bound` parameter of `typing.TypeVarTuple` was added in Python 3.15",
-                            kwarg,
-                        );
-                    }
-                    return error(
-                        &self.context,
-                        "The `bound` argument for `TypeVarTuple` is not supported",
-                        call_expr,
-                    );
-                }
-                "covariant" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY315
-                    {
-                        error(
-                            &self.context,
-                            "The `covariant` parameter of `typing.TypeVarTuple` was added in Python 3.15",
-                            kwarg,
-                        );
-                    }
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => covariant = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `covariant` parameter of `TypeVarTuple` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "contravariant" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY315
-                    {
-                        error(
-                            &self.context,
-                            "The `contravariant` parameter of `typing.TypeVarTuple` was added in Python 3.15",
-                            kwarg,
-                        );
-                    }
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => contravariant = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `contravariant` parameter of `TypeVarTuple` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "infer_variance" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY315
-                    {
-                        error(
-                            &self.context,
-                            "The `infer_variance` parameter of `typing.TypeVarTuple` was added in Python 3.15",
-                            kwarg,
-                        );
-                    }
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => infer_variance = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `infer_variance` parameter of `TypeVarTuple` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                name => {
-                    error(
-                        &self.context,
-                        format_args!(
-                            "Unknown keyword argument `{name}` in `TypeVarTuple` creation"
-                        ),
-                        kwarg,
-                    );
-                    self.infer_expression(&kwarg.value, TypeContext::default());
-                }
-            }
-        }
-
-        let variance = match (covariant, contravariant, infer_variance) {
-            (true, true, _) => {
-                return error(
-                    &self.context,
-                    "A `TypeVarTuple` cannot be both covariant and contravariant",
-                    call_expr,
-                );
-            }
-            (true, false, true) | (false, true, true) => {
-                return error(
-                    &self.context,
-                    "A `TypeVarTuple` cannot specify variance when `infer_variance=True`",
-                    call_expr,
-                );
-            }
-            (true, false, false) => Some(TypeVarVariance::Covariant),
-            (false, true, false) => Some(TypeVarVariance::Contravariant),
-            (false, false, false) => Some(TypeVarVariance::Invariant),
-            (false, false, true) => None,
-        };
-
-        let Some(name_param_ty) = name_param_ty.or_else(|| {
-            arguments
-                .find_positional(0)
-                .map(|arg| self.infer_expression(arg, TypeContext::default()))
-        }) else {
-            return error(
-                &self.context,
-                "The `name` parameter of `TypeVarTuple` is required.",
-                call_expr,
-            );
-        };
-
-        let Some(name_param) = name_param_ty.as_string_literal().map(|name| name.value(db)) else {
-            return error(
-                &self.context,
-                "The first argument to `TypeVarTuple` must be a string literal",
-                call_expr,
-            );
-        };
-        let name_param_node = name_param_node.or_else(|| arguments.find_positional(0));
-
-        let ast::Expr::Name(ast::ExprName {
-            id: target_name, ..
-        }) = target
-        else {
-            return error(
-                &self.context,
-                "A `TypeVarTuple` definition must be a simple variable assignment",
-                target,
-            );
-        };
-
-        if name_param != target_name {
-            report_mismatched_type_name(
-                &self.context,
-                name_param_node
-                    .map(Ranged::range)
-                    .unwrap_or_else(|| call_expr.range()),
-                "TypeVarTuple",
-                target_name,
-                Some(name_param),
-                name_param_ty,
-            );
-        }
-
-        if default.is_some() {
-            self.deferred.insert(definition);
-        }
-
-        let identity = TypeVarIdentity::new(
-            db,
-            target_name.clone(),
-            Some(definition),
-            TypeVarKind::LegacyTypeVarTuple,
-        );
-        Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
-            db, identity, None, variance, default,
-        )))
-    }
-
-    pub(super) fn infer_legacy_paramspec(
-        &mut self,
-        target: &ast::Expr,
-        call_expr: &ast::ExprCall,
-        definition: Definition<'db>,
-        known_class: KnownClass,
-    ) -> Type<'db> {
-        fn error<'db>(
-            context: &InferContext<'db, '_>,
-            message: impl std::fmt::Display,
-            node: impl Ranged,
-        ) -> Type<'db> {
-            let db = context.db();
-            if let Some(builder) = context.report_lint(&INVALID_PARAMSPEC, node) {
-                builder.into_diagnostic(message);
-            }
-            // If the call doesn't create a valid paramspec, we'll emit diagnostics and fall back to
-            // just creating a regular instance of `typing.ParamSpec`.
-            KnownClass::ParamSpec.to_instance(db, context.program_environment())
-        }
-
-        let env = self.program_environment();
-        let db = self.db();
-        let arguments = &call_expr.arguments;
-        let is_typing_extensions = known_class == KnownClass::ExtensionsParamSpec;
-        let assume_all_features = self.in_stub() || is_typing_extensions;
-
-        let mut default = None;
-        let mut covariant = false;
-        let mut contravariant = false;
-        let mut infer_variance = false;
-        let mut name_param_ty = None;
-        let mut name_param_node = None;
-
-        if arguments.args.len() > 1 {
-            return error(
-                &self.context,
-                "`ParamSpec` can only have one positional argument",
-                call_expr,
-            );
-        }
-
-        if let Some(starred) = arguments.args.iter().find(|arg| arg.is_starred_expr()) {
-            return error(
-                &self.context,
-                "Starred arguments are not supported in `ParamSpec` creation",
-                starred,
-            );
-        }
-
-        for kwarg in &arguments.keywords {
-            let Some(identifier) = kwarg.arg.as_ref() else {
-                return error(
-                    &self.context,
-                    "Starred arguments are not supported in `ParamSpec` creation",
-                    kwarg,
-                );
-            };
-            match identifier.id().as_str() {
-                "name" => {
-                    // Duplicate keyword argument is a syntax error, so we don't have to check if
-                    // `name_param_ty.is_some()` here.
-                    if !arguments.args.is_empty() {
-                        return error(
-                            &self.context,
-                            "The `name` parameter of `ParamSpec` can only be provided once",
-                            kwarg,
-                        );
-                    }
-                    name_param_node = Some(&kwarg.value);
-                    name_param_ty =
-                        Some(self.infer_expression(&kwarg.value, TypeContext::default()));
-                }
-                "bound" => {
-                    return error(
-                        &self.context,
-                        "The `bound` argument for `ParamSpec` is not supported",
-                        call_expr,
-                    );
-                }
-                "infer_variance" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY312
-                    {
-                        error(
-                            &self.context,
-                            "The `infer_variance` parameter of `typing.ParamSpec` was added in Python 3.12",
-                            kwarg,
-                        );
-                    }
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => infer_variance = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `infer_variance` parameter of `ParamSpec` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "covariant" => {
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => covariant = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `covariant` parameter of `ParamSpec` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "contravariant" => {
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => contravariant = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `contravariant` parameter of `ParamSpec` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "default" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY313
-                    {
-                        // We don't return here; this error is informational since this will error
-                        // at runtime, but the user's intent is plain, we may as well respect it.
-                        error(
-                            &self.context,
-                            "The `default` parameter of `typing.ParamSpec` was added in Python 3.13",
-                            kwarg,
-                        );
-                    }
-                    default = Some(TypeVarDefaultEvaluation::Lazy);
-                }
-                name => {
-                    // We don't return here; this error is informational since this will error
-                    // at runtime, but it will likely cause fewer cascading errors if we just
-                    // ignore the unknown keyword and still understand as much of the typevar as we
-                    // can.
-                    error(
-                        &self.context,
-                        format_args!("Unknown keyword argument `{name}` in `ParamSpec` creation"),
-                        kwarg,
-                    );
-                    self.infer_expression(&kwarg.value, TypeContext::default());
-                }
-            }
-        }
-
-        let variance = match (covariant, contravariant, infer_variance) {
-            (true, true, _) => {
-                return error(
-                    &self.context,
-                    "A `ParamSpec` cannot be both covariant and contravariant",
-                    call_expr,
-                );
-            }
-            (true, false, true) | (false, true, true) => {
-                return error(
-                    &self.context,
-                    "A `ParamSpec` cannot specify variance when `infer_variance=True`",
-                    call_expr,
-                );
-            }
-            (true, false, false) => Some(TypeVarVariance::Covariant),
-            (false, true, false) => Some(TypeVarVariance::Contravariant),
-            (false, false, false) => Some(TypeVarVariance::Invariant),
-            (false, false, true) => None,
-        };
-
-        let Some(name_param_ty) = name_param_ty.or_else(|| {
-            arguments
-                .find_positional(0)
-                .map(|arg| self.infer_expression(arg, TypeContext::default()))
-        }) else {
-            return error(
-                &self.context,
-                "The `name` parameter of `ParamSpec` is required.",
-                call_expr,
-            );
-        };
-
-        let Some(name_param) = name_param_ty.as_string_literal().map(|name| name.value(db)) else {
-            return error(
-                &self.context,
-                "The first argument to `ParamSpec` must be a string literal",
-                call_expr,
-            );
-        };
-        let name_param_node = name_param_node.or_else(|| arguments.find_positional(0));
-
-        let ast::Expr::Name(ast::ExprName {
-            id: target_name, ..
-        }) = target
-        else {
-            return error(
-                &self.context,
-                "A `ParamSpec` definition must be a simple variable assignment",
-                target,
-            );
-        };
-
-        if name_param != target_name {
-            report_mismatched_type_name(
-                &self.context,
-                name_param_node
-                    .map(Ranged::range)
-                    .unwrap_or_else(|| call_expr.range()),
-                "ParamSpec",
-                target_name,
-                Some(name_param),
-                name_param_ty,
-            );
-        }
-
-        if default.is_some() {
-            self.deferred.insert(definition);
-        }
-
-        let identity = TypeVarIdentity::new(
-            db,
-            target_name,
-            Some(definition),
-            TypeVarKind::LegacyParamSpec,
-        );
-        Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
-            db, identity, None, variance, default,
-        )))
-    }
-
-    pub(super) fn infer_legacy_typevar(
-        &mut self,
-        target: &ast::Expr,
-        call_expr: &ast::ExprCall,
-        definition: Definition<'db>,
-        known_class: KnownClass,
-    ) -> Type<'db> {
-        fn error<'db>(
-            context: &InferContext<'db, '_>,
-            message: impl std::fmt::Display,
-            node: impl Ranged,
-        ) -> Type<'db> {
-            let db = context.db();
-            if let Some(builder) = context.report_lint(&INVALID_LEGACY_TYPE_VARIABLE, node) {
-                builder.into_diagnostic(message);
-            }
-            // If the call doesn't create a valid typevar, we'll emit diagnostics and fall back to
-            // just creating a regular instance of `typing.TypeVar`.
-            KnownClass::TypeVar.to_instance(db, context.program_environment())
-        }
-
-        let env = self.program_environment();
-        let db = self.db();
-        let arguments = &call_expr.arguments;
-        let is_typing_extensions = known_class == KnownClass::ExtensionsTypeVar;
-        let assume_all_features = self.in_stub() || is_typing_extensions;
-
-        let mut has_bound = false;
-        let mut default = None;
-        let mut covariant = false;
-        let mut contravariant = false;
-        let mut infer_variance = false;
-        let mut name_param_ty = None;
-        let mut name_param_node = None;
-
-        if let Some(starred) = arguments.args.iter().find(|arg| arg.is_starred_expr()) {
-            return error(
-                &self.context,
-                "Starred arguments are not supported in `TypeVar` creation",
-                starred,
-            );
-        }
-
-        for kwarg in &arguments.keywords {
-            let Some(identifier) = kwarg.arg.as_ref() else {
-                return error(
-                    &self.context,
-                    "Starred arguments are not supported in `TypeVar` creation",
-                    kwarg,
-                );
-            };
-            match identifier.id().as_str() {
-                "name" => {
-                    // Duplicate keyword argument is a syntax error, so we don't have to check if
-                    // `name_param_ty.is_some()` here.
-                    if !arguments.args.is_empty() {
-                        return error(
-                            &self.context,
-                            "The `name` parameter of `TypeVar` can only be provided once.",
-                            kwarg,
-                        );
-                    }
-                    name_param_node = Some(&kwarg.value);
-                    name_param_ty =
-                        Some(self.infer_expression(&kwarg.value, TypeContext::default()));
-                }
-                "bound" => has_bound = true,
-                "covariant" => {
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => covariant = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `covariant` parameter of `TypeVar` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "contravariant" => {
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => contravariant = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `contravariant` parameter of `TypeVar` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                "default" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY313
-                    {
-                        // We don't return here; this error is informational since this will error
-                        // at runtime, but the user's intent is plain, we may as well respect it.
-                        error(
-                            &self.context,
-                            "The `default` parameter of `typing.TypeVar` was added in Python 3.13",
-                            kwarg,
-                        );
-                    }
-
-                    default = Some(TypeVarDefaultEvaluation::Lazy);
-                }
-                "infer_variance" => {
-                    if !assume_all_features
-                        && self.program_environment().python_version(db) < PythonVersion::PY312
-                    {
-                        // We don't return here; this error is informational since this will error
-                        // at runtime, but the user's intent is plain, we may as well respect it.
-                        error(
-                            &self.context,
-                            "The `infer_variance` parameter of `typing.TypeVar` was added in Python 3.12",
-                            kwarg,
-                        );
-                    }
-                    match self
-                        .infer_expression(&kwarg.value, TypeContext::default())
-                        .bool(db, env)
-                    {
-                        Truthiness::AlwaysTrue => infer_variance = true,
-                        Truthiness::AlwaysFalse => {}
-                        Truthiness::Uninhabited => return Type::Never,
-                        Truthiness::Ambiguous => {
-                            return error(
-                                &self.context,
-                                "The `infer_variance` parameter of `TypeVar` \
-                                cannot have an ambiguous truthiness",
-                                &kwarg.value,
-                            );
-                        }
-                    }
-                }
-                name => {
-                    // We don't return here; this error is informational since this will error
-                    // at runtime, but it will likely cause fewer cascading errors if we just
-                    // ignore the unknown keyword and still understand as much of the typevar as we
-                    // can.
-                    error(
-                        &self.context,
-                        format_args!("Unknown keyword argument `{name}` in `TypeVar` creation"),
-                        kwarg,
-                    );
-                    self.infer_expression(&kwarg.value, TypeContext::default());
-                }
-            }
-        }
-
-        let variance = match (covariant, contravariant, infer_variance) {
-            (true, true, _) => {
-                return error(
-                    &self.context,
-                    "A `TypeVar` cannot be both covariant and contravariant",
-                    call_expr,
-                );
-            }
-            (true, false, true) | (false, true, true) => {
-                return error(
-                    &self.context,
-                    "A `TypeVar` cannot specify variance when `infer_variance=True`",
-                    call_expr,
-                );
-            }
-            (true, false, false) => Some(TypeVarVariance::Covariant),
-            (false, true, false) => Some(TypeVarVariance::Contravariant),
-            (false, false, false) => Some(TypeVarVariance::Invariant),
-            (false, false, true) => None,
-        };
-
-        let Some(name_param_ty) = name_param_ty.or_else(|| {
-            arguments
-                .find_positional(0)
-                .map(|arg| self.infer_expression(arg, TypeContext::default()))
-        }) else {
-            return error(
-                &self.context,
-                "The `name` parameter of `TypeVar` is required.",
-                call_expr,
-            );
-        };
-
-        let Some(name_param) = name_param_ty.as_string_literal().map(|name| name.value(db)) else {
-            return error(
-                &self.context,
-                "The first argument to `TypeVar` must be a string literal.",
-                call_expr,
-            );
-        };
-        let name_param_node = name_param_node.or_else(|| arguments.find_positional(0));
-
-        let ast::Expr::Name(ast::ExprName {
-            id: target_name, ..
-        }) = target
-        else {
-            return error(
-                &self.context,
-                "A `TypeVar` definition must be a simple variable assignment",
-                target,
-            );
-        };
-
-        if name_param != target_name {
-            report_mismatched_type_name(
-                &self.context,
-                name_param_node
-                    .map(Ranged::range)
-                    .unwrap_or_else(|| call_expr.range()),
-                "TypeVar",
-                target_name,
-                Some(name_param),
-                name_param_ty,
-            );
-        }
-        let previous_definition_in = |scope, place, before| {
-            let use_def = self.index.use_def_map(scope);
-            use_def
-                .reachable_bindings(place)
-                .map(|binding| {
-                    (
-                        binding.binding_order,
-                        binding.binding,
-                        binding.reachability_constraint,
-                    )
-                })
-                .chain(use_def.reachable_declarations(place).map(|declaration| {
-                    (
-                        declaration.declaration_order,
-                        declaration.declaration,
-                        declaration.reachability_constraint,
-                    )
-                }))
-                .filter(|(order, _, _)| *order < before)
-                .filter(|(_, _, reachability)| is_reachable(db, use_def, *reachability))
-                .filter_map(|(order, definition, _)| {
-                    definition
-                        .definition()
-                        .map(|definition| (order, definition))
-                })
-                .filter(|(_, definition)| definition.kind(db).is_user_visible())
-                .max_by_key(|(order, _)| *order)
-                .map(|(_, definition)| definition)
-        };
-
-        let scope = definition.file_scope(db);
-        let place = definition.place(db);
-        let use_def = self.index.use_def_map(scope);
-        let definition_order = use_def.reachable_bindings(place).find_map(|binding| {
-            (binding.binding.definition() == Some(definition)).then_some(binding.binding_order)
-        });
-        debug_assert!(definition_order.is_some());
-
-        let previous_definition = definition_order
-            .and_then(|before| previous_definition_in(scope, place, before))
-            .or_else(|| {
-                self.forwarded_assignment_owner(scope, place.expect_symbol())
-                    .and_then(|(owner_scope, owner_place)| {
-                        let owner_use_def = self.index.use_def_map(owner_scope);
-                        let before = owner_use_def
-                            .reachable_bindings(owner_place.into())
-                            .find_map(|binding| {
-                                let definition = binding.binding.definition()?;
-                                let DefinitionKind::NestedBindings(nested) = definition.kind(db)
-                                else {
-                                    return None;
-                                };
-                                nested
-                                    .nested_declarations
-                                    .iter()
-                                    .any(|declaration| declaration.file_scope_id == scope)
-                                    .then_some(binding.binding_order)
-                            })?;
-                        previous_definition_in(owner_scope, owner_place.into(), before)
-                    })
-            });
-        if let Some(previous_definition) = previous_definition
-            && let Some(builder) = self
-                .context
-                .report_lint(&INVALID_LEGACY_TYPE_VARIABLE, target)
-        {
-            let mut diagnostic = builder.into_diagnostic(format_args!(
-                "Cannot redefine `{target_name}` as a type variable"
-            ));
-            diagnostic.annotate(
-                self.context
-                    .secondary(previous_definition.focus_range(db, self.module()))
-                    .message("Previously defined here"),
-            );
-        }
-
-        // Inference of bounds, constraints, and defaults must be deferred, to avoid cycles. So we
-        // only check presence/absence/number here.
-
-        let num_constraints = arguments.args.len().saturating_sub(1);
-
-        let bound_or_constraints = match (has_bound, num_constraints) {
-            (false, 0) => None,
-            (true, 0) => Some(TypeVarBoundOrConstraintsEvaluation::LazyUpperBound),
-            (true, _) => {
-                return error(
-                    &self.context,
-                    "A `TypeVar` cannot have both a bound and constraints",
-                    call_expr,
-                );
-            }
-            (_, 1) => {
-                return error(
-                    &self.context,
-                    "A `TypeVar` cannot have exactly one constraint",
-                    &arguments.args[1],
-                );
-            }
-            (false, _) => Some(TypeVarBoundOrConstraintsEvaluation::LazyConstraints),
-        };
-
-        if bound_or_constraints.is_some() || default.is_some() {
-            self.deferred.insert(definition);
-        }
-
-        let identity = TypeVarIdentity::new(
-            db,
-            target_name,
-            Some(definition),
-            TypeVarKind::LegacyTypeVar,
-        );
-        Type::KnownInstance(KnownInstanceType::TypeVar(TypeVarInstance::new(
-            db,
-            identity,
-            bound_or_constraints,
-            variance,
-            default,
-        )))
-    }
+#[derive(Copy, Clone, Debug)]
+pub(super) enum BoundOrConstraintsNodes<'ast> {
+    Bound(&'ast ast::Expr),
+    Constraints(&'ast [ast::Expr]),
 }

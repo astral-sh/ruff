@@ -3,11 +3,11 @@ source: crates/ruff_python_ast_integration_tests/tests/visitor.rs
 expression: trace
 ---
 - StmtFunctionDef
-  - TypeParamTypeVar
+  - TypeParam
     - ExprName
-  - TypeParamTypeVar
-  - TypeParamTypeVarTuple
-  - TypeParamParamSpec
+  - TypeParam
+  - TypeParam
+  - TypeParam
   - Parameters
   - StmtExpr
     - ExprEllipsisLiteral

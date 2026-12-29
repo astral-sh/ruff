@@ -10,7 +10,7 @@ use lsp_types::{
     ClientCapabilities, InitializeParams, MessageType, Uri, WorkspaceFolders,
     WorkspaceFoldersInitializeParams,
 };
-use ruff_db::system::System;
+use ruff_db::system::{ProgramVersion, System};
 use std::num::NonZeroUsize;
 use std::panic::{PanicHookInfo, RefUnwindSafe};
 use std::sync::Arc;
@@ -32,6 +32,13 @@ pub(crate) use main_loop::{
 };
 pub(crate) use script_progress::ScriptProgress;
 pub(crate) type Result<T> = std::result::Result<T, api::Error>;
+
+/// Maximum number of requests waiting for a worker.
+///
+/// The exact number is arbitrary. A high limit leaves room for bursts of editor
+/// requests. When the queue fills, the server rejects new background requests
+/// to apply back pressure.
+pub(crate) const MAX_QUEUED_REQUESTS: usize = 2048;
 
 pub struct Server {
     connection: Connection,
@@ -95,7 +102,9 @@ impl Server {
         let server_capabilities =
             server_capabilities(position_encoding, resolved_client_capabilities);
 
-        let version = ruff_db::program_version().unwrap_or("Unknown");
+        let version = native_system
+            .program_version()
+            .map_or("Unknown", ProgramVersion::display_str);
         tracing::info!("Version: {version}");
 
         connection.initialize_finish(
@@ -109,9 +118,9 @@ impl Server {
             }),
         )?;
 
-        // The number 32 was chosen arbitrarily. The main goal was to have enough capacity to queue
-        // some responses before blocking.
-        let (main_loop_sender, main_loop_receiver) = crossbeam::channel::bounded(32);
+        // An edit can wait for database snapshots held by queued jobs. Workers must be
+        // able to return their results while the main loop waits for those snapshots.
+        let (main_loop_sender, main_loop_receiver) = crossbeam::channel::unbounded();
         let client = Client::new(main_loop_sender.clone(), connection.sender.clone());
 
         let unknown_options = &initialization_options.options.unknown;

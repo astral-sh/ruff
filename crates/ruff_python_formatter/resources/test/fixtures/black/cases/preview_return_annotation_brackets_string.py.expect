@@ -1,13 +1,26 @@
-# Long string example
 def frobnicate() -> (
-    "ThisIsTrulyUnreasonablyExtremelyLongClassName |"
-    " list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+    "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
 ):
     pass
 
 
-# splitting the string breaks if there's any parameters
-def frobnicate(
-    a,
-) -> "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]":
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassName | list[ThisIsTrulyUnreasonablyExtremelyLongClassName]"
+):
+    pass
+
+
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassNameThisIsTrulyUnreasonablyExtremelyLong"
+):
+    pass
+
+
+def frobnicate() -> (
+    "ThisIsTrulyUnreasonablyExtremelyLongClassNameThisIsTrulyUnreasonablyExtremelyLong"
+):
+    pass
+
+
+def frobnicate() -> "short":
     pass

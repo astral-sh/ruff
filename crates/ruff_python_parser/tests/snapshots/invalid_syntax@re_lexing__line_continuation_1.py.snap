@@ -68,11 +68,7 @@ Module(
                     parameters: Parameters {
                         range: 23..25,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -94,23 +90,13 @@ Module(
   |
 1 | call(a, b, \\\
   |            ^ Syntax Error: Expected a newline after line continuation character
-2 |
-3 | def bar():
-  |
 
 
   |
 1 | call(a, b, \\\
   |             ^ Syntax Error: Expected a newline after line continuation character
-2 |
-3 | def bar():
-  |
 
 
   |
-1 | call(a, b, \\\
 2 |
   | ^ Syntax Error: Expected `)`, found newline
-3 | def bar():
-4 |     pass
-  |

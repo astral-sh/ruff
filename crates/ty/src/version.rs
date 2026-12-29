@@ -1,4 +1,5 @@
 //! Code for representing ty's release version number.
+use ruff_db::system::ProgramVersion;
 use serde::Serialize;
 use std::fmt;
 
@@ -36,6 +37,16 @@ impl fmt::Display for VersionInfo {
         }
 
         Ok(())
+    }
+}
+
+impl From<VersionInfo> for ProgramVersion {
+    fn from(info: VersionInfo) -> Self {
+        let display = info.to_string();
+        match info.version.parse() {
+            Ok(version) => Self::with_display(version, display),
+            Err(_) => Self::display_only(display),
+        }
     }
 }
 
@@ -89,6 +100,8 @@ pub(crate) fn version() -> VersionInfo {
 #[cfg(test)]
 mod tests {
     use insta::{assert_json_snapshot, assert_snapshot};
+    use ruff_db::system::ProgramVersion;
+    use test_case::test_case;
 
     use super::{CommitInfo, VersionInfo};
 
@@ -118,8 +131,9 @@ mod tests {
 
     #[test]
     fn version_formatting_with_commits_since_last_tag() {
+        let release = "0.0.0";
         let version = VersionInfo {
-            version: "0.0.0".to_string(),
+            version: release.to_string(),
             commit_info: Some(CommitInfo {
                 short_commit_hash: "53b0f5d92".to_string(),
                 commit_hash: "53b0f5d924110e5b26fbf09f6fd3a03d67b475b7".to_string(),
@@ -128,7 +142,21 @@ mod tests {
                 commits_since_last_tag: 24,
             }),
         };
+        let version = ProgramVersion::from(version);
+        assert_eq!(version.version().unwrap().to_string(), release);
         assert_snapshot!(version, @"0.0.0+24 (53b0f5d92 2023-10-19)");
+    }
+
+    #[test_case("unknown")]
+    #[test_case("ruff/v0.0.0")]
+    #[test_case("nightly")]
+    fn unknown_release(label: &str) {
+        let version = ProgramVersion::from(VersionInfo {
+            version: label.to_owned(),
+            commit_info: None,
+        });
+        assert!(version.version().is_none());
+        assert_eq!(version.display_str(), label);
     }
 
     #[test]

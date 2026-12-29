@@ -183,9 +183,9 @@ def make_item() -> Item:
 ```
 
 Type context can also introduce diagnostics in lambda bodies. Here, using the outer context would
-make the lambda parameter an `int` and report `call-non-callable`. We therefore fall back to the
+make the lambda parameter an `int` and report `not-callable`. We therefore fall back to the
 inference attempt that does not use the type context, and emit neither `redundant-cast` nor
-`call-non-callable`:
+`not-callable`:
 
 ```py
 from typing import Callable
@@ -214,7 +214,7 @@ def make_item_with_error(name: str) -> Item:
 
 ```toml
 [environment]
-python-version = "3.12"
+python-version = "3.13"
 ```
 
 The parameter type of the value passed to `cast` is declared as `Any`. This declared type is ignored
@@ -229,6 +229,16 @@ def first[T](values: list[T]) -> T:
 
 def _(value: int):
     cast(Any, first([value]))  # ok
+```
+
+Similarly, the declared type does not override any type variable defaults that would otherwise make
+the cast redundant.
+
+```py
+def result[T = str]() -> T:
+    raise NotImplementedError
+
+cast(str, result())  # error: [redundant-cast] "Value is already of type `str`"
 ```
 
 An explicit outer annotation, however, can influence the type of the generic call, leading to the
@@ -435,9 +445,9 @@ info[disjoint-cast]: Cast to a disjoint type
      |          |          Inferred as `list[int | str]`
      |          Disjoint from the inferred type
      |
-    ::: stdlib/builtins.pyi:2977:7
+    ::: stdlib/builtins.pyi:3005:7
      |
-2977 | class list(MutableSequence[_T]):
+3005 | class list(MutableSequence[_T]):
      |       ---- `list` defined here
 info: `list[int]` is disjoint from `list[int | str]`
 info: `int | str` and `int` are not mutual subtypes of each other, but must be due to invariance
@@ -515,9 +525,9 @@ info[disjoint-cast]: Cast to a disjoint type
      |          |          Inferred as `list[str] | list[bytes]`
      |          Disjoint from the inferred type
      |
-    ::: stdlib/builtins.pyi:2977:7
+    ::: stdlib/builtins.pyi:3005:7
      |
-2977 | class list(MutableSequence[_T]):
+3005 | class list(MutableSequence[_T]):
      |       ---- `list` defined here
 info: `list[int]` is disjoint from `list[str] | list[bytes]`
 info: every element of union `list[str] | list[bytes]` is disjoint from `list[int]`
@@ -548,9 +558,9 @@ info[disjoint-cast]: Cast to a disjoint type
      |          |                Inferred as `tuple[int, str]`
      |          Disjoint from the inferred type
      |
-    ::: stdlib/builtins.pyi:2862:7
+    ::: stdlib/builtins.pyi:2890:7
      |
-2862 | class tuple(Sequence[_T_co]):
+2890 | class tuple(Sequence[_T_co]):
      |       ----- `tuple` defined here
 info: `tuple[int, int]` is disjoint from `tuple[int, str]`
 info: tuple element 2 has disjoint types `str` and `int`
@@ -579,9 +589,9 @@ info[disjoint-cast]: Cast to a disjoint type
      |          |                Inferred as `tuple[int]`
      |          Disjoint from the inferred type
      |
-    ::: stdlib/builtins.pyi:2862:7
+    ::: stdlib/builtins.pyi:2890:7
      |
-2862 | class tuple(Sequence[_T_co]):
+2890 | class tuple(Sequence[_T_co]):
      |       ----- `tuple` defined here
 info: `tuple[int, int]` is disjoint from `tuple[int]`
 info: the tuples have incompatible lengths: 1 and 2

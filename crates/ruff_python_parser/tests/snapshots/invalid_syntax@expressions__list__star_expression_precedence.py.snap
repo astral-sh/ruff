@@ -340,27 +340,20 @@ Module(
                                                     Parameters {
                                                         range: 178..179,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 178..179,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("x"),
                                                                     range: 178..179,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("x"),
-                                                                        range: 178..179,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(
@@ -450,75 +443,40 @@ Module(
 ## Errors
 
   |
-1 | # For list expression, the minimum binding power of star expression is bitwise or.
-2 |
 3 | [(*x), y]
   |   ^^ Syntax Error: Starred expression cannot be used here
-4 | [*x in y, z]
-5 | [*not x, z]
-  |
 
 
   |
-3 | [(*x), y]
 4 | [*x in y, z]
   |   ^^^^^^ Syntax Error: Comparison expression cannot be used here
-5 | [*not x, z]
-6 | [*x and y, z]
-  |
 
 
   |
-3 | [(*x), y]
-4 | [*x in y, z]
 5 | [*not x, z]
   |   ^^^^^ Syntax Error: Boolean expression cannot be used here
-6 | [*x and y, z]
-7 | [*x or y, z]
-  |
 
 
   |
-4 | [*x in y, z]
-5 | [*not x, z]
 6 | [*x and y, z]
   |   ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-7 | [*x or y, z]
-8 | [*x if True else y, z]
-  |
 
 
   |
-5 | [*not x, z]
-6 | [*x and y, z]
 7 | [*x or y, z]
   |   ^^^^^^ Syntax Error: Boolean expression cannot be used here
-8 | [*x if True else y, z]
-9 | [*lambda x: x, z]
+
+
   |
+8 | [*x if True else y, z]
+  |   ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
+
+
+  |
+9 | [*lambda x: x, z]
+  |   ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
 
 
    |
- 6 | [*x and y, z]
- 7 | [*x or y, z]
- 8 | [*x if True else y, z]
-   |   ^^^^^^^^^^^^^^^^ Syntax Error: Conditional expression cannot be used here
- 9 | [*lambda x: x, z]
-10 | [*x := 2, z]
-   |
-
-
-   |
- 7 | [*x or y, z]
- 8 | [*x if True else y, z]
- 9 | [*lambda x: x, z]
-   |   ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-10 | [*x := 2, z]
-   |
-
-
-   |
- 8 | [*x if True else y, z]
- 9 | [*lambda x: x, z]
 10 | [*x := 2, z]
    |  ^^ Syntax Error: Assignment expression target must be an identifier

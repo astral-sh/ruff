@@ -36,21 +36,21 @@ impl<'ast> Format<PyFormatContext<'ast>> for ParenthesizeIfExpands<'_, 'ast> {
             if self.indent {
                 let parens_id = f.group_id("indented_parenthesize_if_expands");
                 group(&format_args![
-                    if_group_breaks(&token("(")),
+                    token_if_breaks("("),
                     indent_if_group_breaks(
                         &format_args![soft_line_break(), &Arguments::from(&self.inner)],
                         parens_id
                     ),
                     soft_line_break(),
-                    if_group_breaks(&token(")"))
+                    token_if_breaks(")")
                 ])
                 .with_id(Some(parens_id))
                 .fmt(&mut f)
             } else {
                 group(&format_args![
-                    if_group_breaks(&token("(")),
+                    token_if_breaks("("),
                     Arguments::from(&self.inner),
-                    if_group_breaks(&token(")")),
+                    token_if_breaks(")"),
                 ])
                 .fmt(&mut f)
             }
@@ -240,7 +240,7 @@ impl<'fmt, 'ast, 'buf, 'state> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'stat
                     || self.trailing_comma == TrailingComma::OneOrMore
                     || self.entries.is_more_than_one()
                 {
-                    if_group_breaks(&token(",")).fmt(self.fmt)?;
+                    token_if_breaks(",").fmt(self.fmt)?;
                 }
 
                 if magic_trailing_comma {

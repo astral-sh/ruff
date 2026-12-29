@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 5..7,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -81,34 +77,20 @@ Module(
 ## Errors
 
   |
-1 | def _():
 2 |     nonlocal ,
   |              ^ Syntax Error: Expected an identifier
-3 |     nonlocal x,
-4 |     nonlocal x, y,
-  |
 
 
   |
-1 | def _():
 2 |     nonlocal ,
   |               ^ Syntax Error: Nonlocal statement must have at least one name
-3 |     nonlocal x,
-4 |     nonlocal x, y,
-  |
 
 
   |
-1 | def _():
-2 |     nonlocal ,
 3 |     nonlocal x,
   |               ^ Syntax Error: Trailing comma not allowed
-4 |     nonlocal x, y,
-  |
 
 
   |
-2 |     nonlocal ,
-3 |     nonlocal x,
 4 |     nonlocal x, y,
   |                  ^ Syntax Error: Trailing comma not allowed

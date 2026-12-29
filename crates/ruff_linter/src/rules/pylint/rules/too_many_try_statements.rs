@@ -70,7 +70,7 @@ use crate::rules::pylint::helpers::num_statements;
 /// uses a different default setting.
 /// To replicate it exactly, set `lint.pylint.max-statements-in-try` to 1.
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.15.14", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.15.14", category = Category::Restriction)]
 pub(crate) struct TooManyStatementsInTryClause {
     statements: usize,
     max_statements: usize,

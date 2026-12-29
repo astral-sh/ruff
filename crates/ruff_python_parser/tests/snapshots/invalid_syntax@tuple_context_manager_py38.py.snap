@@ -164,27 +164,15 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-3 | # is parsed as a tuple, but this will always cause a runtime error, so we flag it
-4 | # anyway
 5 | with (foo, bar): ...
   |      ^ Syntax Error: Cannot use parentheses within a `with` statement on Python 3.8 (syntax was added in Python 3.9)
-6 | with (
-7 |   foo,
-  |
 
 
   |
-4 | # anyway
-5 | with (foo, bar): ...
 6 | with (
   |      ^ Syntax Error: Cannot use parentheses within a `with` statement on Python 3.8 (syntax was added in Python 3.9)
-7 |   foo,
-8 |   bar,
-  |
 
 
    |
- 9 |   baz,
-10 | ): ...
 11 | with (foo,): ...
    |      ^ Syntax Error: Cannot use parentheses within a `with` statement on Python 3.8 (syntax was added in Python 3.9)

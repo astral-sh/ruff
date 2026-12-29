@@ -36,7 +36,7 @@ const DFA_SIZE_LIMIT: usize = 1_000_000;
 #[derive(Clone, get_size2::GetSize)]
 pub(crate) struct IncludeFilter {
     #[get_size(ignore)]
-    glob_set: GlobSet,
+    glob_set: Option<GlobSet>,
     /// The original absolute globs, before adding patterns for descendants.
     original_patterns: Box<[Box<str>]>,
     #[get_size(size_fn = bit_box_size)]
@@ -59,10 +59,13 @@ fn dfa_memory_usage(dfa: &Option<dfa::dense::DFA<Vec<u32>>>) -> usize {
 impl IncludeFilter {
     /// Whether the file matches any of the globs.
     pub(crate) fn match_file(&self, path: impl AsRef<SystemPath>) -> MatchFile {
+        let Some(glob_set) = &self.glob_set else {
+            return MatchFile::Pattern;
+        };
         let path = path.as_ref();
 
         if self.literal_pattern_indices.is_empty() {
-            return if self.glob_set.is_match(path) {
+            return if glob_set.is_match(path) {
                 MatchFile::Pattern
             } else {
                 MatchFile::No
@@ -70,7 +73,7 @@ impl IncludeFilter {
         }
 
         let mut matches = self.matches.get();
-        self.glob_set.matches_into(path, &mut matches);
+        glob_set.matches_into(path, &mut matches);
 
         if matches.is_empty() {
             MatchFile::No
@@ -175,7 +178,7 @@ pub(crate) struct IncludeFilterBuilder {
     set: GlobSetBuilder,
     set_len: usize,
     original_patterns: Vec<Box<str>>,
-    regexes: Vec<String>,
+    regexes: Option<Vec<String>>,
     /// Indices of literal patterns (contain no meta characters).
     literal_pattern_indices: BitVec,
 }
@@ -187,7 +190,16 @@ impl IncludeFilterBuilder {
             set: GlobSetBuilder::new(),
             set_len: 0,
             original_patterns: Vec::new(),
-            regexes: Vec::new(),
+            regexes: Some(Vec::new()),
+        }
+    }
+
+    /// Skip the directory matcher for filters applied to already discovered files.
+    /// Without a DFA, [`IncludeFilter::match_directory`] always returns `true`.
+    pub(crate) fn files_only() -> Self {
+        Self {
+            regexes: None,
+            ..Self::new()
         }
     }
 
@@ -259,6 +271,9 @@ impl IncludeFilterBuilder {
     }
 
     fn push_prefix_regex(&mut self, glob: &Glob) {
+        let Some(regexes) = &mut self.regexes else {
+            return;
+        };
         let main_separator = regex::escape(MAIN_SEPARATOR_STR);
 
         let regex = glob
@@ -269,15 +284,29 @@ impl IncludeFilterBuilder {
             // Match windows paths if applicable
             .replace('/', &main_separator);
 
-        self.regexes.push(regex);
+        regexes.push(regex);
     }
 
     /// The filter matches if any of the globs matches.
     ///
     /// See <https://github.com/BurntSushi/ripgrep/discussions/2927> for the error returned.
     pub(crate) fn build(self) -> Result<IncludeFilter, globset::Error> {
-        let glob_set = self.set.build()?;
+        // The default unanchored `**` matches every file and cannot be a literal match.
+        let glob_set = match self.original_patterns.as_slice() {
+            [pattern] if pattern.as_ref() == "**" => None,
+            _ => Some(self.set.build()?),
+        };
 
+        Ok(IncludeFilter {
+            glob_set,
+            dfa: self.regexes.as_deref().and_then(Self::build_directory_dfa),
+            literal_pattern_indices: self.literal_pattern_indices.into_boxed_bitslice(),
+            original_patterns: self.original_patterns.into(),
+            matches: Arc::new(Pool::new(Vec::new)),
+        })
+    }
+
+    fn build_directory_dfa(regexes: &[String]) -> Option<dfa::dense::DFA<Vec<u32>>> {
         let dfa_builder = dfa::dense::Builder::new()
             .syntax(
                 // The glob regex is a byte matcher
@@ -292,8 +321,8 @@ impl IncludeFilterBuilder {
                     .dfa_size_limit(Some(DFA_SIZE_LIMIT))
                     .determinize_size_limit(Some(DFA_SIZE_LIMIT)),
             )
-            .build_many(&self.regexes);
-        let dfa = if let Ok(dfa) = dfa_builder {
+            .build_many(regexes);
+        if let Ok(dfa) = dfa_builder {
             Some(dfa)
         } else {
             // TODO(konsti): `regex_automata::dfa::dense::BuildError` should allow asking whether
@@ -303,15 +332,7 @@ impl IncludeFilterBuilder {
                     falling back to full directory traversal!"
             );
             None
-        };
-
-        Ok(IncludeFilter {
-            glob_set,
-            dfa,
-            literal_pattern_indices: self.literal_pattern_indices.into_boxed_bitslice(),
-            original_patterns: self.original_patterns.into(),
-            matches: Arc::new(Pool::new(Vec::new)),
-        })
+        }
     }
 }
 

@@ -362,7 +362,6 @@ error[invalid-assignment]: Object of type `Literal["a"]` is not assignable to `i
   | |
   | Assigned to this variable
 
-
 error[invalid-assignment]: Object of type `Literal[0]` is not assignable to `str`
  --> src/mdtest_snippet.py:6:12
   |
@@ -444,7 +443,6 @@ error[invalid-assignment]: Object of type `Literal["wrong"]` is not assignable t
   | |
   | Assigned to this variable
 
-
 error[invalid-assignment]: Object of type `Literal["wrong"]` is not assignable to `int`
  --> src/mdtest_snippet.py:5:31
   |
@@ -484,7 +482,6 @@ error[invalid-assignment]: Object of type `Literal["wrong"]` is not assignable t
   | -----             ^^^^^^^ Incompatible value of type `Literal["wrong"]`
   | |
   | Assigned to this variable
-
 
 error[invalid-assignment]: Object of type `Literal["wrong"]` is not assignable to `int`
  --> src/mdtest_snippet.py:6:31

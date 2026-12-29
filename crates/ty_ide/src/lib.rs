@@ -33,6 +33,7 @@ mod signature_help;
 mod stub_mapping;
 mod symbols;
 mod type_hierarchy;
+mod will_rename;
 mod workspace_symbols;
 
 pub use all_symbols::{AllSymbolInfo, all_symbols};
@@ -67,6 +68,7 @@ pub use symbols::{FlatSymbols, HierarchicalSymbols, SymbolId, SymbolInfo, Symbol
 pub use type_hierarchy::{
     TypeHierarchyItem, prepare_type_hierarchy, type_hierarchy_subtypes, type_hierarchy_supertypes,
 };
+pub use will_rename::{FileRename, FileRenameEdit, will_rename_files};
 pub use workspace_symbols::{WorkspaceSymbolInfo, workspace_symbols};
 
 use ruff_db::{
@@ -411,7 +413,7 @@ mod tests {
     use ruff_db::files::{File, FileRootKind, system_path_to_file};
     use ruff_db::parsed::{ParsedModuleRef, parsed_module};
     use ruff_db::source::{SourceText, source_text};
-    use ruff_db::system::{DbWithWritableSystem, SystemPath, SystemPathBuf};
+    use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem, SystemPath, SystemPathBuf};
     use ruff_python_ast::PythonVersion;
     use ruff_python_trivia::textwrap::dedent;
     use ruff_text_size::TextSize;
@@ -460,7 +462,7 @@ mod tests {
 
             let mut buf = String::new();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
             for diagnostic in diagnostics {
                 let diag = diagnostic.into_diagnostic();
                 let config = config
@@ -619,6 +621,7 @@ mod tests {
             SitePackagesCursorTestBuilder {
                 sources: self.sources,
                 site_packages_sources: Vec::new(),
+                import_roots: vec![SystemPathBuf::from(".")],
             }
         }
     }
@@ -637,15 +640,29 @@ mod tests {
     pub(super) struct SitePackagesCursorTestBuilder {
         sources: Vec<Source>,
         site_packages_sources: Vec<Source>,
+        import_roots: Vec<SystemPathBuf>,
     }
 
     impl SitePackagesCursorTestBuilder {
-        pub(super) fn build(&self) -> CursorTest {
+        /// Sets up import roots and site-packages for tests that supply their own source files.
+        pub(super) fn build_db_with_site_packages(&self) -> ty_project::TestDb {
             let project_root = SystemPathBuf::from("/src");
             let site_packages_path = SystemPathBuf::from("/site-packages");
 
             let mut db =
                 ty_project::TestDb::new(ProjectMetadata::new("test", project_root.clone()));
+
+            let import_roots: Vec<_> = self
+                .import_roots
+                .iter()
+                .map(|path| SystemPath::absolute(path, &project_root))
+                .collect();
+
+            for import_root in &import_roots {
+                db.memory_file_system()
+                    .create_directory_all(import_root)
+                    .expect("create the import root");
+            }
 
             // Write site-packages files first.
             for Source {
@@ -661,8 +678,8 @@ mod tests {
 
             // Configure search paths with site-packages
             let search_paths = SearchPathSettings {
-                src_roots: vec![project_root.clone()],
-                site_packages_paths: vec![site_packages_path.clone()],
+                src_roots: import_roots,
+                site_packages_paths: vec![site_packages_path],
                 ..SearchPathSettings::empty()
             }
             .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
@@ -673,19 +690,20 @@ mod tests {
             settings.search_paths = search_paths;
             project.update_program(&mut db, settings);
 
-            db.files()
-                .try_add_root(&db, &project_root, FileRootKind::Project);
-            db.files()
-                .try_add_root(&db, &site_packages_path, FileRootKind::SearchPath);
+            db
+        }
 
+        pub(super) fn build(&self) -> CursorTest {
+            let mut db = self.build_db_with_site_packages();
             let mut cursor: Option<Cursor> = None;
+
             for &Source {
                 ref path,
                 ref contents,
                 cursor_offset,
             } in &self.sources
             {
-                let path = project_root.join(path);
+                let path = db.project().root(&db).join(path);
 
                 db.write_file(&path, contents)
                     .expect("write to memory file system to be successful");
@@ -736,6 +754,12 @@ mod tests {
             self
         }
 
+        /// Set the import roots relative to the project root, in search order.
+        pub(super) fn import_roots(&mut self, paths: &[&str]) -> &mut Self {
+            self.import_roots = paths.iter().copied().map(SystemPathBuf::from).collect();
+            self
+        }
+
         /// Add a file to site-packages (simulating a third-party dependency).
         /// The path should be relative to site-packages root (e.g., "numpy/__init__.py").
         pub(super) fn site_packages(
@@ -752,6 +776,32 @@ mod tests {
             });
             self
         }
+    }
+
+    /// Creates a cursor test with a stub for the pytest fixture decorator.
+    pub(super) fn pytest_cursor_test_builder() -> SitePackagesCursorTestBuilder {
+        let mut builder = CursorTest::builder().with_site_packages();
+        builder
+            .site_packages("_pytest/__init__.pyi", "")
+            .site_packages(
+                "_pytest/fixtures.pyi",
+                r#"
+                from typing import Any, Callable
+
+                def fixture(
+                    function: Callable[..., Any] | None = ...,
+                    *,
+                    name: str | None = ...,
+                ) -> Any: ...
+                "#,
+            )
+            .site_packages(
+                "pytest/__init__.pyi",
+                r#"
+                from _pytest.fixtures import fixture as fixture
+                "#,
+            );
+        builder
     }
 
     fn add_source(

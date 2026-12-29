@@ -2,12 +2,12 @@
 
 import sys
 import unittest.case
-from _typeshed import OptExcInfo
+from _typeshed import FloatInt, OptExcInfo
 from collections.abc import Callable
 from typing import Any, Final, TextIO, TypeAlias, TypeVar
 
 _F = TypeVar("_F", bound=Callable[..., Any])
-_DurationsType: TypeAlias = list[tuple[str, float]]
+_DurationsType: TypeAlias = list[tuple[str, FloatInt]]
 
 STDOUT_LINE: Final[str]
 STDERR_LINE: Final[str]
@@ -97,7 +97,7 @@ class TestResult:
         """
 
     if sys.version_info >= (3, 12):
-        def addDuration(self, test: unittest.case.TestCase, elapsed: float) -> None:
+        def addDuration(self, test: unittest.case.TestCase, elapsed: FloatInt) -> None:
             """Called when a test finished to run, regardless of its outcome.
             *test* is the test case corresponding to the test method.
             *elapsed* is the time represented in seconds, and it includes the

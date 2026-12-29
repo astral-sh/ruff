@@ -27,18 +27,18 @@ Module(
                             range: 6..11,
                             node_index: NodeIndex(None),
                             type_params: [
-                                ParamSpec(
-                                    TypeParamParamSpec {
+                                TypeParam {
+                                    range: 7..10,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 9..10,
                                         node_index: NodeIndex(None),
-                                        range: 7..10,
-                                        name: Identifier {
-                                            id: Name("P"),
-                                            range: 9..10,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: None,
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
@@ -69,27 +69,27 @@ Module(
                             range: 24..35,
                             node_index: NodeIndex(None),
                             type_params: [
-                                ParamSpec(
-                                    TypeParamParamSpec {
+                                TypeParam {
+                                    range: 25..34,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 27..28,
                                         node_index: NodeIndex(None),
-                                        range: 25..34,
-                                        name: Identifier {
-                                            id: Name("P"),
-                                            range: 27..28,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 31..34,
-                                                    id: Name("int"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        ),
                                     },
-                                ),
+                                    bound: None,
+                                    default: Some(
+                                        Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 31..34,
+                                                id: Name("int"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    ),
+                                },
                             ],
                         },
                     ),
@@ -120,31 +120,30 @@ Module(
                             range: 48..56,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                TypeParam {
+                                    range: 49..50,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
                                         range: 49..50,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 49..50,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
-                                    },
-                                ),
-                                ParamSpec(
-                                    TypeParamParamSpec {
                                         node_index: NodeIndex(None),
-                                        range: 52..55,
-                                        name: Identifier {
-                                            id: Name("P"),
-                                            range: 54..55,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: None,
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
+                                TypeParam {
+                                    range: 52..55,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 54..55,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
@@ -175,40 +174,39 @@ Module(
                             range: 69..83,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                TypeParam {
+                                    range: 70..71,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
                                         range: 70..71,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 70..71,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
-                                    },
-                                ),
-                                ParamSpec(
-                                    TypeParamParamSpec {
                                         node_index: NodeIndex(None),
-                                        range: 73..82,
-                                        name: Identifier {
-                                            id: Name("P"),
-                                            range: 75..76,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        default: Some(
-                                            Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 79..82,
-                                                    id: Name("int"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        ),
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
+                                TypeParam {
+                                    range: 73..82,
+                                    node_index: NodeIndex(None),
+                                    kind: ParamSpec,
+                                    name: Identifier {
+                                        id: Name("P"),
+                                        range: 75..76,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    bound: None,
+                                    default: Some(
+                                        Name(
+                                            ExprName {
+                                                node_index: NodeIndex(None),
+                                                range: 79..82,
+                                                id: Name("int"),
+                                                ctx: Load,
+                                            },
+                                        ),
+                                    ),
+                                },
                             ],
                         },
                     ),

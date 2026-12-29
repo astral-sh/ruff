@@ -1,18 +1,18 @@
-use std::ops::Deref;
-
 use ruff_db::PythonFile;
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::find_node::covering_node;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::stmt_if::if_elif_branches;
 use ruff_python_ast::traversal::suite;
-use ruff_python_ast::{self as ast, AnyNodeRef, Expr};
+use ruff_python_ast::{self as ast, AnyNodeRef, Expr, HasNodeIndex};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use smallvec::SmallVec;
 
 use crate::LoopHeaderId;
 use crate::ProgramFile;
 use crate::ast_node_ref::AstNodeRef;
+use crate::builder::environment_check;
 use crate::member::ScopedMemberId;
 use crate::node_key::NodeKey;
 use crate::place::ScopedPlaceId;
@@ -107,6 +107,35 @@ impl<'db> Definition<'db> {
 
     pub fn is_reexported(self, db: &'db dyn Db) -> bool {
         self.place_info(db).is_reexported()
+    }
+
+    /// Whether a bundled stub defines this value under a guard folded during indexing.
+    ///
+    /// Recover the guard from the syntax when needed, since the reachability constraint
+    /// only records the outcome for the configured environment.
+    pub fn has_folded_environment_guard(self, db: &'db dyn Db, module: &ParsedModuleRef) -> bool {
+        let file = self.file(db);
+        if !file.path(db).is_vendored_path() || !file.is_stub(db) {
+            return false;
+        }
+
+        let program = self.program(db);
+        let version = program.python_version(db);
+        let platform = program.python_platform(db);
+        let range = self.kind(db).target_range(module);
+        let scope = self.scope(db).node(db).node_index();
+        let node = covering_node(module.syntax().into(), range);
+        node.ancestors()
+            .take_while(|node| Some(node.node_index().load()) != scope)
+            .any(|node| {
+                let AnyNodeRef::StmtIf(stmt) = node else {
+                    return false;
+                };
+                // An `elif` or `else` also depends on every preceding test in the chain.
+                if_elif_branches(stmt)
+                    .take_while(|branch| branch.test.end() <= range.start())
+                    .any(|branch| environment_check(branch.test, version, platform).is_some())
+            })
     }
 
     pub fn full_range(self, db: &'db dyn Db, module: &ParsedModuleRef) -> FileRange {
@@ -276,39 +305,6 @@ fn attribute_docstring<'a>(
     value.as_string_literal_expr()
 }
 
-/// One or more [`Definition`]s.
-#[derive(Debug, Default, PartialEq, Eq, get_size2::GetSize)]
-pub struct Definitions<'db> {
-    definitions: smallvec::SmallVec<[Definition<'db>; 1]>,
-}
-
-impl<'db> Definitions<'db> {
-    pub(crate) fn push(&mut self, definition: Definition<'db>) {
-        self.definitions.push(definition);
-    }
-
-    pub(crate) fn into_boxed_slice(self) -> Box<[Definition<'db>]> {
-        self.definitions.into_vec().into_boxed_slice()
-    }
-}
-
-impl<'db> Deref for Definitions<'db> {
-    type Target = [Definition<'db>];
-
-    fn deref(&self) -> &Self::Target {
-        &self.definitions
-    }
-}
-
-impl<'a, 'db> IntoIterator for &'a Definitions<'db> {
-    type Item = &'a Definition<'db>;
-    type IntoIter = std::slice::Iter<'a, Definition<'db>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.definitions.iter()
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize)]
 pub enum DefinitionState<'db> {
     Defined(Definition<'db>),
@@ -354,14 +350,12 @@ pub(crate) enum DefinitionNodeRef<'ast, 'db> {
     AugmentedAssignment(&'ast ast::StmtAugAssign),
     DictKeyAssignment(DictKeyAssignmentNodeRef<'ast, 'db>),
     Comprehension(ComprehensionDefinitionNodeRef<'ast, 'db>),
-    Parameter(ParameterDefinitionNodeRef<'ast>),
+    Parameter(&'ast ast::Parameter),
     LambdaParameter(LambdaParameterDefinitionNodeRef<'ast>),
     WithItem(WithItemDefinitionNodeRef<'ast, 'db>),
     MatchPattern(MatchPatternDefinitionNodeRef<'ast, 'db>),
-    ExceptHandler(ExceptHandlerDefinitionNodeRef<'ast>),
-    TypeVar(&'ast ast::TypeParamTypeVar),
-    ParamSpec(&'ast ast::TypeParamParamSpec),
-    TypeVarTuple(&'ast ast::TypeParamTypeVarTuple),
+    ExceptHandler(&'ast ast::ExceptHandler),
+    TypeParam(&'ast ast::TypeParam),
     LoopHeader(LoopHeaderDefinitionNodeRef<'ast>),
 }
 
@@ -395,21 +389,9 @@ impl<'ast> From<&'ast ast::StmtAugAssign> for DefinitionNodeRef<'ast, '_> {
     }
 }
 
-impl<'ast> From<&'ast ast::TypeParamTypeVar> for DefinitionNodeRef<'ast, '_> {
-    fn from(value: &'ast ast::TypeParamTypeVar) -> Self {
-        Self::TypeVar(value)
-    }
-}
-
-impl<'ast> From<&'ast ast::TypeParamParamSpec> for DefinitionNodeRef<'ast, '_> {
-    fn from(value: &'ast ast::TypeParamParamSpec) -> Self {
-        Self::ParamSpec(value)
-    }
-}
-
-impl<'ast> From<&'ast ast::TypeParamTypeVarTuple> for DefinitionNodeRef<'ast, '_> {
-    fn from(value: &'ast ast::TypeParamTypeVarTuple) -> Self {
-        Self::TypeVarTuple(value)
+impl<'ast> From<&'ast ast::TypeParam> for DefinitionNodeRef<'ast, '_> {
+    fn from(node: &'ast ast::TypeParam) -> Self {
+        Self::TypeParam(node)
     }
 }
 
@@ -473,8 +455,8 @@ impl<'ast, 'db> From<ComprehensionDefinitionNodeRef<'ast, 'db>> for DefinitionNo
     }
 }
 
-impl<'ast> From<ParameterDefinitionNodeRef<'ast>> for DefinitionNodeRef<'ast, '_> {
-    fn from(node: ParameterDefinitionNodeRef<'ast>) -> Self {
+impl<'ast> From<&'ast ast::Parameter> for DefinitionNodeRef<'ast, '_> {
+    fn from(node: &'ast ast::Parameter) -> Self {
         Self::Parameter(node)
     }
 }
@@ -559,12 +541,6 @@ pub(crate) struct ForStmtDefinitionNodeRef<'ast, 'db> {
 }
 
 #[derive(Copy, Clone, Debug)]
-pub(crate) struct ExceptHandlerDefinitionNodeRef<'ast> {
-    pub(crate) handler: &'ast ast::ExceptHandlerExceptHandler,
-    pub(crate) is_star: bool,
-}
-
-#[derive(Copy, Clone, Debug)]
 pub(crate) struct LoopHeaderDefinitionNodeRef<'ast> {
     pub(crate) loop_stmt: LoopStmtRef<'ast>,
     pub(crate) place: ScopedPlaceId,
@@ -586,44 +562,9 @@ pub(crate) struct ComprehensionDefinitionNodeRef<'ast, 'db> {
 }
 
 #[derive(Copy, Clone, Debug)]
-pub(crate) enum ParameterDefinitionNodeRef<'ast> {
-    VariadicPositionalParameter(&'ast ast::Parameter),
-    VariadicKeywordParameter(&'ast ast::Parameter),
-    Parameter(&'ast ast::ParameterWithDefault),
-}
-
-impl ParameterDefinitionNodeRef<'_> {
-    fn into_owned(self, parsed: &ParsedModuleRef) -> ParameterDefinitionNodeKind {
-        match self {
-            Self::VariadicPositionalParameter(parameter) => {
-                ParameterDefinitionNodeKind::VariadicPositionalParameter(AstNodeRef::new(
-                    parsed, parameter,
-                ))
-            }
-            Self::VariadicKeywordParameter(parameter) => {
-                ParameterDefinitionNodeKind::VariadicKeywordParameter(AstNodeRef::new(
-                    parsed, parameter,
-                ))
-            }
-            Self::Parameter(parameter) => {
-                ParameterDefinitionNodeKind::Parameter(AstNodeRef::new(parsed, parameter))
-            }
-        }
-    }
-
-    fn key(self) -> DefinitionNodeKey {
-        match self {
-            Self::VariadicPositionalParameter(node) => node.into(),
-            Self::VariadicKeywordParameter(node) => node.into(),
-            Self::Parameter(node) => (&node.parameter).into(),
-        }
-    }
-}
-
-#[derive(Copy, Clone, Debug)]
 pub(crate) struct LambdaParameterDefinitionNodeRef<'ast> {
     pub(crate) index: usize,
-    pub(crate) parameter: ParameterDefinitionNodeRef<'ast>,
+    pub(crate) parameter: &'ast ast::Parameter,
     pub(crate) lambda: &'ast ast::ExprLambda,
 }
 
@@ -747,7 +688,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 is_async: node.is_async,
             }),
             DefinitionNodeRef::Parameter(parameter) => {
-                DefinitionKind::Parameter(parameter.into_owned(parsed))
+                DefinitionKind::Parameter(AstNodeRef::new(parsed, parameter))
             }
             DefinitionNodeRef::LambdaParameter(LambdaParameterDefinitionNodeRef {
                 index,
@@ -757,7 +698,7 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 index: index
                     .try_into()
                     .expect("lambda parameter index should fit in u32"),
-                parameter: parameter.into_owned(parsed),
+                parameter: AstNodeRef::new(parsed, parameter),
                 lambda: AstNodeRef::new(parsed, lambda),
             }),
             DefinitionNodeRef::WithItem(WithItemDefinitionNodeRef {
@@ -781,21 +722,11 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 identifier: AstNodeRef::new(parsed, identifier),
                 predicate,
             }),
-            DefinitionNodeRef::ExceptHandler(ExceptHandlerDefinitionNodeRef {
-                handler,
-                is_star,
-            }) => DefinitionKind::ExceptHandler(ExceptHandlerDefinitionKind {
-                handler: AstNodeRef::new(parsed, handler),
-                is_star,
-            }),
-            DefinitionNodeRef::TypeVar(node) => {
-                DefinitionKind::TypeVar(AstNodeRef::new(parsed, node))
+            DefinitionNodeRef::ExceptHandler(handler) => {
+                DefinitionKind::ExceptHandler(AstNodeRef::new(parsed, handler))
             }
-            DefinitionNodeRef::ParamSpec(node) => {
-                DefinitionKind::ParamSpec(AstNodeRef::new(parsed, node))
-            }
-            DefinitionNodeRef::TypeVarTuple(node) => {
-                DefinitionKind::TypeVarTuple(AstNodeRef::new(parsed, node))
+            DefinitionNodeRef::TypeParam(param) => {
+                DefinitionKind::TypeParam(AstNodeRef::new(parsed, param))
             }
             DefinitionNodeRef::LoopHeader(LoopHeaderDefinitionNodeRef {
                 loop_stmt,
@@ -860,10 +791,8 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
             Self::Comprehension(ComprehensionDefinitionNodeRef { target, .. }) => {
                 DefinitionNodeKey(NodeKey::from_node(target))
             }
-            Self::LambdaParameter(LambdaParameterDefinitionNodeRef { parameter, .. }) => {
-                parameter.key()
-            }
-            Self::Parameter(parameter) => parameter.key(),
+            Self::LambdaParameter(LambdaParameterDefinitionNodeRef { parameter, .. })
+            | Self::Parameter(parameter) => parameter.into(),
             Self::WithItem(WithItemDefinitionNodeRef {
                 item: _,
                 unpack: _,
@@ -873,10 +802,8 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
             Self::MatchPattern(MatchPatternDefinitionNodeRef { identifier, .. }) => {
                 identifier.into()
             }
-            Self::ExceptHandler(ExceptHandlerDefinitionNodeRef { handler, .. }) => handler.into(),
-            Self::TypeVar(node) => node.into(),
-            Self::ParamSpec(node) => node.into(),
-            Self::TypeVarTuple(node) => node.into(),
+            Self::ExceptHandler(handler) => handler.into(),
+            Self::TypeParam(node) => node.into(),
             Self::LoopHeader(LoopHeaderDefinitionNodeRef { loop_stmt, .. }) => match loop_stmt {
                 LoopStmtRef::While(stmt) => stmt.into(),
                 LoopStmtRef::For(stmt) => stmt.into(),
@@ -943,14 +870,12 @@ pub enum DefinitionKind<'db> {
     DictKeyAssignment(DictKeyAssignmentKind<'db>),
     For(ForStmtDefinitionKind<'db>),
     Comprehension(ComprehensionDefinitionKind<'db>),
-    Parameter(ParameterDefinitionNodeKind),
+    Parameter(AstNodeRef<ast::Parameter>),
     LambdaParameter(LambdaParameterDefinitionNodeKind),
     WithItem(WithItemDefinitionKind<'db>),
     MatchPattern(MatchPatternDefinitionKind<'db>),
-    ExceptHandler(ExceptHandlerDefinitionKind),
-    TypeVar(AstNodeRef<ast::TypeParamTypeVar>),
-    ParamSpec(AstNodeRef<ast::TypeParamParamSpec>),
-    TypeVarTuple(AstNodeRef<ast::TypeParamTypeVarTuple>),
+    ExceptHandler(AstNodeRef<ast::ExceptHandler>),
+    TypeParam(AstNodeRef<ast::TypeParam>),
     LoopHeader(LoopHeaderDefinitionKind),
     // Boxing here helps avoid growing the memory footprint of this enum.
     NestedBindings(Box<NestedBindingsDefinitionKind>),
@@ -994,7 +919,7 @@ impl<'db> DefinitionKind<'db> {
         matches!(self, DefinitionKind::Assignment(_))
     }
 
-    pub(crate) fn as_unannotated_assignment(&self) -> Option<AssignmentDefinitionKind<'db>> {
+    pub fn as_unannotated_assignment(&self) -> Option<AssignmentDefinitionKind<'db>> {
         match self {
             DefinitionKind::Assignment(assignment) => Some(assignment.clone()),
             _ => None,
@@ -1046,11 +971,11 @@ impl<'db> DefinitionKind<'db> {
             }
             DefinitionKind::For(for_stmt) => for_stmt.target(module).range(),
             DefinitionKind::Comprehension(comp) => comp.target(module).range(),
-            DefinitionKind::Parameter(parameter) => parameter.target_range(module),
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+            DefinitionKind::Parameter(parameter)
+            | DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
                 ..
-            }) => parameter.target_range(module),
+            }) => parameter.node(module).name.range(),
             DefinitionKind::WithItem(with_item) => with_item.target(module).range(),
             DefinitionKind::MatchPattern(match_pattern) => {
                 match_pattern.identifier.node(module).range()
@@ -1060,11 +985,7 @@ impl<'db> DefinitionKind<'db> {
                 .name
                 .as_ref()
                 .map_or_else(|| handler.node(module).range(), Ranged::range),
-            DefinitionKind::TypeVar(type_var) => type_var.node(module).name.range(),
-            DefinitionKind::ParamSpec(param_spec) => param_spec.node(module).name.range(),
-            DefinitionKind::TypeVarTuple(type_var_tuple) => {
-                type_var_tuple.node(module).name.range()
-            }
+            DefinitionKind::TypeParam(param) => param.node(module).name.range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
                 // TODO: We only return the `TextRange` of one of the `nonlocal` or `global`
@@ -1107,19 +1028,17 @@ impl<'db> DefinitionKind<'db> {
             }
             DefinitionKind::For(for_stmt) => for_stmt.target(module).range(),
             DefinitionKind::Comprehension(comp) => comp.target(module).range(),
-            DefinitionKind::Parameter(parameter) => parameter.full_range(module),
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+            DefinitionKind::Parameter(parameter)
+            | DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
                 ..
-            }) => parameter.full_range(module),
+            }) => parameter.node(module).range(),
             DefinitionKind::WithItem(with_item) => with_item.target(module).range(),
             DefinitionKind::MatchPattern(match_pattern) => {
                 match_pattern.identifier.node(module).range()
             }
             DefinitionKind::ExceptHandler(handler) => handler.node(module).range(),
-            DefinitionKind::TypeVar(type_var) => type_var.node(module).range(),
-            DefinitionKind::ParamSpec(param_spec) => param_spec.node(module).range(),
-            DefinitionKind::TypeVarTuple(type_var_tuple) => type_var_tuple.node(module).range(),
+            DefinitionKind::TypeParam(param) => param.node(module).range(),
             DefinitionKind::LoopHeader(loop_header) => loop_header.range(module),
             DefinitionKind::NestedBindings(nested_bindings) => {
                 // TODO: We only return the `TextRange` of one of the `nonlocal` or `global`
@@ -1136,14 +1055,20 @@ impl<'db> DefinitionKind<'db> {
             DefinitionKind::Function(_)
             | DefinitionKind::Class(_)
             | DefinitionKind::TypeAlias(_)
-            | DefinitionKind::TypeVar(_)
-            | DefinitionKind::ParamSpec(_)
-            | DefinitionKind::TypeVarTuple(_) => DefinitionCategory::DeclarationAndBinding,
-            DefinitionKind::Parameter(parameter) => parameter.category(module),
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+            | DefinitionKind::TypeParam(_) => DefinitionCategory::DeclarationAndBinding,
+            DefinitionKind::Parameter(parameter)
+            | DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 parameter,
                 ..
-            }) => parameter.category(module),
+            }) => {
+                // A parameter always binds a value, but only declares a type if annotated.
+                // The presence of a default is irrelevant.
+                if parameter.node(module).has_annotation() {
+                    DefinitionCategory::DeclarationAndBinding
+                } else {
+                    DefinitionCategory::Binding
+                }
+            }
             // Annotated assignment is always a declaration. It is also a binding if there is a RHS
             // or if we are in a stub file. Unfortunately, it is common for stubs to omit even an `...` value placeholder.
             DefinitionKind::AnnotatedAssignment(ann_assign) => {
@@ -1307,76 +1232,10 @@ impl<'db> ComprehensionDefinitionKind<'db> {
 }
 
 #[derive(Clone, Debug, get_size2::GetSize)]
-pub enum ParameterDefinitionNodeKind {
-    VariadicPositionalParameter(AstNodeRef<ast::Parameter>),
-    VariadicKeywordParameter(AstNodeRef<ast::Parameter>),
-    Parameter(AstNodeRef<ast::ParameterWithDefault>),
-}
-
-impl ParameterDefinitionNodeKind {
-    fn target_range(&self, module: &ParsedModuleRef) -> TextRange {
-        match self {
-            Self::VariadicPositionalParameter(parameter) => parameter.node(module).name.range(),
-            Self::VariadicKeywordParameter(parameter) => parameter.node(module).name.range(),
-            Self::Parameter(parameter) => parameter.node(module).parameter.name.range(),
-        }
-    }
-
-    fn full_range(&self, module: &ParsedModuleRef) -> TextRange {
-        match self {
-            Self::VariadicPositionalParameter(parameter) => parameter.node(module).range(),
-            Self::VariadicKeywordParameter(parameter) => parameter.node(module).range(),
-            Self::Parameter(parameter) => parameter.node(module).parameter.range(),
-        }
-    }
-
-    fn category(&self, module: &ParsedModuleRef) -> DefinitionCategory {
-        match self {
-            // a parameter always binds a value, but is only a declaration if annotated
-            Self::VariadicPositionalParameter(parameter)
-            | Self::VariadicKeywordParameter(parameter) => {
-                if parameter.node(module).annotation.is_some() {
-                    DefinitionCategory::DeclarationAndBinding
-                } else {
-                    DefinitionCategory::Binding
-                }
-            }
-            // presence of a default is irrelevant, same logic as for a no-default parameter
-            Self::Parameter(parameter_with_default) => {
-                if parameter_with_default
-                    .node(module)
-                    .parameter
-                    .annotation
-                    .is_some()
-                {
-                    DefinitionCategory::DeclarationAndBinding
-                } else {
-                    DefinitionCategory::Binding
-                }
-            }
-        }
-    }
-
-    pub fn annotation<'ast>(&self, module: &'ast ParsedModuleRef) -> Option<&'ast ast::Expr> {
-        match self {
-            Self::VariadicPositionalParameter(parameter)
-            | Self::VariadicKeywordParameter(parameter) => {
-                parameter.node(module).annotation.as_deref()
-            }
-            Self::Parameter(parameter_with_default) => parameter_with_default
-                .node(module)
-                .parameter
-                .annotation
-                .as_deref(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, get_size2::GetSize)]
 pub struct LambdaParameterDefinitionNodeKind {
     pub index: u32,
     pub lambda: AstNodeRef<ast::ExprLambda>,
-    pub parameter: ParameterDefinitionNodeKind,
+    pub parameter: AstNodeRef<ast::Parameter>,
 }
 
 #[derive(Clone, Debug, get_size2::GetSize)]
@@ -1603,32 +1462,6 @@ impl<'db> ForStmtDefinitionKind<'db> {
     }
 }
 
-#[derive(Clone, Debug, get_size2::GetSize)]
-pub struct ExceptHandlerDefinitionKind {
-    handler: AstNodeRef<ast::ExceptHandlerExceptHandler>,
-    is_star: bool,
-}
-
-impl ExceptHandlerDefinitionKind {
-    pub fn node<'ast>(
-        &self,
-        module: &'ast ParsedModuleRef,
-    ) -> &'ast ast::ExceptHandlerExceptHandler {
-        self.handler.node(module)
-    }
-
-    pub fn handled_exceptions<'ast>(
-        &self,
-        module: &'ast ParsedModuleRef,
-    ) -> Option<&'ast ast::Expr> {
-        self.node(module).type_.as_deref()
-    }
-
-    pub fn is_star(&self) -> bool {
-        self.is_star
-    }
-}
-
 /// Definition kind for a loop header entry.
 #[derive(Clone, Debug, get_size2::GetSize)]
 pub struct LoopHeaderDefinitionKind {
@@ -1677,20 +1510,23 @@ impl NestedBindingsDefinitionKind {
     /// Use [`Self::visible_binding_sources`] when resolving the binding in a particular scope.
     fn binding_sources<'index, 'db>(
         &'index self,
+        db: &'db dyn Db,
         index: &'index SemanticIndex<'db>,
     ) -> impl Iterator<Item = (bool, BindingWithConstraintsIterator<'index, 'db>)> + 'index {
-        self.nested_declarations.iter().filter_map(|declaration| {
-            debug_assert!(declaration.is_bound);
-            let symbol = index
-                .place_table(declaration.file_scope_id)
-                .symbol_id(&self.name)?;
-            let use_def = index.use_def_map(declaration.file_scope_id);
-            let bindings = match self.execution {
-                NestedBindingExecution::Lazy => use_def.reachable_bindings(symbol.into()),
-                NestedBindingExecution::Eager => use_def.end_of_scope_bindings(symbol.into()),
-            };
-            Some((declaration.is_global(), bindings))
-        })
+        self.nested_declarations
+            .iter()
+            .filter_map(move |declaration| {
+                debug_assert!(declaration.is_bound);
+                let symbol = index
+                    .place_table(declaration.file_scope_id)
+                    .symbol_id(&self.name)?;
+                let use_def = index.use_def_map(db, declaration.file_scope_id);
+                let bindings = match self.execution {
+                    NestedBindingExecution::Lazy => use_def.reachable_bindings(symbol.into()),
+                    NestedBindingExecution::Eager => use_def.end_of_scope_bindings(symbol.into()),
+                };
+                Some((declaration.is_global(), bindings))
+            })
     }
 
     /// Returns nested binding sources that can update the same variable as `scope`.
@@ -1717,6 +1553,7 @@ impl NestedBindingsDefinitionKind {
     /// own bindings.
     pub fn visible_binding_sources<'index, 'db>(
         &'index self,
+        db: &'db dyn Db,
         index: &'index SemanticIndex<'db>,
         scope: FileScopeId,
     ) -> impl Iterator<Item = BindingWithConstraintsIterator<'index, 'db>> + 'index {
@@ -1729,7 +1566,7 @@ impl NestedBindingsDefinitionKind {
                     && index.place_table(scope).symbol(symbol_id).is_local())
             });
 
-        self.binding_sources(index)
+        self.binding_sources(db, index)
             .filter_map(move |(is_global, bindings)| {
                 (if is_global {
                     sees_global
@@ -1756,17 +1593,20 @@ pub enum NestedBindingExecution {
 pub struct DefinitionNodeKey(NodeKey);
 
 impl DefinitionNodeKey {
-    pub(crate) fn from_node_ref(node: ast::AnyNodeRef<'_>) -> Self {
-        match node {
-            ast::AnyNodeRef::ParameterWithDefault(parameter) => parameter.into(),
-            _ => Self(NodeKey::from_node(node)),
-        }
+    pub(super) fn index(self) -> ast::NodeIndex {
+        self.0.index()
     }
 
     pub fn from_assignment(node: &ast::StmtAssign) -> impl Iterator<Item = DefinitionNodeKey> {
         node.targets
             .iter()
             .map(|target| Self(NodeKey::from_node(target)))
+    }
+}
+
+impl From<ast::AnyNodeRef<'_>> for DefinitionNodeKey {
+    fn from(node: ast::AnyNodeRef<'_>) -> Self {
+        Self(NodeKey::from_node(node))
     }
 }
 
@@ -1854,48 +1694,21 @@ impl From<&ast::Parameter> for DefinitionNodeKey {
     }
 }
 
-impl From<&ast::ParameterWithDefault> for DefinitionNodeKey {
-    fn from(node: &ast::ParameterWithDefault) -> Self {
-        Self(NodeKey::from_node(&node.parameter))
-    }
-}
-
-impl From<ast::AnyParameterRef<'_>> for DefinitionNodeKey {
-    fn from(value: ast::AnyParameterRef) -> Self {
-        Self(match value {
-            ast::AnyParameterRef::Variadic(node) => NodeKey::from_node(node),
-            ast::AnyParameterRef::NonVariadic(node) => NodeKey::from_node(&node.parameter),
-        })
-    }
-}
-
 impl From<&ast::Identifier> for DefinitionNodeKey {
     fn from(identifier: &ast::Identifier) -> Self {
         Self(NodeKey::from_node(identifier))
     }
 }
 
-impl From<&ast::ExceptHandlerExceptHandler> for DefinitionNodeKey {
-    fn from(handler: &ast::ExceptHandlerExceptHandler) -> Self {
+impl From<&ast::ExceptHandler> for DefinitionNodeKey {
+    fn from(handler: &ast::ExceptHandler) -> Self {
         Self(NodeKey::from_node(handler))
     }
 }
 
-impl From<&ast::TypeParamTypeVar> for DefinitionNodeKey {
-    fn from(value: &ast::TypeParamTypeVar) -> Self {
-        Self(NodeKey::from_node(value))
-    }
-}
-
-impl From<&ast::TypeParamParamSpec> for DefinitionNodeKey {
-    fn from(value: &ast::TypeParamParamSpec) -> Self {
-        Self(NodeKey::from_node(value))
-    }
-}
-
-impl From<&ast::TypeParamTypeVarTuple> for DefinitionNodeKey {
-    fn from(value: &ast::TypeParamTypeVarTuple) -> Self {
-        Self(NodeKey::from_node(value))
+impl From<&ast::TypeParam> for DefinitionNodeKey {
+    fn from(node: &ast::TypeParam) -> Self {
+        Self(NodeKey::from_node(node))
     }
 }
 

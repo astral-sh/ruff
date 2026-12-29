@@ -1,16 +1,17 @@
-use crate::{
-    Db, PythonVersionSource, PythonVersionWithSource, lint::lint_documentation_url,
-    types::TypeCheckDiagnostics,
-};
+use crate::{Db, PythonVersionSource, PythonVersionWithSource};
 use levenshtein::{HideUnderscoredSuggestions, find_best_suggestion};
 use ruff_db::{
-    diagnostic::{Annotation, Diagnostic, DiagnosticId, SubDiagnostic, SubDiagnosticSeverity},
+    diagnostic::{Annotation, Diagnostic, SubDiagnostic, SubDiagnosticSeverity},
     files::File,
 };
-use std::cell::RefCell;
 use std::fmt::Write;
 
+mod context;
 mod levenshtein;
+
+pub(crate) use context::{
+    LintContext, LintDiagnosticGuard, LintDiagnosticGuardBuilder, LintEnabled,
+};
 
 /// Suggest a name from `existing_names` that is similar to `wrong_name`.
 pub(crate) fn did_you_mean<'a, O, I>(options: O, typo: &str) -> Option<&'a str>
@@ -180,25 +181,8 @@ where
 /// associated file is equivalent to the file being type checked. As a result,
 /// if either is violated, then the `Drop` impl on `DiagnosticGuard` will
 /// panic.
-pub(super) struct DiagnosticGuard<'sink> {
-    /// The file of the primary span (to which file does this diagnostic belong).
-    file: File,
-
-    /// The target where to emit the diagnostic to.
-    ///
-    /// We use a [`RefCell`] here over a `&mut TypeCheckDiagnostics` to ensure the fact that
-    /// `InferContext` (and other contexts with diagnostics) use a [`RefCell`] internally
-    /// remains abstracted away. Specifically, we want to ensure that calling `report_lint` on
-    /// `InferContext` twice doesn't result in a panic:
-    ///
-    /// ```ignore
-    /// let diag1 = context.report_lint(...);
-    ///
-    /// // would panic if using a `&mut TypeCheckDiagnostics`
-    /// // because of a second mutable borrow.
-    /// let diag2 = context.report_lint(...);
-    /// ```
-    sink: &'sink RefCell<TypeCheckDiagnostics>,
+pub(super) struct DiagnosticGuard<'ctx, 'db> {
+    context: &'ctx LintContext<'db>,
 
     /// The diagnostic that we want to report.
     ///
@@ -206,21 +190,16 @@ pub(super) struct DiagnosticGuard<'sink> {
     diag: Option<Diagnostic>,
 }
 
-impl<'sink> DiagnosticGuard<'sink> {
-    pub(crate) fn new(
-        file: File,
-        sink: &'sink std::cell::RefCell<TypeCheckDiagnostics>,
-        diag: Diagnostic,
-    ) -> Self {
+impl<'ctx, 'db> DiagnosticGuard<'ctx, 'db> {
+    pub(crate) fn new(context: &'ctx LintContext<'db>, diag: Diagnostic) -> Self {
         Self {
-            file,
-            sink,
+            context,
             diag: Some(diag),
         }
     }
 }
 
-impl std::ops::Deref for DiagnosticGuard<'_> {
+impl std::ops::Deref for DiagnosticGuard<'_, '_> {
     type Target = Diagnostic;
 
     fn deref(&self) -> &Diagnostic {
@@ -236,7 +215,7 @@ impl std::ops::Deref for DiagnosticGuard<'_> {
 ///
 /// The diagnostic is added to the typing context, if appropriate,
 /// when this guard is dropped.
-impl std::ops::DerefMut for DiagnosticGuard<'_> {
+impl std::ops::DerefMut for DiagnosticGuard<'_, '_> {
     fn deref_mut(&mut self) -> &mut Diagnostic {
         // OK because `self.diag` is only `None` within `Drop`.
         self.diag.as_mut().unwrap()
@@ -252,7 +231,7 @@ impl std::ops::DerefMut for DiagnosticGuard<'_> {
 /// This panics when the underlying diagnostic lacks a primary
 /// annotation, or if it has one and its file doesn't match the file
 /// being type checked.
-impl Drop for DiagnosticGuard<'_> {
+impl Drop for DiagnosticGuard<'_, '_> {
     fn drop(&mut self) {
         if std::thread::panicking() {
             // Don't submit diagnostics when panicking because they might be incomplete.
@@ -262,7 +241,7 @@ impl Drop for DiagnosticGuard<'_> {
         // OK because the only way `self.diag` is `None`
         // is via this impl, which can only run at most
         // once.
-        let mut diag = self.diag.take().unwrap();
+        let diag = self.diag.take().unwrap();
 
         let Some(ann) = diag.primary_annotation() else {
             panic!(
@@ -272,7 +251,7 @@ impl Drop for DiagnosticGuard<'_> {
             );
         };
 
-        let expected_file = self.file;
+        let expected_file = self.context.file;
         let got_file = ann.get_span().expect_ty_file();
         assert_eq!(
             expected_file,
@@ -284,12 +263,6 @@ impl Drop for DiagnosticGuard<'_> {
             id = diag.id(),
         );
 
-        if let DiagnosticId::Lint(lint_name) = diag.id()
-            && diag.documentation_url().is_none()
-        {
-            diag.set_documentation_url(Some(lint_documentation_url(lint_name)));
-        }
-
-        self.sink.borrow_mut().push(diag);
+        self.context.push_diagnostic(diag);
     }
 }

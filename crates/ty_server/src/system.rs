@@ -14,8 +14,9 @@ use ruff_db::file_revision::FileRevision;
 use ruff_db::files::{File, FilePath};
 use ruff_db::system::walk_directory::WalkDirectoryBuilder;
 use ruff_db::system::{
-    Command, CommandExecutor, DirectoryEntry, FileType, Metadata, Result, System, SystemPath,
-    SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf, WhichResult, WritableSystem,
+    Command, CommandExecutor, DirectoryEntry, FileType, Metadata, ProgramVersion, Result, System,
+    SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf, WhichResult,
+    WritableSystem,
 };
 use ruff_notebook::{Notebook, NotebookError};
 use ruff_python_ast::PySourceType;
@@ -252,6 +253,10 @@ impl System for LSPSystem {
 
     fn which(&self, name: &str) -> WhichResult {
         self.native_system.which(name)
+    }
+
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        self.native_system.program_version()
     }
 
     fn current_directory(&self) -> &SystemPath {

@@ -1,0 +1,70 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_long_strings__raw_backslash_continuation.py
+---
+## Input
+
+```python
+# In a raw string, a backslash followed by a newline is part of the string's
+# value, so it must not be removed like a line continuation.
+x = r"abc\
+def"
+
+y = rb'abc\
+def'
+
+z = Rf"{x}\
+def"
+
+w = "abc\
+def"
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -9,4 +9,5 @@
+ z = Rf"{x}\
+ def"
+ 
+-w = "abcdef"
++w = "abc\
++def"
+```
+
+## Ruff Output
+
+```python
+# In a raw string, a backslash followed by a newline is part of the string's
+# value, so it must not be removed like a line continuation.
+x = r"abc\
+def"
+
+y = rb"abc\
+def"
+
+z = Rf"{x}\
+def"
+
+w = "abc\
+def"
+```
+
+## Black Output
+
+```python
+# In a raw string, a backslash followed by a newline is part of the string's
+# value, so it must not be removed like a line continuation.
+x = r"abc\
+def"
+
+y = rb"abc\
+def"
+
+z = Rf"{x}\
+def"
+
+w = "abcdef"
+```

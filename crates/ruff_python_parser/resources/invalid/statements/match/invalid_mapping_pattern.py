@@ -21,3 +21,7 @@ match subject:
 
 match subject:
     case {Foo(a as b): 1}: ...
+
+# Converting the invalid right operand to a dict must preserve the order of its items.
+match subject:
+    case 1 + {**rest, 1: a}: ...

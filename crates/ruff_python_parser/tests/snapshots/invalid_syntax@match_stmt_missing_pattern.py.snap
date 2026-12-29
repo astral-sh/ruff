@@ -66,6 +66,5 @@ Module(
 ## Errors
 
   |
-1 | match x:
 2 |     case : ...
   |          ^ Syntax Error: Expected a pattern

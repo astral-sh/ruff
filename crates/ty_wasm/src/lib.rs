@@ -1,4 +1,6 @@
 use std::any::Any;
+#[cfg(target_family = "wasm")]
+use std::sync::Once;
 
 use js_sys::{Error, JsString};
 use ruff_db::Db as _;
@@ -7,7 +9,7 @@ use ruff_db::files::{File, FilePath, FileRange, system_path_to_file, vendored_pa
 use ruff_db::source::{SourceText, line_index, source_text};
 use ruff_db::system::walk_directory::WalkDirectoryBuilder;
 use ruff_db::system::{
-    DirectoryEntry, MemoryFileSystem, Metadata, System, SystemPath, SystemPathBuf,
+    DirectoryEntry, MemoryFileSystem, Metadata, ProgramVersion, System, SystemPath, SystemPathBuf,
     SystemVirtualPath, WhichError, WhichResult, WritableSystem,
 };
 use ruff_db::vendored::VendoredPath;
@@ -31,28 +33,36 @@ use ty_python_core::program::FallibleStrategy;
 use ty_python_semantic::ProgramEnvironment;
 use wasm_bindgen::prelude::*;
 
+const VERSION: &str = match option_env!("TY_WASM_COMMIT_SHORT_HASH") {
+    Some(hash) => hash,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[wasm_bindgen]
 pub fn version() -> String {
-    option_env!("TY_WASM_COMMIT_SHORT_HASH")
-        .or_else(|| option_env!("CARGO_PKG_VERSION"))
-        .unwrap_or("unknown")
-        .to_string()
+    VERSION.to_string()
 }
 
-/// Perform global constructor initialization.
+/// Runs global constructors once per WebAssembly instance.
 #[cfg(target_family = "wasm")]
 #[expect(unsafe_code)]
 pub fn before_main() {
+    static INIT: Once = Once::new();
+
+    // SAFETY: The WebAssembly linker synthesizes this function with the C ABI
+    // and no parameters or return value.
     unsafe extern "C" {
         fn __wasm_call_ctors();
     }
 
-    // Salsa uses the `inventory` crate, which registers global constructors that may need to be
-    // called explicitly on WASM. See <https://github.com/dtolnay/inventory/blob/master/src/lib.rs#L105>
-    // for details.
-    unsafe {
-        __wasm_call_ctors();
-    }
+    // Salsa's `inventory` registrations can require explicit initialization on WebAssembly.
+    // See <https://docs.rs/inventory/#webassembly-and-constructors>.
+    INIT.call_once(|| {
+        // SAFETY: Startup and tests share this guard. The linker can also run
+        // constructors automatically, so linked constructors must tolerate
+        // repeated calls, as `inventory`'s constructors do.
+        unsafe { __wasm_call_ctors() }
+    });
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -61,8 +71,6 @@ pub fn before_main() {}
 #[wasm_bindgen(start)]
 pub fn run() {
     before_main();
-
-    ruff_db::set_program_version(version()).unwrap();
 
     // When the `console_error_panic_hook` feature is enabled, we can call the
     // `set_panic_hook` function at least once during initialization, and then
@@ -125,6 +133,7 @@ impl Workspace {
         let options = Options::deserialize_with(
             ValueSource::Cli,
             serde_wasm_bindgen::Deserializer::from(options),
+            ty_python_semantic::default_lint_registry(),
         )
         .map_err(into_error)?;
 
@@ -153,6 +162,7 @@ impl Workspace {
         let options = Options::deserialize_with(
             ValueSource::Cli,
             serde_wasm_bindgen::Deserializer::from(options),
+            self.db.lint_registry(),
         )
         .map_err(into_error)?;
 
@@ -305,7 +315,7 @@ impl Workspace {
         )
         .load(&self.db);
 
-        Ok(format!("{:#?}", parsed.tokens()))
+        Ok(format!("{:#?}", parsed.tokens(&self.db)))
     }
 
     #[wasm_bindgen(js_name = "sourceText")]
@@ -553,7 +563,7 @@ impl Workspace {
                     );
                     TextEdit {
                         range,
-                        new_text: edit.content().map(ToString::to_string).unwrap_or_default(),
+                        new_text: edit.content().map_or_default(ToString::to_string),
                     }
                 });
                 Completion {
@@ -581,11 +591,7 @@ impl Workspace {
             self.db.program_file(file_id.file),
             range.to_text_range(&index, &source, self.position_encoding)?,
             // TODO: Provide a way to configure this
-            &InlayHintSettings {
-                variable_types: true,
-                call_argument_names: true,
-                return_types: true,
-            },
+            &InlayHintSettings::default(),
         );
 
         Ok(result
@@ -1609,12 +1615,14 @@ impl From<ty_ide::SemanticTokenType> for SemanticTokenKind {
 #[derive(Debug, Clone)]
 struct WasmSystem {
     fs: MemoryFileSystem,
+    program_version: ProgramVersion,
 }
 
 impl WasmSystem {
     fn new(root: &SystemPath) -> Self {
         Self {
             fs: MemoryFileSystem::with_current_directory(root),
+            program_version: ProgramVersion::display_only(VERSION.to_owned()),
         }
     }
 }
@@ -1671,6 +1679,10 @@ impl System for WasmSystem {
 
     fn which(&self, _name: &str) -> WhichResult {
         Err(WhichError::CannotFindBinaryPath)
+    }
+
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        Some(&self.program_version)
     }
 
     fn current_directory(&self) -> &SystemPath {

@@ -38,3 +38,15 @@ t'''
     WITH {f'''
     {1}_cte AS ()'''}
 '''
+
+t"{'\xFF'}"
+t"{r'\xFF'}"
+t"{'\xFF'=}"
+t"outside \xAA {'\xBB'}"
+rt"outside \xAA {'\xBB'}"
+t"{f'hello \xEE'}"
+t"{'\N{ox}'}"
+t"{'\uFaCe'}"
+t"{'\U0001F60E'}"
+f"{t'hello \xEE'}"
+f"""{t"{'\xEE'}"}"""

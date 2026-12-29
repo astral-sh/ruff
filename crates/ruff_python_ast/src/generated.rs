@@ -2833,71 +2833,6 @@ impl Expr {
     }
 }
 
-/// See also [excepthandler](https://docs.python.org/3/library/ast.html#ast.excepthandler)
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub enum ExceptHandler {
-    ExceptHandler(crate::ExceptHandlerExceptHandler),
-}
-
-impl From<crate::ExceptHandlerExceptHandler> for ExceptHandler {
-    fn from(node: crate::ExceptHandlerExceptHandler) -> Self {
-        Self::ExceptHandler(node)
-    }
-}
-
-impl ruff_text_size::Ranged for ExceptHandler {
-    fn range(&self) -> ruff_text_size::TextRange {
-        match self {
-            Self::ExceptHandler(node) => node.range(),
-        }
-    }
-}
-
-impl crate::HasNodeIndex for ExceptHandler {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        match self {
-            Self::ExceptHandler(node) => node.node_index(),
-        }
-    }
-}
-
-#[allow(dead_code, clippy::match_wildcard_for_single_variants)]
-impl ExceptHandler {
-    #[inline]
-    pub const fn is_except_handler(&self) -> bool {
-        matches!(self, Self::ExceptHandler(_))
-    }
-
-    #[inline]
-    pub fn except_handler(self) -> Option<crate::ExceptHandlerExceptHandler> {
-        match self {
-            Self::ExceptHandler(val) => Some(val),
-        }
-    }
-
-    #[inline]
-    pub fn expect_except_handler(self) -> crate::ExceptHandlerExceptHandler {
-        match self {
-            Self::ExceptHandler(val) => val,
-        }
-    }
-
-    #[inline]
-    pub fn as_except_handler_mut(&mut self) -> Option<&mut crate::ExceptHandlerExceptHandler> {
-        match self {
-            Self::ExceptHandler(val) => Some(val),
-        }
-    }
-
-    #[inline]
-    pub fn as_except_handler(&self) -> Option<&crate::ExceptHandlerExceptHandler> {
-        match self {
-            Self::ExceptHandler(val) => Some(val),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub enum InterpolatedStringElement {
@@ -3403,167 +3338,6 @@ impl Pattern {
     }
 }
 
-/// See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub enum TypeParam {
-    TypeVar(crate::TypeParamTypeVar),
-    TypeVarTuple(crate::TypeParamTypeVarTuple),
-    ParamSpec(crate::TypeParamParamSpec),
-}
-
-impl From<crate::TypeParamTypeVar> for TypeParam {
-    fn from(node: crate::TypeParamTypeVar) -> Self {
-        Self::TypeVar(node)
-    }
-}
-
-impl From<crate::TypeParamTypeVarTuple> for TypeParam {
-    fn from(node: crate::TypeParamTypeVarTuple) -> Self {
-        Self::TypeVarTuple(node)
-    }
-}
-
-impl From<crate::TypeParamParamSpec> for TypeParam {
-    fn from(node: crate::TypeParamParamSpec) -> Self {
-        Self::ParamSpec(node)
-    }
-}
-
-impl ruff_text_size::Ranged for TypeParam {
-    fn range(&self) -> ruff_text_size::TextRange {
-        match self {
-            Self::TypeVar(node) => node.range(),
-            Self::TypeVarTuple(node) => node.range(),
-            Self::ParamSpec(node) => node.range(),
-        }
-    }
-}
-
-impl crate::HasNodeIndex for TypeParam {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        match self {
-            Self::TypeVar(node) => node.node_index(),
-            Self::TypeVarTuple(node) => node.node_index(),
-            Self::ParamSpec(node) => node.node_index(),
-        }
-    }
-}
-
-#[allow(dead_code, clippy::match_wildcard_for_single_variants)]
-impl TypeParam {
-    #[inline]
-    pub const fn is_type_var(&self) -> bool {
-        matches!(self, Self::TypeVar(_))
-    }
-
-    #[inline]
-    pub fn type_var(self) -> Option<crate::TypeParamTypeVar> {
-        match self {
-            Self::TypeVar(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn expect_type_var(self) -> crate::TypeParamTypeVar {
-        match self {
-            Self::TypeVar(val) => val,
-            _ => panic!("called expect on {self:?}"),
-        }
-    }
-
-    #[inline]
-    pub fn as_type_var_mut(&mut self) -> Option<&mut crate::TypeParamTypeVar> {
-        match self {
-            Self::TypeVar(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn as_type_var(&self) -> Option<&crate::TypeParamTypeVar> {
-        match self {
-            Self::TypeVar(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub const fn is_type_var_tuple(&self) -> bool {
-        matches!(self, Self::TypeVarTuple(_))
-    }
-
-    #[inline]
-    pub fn type_var_tuple(self) -> Option<crate::TypeParamTypeVarTuple> {
-        match self {
-            Self::TypeVarTuple(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn expect_type_var_tuple(self) -> crate::TypeParamTypeVarTuple {
-        match self {
-            Self::TypeVarTuple(val) => val,
-            _ => panic!("called expect on {self:?}"),
-        }
-    }
-
-    #[inline]
-    pub fn as_type_var_tuple_mut(&mut self) -> Option<&mut crate::TypeParamTypeVarTuple> {
-        match self {
-            Self::TypeVarTuple(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn as_type_var_tuple(&self) -> Option<&crate::TypeParamTypeVarTuple> {
-        match self {
-            Self::TypeVarTuple(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub const fn is_param_spec(&self) -> bool {
-        matches!(self, Self::ParamSpec(_))
-    }
-
-    #[inline]
-    pub fn param_spec(self) -> Option<crate::TypeParamParamSpec> {
-        match self {
-            Self::ParamSpec(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn expect_param_spec(self) -> crate::TypeParamParamSpec {
-        match self {
-            Self::ParamSpec(val) => val,
-            _ => panic!("called expect on {self:?}"),
-        }
-    }
-
-    #[inline]
-    pub fn as_param_spec_mut(&mut self) -> Option<&mut crate::TypeParamParamSpec> {
-        match self {
-            Self::ParamSpec(val) => Some(val),
-            _ => None,
-        }
-    }
-
-    #[inline]
-    pub fn as_param_spec(&self) -> Option<&crate::TypeParamParamSpec> {
-        match self {
-            Self::ParamSpec(val) => Some(val),
-            _ => None,
-        }
-    }
-}
-
 impl ruff_text_size::Ranged for crate::ModModule {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
@@ -3918,12 +3692,6 @@ impl ruff_text_size::Ranged for crate::ExprIpyEscapeCommand {
     }
 }
 
-impl ruff_text_size::Ranged for crate::ExceptHandlerExceptHandler {
-    fn range(&self) -> ruff_text_size::TextRange {
-        self.range
-    }
-}
-
 impl ruff_text_size::Ranged for crate::InterpolatedElement {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
@@ -3984,19 +3752,7 @@ impl ruff_text_size::Ranged for crate::PatternMatchOr {
     }
 }
 
-impl ruff_text_size::Ranged for crate::TypeParamTypeVar {
-    fn range(&self) -> ruff_text_size::TextRange {
-        self.range
-    }
-}
-
-impl ruff_text_size::Ranged for crate::TypeParamTypeVarTuple {
-    fn range(&self) -> ruff_text_size::TextRange {
-        self.range
-    }
-}
-
-impl ruff_text_size::Ranged for crate::TypeParamParamSpec {
+impl ruff_text_size::Ranged for crate::ExceptHandler {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
     }
@@ -4044,12 +3800,6 @@ impl ruff_text_size::Ranged for crate::Parameter {
     }
 }
 
-impl ruff_text_size::Ranged for crate::ParameterWithDefault {
-    fn range(&self) -> ruff_text_size::TextRange {
-        self.range
-    }
-}
-
 impl ruff_text_size::Ranged for crate::Keyword {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
@@ -4087,6 +3837,12 @@ impl ruff_text_size::Ranged for crate::ElifElseClause {
 }
 
 impl ruff_text_size::Ranged for crate::TypeParams {
+    fn range(&self) -> ruff_text_size::TextRange {
+        self.range
+    }
+}
+
+impl ruff_text_size::Ranged for crate::TypeParam {
     fn range(&self) -> ruff_text_size::TextRange {
         self.range
     }
@@ -4482,12 +4238,6 @@ impl crate::HasNodeIndex for crate::ExprIpyEscapeCommand {
     }
 }
 
-impl crate::HasNodeIndex for crate::ExceptHandlerExceptHandler {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        &self.node_index
-    }
-}
-
 impl crate::HasNodeIndex for crate::InterpolatedElement {
     fn node_index(&self) -> &crate::AtomicNodeIndex {
         &self.node_index
@@ -4548,19 +4298,7 @@ impl crate::HasNodeIndex for crate::PatternMatchOr {
     }
 }
 
-impl crate::HasNodeIndex for crate::TypeParamTypeVar {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        &self.node_index
-    }
-}
-
-impl crate::HasNodeIndex for crate::TypeParamTypeVarTuple {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        &self.node_index
-    }
-}
-
-impl crate::HasNodeIndex for crate::TypeParamParamSpec {
+impl crate::HasNodeIndex for crate::ExceptHandler {
     fn node_index(&self) -> &crate::AtomicNodeIndex {
         &self.node_index
     }
@@ -4608,12 +4346,6 @@ impl crate::HasNodeIndex for crate::Parameter {
     }
 }
 
-impl crate::HasNodeIndex for crate::ParameterWithDefault {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        &self.node_index
-    }
-}
-
 impl crate::HasNodeIndex for crate::Keyword {
     fn node_index(&self) -> &crate::AtomicNodeIndex {
         &self.node_index
@@ -4651,6 +4383,12 @@ impl crate::HasNodeIndex for crate::ElifElseClause {
 }
 
 impl crate::HasNodeIndex for crate::TypeParams {
+    fn node_index(&self) -> &crate::AtomicNodeIndex {
+        &self.node_index
+    }
+}
+
+impl crate::HasNodeIndex for crate::TypeParam {
     fn node_index(&self) -> &crate::AtomicNodeIndex {
         &self.node_index
     }
@@ -4779,18 +4517,6 @@ impl Expr {
     }
 }
 
-impl ExceptHandler {
-    #[allow(unused)]
-    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
-    where
-        V: crate::visitor::source_order::SourceOrderVisitor<'a> + ?Sized,
-    {
-        match self {
-            ExceptHandler::ExceptHandler(node) => node.visit_source_order(visitor),
-        }
-    }
-}
-
 impl InterpolatedStringElement {
     #[allow(unused)]
     pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
@@ -4819,20 +4545,6 @@ impl Pattern {
             Pattern::MatchStar(node) => node.visit_source_order(visitor),
             Pattern::MatchAs(node) => node.visit_source_order(visitor),
             Pattern::MatchOr(node) => node.visit_source_order(visitor),
-        }
-    }
-}
-
-impl TypeParam {
-    #[allow(unused)]
-    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
-    where
-        V: crate::visitor::source_order::SourceOrderVisitor<'a> + ?Sized,
-    {
-        match self {
-            TypeParam::TypeVar(node) => node.visit_source_order(visitor),
-            TypeParam::TypeVarTuple(node) => node.visit_source_order(visitor),
-            TypeParam::ParamSpec(node) => node.visit_source_order(visitor),
         }
     }
 }
@@ -5576,43 +5288,6 @@ impl crate::HasNodeIndex for ExprRef<'_> {
     }
 }
 
-/// See also [excepthandler](https://docs.python.org/3/library/ast.html#ast.excepthandler)
-#[derive(Clone, Copy, Debug, PartialEq, is_macro::Is)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub enum ExceptHandlerRef<'a> {
-    ExceptHandler(&'a crate::ExceptHandlerExceptHandler),
-}
-
-impl<'a> From<&'a ExceptHandler> for ExceptHandlerRef<'a> {
-    fn from(node: &'a ExceptHandler) -> Self {
-        match node {
-            ExceptHandler::ExceptHandler(node) => ExceptHandlerRef::ExceptHandler(node),
-        }
-    }
-}
-
-impl<'a> From<&'a crate::ExceptHandlerExceptHandler> for ExceptHandlerRef<'a> {
-    fn from(node: &'a crate::ExceptHandlerExceptHandler) -> Self {
-        Self::ExceptHandler(node)
-    }
-}
-
-impl ruff_text_size::Ranged for ExceptHandlerRef<'_> {
-    fn range(&self) -> ruff_text_size::TextRange {
-        match self {
-            Self::ExceptHandler(node) => node.range(),
-        }
-    }
-}
-
-impl crate::HasNodeIndex for ExceptHandlerRef<'_> {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        match self {
-            Self::ExceptHandler(node) => node.node_index(),
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, is_macro::Is)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub enum InterpolatedStringElementRef<'a> {
@@ -5768,63 +5443,6 @@ impl crate::HasNodeIndex for PatternRef<'_> {
     }
 }
 
-/// See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)
-#[derive(Clone, Copy, Debug, PartialEq, is_macro::Is)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub enum TypeParamRef<'a> {
-    TypeVar(&'a crate::TypeParamTypeVar),
-    TypeVarTuple(&'a crate::TypeParamTypeVarTuple),
-    ParamSpec(&'a crate::TypeParamParamSpec),
-}
-
-impl<'a> From<&'a TypeParam> for TypeParamRef<'a> {
-    fn from(node: &'a TypeParam) -> Self {
-        match node {
-            TypeParam::TypeVar(node) => TypeParamRef::TypeVar(node),
-            TypeParam::TypeVarTuple(node) => TypeParamRef::TypeVarTuple(node),
-            TypeParam::ParamSpec(node) => TypeParamRef::ParamSpec(node),
-        }
-    }
-}
-
-impl<'a> From<&'a crate::TypeParamTypeVar> for TypeParamRef<'a> {
-    fn from(node: &'a crate::TypeParamTypeVar) -> Self {
-        Self::TypeVar(node)
-    }
-}
-
-impl<'a> From<&'a crate::TypeParamTypeVarTuple> for TypeParamRef<'a> {
-    fn from(node: &'a crate::TypeParamTypeVarTuple) -> Self {
-        Self::TypeVarTuple(node)
-    }
-}
-
-impl<'a> From<&'a crate::TypeParamParamSpec> for TypeParamRef<'a> {
-    fn from(node: &'a crate::TypeParamParamSpec) -> Self {
-        Self::ParamSpec(node)
-    }
-}
-
-impl ruff_text_size::Ranged for TypeParamRef<'_> {
-    fn range(&self) -> ruff_text_size::TextRange {
-        match self {
-            Self::TypeVar(node) => node.range(),
-            Self::TypeVarTuple(node) => node.range(),
-            Self::ParamSpec(node) => node.range(),
-        }
-    }
-}
-
-impl crate::HasNodeIndex for TypeParamRef<'_> {
-    fn node_index(&self) -> &crate::AtomicNodeIndex {
-        match self {
-            Self::TypeVar(node) => node.node_index(),
-            Self::TypeVarTuple(node) => node.node_index(),
-            Self::ParamSpec(node) => node.node_index(),
-        }
-    }
-}
-
 /// A flattened enumeration of all AST nodes.
 #[derive(Copy, Clone, Debug, is_macro::Is, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
@@ -5889,7 +5507,6 @@ pub enum AnyNodeRef<'a> {
     ExprTuple(&'a crate::ExprTuple),
     ExprSlice(&'a crate::ExprSlice),
     ExprIpyEscapeCommand(&'a crate::ExprIpyEscapeCommand),
-    ExceptHandlerExceptHandler(&'a crate::ExceptHandlerExceptHandler),
     InterpolatedElement(&'a crate::InterpolatedElement),
     InterpolatedStringLiteralElement(&'a crate::InterpolatedStringLiteralElement),
     PatternMatchValue(&'a crate::PatternMatchValue),
@@ -5900,9 +5517,7 @@ pub enum AnyNodeRef<'a> {
     PatternMatchStar(&'a crate::PatternMatchStar),
     PatternMatchAs(&'a crate::PatternMatchAs),
     PatternMatchOr(&'a crate::PatternMatchOr),
-    TypeParamTypeVar(&'a crate::TypeParamTypeVar),
-    TypeParamTypeVarTuple(&'a crate::TypeParamTypeVarTuple),
-    TypeParamParamSpec(&'a crate::TypeParamParamSpec),
+    ExceptHandler(&'a crate::ExceptHandler),
     InterpolatedStringFormatSpec(&'a crate::InterpolatedStringFormatSpec),
     PatternArguments(&'a crate::PatternArguments),
     PatternKeyword(&'a crate::PatternKeyword),
@@ -5910,7 +5525,6 @@ pub enum AnyNodeRef<'a> {
     Arguments(&'a crate::Arguments),
     Parameters(&'a crate::Parameters),
     Parameter(&'a crate::Parameter),
-    ParameterWithDefault(&'a crate::ParameterWithDefault),
     Keyword(&'a crate::Keyword),
     Alias(&'a crate::Alias),
     WithItem(&'a crate::WithItem),
@@ -5918,6 +5532,7 @@ pub enum AnyNodeRef<'a> {
     Decorator(&'a crate::Decorator),
     ElifElseClause(&'a crate::ElifElseClause),
     TypeParams(&'a crate::TypeParams),
+    TypeParam(&'a crate::TypeParam),
     FString(&'a crate::FString),
     TString(&'a crate::TString),
     StringLiteral(&'a crate::StringLiteral),
@@ -6174,32 +5789,6 @@ impl<'a> AnyNodeRef<'a> {
     }
 }
 
-impl<'a> From<&'a ExceptHandler> for AnyNodeRef<'a> {
-    fn from(node: &'a ExceptHandler) -> AnyNodeRef<'a> {
-        match node {
-            ExceptHandler::ExceptHandler(node) => AnyNodeRef::ExceptHandlerExceptHandler(node),
-        }
-    }
-}
-
-impl<'a> From<ExceptHandlerRef<'a>> for AnyNodeRef<'a> {
-    fn from(node: ExceptHandlerRef<'a>) -> AnyNodeRef<'a> {
-        match node {
-            ExceptHandlerRef::ExceptHandler(node) => AnyNodeRef::ExceptHandlerExceptHandler(node),
-        }
-    }
-}
-
-impl<'a> AnyNodeRef<'a> {
-    pub fn as_except_handler_ref(self) -> Option<ExceptHandlerRef<'a>> {
-        match self {
-            Self::ExceptHandlerExceptHandler(node) => Some(ExceptHandlerRef::ExceptHandler(node)),
-
-            _ => None,
-        }
-    }
-}
-
 impl<'a> From<&'a InterpolatedStringElement> for AnyNodeRef<'a> {
     fn from(node: &'a InterpolatedStringElement) -> AnyNodeRef<'a> {
         match node {
@@ -6280,38 +5869,6 @@ impl<'a> AnyNodeRef<'a> {
             Self::PatternMatchStar(node) => Some(PatternRef::MatchStar(node)),
             Self::PatternMatchAs(node) => Some(PatternRef::MatchAs(node)),
             Self::PatternMatchOr(node) => Some(PatternRef::MatchOr(node)),
-
-            _ => None,
-        }
-    }
-}
-
-impl<'a> From<&'a TypeParam> for AnyNodeRef<'a> {
-    fn from(node: &'a TypeParam) -> AnyNodeRef<'a> {
-        match node {
-            TypeParam::TypeVar(node) => AnyNodeRef::TypeParamTypeVar(node),
-            TypeParam::TypeVarTuple(node) => AnyNodeRef::TypeParamTypeVarTuple(node),
-            TypeParam::ParamSpec(node) => AnyNodeRef::TypeParamParamSpec(node),
-        }
-    }
-}
-
-impl<'a> From<TypeParamRef<'a>> for AnyNodeRef<'a> {
-    fn from(node: TypeParamRef<'a>) -> AnyNodeRef<'a> {
-        match node {
-            TypeParamRef::TypeVar(node) => AnyNodeRef::TypeParamTypeVar(node),
-            TypeParamRef::TypeVarTuple(node) => AnyNodeRef::TypeParamTypeVarTuple(node),
-            TypeParamRef::ParamSpec(node) => AnyNodeRef::TypeParamParamSpec(node),
-        }
-    }
-}
-
-impl<'a> AnyNodeRef<'a> {
-    pub fn as_type_param_ref(self) -> Option<TypeParamRef<'a>> {
-        match self {
-            Self::TypeParamTypeVar(node) => Some(TypeParamRef::TypeVar(node)),
-            Self::TypeParamTypeVarTuple(node) => Some(TypeParamRef::TypeVarTuple(node)),
-            Self::TypeParamParamSpec(node) => Some(TypeParamRef::ParamSpec(node)),
 
             _ => None,
         }
@@ -6678,12 +6235,6 @@ impl<'a> From<&'a crate::ExprIpyEscapeCommand> for AnyNodeRef<'a> {
     }
 }
 
-impl<'a> From<&'a crate::ExceptHandlerExceptHandler> for AnyNodeRef<'a> {
-    fn from(node: &'a crate::ExceptHandlerExceptHandler) -> AnyNodeRef<'a> {
-        AnyNodeRef::ExceptHandlerExceptHandler(node)
-    }
-}
-
 impl<'a> From<&'a crate::InterpolatedElement> for AnyNodeRef<'a> {
     fn from(node: &'a crate::InterpolatedElement) -> AnyNodeRef<'a> {
         AnyNodeRef::InterpolatedElement(node)
@@ -6744,21 +6295,9 @@ impl<'a> From<&'a crate::PatternMatchOr> for AnyNodeRef<'a> {
     }
 }
 
-impl<'a> From<&'a crate::TypeParamTypeVar> for AnyNodeRef<'a> {
-    fn from(node: &'a crate::TypeParamTypeVar) -> AnyNodeRef<'a> {
-        AnyNodeRef::TypeParamTypeVar(node)
-    }
-}
-
-impl<'a> From<&'a crate::TypeParamTypeVarTuple> for AnyNodeRef<'a> {
-    fn from(node: &'a crate::TypeParamTypeVarTuple) -> AnyNodeRef<'a> {
-        AnyNodeRef::TypeParamTypeVarTuple(node)
-    }
-}
-
-impl<'a> From<&'a crate::TypeParamParamSpec> for AnyNodeRef<'a> {
-    fn from(node: &'a crate::TypeParamParamSpec) -> AnyNodeRef<'a> {
-        AnyNodeRef::TypeParamParamSpec(node)
+impl<'a> From<&'a crate::ExceptHandler> for AnyNodeRef<'a> {
+    fn from(node: &'a crate::ExceptHandler) -> AnyNodeRef<'a> {
+        AnyNodeRef::ExceptHandler(node)
     }
 }
 
@@ -6804,12 +6343,6 @@ impl<'a> From<&'a crate::Parameter> for AnyNodeRef<'a> {
     }
 }
 
-impl<'a> From<&'a crate::ParameterWithDefault> for AnyNodeRef<'a> {
-    fn from(node: &'a crate::ParameterWithDefault) -> AnyNodeRef<'a> {
-        AnyNodeRef::ParameterWithDefault(node)
-    }
-}
-
 impl<'a> From<&'a crate::Keyword> for AnyNodeRef<'a> {
     fn from(node: &'a crate::Keyword) -> AnyNodeRef<'a> {
         AnyNodeRef::Keyword(node)
@@ -6849,6 +6382,12 @@ impl<'a> From<&'a crate::ElifElseClause> for AnyNodeRef<'a> {
 impl<'a> From<&'a crate::TypeParams> for AnyNodeRef<'a> {
     fn from(node: &'a crate::TypeParams) -> AnyNodeRef<'a> {
         AnyNodeRef::TypeParams(node)
+    }
+}
+
+impl<'a> From<&'a crate::TypeParam> for AnyNodeRef<'a> {
+    fn from(node: &'a crate::TypeParam) -> AnyNodeRef<'a> {
+        AnyNodeRef::TypeParam(node)
     }
 }
 
@@ -6945,7 +6484,6 @@ impl ruff_text_size::Ranged for AnyNodeRef<'_> {
             AnyNodeRef::ExprTuple(node) => node.range(),
             AnyNodeRef::ExprSlice(node) => node.range(),
             AnyNodeRef::ExprIpyEscapeCommand(node) => node.range(),
-            AnyNodeRef::ExceptHandlerExceptHandler(node) => node.range(),
             AnyNodeRef::InterpolatedElement(node) => node.range(),
             AnyNodeRef::InterpolatedStringLiteralElement(node) => node.range(),
             AnyNodeRef::PatternMatchValue(node) => node.range(),
@@ -6956,9 +6494,7 @@ impl ruff_text_size::Ranged for AnyNodeRef<'_> {
             AnyNodeRef::PatternMatchStar(node) => node.range(),
             AnyNodeRef::PatternMatchAs(node) => node.range(),
             AnyNodeRef::PatternMatchOr(node) => node.range(),
-            AnyNodeRef::TypeParamTypeVar(node) => node.range(),
-            AnyNodeRef::TypeParamTypeVarTuple(node) => node.range(),
-            AnyNodeRef::TypeParamParamSpec(node) => node.range(),
+            AnyNodeRef::ExceptHandler(node) => node.range(),
             AnyNodeRef::InterpolatedStringFormatSpec(node) => node.range(),
             AnyNodeRef::PatternArguments(node) => node.range(),
             AnyNodeRef::PatternKeyword(node) => node.range(),
@@ -6966,7 +6502,6 @@ impl ruff_text_size::Ranged for AnyNodeRef<'_> {
             AnyNodeRef::Arguments(node) => node.range(),
             AnyNodeRef::Parameters(node) => node.range(),
             AnyNodeRef::Parameter(node) => node.range(),
-            AnyNodeRef::ParameterWithDefault(node) => node.range(),
             AnyNodeRef::Keyword(node) => node.range(),
             AnyNodeRef::Alias(node) => node.range(),
             AnyNodeRef::WithItem(node) => node.range(),
@@ -6974,6 +6509,7 @@ impl ruff_text_size::Ranged for AnyNodeRef<'_> {
             AnyNodeRef::Decorator(node) => node.range(),
             AnyNodeRef::ElifElseClause(node) => node.range(),
             AnyNodeRef::TypeParams(node) => node.range(),
+            AnyNodeRef::TypeParam(node) => node.range(),
             AnyNodeRef::FString(node) => node.range(),
             AnyNodeRef::TString(node) => node.range(),
             AnyNodeRef::StringLiteral(node) => node.range(),
@@ -7046,7 +6582,6 @@ impl crate::HasNodeIndex for AnyNodeRef<'_> {
             AnyNodeRef::ExprTuple(node) => node.node_index(),
             AnyNodeRef::ExprSlice(node) => node.node_index(),
             AnyNodeRef::ExprIpyEscapeCommand(node) => node.node_index(),
-            AnyNodeRef::ExceptHandlerExceptHandler(node) => node.node_index(),
             AnyNodeRef::InterpolatedElement(node) => node.node_index(),
             AnyNodeRef::InterpolatedStringLiteralElement(node) => node.node_index(),
             AnyNodeRef::PatternMatchValue(node) => node.node_index(),
@@ -7057,9 +6592,7 @@ impl crate::HasNodeIndex for AnyNodeRef<'_> {
             AnyNodeRef::PatternMatchStar(node) => node.node_index(),
             AnyNodeRef::PatternMatchAs(node) => node.node_index(),
             AnyNodeRef::PatternMatchOr(node) => node.node_index(),
-            AnyNodeRef::TypeParamTypeVar(node) => node.node_index(),
-            AnyNodeRef::TypeParamTypeVarTuple(node) => node.node_index(),
-            AnyNodeRef::TypeParamParamSpec(node) => node.node_index(),
+            AnyNodeRef::ExceptHandler(node) => node.node_index(),
             AnyNodeRef::InterpolatedStringFormatSpec(node) => node.node_index(),
             AnyNodeRef::PatternArguments(node) => node.node_index(),
             AnyNodeRef::PatternKeyword(node) => node.node_index(),
@@ -7067,7 +6600,6 @@ impl crate::HasNodeIndex for AnyNodeRef<'_> {
             AnyNodeRef::Arguments(node) => node.node_index(),
             AnyNodeRef::Parameters(node) => node.node_index(),
             AnyNodeRef::Parameter(node) => node.node_index(),
-            AnyNodeRef::ParameterWithDefault(node) => node.node_index(),
             AnyNodeRef::Keyword(node) => node.node_index(),
             AnyNodeRef::Alias(node) => node.node_index(),
             AnyNodeRef::WithItem(node) => node.node_index(),
@@ -7075,6 +6607,7 @@ impl crate::HasNodeIndex for AnyNodeRef<'_> {
             AnyNodeRef::Decorator(node) => node.node_index(),
             AnyNodeRef::ElifElseClause(node) => node.node_index(),
             AnyNodeRef::TypeParams(node) => node.node_index(),
+            AnyNodeRef::TypeParam(node) => node.node_index(),
             AnyNodeRef::FString(node) => node.node_index(),
             AnyNodeRef::TString(node) => node.node_index(),
             AnyNodeRef::StringLiteral(node) => node.node_index(),
@@ -7147,7 +6680,6 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::ExprTuple(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::ExprSlice(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::ExprIpyEscapeCommand(node) => std::ptr::NonNull::from(*node).cast(),
-            AnyNodeRef::ExceptHandlerExceptHandler(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::InterpolatedElement(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::InterpolatedStringLiteralElement(node) => {
                 std::ptr::NonNull::from(*node).cast()
@@ -7160,9 +6692,7 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::PatternMatchStar(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::PatternMatchAs(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::PatternMatchOr(node) => std::ptr::NonNull::from(*node).cast(),
-            AnyNodeRef::TypeParamTypeVar(node) => std::ptr::NonNull::from(*node).cast(),
-            AnyNodeRef::TypeParamTypeVarTuple(node) => std::ptr::NonNull::from(*node).cast(),
-            AnyNodeRef::TypeParamParamSpec(node) => std::ptr::NonNull::from(*node).cast(),
+            AnyNodeRef::ExceptHandler(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::InterpolatedStringFormatSpec(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::PatternArguments(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::PatternKeyword(node) => std::ptr::NonNull::from(*node).cast(),
@@ -7170,7 +6700,6 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::Arguments(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Parameters(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Parameter(node) => std::ptr::NonNull::from(*node).cast(),
-            AnyNodeRef::ParameterWithDefault(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Keyword(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::Alias(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::WithItem(node) => std::ptr::NonNull::from(*node).cast(),
@@ -7178,6 +6707,7 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::Decorator(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::ElifElseClause(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::TypeParams(node) => std::ptr::NonNull::from(*node).cast(),
+            AnyNodeRef::TypeParam(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::FString(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::TString(node) => std::ptr::NonNull::from(*node).cast(),
             AnyNodeRef::StringLiteral(node) => std::ptr::NonNull::from(*node).cast(),
@@ -7254,7 +6784,6 @@ impl<'a> AnyNodeRef<'a> {
             AnyNodeRef::ExprTuple(node) => node.visit_source_order(visitor),
             AnyNodeRef::ExprSlice(node) => node.visit_source_order(visitor),
             AnyNodeRef::ExprIpyEscapeCommand(node) => node.visit_source_order(visitor),
-            AnyNodeRef::ExceptHandlerExceptHandler(node) => node.visit_source_order(visitor),
             AnyNodeRef::InterpolatedElement(node) => node.visit_source_order(visitor),
             AnyNodeRef::InterpolatedStringLiteralElement(node) => node.visit_source_order(visitor),
             AnyNodeRef::PatternMatchValue(node) => node.visit_source_order(visitor),
@@ -7265,9 +6794,7 @@ impl<'a> AnyNodeRef<'a> {
             AnyNodeRef::PatternMatchStar(node) => node.visit_source_order(visitor),
             AnyNodeRef::PatternMatchAs(node) => node.visit_source_order(visitor),
             AnyNodeRef::PatternMatchOr(node) => node.visit_source_order(visitor),
-            AnyNodeRef::TypeParamTypeVar(node) => node.visit_source_order(visitor),
-            AnyNodeRef::TypeParamTypeVarTuple(node) => node.visit_source_order(visitor),
-            AnyNodeRef::TypeParamParamSpec(node) => node.visit_source_order(visitor),
+            AnyNodeRef::ExceptHandler(node) => node.visit_source_order(visitor),
             AnyNodeRef::InterpolatedStringFormatSpec(node) => node.visit_source_order(visitor),
             AnyNodeRef::PatternArguments(node) => node.visit_source_order(visitor),
             AnyNodeRef::PatternKeyword(node) => node.visit_source_order(visitor),
@@ -7275,7 +6802,6 @@ impl<'a> AnyNodeRef<'a> {
             AnyNodeRef::Arguments(node) => node.visit_source_order(visitor),
             AnyNodeRef::Parameters(node) => node.visit_source_order(visitor),
             AnyNodeRef::Parameter(node) => node.visit_source_order(visitor),
-            AnyNodeRef::ParameterWithDefault(node) => node.visit_source_order(visitor),
             AnyNodeRef::Keyword(node) => node.visit_source_order(visitor),
             AnyNodeRef::Alias(node) => node.visit_source_order(visitor),
             AnyNodeRef::WithItem(node) => node.visit_source_order(visitor),
@@ -7283,6 +6809,7 @@ impl<'a> AnyNodeRef<'a> {
             AnyNodeRef::Decorator(node) => node.visit_source_order(visitor),
             AnyNodeRef::ElifElseClause(node) => node.visit_source_order(visitor),
             AnyNodeRef::TypeParams(node) => node.visit_source_order(visitor),
+            AnyNodeRef::TypeParam(node) => node.visit_source_order(visitor),
             AnyNodeRef::FString(node) => node.visit_source_order(visitor),
             AnyNodeRef::TString(node) => node.visit_source_order(visitor),
             AnyNodeRef::StringLiteral(node) => node.visit_source_order(visitor),
@@ -7376,12 +6903,6 @@ impl AnyNodeRef<'_> {
 }
 
 impl AnyNodeRef<'_> {
-    pub const fn is_except_handler(self) -> bool {
-        matches!(self, AnyNodeRef::ExceptHandlerExceptHandler(_))
-    }
-}
-
-impl AnyNodeRef<'_> {
     pub const fn is_interpolated_string_element(self) -> bool {
         matches!(
             self,
@@ -7406,17 +6927,6 @@ impl AnyNodeRef<'_> {
     }
 }
 
-impl AnyNodeRef<'_> {
-    pub const fn is_type_param(self) -> bool {
-        matches!(
-            self,
-            AnyNodeRef::TypeParamTypeVar(_)
-                | AnyNodeRef::TypeParamTypeVarTuple(_)
-                | AnyNodeRef::TypeParamParamSpec(_)
-        )
-    }
-}
-
 /// An enumeration of all AST nodes.
 ///
 /// Unlike `AnyNodeRef`, this type does not flatten nested enums, so its variants only
@@ -7432,10 +6942,9 @@ pub enum AnyRootNodeRef<'a> {
     Mod(&'a Mod),
     Stmt(&'a Stmt),
     Expr(&'a Expr),
-    ExceptHandler(&'a ExceptHandler),
     InterpolatedStringElement(&'a InterpolatedStringElement),
     Pattern(&'a Pattern),
-    TypeParam(&'a TypeParam),
+    ExceptHandler(&'a crate::ExceptHandler),
     InterpolatedStringFormatSpec(&'a crate::InterpolatedStringFormatSpec),
     PatternArguments(&'a crate::PatternArguments),
     PatternKeyword(&'a crate::PatternKeyword),
@@ -7443,7 +6952,6 @@ pub enum AnyRootNodeRef<'a> {
     Arguments(&'a crate::Arguments),
     Parameters(&'a crate::Parameters),
     Parameter(&'a crate::Parameter),
-    ParameterWithDefault(&'a crate::ParameterWithDefault),
     Keyword(&'a crate::Keyword),
     Alias(&'a crate::Alias),
     WithItem(&'a crate::WithItem),
@@ -7451,6 +6959,7 @@ pub enum AnyRootNodeRef<'a> {
     Decorator(&'a crate::Decorator),
     ElifElseClause(&'a crate::ElifElseClause),
     TypeParams(&'a crate::TypeParams),
+    TypeParam(&'a crate::TypeParam),
     FString(&'a crate::FString),
     TString(&'a crate::TString),
     StringLiteral(&'a crate::StringLiteral),
@@ -7469,10 +6978,9 @@ pub enum RootNodeKind {
     Mod,
     Stmt,
     Expr,
-    ExceptHandler,
     InterpolatedStringElement,
     Pattern,
-    TypeParam,
+    ExceptHandler,
     InterpolatedStringFormatSpec,
     PatternArguments,
     PatternKeyword,
@@ -7480,7 +6988,6 @@ pub enum RootNodeKind {
     Arguments,
     Parameters,
     Parameter,
-    ParameterWithDefault,
     Keyword,
     Alias,
     WithItem,
@@ -7488,6 +6995,7 @@ pub enum RootNodeKind {
     Decorator,
     ElifElseClause,
     TypeParams,
+    TypeParam,
     FString,
     TString,
     StringLiteral,
@@ -7501,10 +7009,9 @@ impl RootNodeKind {
         Self::Mod,
         Self::Stmt,
         Self::Expr,
-        Self::ExceptHandler,
         Self::InterpolatedStringElement,
         Self::Pattern,
-        Self::TypeParam,
+        Self::ExceptHandler,
         Self::InterpolatedStringFormatSpec,
         Self::PatternArguments,
         Self::PatternKeyword,
@@ -7512,7 +7019,6 @@ impl RootNodeKind {
         Self::Arguments,
         Self::Parameters,
         Self::Parameter,
-        Self::ParameterWithDefault,
         Self::Keyword,
         Self::Alias,
         Self::WithItem,
@@ -7520,6 +7026,7 @@ impl RootNodeKind {
         Self::Decorator,
         Self::ElifElseClause,
         Self::TypeParams,
+        Self::TypeParam,
         Self::FString,
         Self::TString,
         Self::StringLiteral,
@@ -7534,30 +7041,29 @@ impl RootNodeKind {
             0 => Some(Self::Mod),
             1 => Some(Self::Stmt),
             2 => Some(Self::Expr),
-            3 => Some(Self::ExceptHandler),
-            4 => Some(Self::InterpolatedStringElement),
-            5 => Some(Self::Pattern),
-            6 => Some(Self::TypeParam),
-            7 => Some(Self::InterpolatedStringFormatSpec),
-            8 => Some(Self::PatternArguments),
-            9 => Some(Self::PatternKeyword),
-            10 => Some(Self::Comprehension),
-            11 => Some(Self::Arguments),
-            12 => Some(Self::Parameters),
-            13 => Some(Self::Parameter),
-            14 => Some(Self::ParameterWithDefault),
-            15 => Some(Self::Keyword),
-            16 => Some(Self::Alias),
-            17 => Some(Self::WithItem),
-            18 => Some(Self::MatchCase),
-            19 => Some(Self::Decorator),
-            20 => Some(Self::ElifElseClause),
-            21 => Some(Self::TypeParams),
-            22 => Some(Self::FString),
-            23 => Some(Self::TString),
-            24 => Some(Self::StringLiteral),
-            25 => Some(Self::BytesLiteral),
-            26 => Some(Self::Identifier),
+            3 => Some(Self::InterpolatedStringElement),
+            4 => Some(Self::Pattern),
+            5 => Some(Self::ExceptHandler),
+            6 => Some(Self::InterpolatedStringFormatSpec),
+            7 => Some(Self::PatternArguments),
+            8 => Some(Self::PatternKeyword),
+            9 => Some(Self::Comprehension),
+            10 => Some(Self::Arguments),
+            11 => Some(Self::Parameters),
+            12 => Some(Self::Parameter),
+            13 => Some(Self::Keyword),
+            14 => Some(Self::Alias),
+            15 => Some(Self::WithItem),
+            16 => Some(Self::MatchCase),
+            17 => Some(Self::Decorator),
+            18 => Some(Self::ElifElseClause),
+            19 => Some(Self::TypeParams),
+            20 => Some(Self::TypeParam),
+            21 => Some(Self::FString),
+            22 => Some(Self::TString),
+            23 => Some(Self::StringLiteral),
+            24 => Some(Self::BytesLiteral),
+            25 => Some(Self::Identifier),
 
             _ => None,
         }
@@ -8215,33 +7721,6 @@ impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::ExprIpyEscapeCommand {
     }
 }
 
-impl<'a> From<&'a ExceptHandler> for AnyRootNodeRef<'a> {
-    #[inline]
-    fn from(node: &'a ExceptHandler) -> AnyRootNodeRef<'a> {
-        AnyRootNodeRef::ExceptHandler(node)
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a ExceptHandler {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a ExceptHandler, ()> {
-        match node {
-            AnyRootNodeRef::ExceptHandler(node) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::ExceptHandlerExceptHandler {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::ExceptHandlerExceptHandler, ()> {
-        match node {
-            AnyRootNodeRef::ExceptHandler(ExceptHandler::ExceptHandler(node)) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
 impl<'a> From<&'a InterpolatedStringElement> for AnyRootNodeRef<'a> {
     #[inline]
     fn from(node: &'a InterpolatedStringElement) -> AnyRootNodeRef<'a> {
@@ -8382,48 +7861,18 @@ impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::PatternMatchOr {
     }
 }
 
-impl<'a> From<&'a TypeParam> for AnyRootNodeRef<'a> {
+impl<'a> From<&'a crate::ExceptHandler> for AnyRootNodeRef<'a> {
     #[inline]
-    fn from(node: &'a TypeParam) -> AnyRootNodeRef<'a> {
-        AnyRootNodeRef::TypeParam(node)
+    fn from(node: &'a crate::ExceptHandler) -> AnyRootNodeRef<'a> {
+        AnyRootNodeRef::ExceptHandler(node)
     }
 }
 
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a TypeParam {
+impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::ExceptHandler {
     type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a TypeParam, ()> {
+    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::ExceptHandler, ()> {
         match node {
-            AnyRootNodeRef::TypeParam(node) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::TypeParamTypeVar {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::TypeParamTypeVar, ()> {
-        match node {
-            AnyRootNodeRef::TypeParam(TypeParam::TypeVar(node)) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::TypeParamTypeVarTuple {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::TypeParamTypeVarTuple, ()> {
-        match node {
-            AnyRootNodeRef::TypeParam(TypeParam::TypeVarTuple(node)) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::TypeParamParamSpec {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::TypeParamParamSpec, ()> {
-        match node {
-            AnyRootNodeRef::TypeParam(TypeParam::ParamSpec(node)) => Ok(node),
+            AnyRootNodeRef::ExceptHandler(node) => Ok(node),
             _ => Err(()),
         }
     }
@@ -8548,23 +7997,6 @@ impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::Parameter {
     }
 }
 
-impl<'a> From<&'a crate::ParameterWithDefault> for AnyRootNodeRef<'a> {
-    #[inline]
-    fn from(node: &'a crate::ParameterWithDefault) -> AnyRootNodeRef<'a> {
-        AnyRootNodeRef::ParameterWithDefault(node)
-    }
-}
-
-impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::ParameterWithDefault {
-    type Error = ();
-    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::ParameterWithDefault, ()> {
-        match node {
-            AnyRootNodeRef::ParameterWithDefault(node) => Ok(node),
-            _ => Err(()),
-        }
-    }
-}
-
 impl<'a> From<&'a crate::Keyword> for AnyRootNodeRef<'a> {
     #[inline]
     fn from(node: &'a crate::Keyword) -> AnyRootNodeRef<'a> {
@@ -8684,6 +8116,23 @@ impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::TypeParams {
     }
 }
 
+impl<'a> From<&'a crate::TypeParam> for AnyRootNodeRef<'a> {
+    #[inline]
+    fn from(node: &'a crate::TypeParam) -> AnyRootNodeRef<'a> {
+        AnyRootNodeRef::TypeParam(node)
+    }
+}
+
+impl<'a> TryFrom<AnyRootNodeRef<'a>> for &'a crate::TypeParam {
+    type Error = ();
+    fn try_from(node: AnyRootNodeRef<'a>) -> Result<&'a crate::TypeParam, ()> {
+        match node {
+            AnyRootNodeRef::TypeParam(node) => Ok(node),
+            _ => Err(()),
+        }
+    }
+}
+
 impl<'a> From<&'a crate::FString> for AnyRootNodeRef<'a> {
     #[inline]
     fn from(node: &'a crate::FString) -> AnyRootNodeRef<'a> {
@@ -8775,10 +8224,9 @@ impl ruff_text_size::Ranged for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Mod(node) => node.range(),
             AnyRootNodeRef::Stmt(node) => node.range(),
             AnyRootNodeRef::Expr(node) => node.range(),
-            AnyRootNodeRef::ExceptHandler(node) => node.range(),
             AnyRootNodeRef::InterpolatedStringElement(node) => node.range(),
             AnyRootNodeRef::Pattern(node) => node.range(),
-            AnyRootNodeRef::TypeParam(node) => node.range(),
+            AnyRootNodeRef::ExceptHandler(node) => node.range(),
             AnyRootNodeRef::InterpolatedStringFormatSpec(node) => node.range(),
             AnyRootNodeRef::PatternArguments(node) => node.range(),
             AnyRootNodeRef::PatternKeyword(node) => node.range(),
@@ -8786,7 +8234,6 @@ impl ruff_text_size::Ranged for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Arguments(node) => node.range(),
             AnyRootNodeRef::Parameters(node) => node.range(),
             AnyRootNodeRef::Parameter(node) => node.range(),
-            AnyRootNodeRef::ParameterWithDefault(node) => node.range(),
             AnyRootNodeRef::Keyword(node) => node.range(),
             AnyRootNodeRef::Alias(node) => node.range(),
             AnyRootNodeRef::WithItem(node) => node.range(),
@@ -8794,6 +8241,7 @@ impl ruff_text_size::Ranged for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Decorator(node) => node.range(),
             AnyRootNodeRef::ElifElseClause(node) => node.range(),
             AnyRootNodeRef::TypeParams(node) => node.range(),
+            AnyRootNodeRef::TypeParam(node) => node.range(),
             AnyRootNodeRef::FString(node) => node.range(),
             AnyRootNodeRef::TString(node) => node.range(),
             AnyRootNodeRef::StringLiteral(node) => node.range(),
@@ -8809,10 +8257,9 @@ impl crate::HasNodeIndex for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Mod(node) => node.node_index(),
             AnyRootNodeRef::Stmt(node) => node.node_index(),
             AnyRootNodeRef::Expr(node) => node.node_index(),
-            AnyRootNodeRef::ExceptHandler(node) => node.node_index(),
             AnyRootNodeRef::InterpolatedStringElement(node) => node.node_index(),
             AnyRootNodeRef::Pattern(node) => node.node_index(),
-            AnyRootNodeRef::TypeParam(node) => node.node_index(),
+            AnyRootNodeRef::ExceptHandler(node) => node.node_index(),
             AnyRootNodeRef::InterpolatedStringFormatSpec(node) => node.node_index(),
             AnyRootNodeRef::PatternArguments(node) => node.node_index(),
             AnyRootNodeRef::PatternKeyword(node) => node.node_index(),
@@ -8820,7 +8267,6 @@ impl crate::HasNodeIndex for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Arguments(node) => node.node_index(),
             AnyRootNodeRef::Parameters(node) => node.node_index(),
             AnyRootNodeRef::Parameter(node) => node.node_index(),
-            AnyRootNodeRef::ParameterWithDefault(node) => node.node_index(),
             AnyRootNodeRef::Keyword(node) => node.node_index(),
             AnyRootNodeRef::Alias(node) => node.node_index(),
             AnyRootNodeRef::WithItem(node) => node.node_index(),
@@ -8828,6 +8274,7 @@ impl crate::HasNodeIndex for AnyRootNodeRef<'_> {
             AnyRootNodeRef::Decorator(node) => node.node_index(),
             AnyRootNodeRef::ElifElseClause(node) => node.node_index(),
             AnyRootNodeRef::TypeParams(node) => node.node_index(),
+            AnyRootNodeRef::TypeParam(node) => node.node_index(),
             AnyRootNodeRef::FString(node) => node.node_index(),
             AnyRootNodeRef::TString(node) => node.node_index(),
             AnyRootNodeRef::StringLiteral(node) => node.node_index(),
@@ -8839,6 +8286,10 @@ impl crate::HasNodeIndex for AnyRootNodeRef<'_> {
 
 impl<'a> AnyRootNodeRef<'a> {
     /// Decomposes this reference into its root node kind and a type-erased pointer.
+    ///
+    /// The kind identifies the exact type of the borrowed node. The pointer retains
+    /// the node's address and the provenance of the shared reference. It does not
+    /// extend the lifetime of the borrow.
     #[inline]
     pub fn into_raw_parts(self) -> (RootNodeKind, std::ptr::NonNull<()>) {
         match self {
@@ -8849,10 +8300,6 @@ impl<'a> AnyRootNodeRef<'a> {
             AnyRootNodeRef::Expr(node) => {
                 (RootNodeKind::Expr, std::ptr::NonNull::from(node).cast())
             }
-            AnyRootNodeRef::ExceptHandler(node) => (
-                RootNodeKind::ExceptHandler,
-                std::ptr::NonNull::from(node).cast(),
-            ),
             AnyRootNodeRef::InterpolatedStringElement(node) => (
                 RootNodeKind::InterpolatedStringElement,
                 std::ptr::NonNull::from(node).cast(),
@@ -8860,8 +8307,8 @@ impl<'a> AnyRootNodeRef<'a> {
             AnyRootNodeRef::Pattern(node) => {
                 (RootNodeKind::Pattern, std::ptr::NonNull::from(node).cast())
             }
-            AnyRootNodeRef::TypeParam(node) => (
-                RootNodeKind::TypeParam,
+            AnyRootNodeRef::ExceptHandler(node) => (
+                RootNodeKind::ExceptHandler,
                 std::ptr::NonNull::from(node).cast(),
             ),
             AnyRootNodeRef::InterpolatedStringFormatSpec(node) => (
@@ -8892,10 +8339,6 @@ impl<'a> AnyRootNodeRef<'a> {
                 RootNodeKind::Parameter,
                 std::ptr::NonNull::from(node).cast(),
             ),
-            AnyRootNodeRef::ParameterWithDefault(node) => (
-                RootNodeKind::ParameterWithDefault,
-                std::ptr::NonNull::from(node).cast(),
-            ),
             AnyRootNodeRef::Keyword(node) => {
                 (RootNodeKind::Keyword, std::ptr::NonNull::from(node).cast())
             }
@@ -8919,6 +8362,10 @@ impl<'a> AnyRootNodeRef<'a> {
             ),
             AnyRootNodeRef::TypeParams(node) => (
                 RootNodeKind::TypeParams,
+                std::ptr::NonNull::from(node).cast(),
+            ),
+            AnyRootNodeRef::TypeParam(node) => (
+                RootNodeKind::TypeParam,
                 std::ptr::NonNull::from(node).cast(),
             ),
             AnyRootNodeRef::FString(node) => {
@@ -8950,28 +8397,29 @@ impl<'a> AnyRootNodeRef<'a> {
     ///   represented by `kind`.
     /// - The pointer's provenance must permit reads of a complete, initialized, and valid
     ///   value of that type.
-    /// - The pointed-to value must not be moved, dropped, or accessed mutably for `'a`.
+    /// - The caller must be able to hold a shared reference to that node for all of
+    ///   `'a`. The node must stay live at the same address. Interior mutation through
+    ///   a shared reference, such as updating its atomic node index, is permitted.
     #[inline]
     #[expect(unsafe_code, reason = "reconstructs a type-erased AST reference")]
     pub unsafe fn from_raw_parts(kind: RootNodeKind, pointer: std::ptr::NonNull<()>) -> Self {
         let pointer = pointer.as_ptr();
-        // SAFETY: The caller guarantees that `pointer` is readable as the exact root node
-        // type selected by `kind` and remains valid and immutable for `'a`.
+        // SAFETY: The caller guarantees that `pointer` is valid for a shared reference
+        // to the exact type selected by `kind` for the lifetime `'a`.
         unsafe {
             match kind {
                 RootNodeKind::Mod => AnyRootNodeRef::Mod(&*pointer.cast::<Mod>()),
                 RootNodeKind::Stmt => AnyRootNodeRef::Stmt(&*pointer.cast::<Stmt>()),
                 RootNodeKind::Expr => AnyRootNodeRef::Expr(&*pointer.cast::<Expr>()),
-                RootNodeKind::ExceptHandler => {
-                    AnyRootNodeRef::ExceptHandler(&*pointer.cast::<ExceptHandler>())
-                }
                 RootNodeKind::InterpolatedStringElement => {
                     AnyRootNodeRef::InterpolatedStringElement(
                         &*pointer.cast::<InterpolatedStringElement>(),
                     )
                 }
                 RootNodeKind::Pattern => AnyRootNodeRef::Pattern(&*pointer.cast::<Pattern>()),
-                RootNodeKind::TypeParam => AnyRootNodeRef::TypeParam(&*pointer.cast::<TypeParam>()),
+                RootNodeKind::ExceptHandler => {
+                    AnyRootNodeRef::ExceptHandler(&*pointer.cast::<crate::ExceptHandler>())
+                }
                 RootNodeKind::InterpolatedStringFormatSpec => {
                     AnyRootNodeRef::InterpolatedStringFormatSpec(
                         &*pointer.cast::<crate::InterpolatedStringFormatSpec>(),
@@ -8995,9 +8443,6 @@ impl<'a> AnyRootNodeRef<'a> {
                 RootNodeKind::Parameter => {
                     AnyRootNodeRef::Parameter(&*pointer.cast::<crate::Parameter>())
                 }
-                RootNodeKind::ParameterWithDefault => AnyRootNodeRef::ParameterWithDefault(
-                    &*pointer.cast::<crate::ParameterWithDefault>(),
-                ),
                 RootNodeKind::Keyword => {
                     AnyRootNodeRef::Keyword(&*pointer.cast::<crate::Keyword>())
                 }
@@ -9016,6 +8461,9 @@ impl<'a> AnyRootNodeRef<'a> {
                 }
                 RootNodeKind::TypeParams => {
                     AnyRootNodeRef::TypeParams(&*pointer.cast::<crate::TypeParams>())
+                }
+                RootNodeKind::TypeParam => {
+                    AnyRootNodeRef::TypeParam(&*pointer.cast::<crate::TypeParam>())
                 }
                 RootNodeKind::FString => {
                     AnyRootNodeRef::FString(&*pointer.cast::<crate::FString>())
@@ -9045,10 +8493,9 @@ impl<'a> AnyRootNodeRef<'a> {
             AnyRootNodeRef::Mod(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Stmt(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Expr(node) => node.visit_source_order(visitor),
-            AnyRootNodeRef::ExceptHandler(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::InterpolatedStringElement(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Pattern(node) => node.visit_source_order(visitor),
-            AnyRootNodeRef::TypeParam(node) => node.visit_source_order(visitor),
+            AnyRootNodeRef::ExceptHandler(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::InterpolatedStringFormatSpec(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::PatternArguments(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::PatternKeyword(node) => node.visit_source_order(visitor),
@@ -9056,7 +8503,6 @@ impl<'a> AnyRootNodeRef<'a> {
             AnyRootNodeRef::Arguments(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Parameters(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Parameter(node) => node.visit_source_order(visitor),
-            AnyRootNodeRef::ParameterWithDefault(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Keyword(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::Alias(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::WithItem(node) => node.visit_source_order(visitor),
@@ -9064,6 +8510,7 @@ impl<'a> AnyRootNodeRef<'a> {
             AnyRootNodeRef::Decorator(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::ElifElseClause(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::TypeParams(node) => node.visit_source_order(visitor),
+            AnyRootNodeRef::TypeParam(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::FString(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::TString(node) => node.visit_source_order(visitor),
             AnyRootNodeRef::StringLiteral(node) => node.visit_source_order(visitor),
@@ -9135,7 +8582,6 @@ pub enum NodeKind {
     ExprTuple,
     ExprSlice,
     ExprIpyEscapeCommand,
-    ExceptHandlerExceptHandler,
     InterpolatedElement,
     InterpolatedStringLiteralElement,
     PatternMatchValue,
@@ -9146,9 +8592,7 @@ pub enum NodeKind {
     PatternMatchStar,
     PatternMatchAs,
     PatternMatchOr,
-    TypeParamTypeVar,
-    TypeParamTypeVarTuple,
-    TypeParamParamSpec,
+    ExceptHandler,
     InterpolatedStringFormatSpec,
     PatternArguments,
     PatternKeyword,
@@ -9156,7 +8600,6 @@ pub enum NodeKind {
     Arguments,
     Parameters,
     Parameter,
-    ParameterWithDefault,
     Keyword,
     Alias,
     WithItem,
@@ -9164,6 +8607,7 @@ pub enum NodeKind {
     Decorator,
     ElifElseClause,
     TypeParams,
+    TypeParam,
     FString,
     TString,
     StringLiteral,
@@ -9234,7 +8678,6 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::ExprTuple(_) => NodeKind::ExprTuple,
             AnyNodeRef::ExprSlice(_) => NodeKind::ExprSlice,
             AnyNodeRef::ExprIpyEscapeCommand(_) => NodeKind::ExprIpyEscapeCommand,
-            AnyNodeRef::ExceptHandlerExceptHandler(_) => NodeKind::ExceptHandlerExceptHandler,
             AnyNodeRef::InterpolatedElement(_) => NodeKind::InterpolatedElement,
             AnyNodeRef::InterpolatedStringLiteralElement(_) => {
                 NodeKind::InterpolatedStringLiteralElement
@@ -9247,9 +8690,7 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::PatternMatchStar(_) => NodeKind::PatternMatchStar,
             AnyNodeRef::PatternMatchAs(_) => NodeKind::PatternMatchAs,
             AnyNodeRef::PatternMatchOr(_) => NodeKind::PatternMatchOr,
-            AnyNodeRef::TypeParamTypeVar(_) => NodeKind::TypeParamTypeVar,
-            AnyNodeRef::TypeParamTypeVarTuple(_) => NodeKind::TypeParamTypeVarTuple,
-            AnyNodeRef::TypeParamParamSpec(_) => NodeKind::TypeParamParamSpec,
+            AnyNodeRef::ExceptHandler(_) => NodeKind::ExceptHandler,
             AnyNodeRef::InterpolatedStringFormatSpec(_) => NodeKind::InterpolatedStringFormatSpec,
             AnyNodeRef::PatternArguments(_) => NodeKind::PatternArguments,
             AnyNodeRef::PatternKeyword(_) => NodeKind::PatternKeyword,
@@ -9257,7 +8698,6 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::Arguments(_) => NodeKind::Arguments,
             AnyNodeRef::Parameters(_) => NodeKind::Parameters,
             AnyNodeRef::Parameter(_) => NodeKind::Parameter,
-            AnyNodeRef::ParameterWithDefault(_) => NodeKind::ParameterWithDefault,
             AnyNodeRef::Keyword(_) => NodeKind::Keyword,
             AnyNodeRef::Alias(_) => NodeKind::Alias,
             AnyNodeRef::WithItem(_) => NodeKind::WithItem,
@@ -9265,6 +8705,7 @@ impl AnyNodeRef<'_> {
             AnyNodeRef::Decorator(_) => NodeKind::Decorator,
             AnyNodeRef::ElifElseClause(_) => NodeKind::ElifElseClause,
             AnyNodeRef::TypeParams(_) => NodeKind::TypeParams,
+            AnyNodeRef::TypeParam(_) => NodeKind::TypeParam,
             AnyNodeRef::FString(_) => NodeKind::FString,
             AnyNodeRef::TString(_) => NodeKind::TString,
             AnyNodeRef::StringLiteral(_) => NodeKind::StringLiteral,
@@ -9466,10 +8907,9 @@ pub struct StmtTry {
     pub node_index: crate::AtomicNodeIndex,
     pub range: ruff_text_size::TextRange,
     pub body: thin_vec::ThinVec<Stmt>,
-    pub handlers: Vec<ExceptHandler>,
+    pub handlers: Vec<crate::ExceptHandler>,
     pub orelse: thin_vec::ThinVec<Stmt>,
     pub finalbody: thin_vec::ThinVec<Stmt>,
-    pub is_star: bool,
 }
 
 /// See also [Assert](https://docs.python.org/3/library/ast.html#ast.Assert)
@@ -10007,9 +9447,7 @@ pub struct PatternMatchSequence {
 pub struct PatternMatchMapping {
     pub node_index: crate::AtomicNodeIndex,
     pub range: ruff_text_size::TextRange,
-    pub keys: thin_vec::ThinVec<Expr>,
-    pub patterns: thin_vec::ThinVec<Pattern>,
-    pub rest: Option<crate::Identifier>,
+    pub items: Vec<crate::MappingPatternItem>,
 }
 
 /// See also [MatchClass](https://docs.python.org/3/library/ast.html#ast.MatchClass)
@@ -10048,37 +9486,6 @@ pub struct PatternMatchOr {
     pub node_index: crate::AtomicNodeIndex,
     pub range: ruff_text_size::TextRange,
     pub patterns: Vec<Pattern>,
-}
-
-/// See also [TypeVar](https://docs.python.org/3/library/ast.html#ast.TypeVar)
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct TypeParamTypeVar {
-    pub node_index: crate::AtomicNodeIndex,
-    pub range: ruff_text_size::TextRange,
-    pub name: crate::Identifier,
-    pub bound: Option<Box<Expr>>,
-    pub default: Option<Box<Expr>>,
-}
-
-/// See also [TypeVarTuple](https://docs.python.org/3/library/ast.html#ast.TypeVarTuple)
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct TypeParamTypeVarTuple {
-    pub node_index: crate::AtomicNodeIndex,
-    pub range: ruff_text_size::TextRange,
-    pub name: crate::Identifier,
-    pub default: Option<Box<Expr>>,
-}
-
-/// See also [ParamSpec](https://docs.python.org/3/library/ast.html#ast.ParamSpec)
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct TypeParamParamSpec {
-    pub node_index: crate::AtomicNodeIndex,
-    pub range: ruff_text_size::TextRange,
-    pub name: crate::Identifier,
-    pub default: Option<Box<Expr>>,
 }
 
 impl ModModule {
@@ -10423,7 +9830,6 @@ impl StmtTry {
             handlers,
             orelse,
             finalbody,
-            is_star: _,
             range: _,
             node_index: _,
         } = self;
@@ -11149,68 +10555,6 @@ impl PatternMatchOr {
 
         for elm in patterns {
             visitor.visit_pattern(elm);
-        }
-    }
-}
-
-impl TypeParamTypeVar {
-    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
-    where
-        V: SourceOrderVisitor<'a> + ?Sized,
-    {
-        let TypeParamTypeVar {
-            name,
-            bound,
-            default,
-            range: _,
-            node_index: _,
-        } = self;
-        visitor.visit_identifier(name);
-
-        if let Some(bound) = bound {
-            visitor.visit_expr(bound);
-        }
-
-        if let Some(default) = default {
-            visitor.visit_expr(default);
-        }
-    }
-}
-
-impl TypeParamTypeVarTuple {
-    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
-    where
-        V: SourceOrderVisitor<'a> + ?Sized,
-    {
-        let TypeParamTypeVarTuple {
-            name,
-            default,
-            range: _,
-            node_index: _,
-        } = self;
-        visitor.visit_identifier(name);
-
-        if let Some(default) = default {
-            visitor.visit_expr(default);
-        }
-    }
-}
-
-impl TypeParamParamSpec {
-    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
-    where
-        V: SourceOrderVisitor<'a> + ?Sized,
-    {
-        let TypeParamParamSpec {
-            name,
-            default,
-            range: _,
-            node_index: _,
-        } = self;
-        visitor.visit_identifier(name);
-
-        if let Some(default) = default {
-            visitor.visit_expr(default);
         }
     }
 }

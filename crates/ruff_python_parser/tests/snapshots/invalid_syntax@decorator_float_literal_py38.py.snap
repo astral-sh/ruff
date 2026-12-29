@@ -39,11 +39,7 @@ Module(
                     parameters: Parameters {
                         range: 58..60,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -69,8 +65,5 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: { "target-version": "3.8" }
 2 | @3.14
   |  ^^^^ Syntax Error: Cannot use a float literal outside function call arguments in a decorator on Python 3.8 (syntax was added in Python 3.9)
-3 | def bar(): ...
-  |

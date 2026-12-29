@@ -35,6 +35,8 @@ class DecompressReader(RawIOBase):
         fp: _Reader,
         decomp_factory: Callable[..., _Decompressor],  # Consider backporting changes to _compression
         trailing_error: type[Exception] | tuple[type[Exception], ...] = (),
+        *,
+        stream_magic: ReadableBuffer | tuple[ReadableBuffer, ...] = (),
         **decomp_args: Any,  # These are passed to decomp_factory.
     ) -> None: ...
     def readinto(self, b: WriteableBuffer) -> int: ...

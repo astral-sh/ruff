@@ -538,9 +538,11 @@ impl<'a> FlatBinaryExpressionSlice<'a> {
             "Operand slice must contain at least one operand"
         );
 
+        // SAFETY: `FlatBinaryExpressionSlice` is transparent over `[OperandOrOperator]`.
+        // The cast preserves the address and length for the original shared borrow.
+        // Operand ordering matters for formatting but does not affect reference validity.
         #[expect(unsafe_code)]
         unsafe {
-            // SAFETY: `BinaryChainSlice` has the same layout as a slice because it uses `repr(transparent)`
             &*(std::ptr::from_ref::<[OperandOrOperator<'a>]>(slice)
                 as *const FlatBinaryExpressionSlice<'a>)
         }

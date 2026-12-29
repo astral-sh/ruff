@@ -24,7 +24,6 @@ TestAlias: TypeAlias = tuple[Message]  # error: [missing-type-argument]
 `/packages/steam/__init__.py`:
 
 ```py
-
 ```
 
 `/packages/steam/abc.py`:

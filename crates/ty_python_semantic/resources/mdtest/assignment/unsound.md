@@ -523,7 +523,6 @@ error[unsound-assignment]: Unsound assignment
 info: `Any` is assignable to `int`, but not a subtype of `int`
 help: Consider using an `assert` to narrow the type before assigning it
 
-
 error[unsound-assignment]: Unsound assignment
   --> src/mdtest_snippet.py:17:26
    |

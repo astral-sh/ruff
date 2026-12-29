@@ -13,7 +13,9 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::fmt::{self, Display};
 use ty_python_core::ProgramFile;
 use ty_python_semantic::ProgramEnvironment;
-use ty_python_semantic::types::ide_support::{resolved_call_signature, typed_dict_key_hover};
+use ty_python_semantic::types::ide_support::{
+    resolved_call_definition, resolved_call_signature, typed_dict_key_hover,
+};
 use ty_python_semantic::types::{KnownInstanceType, SpecialFormType, Type, TypeVarVariance};
 
 use ty_python_semantic::{SemanticModel, TypeQualifiers};
@@ -79,8 +81,8 @@ pub fn hover<'db>(
     let docs = if keyword_argument.is_some() || typed_dict_key.is_some() {
         None
     } else if let GotoTarget::Call { call, .. } = goto_target {
-        resolved_call_signature(&model, call)
-            .and_then(|details| docstring_for_call_definition(db, details.definition?))
+        resolved_call_definition(&model, call)
+            .and_then(|definition| docstring_for_call_definition(db, definition))
             .or_else(|| {
                 // Fall back to the goto-definition targets. This is what
                 // surfaces the class docstring for a constructor call like
@@ -504,7 +506,7 @@ impl fmt::Display for DisplayHoverContent<'_, '_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::tests::{CursorTest, cursor_test};
+    use crate::tests::{CursorTest, cursor_test, pytest_cursor_test_builder};
     use crate::{MarkupKind, hover};
     use std::fmt::Write as _;
 
@@ -1437,6 +1439,24 @@ mod tests {
     }
 
     #[test]
+    fn hover_recursive_enum_value() {
+        let test = hover_test(
+            r#"
+        from enum import Enum
+
+        class Group(Enum):
+            ALL = [group.value for group in list["Group"]()]
+
+            def read(self):
+                return self.<CURSOR>value
+        "#,
+        );
+
+        let hover = test.hover();
+        assert!(hover.starts_with("list[Divergent]"), "{hover}");
+    }
+
+    #[test]
     fn hover_typeddict_constructor() {
         let test = hover_test(
             r#"
@@ -1881,6 +1901,42 @@ mod tests {
            | |Cursor offset
            | source
         ");
+    }
+
+    #[test]
+    fn hover_recursive_decorator() {
+        // Hovering in the body before checking the file can make decorator inference
+        // the head of the cycle. In either order, hovering over `f` and the lambda
+        // returned by its decorator should agree. See https://github.com/astral-sh/ty/issues/5228.
+        for (lambda, expected) in [
+            ("lambda: f", "() -> Divergent"),
+            ("lambda n: [f(0), [f(0)]] if n else 0", "(n) -> Divergent"),
+        ] {
+            let source = format!(
+                "
+                @lambda _: {lambda}
+                def f(x: int):
+                    return <CURSOR>f
+                "
+            );
+            for check_first in [false, true] {
+                let test = cursor_test(&source);
+                if check_first {
+                    assert!(
+                        ty_python_semantic::Db::check_file(&test.db, test.cursor.file).is_empty()
+                    );
+                }
+                let hover_at = |offset| {
+                    hover(&test.db, test.program_file(test.cursor.file), offset)
+                        .unwrap()
+                        .display(&test.db, MarkupKind::PlainText)
+                        .to_string()
+                };
+                assert_eq!(hover_at(test.cursor.offset), expected);
+                let lambda_offset = test.cursor.source.find(lambda).unwrap();
+                assert_eq!(hover_at(lambda_offset.try_into().unwrap()), expected);
+            }
+        }
     }
 
     #[test]
@@ -2673,6 +2729,36 @@ mod tests {
            |         | Cursor offset
            |         source
         ");
+    }
+
+    #[test]
+    fn hover_shows_injected_pytest_fixture_type() {
+        let test = pytest_cursor_test_builder()
+            .source(
+                "test_user.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def username() -> str:
+                    return "Ada"
+
+                def test_username(user<CURSOR>name):
+                    assert username
+                "#,
+            )
+            .build();
+
+        let hover = hover(
+            &test.db,
+            test.program_file(test.cursor.file),
+            test.cursor.offset,
+        )
+        .expect("expected hover for fixture parameter");
+        assert_eq!(
+            hover.display(&test.db, MarkupKind::PlainText).to_string(),
+            "str"
+        );
     }
 
     #[test]
@@ -4296,7 +4382,22 @@ def function():
             "#,
         );
 
-        assert_snapshot!(test.hover(), @"Hover provided no content");
+        assert_snapshot!(test.hover(), @"
+        <TypeVarTuple instance 'AB'>
+        ---------------------------------------------
+        ```xml
+        <TypeVarTuple instance 'AB'>
+        ```
+        ---------------------------------------------
+        info[hover]: Hovered content is
+         --> main.py:2:14
+          |
+        2 | type Alias3[*AB = ()] = tuple[tuple[*AB], tuple[*AB]]
+          |              ^-
+          |              ||
+          |              |Cursor offset
+          |              source
+        ");
     }
 
     #[test]
@@ -6204,6 +6305,8 @@ def function():
         ");
     }
 
+    // Hovering over the declaration shows the TypeVar object. Hovering over an annotation
+    // shows the bound type variable and its variance.
     #[test]
     fn hover_legacy_typevar_variance() {
         let test = hover_test(
@@ -6218,10 +6321,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVar
+        <TypeVar instance 'T'>
         ---------------------------------------------
-        ```python
-        TypeVar
+        ```xml
+        <TypeVar instance 'T'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is
@@ -6272,10 +6375,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVar
+        <TypeVar instance 'T'>
         ---------------------------------------------
-        ```python
-        TypeVar
+        ```xml
+        <TypeVar instance 'T'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is
@@ -6377,8 +6480,29 @@ Alias: TypeAlias = "int <CURSOR>& str"
         ```
 
         In type expressions, ty supports the experimental spelling `T1 & T2`, and also uses this syntax
-        when displaying intersection types. Note that either spelling will fail in runtime contexts or in
-        cases where an annotation expression could be evaluated.
+        when displaying intersection types. While the experimental syntax will raise an exception in
+        runtime contexts or in cases where an annotation expression could be evaluated, however,
+        `Intersection[]` can be used in arbitrary contexts if the `ty-extensions` package is installed.
+
+        Nested intersections are flattened at runtime, and duplicate operands are removed using
+        runtime equality, keeping the first occurrence of each. A named alias created using the
+        `type` statement is always kept as an operand. Intersections are unordered types, so
+        nongeneric intersections always compare equal at runtime when they have the same
+        operands:
+
+        ```pycon
+        >>> from ty_extensions import Intersection
+        >>> Intersection[Intersection[str, int], str]
+        ty_extensions.Intersection[str, int]
+        >>> type Alias = Intersection[str, int]  # Python 3.12+
+        >>> Intersection[Alias, str]
+        ty_extensions.Intersection[Alias, str]
+        >>> Intersection[int, str] == Intersection[str, int]
+        True
+        >>> hash(Intersection[int, str]) == hash(Intersection[str, int])
+        True
+
+        ```
 
         ---------------------------------------------
         ```xml
@@ -6404,8 +6528,29 @@ Alias: TypeAlias = "int <CURSOR>& str"
         ```<HB>
         <HB>
         In type expressions, ty supports the experimental spelling `T1 & T2`, and also uses this syntax<HB>
-        when displaying intersection types. Note that either spelling will fail in runtime contexts or in<HB>
-        cases where an annotation expression could be evaluated.
+        when displaying intersection types. While the experimental syntax will raise an exception in<HB>
+        runtime contexts or in cases where an annotation expression could be evaluated, however,<HB>
+        `Intersection[]` can be used in arbitrary contexts if the `ty-extensions` package is installed.<HB>
+        <HB>
+        Nested intersections are flattened at runtime, and duplicate operands are removed using<HB>
+        runtime equality, keeping the first occurrence of each. A named alias created using the<HB>
+        `type` statement is always kept as an operand. Intersections are unordered types, so<HB>
+        nongeneric intersections always compare equal at runtime when they have the same<HB>
+        operands:<HB>
+        <HB>
+        ```pycon
+        >>> from ty_extensions import Intersection
+        >>> Intersection[Intersection[str, int], str]
+        ty_extensions.Intersection[str, int]
+        >>> type Alias = Intersection[str, int]  # Python 3.12+
+        >>> Intersection[Alias, str]
+        ty_extensions.Intersection[Alias, str]
+        >>> Intersection[int, str] == Intersection[str, int]
+        True
+        >>> hash(Intersection[int, str]) == hash(Intersection[str, int])
+        True
+
+        ```
         ---------------------------------------------
         info[hover]: Hovered content is
          --> main.py:3:25
@@ -6459,8 +6604,9 @@ Alias: TypeAlias = "int <CURSOR>& str"
         `Not[T]`, also spelled as `~T`, represents the set of all objects that do not inhabit the type `T`.
 
         In type expressions, ty supports the experimental spelling `~T`, and also uses it when displaying
-        negation types. Note that either spelling will fail in runtime contexts or in cases where an
-        annotation expression could be evaluated.
+        negation types. While the experimental syntax will raise an exception in runtime contexts or in
+        cases where an annotation expression could be evaluated, however, `Not[]` can be used in arbitrary
+        contexts if the `ty-extensions` package is installed.
 
         ---------------------------------------------
         ```xml
@@ -6470,8 +6616,9 @@ Alias: TypeAlias = "int <CURSOR>& str"
         `Not[T]`, also spelled as `~T`, represents the set of all objects that do not inhabit the type `T`.<HB>
         <HB>
         In type expressions, ty supports the experimental spelling `~T`, and also uses it when displaying<HB>
-        negation types. Note that either spelling will fail in runtime contexts or in cases where an<HB>
-        annotation expression could be evaluated.
+        negation types. While the experimental syntax will raise an exception in runtime contexts or in<HB>
+        cases where an annotation expression could be evaluated, however, `Not[]` can be used in arbitrary<HB>
+        contexts if the `ty-extensions` package is installed.
         ---------------------------------------------
         info[hover]: Hovered content is
          --> main.py:1:16
@@ -6511,8 +6658,9 @@ Alias: TypeAlias = "int <CURSOR>& str"
         `Not[T]`, also spelled as `~T`, represents the set of all objects that do not inhabit the type `T`.
 
         In type expressions, ty supports the experimental spelling `~T`, and also uses it when displaying
-        negation types. Note that either spelling will fail in runtime contexts or in cases where an
-        annotation expression could be evaluated.
+        negation types. While the experimental syntax will raise an exception in runtime contexts or in
+        cases where an annotation expression could be evaluated, however, `Not[]` can be used in arbitrary
+        contexts if the `ty-extensions` package is installed.
 
         ---------------------------------------------
         ```xml
@@ -6522,8 +6670,9 @@ Alias: TypeAlias = "int <CURSOR>& str"
         `Not[T]`, also spelled as `~T`, represents the set of all objects that do not inhabit the type `T`.<HB>
         <HB>
         In type expressions, ty supports the experimental spelling `~T`, and also uses it when displaying<HB>
-        negation types. Note that either spelling will fail in runtime contexts or in cases where an<HB>
-        annotation expression could be evaluated.
+        negation types. While the experimental syntax will raise an exception in runtime contexts or in<HB>
+        cases where an annotation expression could be evaluated, however, `Not[]` can be used in arbitrary<HB>
+        contexts if the `ty-extensions` package is installed.
         ---------------------------------------------
         info[hover]: Hovered content is
          --> main.py:1:10
@@ -7531,7 +7680,7 @@ type U<CURSOR> = MyType
             )
             .unwrap();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
 
             let mut diagnostic = Diagnostic::new(
                 DiagnosticId::Lint(LintName::of("hover")),

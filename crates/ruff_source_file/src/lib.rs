@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use ruff_text_size::{Ranged, TextSize};
 
-pub use crate::line_index::{LineIndex, OneIndexed, PositionEncoding};
+pub use crate::line_index::{LineIndex, OneIndexed, PositionEncoding, SourceLocations};
 pub use crate::line_ranges::LineRanges;
 pub use crate::newlines::{
     Line, LineEnding, NewlineWithTrailingNewline, UniversalNewlineIterator, UniversalNewlines,

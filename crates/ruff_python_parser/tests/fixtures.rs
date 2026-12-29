@@ -13,7 +13,6 @@ use ruff_python_parser::semantic_errors::{
     LazyImportContext, SemanticSyntaxChecker, SemanticSyntaxContext, SemanticSyntaxError,
 };
 use ruff_python_parser::{Mode, ParseErrorType, ParseOptions, Parsed, parse_unchecked};
-use ruff_source_file::{LineIndex, OneIndexed, SourceCode};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 #[expect(clippy::needless_pass_by_value, clippy::unnecessary_wraps)]
@@ -66,9 +65,6 @@ fn test_valid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
     let parsed = parse_unchecked(source, options.clone());
 
     if parsed.has_syntax_errors() {
-        let line_index = LineIndex::from_source_text(source);
-        let source_code = SourceCode::new(source, &line_index);
-
         let mut message = "\
             Expected no syntax errors for a valid program \
                 but the parser generated the following errors:\n"
@@ -81,7 +77,7 @@ fn test_valid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
                 CodeFrame {
                     range: error.location,
                     error,
-                    source_code: &source_code,
+                    source,
                 }
             )
             .unwrap();
@@ -94,7 +90,7 @@ fn test_valid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
                 CodeFrame {
                     range: error.range,
                     error: &ParseErrorType::OtherError(error.to_string()),
-                    source_code: &source_code,
+                    source,
                 }
             )
             .unwrap();
@@ -124,9 +120,6 @@ fn test_valid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
     if !semantic_syntax_errors.is_empty() {
         let mut message = "Expected no semantic syntax errors for a valid program:\n".to_string();
 
-        let line_index = LineIndex::from_source_text(source);
-        let source_code = SourceCode::new(source, &line_index);
-
         for error in semantic_syntax_errors {
             writeln!(
                 &mut message,
@@ -134,7 +127,7 @@ fn test_valid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
                 CodeFrame {
                     range: error.range,
                     error: &ParseErrorType::OtherError(error.to_string()),
-                    source_code: &source_code,
+                    source,
                 }
             )
             .unwrap();
@@ -171,9 +164,6 @@ fn test_invalid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
     writeln!(&mut output, "## AST").unwrap();
     writeln!(&mut output, "\n```\n{:#?}\n```", parsed.syntax()).unwrap();
 
-    let line_index = LineIndex::from_source_text(source);
-    let source_code = SourceCode::new(source, &line_index);
-
     if !parsed.errors().is_empty() {
         writeln!(&mut output, "## Errors\n").unwrap();
     }
@@ -185,7 +175,7 @@ fn test_invalid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
             CodeFrame {
                 range: error.location,
                 error,
-                source_code: &source_code,
+                source,
             }
         )
         .unwrap();
@@ -202,7 +192,7 @@ fn test_invalid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
             CodeFrame {
                 range: error.range,
                 error: &ParseErrorType::OtherError(error.to_string()),
-                source_code: &source_code,
+                source,
             }
         )
         .unwrap();
@@ -236,7 +226,7 @@ fn test_invalid_syntax(input_path: &Utf8Path, source: &str, root: &str) {
             CodeFrame {
                 range: error.range,
                 error: &ParseErrorType::OtherError(error.to_string()),
-                source_code: &source_code,
+                source,
             }
         )
         .unwrap();
@@ -318,9 +308,6 @@ f'{foo!r'
     if parsed.has_invalid_syntax() {
         println!("Errors:\n-------");
 
-        let line_index = LineIndex::from_source_text(source);
-        let source_code = SourceCode::new(source, &line_index);
-
         for error in parsed.errors() {
             // Sometimes the code frame doesn't show the error message, so we print
             // the message as well.
@@ -330,7 +317,7 @@ f'{foo!r'
                 CodeFrame {
                     range: error.location,
                     error,
-                    source_code: &source_code,
+                    source,
                 }
             );
         }
@@ -342,53 +329,16 @@ f'{foo!r'
 struct CodeFrame<'a> {
     range: TextRange,
     error: &'a ParseErrorType,
-    source_code: &'a SourceCode<'a, 'a>,
+    source: &'a str,
 }
 
 impl std::fmt::Display for CodeFrame<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        // Copied and modified from ruff_linter/src/message/text.rs
-        let content_start_index = self.source_code.line_index(self.range.start());
-        let mut start_index = content_start_index.saturating_sub(2);
-
-        // Trim leading empty lines.
-        while start_index < content_start_index {
-            if !self.source_code.line_text(start_index).trim().is_empty() {
-                break;
-            }
-            start_index = start_index.saturating_add(1);
-        }
-
-        let content_end_index = self.source_code.line_index(self.range.end());
-        let mut end_index = content_end_index
-            .saturating_add(2)
-            .min(OneIndexed::from_zero_indexed(self.source_code.line_count()));
-
-        // Trim trailing empty lines.
-        while end_index > content_end_index {
-            if !self.source_code.line_text(end_index).trim().is_empty() {
-                break;
-            }
-
-            end_index = end_index.saturating_sub(1);
-        }
-
-        let start_offset = self.source_code.line_start(start_index);
-        let end_offset = self.source_code.line_end(end_index);
-
-        let annotation_range = self.range - start_offset;
-        let source = self
-            .source_code
-            .slice(TextRange::new(start_offset, end_offset));
-
         let label = format!("Syntax Error: {error}", error = self.error);
-
-        let span = usize::from(annotation_range.start())..usize::from(annotation_range.end());
-        let annotation = AnnotationKind::Primary.span(span).label(&label);
-        let snippet = Snippet::source(source)
-            .line_start(start_index.get())
-            .annotation(annotation)
-            .fold(false);
+        let annotation = AnnotationKind::Primary
+            .span(self.range.into())
+            .label(&label);
+        let snippet = Snippet::source(self.source).annotation(annotation);
         let message = Group::with_level(Level::ERROR).element(snippet);
         let renderer = Renderer::plain().cut_indicator("…");
         let rendered = renderer.render(&[message]);

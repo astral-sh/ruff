@@ -2,9 +2,11 @@
 
 use crate::Db;
 use crate::{Program, ProgramEnvironment};
+use std::cell::OnceCell;
 use std::fmt::{self, Display};
 
 use compact_str::{CompactString, ToCompactString};
+use ruff_db::diagnostic::Diagnostic;
 use ruff_python_ast as ast;
 
 use crate::subscript::{PyIndex, PySlice};
@@ -15,9 +17,9 @@ use super::class::KnownClass;
 use super::class_base::ClassBase;
 use super::context::InferContext;
 use super::diagnostic::{
-    CALL_NON_CALLABLE, INVALID_ARGUMENT_TYPE, INVALID_GENERIC_CLASS, NOT_SUBSCRIPTABLE,
+    INVALID_ARGUMENT_TYPE, INVALID_GENERIC_CLASS, NOT_CALLABLE, NOT_SUBSCRIPTABLE,
     POSSIBLY_MISSING_IMPLICIT_CALL, report_index_out_of_bounds, report_invalid_key_on_typed_dict,
-    report_not_subscriptable, report_slice_step_size_zero,
+    report_not_subscriptable, report_slice_step_size_zero, typed_dict_subscript_key_lint,
 };
 use super::infer::TypeContext;
 use super::instance::SliceLiteral;
@@ -92,7 +94,7 @@ impl DunderMethod {
             },
         }
 
-        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn call_subscript_method<'db>(
             db: &'db dyn Db,
             program: Program<'db>,
@@ -173,6 +175,39 @@ impl Display for LegacyGenericOrigin {
             Self::Generic => "Generic",
             Self::Protocol => "Protocol",
         })
+    }
+}
+
+/// The full type shared by diagnostics for individual alternatives of a subscript.
+pub(super) struct SubscriptedType<'db> {
+    pub(super) ty: Type<'db>,
+    display: OnceCell<String>,
+}
+
+impl<'db> SubscriptedType<'db> {
+    pub(super) fn new(ty: Type<'db>) -> Self {
+        Self {
+            ty,
+            display: OnceCell::new(),
+        }
+    }
+
+    /// Format the full type on the first error and reuse it for other failing members.
+    pub(super) fn display(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> &str {
+        self.display
+            .get_or_init(|| self.ty.display(db, env).to_string())
+    }
+
+    pub(super) fn add_note(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        diagnostic: &mut Diagnostic,
+    ) {
+        diagnostic.info(format_args!(
+            "The full type of the subscripted object is `{}`",
+            self.display(db, env)
+        ));
     }
 }
 
@@ -267,10 +302,9 @@ impl<'db> SubscriptError<'db> {
         context: &InferContext<'db, '_>,
         subscript: &ast::ExprSubscript,
     ) {
-        let value_node = subscript.value.as_ref();
-        let slice_node = subscript.slice.as_ref();
+        let mut cached_receiver = None;
         for error in &self.errors {
-            error.report_diagnostic(context, subscript, value_node, slice_node);
+            error.report_diagnostic(context, subscript, &mut cached_receiver);
         }
     }
 }
@@ -295,9 +329,10 @@ impl<'db> SubscriptErrorKind<'db> {
         &self,
         context: &InferContext<'db, '_>,
         subscript: &ast::ExprSubscript,
-        value_node: &ast::Expr,
-        slice_node: &ast::Expr,
+        cached_receiver: &mut Option<SubscriptedType<'db>>,
     ) {
+        let value_node = subscript.value.as_ref();
+        let slice_node = subscript.slice.as_ref();
         let db = context.db();
         let env = context.program_environment();
         match self {
@@ -362,7 +397,7 @@ impl<'db> SubscriptErrorKind<'db> {
                 callable_ty,
             } => match kind {
                 CallErrorKind::NotCallable => {
-                    if let Some(builder) = context.report_lint(&CALL_NON_CALLABLE, value_node) {
+                    if let Some(builder) = context.report_lint(&NOT_CALLABLE, value_node) {
                         builder.into_diagnostic(format_args!(
                             "Method `{method}` of type `{}` is not callable \
                             on object of type `{}`",
@@ -377,10 +412,10 @@ impl<'db> SubscriptErrorKind<'db> {
                             context,
                             value_node.into(),
                             slice_node.into(),
-                            *value_ty,
+                            typed_dict,
                             None,
                             *slice_ty,
-                            typed_dict.items(db),
+                            typed_dict_subscript_key_lint(context, *slice_ty),
                         );
                     } else if let Some(builder) =
                         context.report_lint(&INVALID_ARGUMENT_TYPE, value_node)
@@ -395,7 +430,7 @@ impl<'db> SubscriptErrorKind<'db> {
                     }
                 }
                 CallErrorKind::PossiblyNotCallable => {
-                    if let Some(builder) = context.report_lint(&CALL_NON_CALLABLE, value_node) {
+                    if let Some(builder) = context.report_lint(&NOT_CALLABLE, value_node) {
                         builder.into_diagnostic(format_args!(
                             "Method `{method}` of type `{}` may not be callable \
                             on object of type `{}`",
@@ -410,15 +445,19 @@ impl<'db> SubscriptErrorKind<'db> {
                 slice_ty,
                 full_object_ty,
             } => {
-                let typed_dict_ty = Type::TypedDict(*typed_dict);
+                // Several members of a union can reject the same key. Share the
+                // formatted union across their diagnostics for this subscript.
+                if cached_receiver.as_ref().map(|receiver| receiver.ty) != *full_object_ty {
+                    *cached_receiver = full_object_ty.map(SubscriptedType::new);
+                }
                 report_invalid_key_on_typed_dict(
                     context,
                     value_node.into(),
                     slice_node.into(),
-                    typed_dict_ty,
-                    *full_object_ty,
+                    *typed_dict,
+                    cached_receiver.as_ref(),
                     *slice_ty,
-                    typed_dict.items(db),
+                    typed_dict_subscript_key_lint(context, *slice_ty),
                 );
             }
             Self::NotSubscriptable { value_ty, method } => {
@@ -585,9 +624,10 @@ where
     ))
 }
 
-// `TypedDict` subscripts need custom handling because invalid keys should emit `invalid-key` while
-// recovering with the union of value types for non-literal string keys on closed `TypedDict`s and
-// `Unknown` otherwise. This is not naturally representable via synthesized `__getitem__` overloads.
+// On a closed `TypedDict`, a successful lookup with an arbitrary string must return one of the
+// declared value types. Recover with their union after reporting the invalid subscript. Other
+// invalid keys recover with `Unknown`. Synthesized `__getitem__` overloads cannot express both
+// the error and its recovery type.
 fn typed_dict_subscript<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,

@@ -22,27 +22,20 @@ Module(
                                 Parameters {
                                     range: 7..8,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 7..8,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
                                                 range: 7..8,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("x"),
-                                                    range: 7..8,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Starred(
@@ -81,27 +74,20 @@ Module(
                                             Parameters {
                                                 range: 20..21,
                                                 node_index: NodeIndex(None),
-                                                posonlyargs: [],
-                                                args: [
-                                                    ParameterWithDefault {
+                                                items: [
+                                                    Parameter {
                                                         range: 20..21,
                                                         node_index: NodeIndex(None),
-                                                        parameter: Parameter {
+                                                        kind: PositionalOrKeyword,
+                                                        name: Identifier {
+                                                            id: Name("x"),
                                                             range: 20..21,
                                                             node_index: NodeIndex(None),
-                                                            name: Identifier {
-                                                                id: Name("x"),
-                                                                range: 20..21,
-                                                                node_index: NodeIndex(None),
-                                                            },
-                                                            annotation: None,
                                                         },
+                                                        annotation: None,
                                                         default: None,
                                                     },
                                                 ],
-                                                vararg: None,
-                                                kwonlyargs: [],
-                                                kwarg: None,
                                             },
                                         ),
                                         body: Starred(
@@ -145,27 +131,20 @@ Module(
                                             Parameters {
                                                 range: 34..35,
                                                 node_index: NodeIndex(None),
-                                                posonlyargs: [],
-                                                args: [
-                                                    ParameterWithDefault {
+                                                items: [
+                                                    Parameter {
                                                         range: 34..35,
                                                         node_index: NodeIndex(None),
-                                                        parameter: Parameter {
+                                                        kind: PositionalOrKeyword,
+                                                        name: Identifier {
+                                                            id: Name("x"),
                                                             range: 34..35,
                                                             node_index: NodeIndex(None),
-                                                            name: Identifier {
-                                                                id: Name("x"),
-                                                                range: 34..35,
-                                                                node_index: NodeIndex(None),
-                                                            },
-                                                            annotation: None,
                                                         },
+                                                        annotation: None,
                                                         default: None,
                                                     },
                                                 ],
-                                                vararg: None,
-                                                kwonlyargs: [],
-                                                kwarg: None,
                                             },
                                         ),
                                         body: Starred(
@@ -212,27 +191,20 @@ Module(
                                 Parameters {
                                     range: 50..51,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 50..51,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
                                                 range: 50..51,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("x"),
-                                                    range: 50..51,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: Starred(
@@ -280,31 +252,18 @@ Module(
   |
 1 | lambda x: *y
   |           ^^ Syntax Error: Starred expression cannot be used here
-2 | lambda x: *y,
-3 | lambda x: *y, z
-  |
 
 
   |
-1 | lambda x: *y
 2 | lambda x: *y,
   |           ^^ Syntax Error: Starred expression cannot be used here
-3 | lambda x: *y, z
-4 | lambda x: *y and z
-  |
 
 
   |
-1 | lambda x: *y
-2 | lambda x: *y,
 3 | lambda x: *y, z
   |           ^^ Syntax Error: Starred expression cannot be used here
-4 | lambda x: *y and z
-  |
 
 
   |
-2 | lambda x: *y,
-3 | lambda x: *y, z
 4 | lambda x: *y and z
   |           ^^^^^^^^ Syntax Error: Starred expression cannot be used here

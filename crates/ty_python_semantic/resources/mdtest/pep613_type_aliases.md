@@ -581,7 +581,7 @@ Even: TypeAlias = T | list["Odd[T]"]
 Odd: TypeAlias = T | tuple["Even[T]"]
 
 def invalid_even() -> Even[int]:
-    return [("bad",)]  # error: [invalid-return-type]
+    return [("bad",)]  # error: [invalid-explicit-return]
 
 my_isinstance(1, int)
 my_isinstance(1, int | str)
@@ -1064,6 +1064,16 @@ BadTypeAlias15: TypeAlias = Literal[-3.14]
 BadTypeAlias16: TypeAlias = list["int" | "str"]
 ```
 
+The call `(lambda: int)()` in `BadTypeAlias6` returns the class `int` at runtime. Since a call is
+invalid in a type expression, a parameter annotated with this alias has type `Unknown`.
+
+```py
+reveal_type(BadTypeAlias6)  # revealed: <class 'int'>
+
+def _(x: BadTypeAlias6):
+    reveal_type(x)  # revealed: Unknown
+```
+
 A tuple alias reports both a misplaced ellipsis and multiple unpacked variadic tuples, even though
 both errors point to the same specialization.
 
@@ -1170,7 +1180,7 @@ class C:
 
     def invalid_attribute(self) -> Self:
         self.attribute: TypeAlias = Self
-        return self.attribute  # error: [invalid-return-type]
+        return self.attribute  # error: [invalid-explicit-return]
 
 C().takes(1)
 ```
@@ -1194,7 +1204,7 @@ def inspect(value: Forwarded[int]):
         reveal_type(tail[0])  # revealed: int
 
 def invalid() -> Forwarded[int]:
-    return (1, ("bad", None))  # error: [invalid-return-type]
+    return (1, ("bad", None))  # error: [invalid-explicit-return]
 ```
 
 An unsubscripted reference fixes the default throughout the recursive type:
@@ -1209,7 +1219,7 @@ def inspect_default(value: DefaultNode):
         reveal_type(tail[0])  # revealed: str
 
 def invalid_default() -> DefaultNode:
-    return ("root", (1, None))  # error: [invalid-return-type]
+    return ("root", (1, None))  # error: [invalid-explicit-return]
 ```
 
 ## Recursive `TypeIs` and `TypeGuard` aliases don't stack overflow

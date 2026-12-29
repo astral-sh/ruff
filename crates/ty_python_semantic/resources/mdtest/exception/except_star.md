@@ -70,3 +70,17 @@ try:
 except* (AttributeError, 42) as e:  # error: [invalid-exception-caught]
     reveal_type(e)  # revealed: BaseExceptionGroup[AttributeError | Unknown]
 ```
+
+## Mixing `except` and `except*` in one `try` statement
+
+Python rejects this combination. During error recovery, the starred handler still binds an exception
+group.
+
+```py
+try:
+    help()
+except ValueError as e:
+    reveal_type(e)  # revealed: ValueError
+except* OSError as group:  # error: [invalid-syntax]
+    reveal_type(group)  # revealed: ExceptionGroup[OSError]
+```

@@ -1,0 +1,722 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_long_strings__overloaded_operators.py
+---
+## Input
+
+```python
+x += "directory subdirectory file.txt"
+variable += "foo bar"
+x -= "directory subdirectory file.txt"
+variable -= "foo bar"
+x *= "directory subdirectory file.txt"
+variable *= "foo bar"
+x @= "directory subdirectory file.txt"
+variable @= "foo bar"
+x /= "directory subdirectory file.txt"
+variable /= "foo bar"
+x //= "directory subdirectory file.txt"
+variable //= "foo bar"
+x %= "directory subdirectory file.txt"
+variable %= "foo bar"
+x **= "directory subdirectory file.txt"
+variable **= "foo bar"
+x <<= "directory subdirectory file.txt"
+variable <<= "foo bar"
+x >>= "directory subdirectory file.txt"
+variable >>= "foo bar"
+x &= "directory subdirectory file.txt"
+variable &= "foo bar"
+x |= "directory subdirectory file.txt"
+variable |= "foo bar"
+x ^= "directory subdirectory file.txt"
+variable ^= "foo bar"
+x + "directory subdirectory file.txt"
+x - "directory subdirectory file.txt"
+x * "directory subdirectory file.txt"
+x @ "directory subdirectory file.txt"
+x / "directory subdirectory file.txt"
+x // "directory subdirectory file.txt"
+x % "directory subdirectory file.txt"
+x ** "directory subdirectory file.txt"
+x << "directory subdirectory file.txt"
+x >> "directory subdirectory file.txt"
+x & "directory subdirectory file.txt"
+x | "directory subdirectory file.txt"
+x ^ "directory subdirectory file.txt"
+x * "directory subdirectory file.txt" % y
+x @ "directory subdirectory file.txt" % y
+x / "directory subdirectory file.txt" % y
+x // "directory subdirectory file.txt" % y
+x % "directory subdirectory file.txt" % y
+x ** "directory subdirectory file.txt" % y
+x * "short" * "directory subdirectory file.txt" % y
+x * "directory subdirectory file.txt" % "directory subdirectory file.txt"
+x ** "directory subdirectory file.txt" ** y
+x * "directory subdirectory file.txt".replace("file", "dir") % y
+f(x * "directory subdirectory file.txt" % y)
+x * ("directory subdirectory file.txt") % y
+x * "directory subdirectory file.txt" % y  # keep this
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,244 +1,104 @@
+-x += (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x += "directory subdirectory file.txt"
+ variable += (
+     "foo bar"
+ )
+-x -= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x -= "directory subdirectory file.txt"
+ variable -= (
+     "foo bar"
+ )
+-x *= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x *= "directory subdirectory file.txt"
+ variable *= (
+     "foo bar"
+ )
+-x @= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x @= "directory subdirectory file.txt"
+ variable @= (
+     "foo bar"
+ )
+-x /= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x /= "directory subdirectory file.txt"
+ variable /= (
+     "foo bar"
+ )
+-x //= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x //= "directory subdirectory file.txt"
+ variable //= (
+     "foo bar"
+ )
+-x %= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x %= "directory subdirectory file.txt"
+ variable %= (
+     "foo bar"
+ )
+-x **= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x **= "directory subdirectory file.txt"
+ variable **= (
+     "foo bar"
+ )
+-x <<= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x <<= "directory subdirectory file.txt"
+ variable <<= (
+     "foo bar"
+ )
+-x >>= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x >>= "directory subdirectory file.txt"
+ variable >>= (
+     "foo bar"
+ )
+-x &= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x &= "directory subdirectory file.txt"
+ variable &= (
+     "foo bar"
+ )
+-x |= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
++x |= "directory subdirectory file.txt"
+ variable |= (
+     "foo bar"
+-)
+-x ^= (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+ )
++x ^= "directory subdirectory file.txt"
+ variable ^= (
+     "foo bar"
+ )
+-x + (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++(
++    x
++    + "directory subdirectory file.txt"
+ )
+-x - (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++(
++    x
++    - "directory subdirectory file.txt"
+ )
+-x * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++x * "directory subdirectory file.txt"
++x @ "directory subdirectory file.txt"
++x / "directory subdirectory file.txt"
++x // "directory subdirectory file.txt"
++x % "directory subdirectory file.txt"
++x ** "directory subdirectory file.txt"
++(
++    x
++    << "directory subdirectory file.txt"
+ )
+-x @ (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++(
++    x
++    >> "directory subdirectory file.txt"
+ )
+-x / (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++x & "directory subdirectory file.txt"
++(
++    x
++    | "directory subdirectory file.txt"
+ )
+-x // (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x % (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x ** (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x << (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x >> (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x & (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x | (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++(
++    x
++    ^ "directory subdirectory file.txt"
+ )
+-x ^ (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y
+-x @ (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y
+-x / (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y
+-x // (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y
+-x % (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++x * "directory subdirectory file.txt" % y
++x @ "directory subdirectory file.txt" % y
++x / "directory subdirectory file.txt" % y
++x // "directory subdirectory file.txt" % y
++x % "directory subdirectory file.txt" % y
++x ** "directory subdirectory file.txt" % y
++x * "short" * "directory subdirectory file.txt" % y
++x * "directory subdirectory file.txt" % "directory subdirectory file.txt"
++x ** "directory subdirectory file.txt" ** y
++x * "directory subdirectory file.txt".replace(
++    "file", "dir"
+ ) % y
+-x ** (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y
+-x * "short" * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y
+-x * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-)
+-x ** (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) ** y
+-x * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-    .replace(
+-        "file",
+-        "dir",
+-    )
+-) % y
+ f(
+     x
+-    * "directory"
+-    " subdirectory"
+-    " file.txt"
++    * "directory subdirectory file.txt"
+     % y
+ )
+ x * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
++    "directory subdirectory file.txt"
+ ) % y
+-x * (
+-    "directory"
+-    " subdirectory"
+-    " file.txt"
+-) % y  # keep this
++x * "directory subdirectory file.txt" % y  # keep this
+```
+
+## Ruff Output
+
+```python
+x += "directory subdirectory file.txt"
+variable += (
+    "foo bar"
+)
+x -= "directory subdirectory file.txt"
+variable -= (
+    "foo bar"
+)
+x *= "directory subdirectory file.txt"
+variable *= (
+    "foo bar"
+)
+x @= "directory subdirectory file.txt"
+variable @= (
+    "foo bar"
+)
+x /= "directory subdirectory file.txt"
+variable /= (
+    "foo bar"
+)
+x //= "directory subdirectory file.txt"
+variable //= (
+    "foo bar"
+)
+x %= "directory subdirectory file.txt"
+variable %= (
+    "foo bar"
+)
+x **= "directory subdirectory file.txt"
+variable **= (
+    "foo bar"
+)
+x <<= "directory subdirectory file.txt"
+variable <<= (
+    "foo bar"
+)
+x >>= "directory subdirectory file.txt"
+variable >>= (
+    "foo bar"
+)
+x &= "directory subdirectory file.txt"
+variable &= (
+    "foo bar"
+)
+x |= "directory subdirectory file.txt"
+variable |= (
+    "foo bar"
+)
+x ^= "directory subdirectory file.txt"
+variable ^= (
+    "foo bar"
+)
+(
+    x
+    + "directory subdirectory file.txt"
+)
+(
+    x
+    - "directory subdirectory file.txt"
+)
+x * "directory subdirectory file.txt"
+x @ "directory subdirectory file.txt"
+x / "directory subdirectory file.txt"
+x // "directory subdirectory file.txt"
+x % "directory subdirectory file.txt"
+x ** "directory subdirectory file.txt"
+(
+    x
+    << "directory subdirectory file.txt"
+)
+(
+    x
+    >> "directory subdirectory file.txt"
+)
+x & "directory subdirectory file.txt"
+(
+    x
+    | "directory subdirectory file.txt"
+)
+(
+    x
+    ^ "directory subdirectory file.txt"
+)
+x * "directory subdirectory file.txt" % y
+x @ "directory subdirectory file.txt" % y
+x / "directory subdirectory file.txt" % y
+x // "directory subdirectory file.txt" % y
+x % "directory subdirectory file.txt" % y
+x ** "directory subdirectory file.txt" % y
+x * "short" * "directory subdirectory file.txt" % y
+x * "directory subdirectory file.txt" % "directory subdirectory file.txt"
+x ** "directory subdirectory file.txt" ** y
+x * "directory subdirectory file.txt".replace(
+    "file", "dir"
+) % y
+f(
+    x
+    * "directory subdirectory file.txt"
+    % y
+)
+x * (
+    "directory subdirectory file.txt"
+) % y
+x * "directory subdirectory file.txt" % y  # keep this
+```
+
+## Black Output
+
+```python
+x += (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable += (
+    "foo bar"
+)
+x -= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable -= (
+    "foo bar"
+)
+x *= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable *= (
+    "foo bar"
+)
+x @= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable @= (
+    "foo bar"
+)
+x /= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable /= (
+    "foo bar"
+)
+x //= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable //= (
+    "foo bar"
+)
+x %= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable %= (
+    "foo bar"
+)
+x **= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable **= (
+    "foo bar"
+)
+x <<= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable <<= (
+    "foo bar"
+)
+x >>= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable >>= (
+    "foo bar"
+)
+x &= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable &= (
+    "foo bar"
+)
+x |= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable |= (
+    "foo bar"
+)
+x ^= (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+variable ^= (
+    "foo bar"
+)
+x + (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x - (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x @ (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x / (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x // (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x % (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x ** (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x << (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x >> (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x & (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x | (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x ^ (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x @ (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x / (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x // (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x % (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x ** (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x * "short" * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % (
+    "directory"
+    " subdirectory"
+    " file.txt"
+)
+x ** (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) ** y
+x * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+    .replace(
+        "file",
+        "dir",
+    )
+) % y
+f(
+    x
+    * "directory"
+    " subdirectory"
+    " file.txt"
+    % y
+)
+x * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y
+x * (
+    "directory"
+    " subdirectory"
+    " file.txt"
+) % y  # keep this
+```

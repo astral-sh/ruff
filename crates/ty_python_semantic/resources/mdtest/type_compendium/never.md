@@ -171,8 +171,8 @@ x: list[Never] = []
 
 ## Tuples involving `Never`
 
-A type like `tuple[int, Never]` remains distinct from `Never`. A tuple annotation can describe
-user-defined subclasses, so its element types remain part of the type:
+A type like `tuple[int, Never]` is uninhabited because no value can occupy its second position. We
+keep its element types and length, so it remains distinct from `Never`.
 
 ```py
 from ty_extensions import static_assert

@@ -78,11 +78,7 @@ Module(
                     parameters: Parameters {
                         range: 65..67,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -170,11 +166,7 @@ Module(
                     parameters: Parameters {
                         range: 95..97,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -272,16 +264,10 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.7"}
-2 | rest = (4, 5, 6)
 3 | def g(): yield 1, 2, 3, *rest
   |                         ^^^^^ Syntax Error: Cannot use iterable unpacking in yield expressions on Python 3.7 (syntax was added in Python 3.8)
-4 | def h(): yield 1, (yield 2, *rest), 3
-  |
 
 
   |
-2 | rest = (4, 5, 6)
-3 | def g(): yield 1, 2, 3, *rest
 4 | def h(): yield 1, (yield 2, *rest), 3
   |                             ^^^^^ Syntax Error: Cannot use iterable unpacking in yield expressions on Python 3.7 (syntax was added in Python 3.8)

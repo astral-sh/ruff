@@ -93,6 +93,28 @@ def _(t: type[object]):
         reveal_type(t)  # revealed: type & ~type[A]
 ```
 
+### Narrowing `type[T]` with a union bound
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+When `issubclass(cls, str)` is false, we can exclude both `str` and its subclasses.
+
+```py
+type EitherStrOrInt = str | int
+
+def _[T: EitherStrOrInt](cls: type[T]):
+    if issubclass(cls, str):
+        return
+    reveal_type(cls)  # revealed: type[T@_] & ~type[str]
+
+    if issubclass(cls, int):
+        return
+    reveal_type(cls)  # revealed: Never
+```
+
 ### Handling of `None`
 
 `types.NoneType` is only available in Python 3.10 and later:
@@ -699,4 +721,15 @@ def i[T: Intersection[type[Bar], type[Baz | Spam]], U: (type[Eggs], type[Ham])](
         reveal_type(x)
 
     return (y, z)
+```
+
+## Truthiness checks on a tuple of classes
+
+A truthiness check on the tuple preserves its element type for a subsequent `issubclass()` check.
+
+```py
+def narrow(exc: type[BaseException], classes: tuple[type[ValueError], ...]):
+    assert classes
+    if issubclass(exc, classes):
+        reveal_type(exc)  # revealed: type[ValueError]
 ```

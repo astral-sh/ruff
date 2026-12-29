@@ -156,27 +156,20 @@ Module(
                                         Parameters {
                                             range: 60..61,
                                             node_index: NodeIndex(None),
-                                            posonlyargs: [],
-                                            args: [
-                                                ParameterWithDefault {
+                                            items: [
+                                                Parameter {
                                                     range: 60..61,
                                                     node_index: NodeIndex(None),
-                                                    parameter: Parameter {
+                                                    kind: PositionalOrKeyword,
+                                                    name: Identifier {
+                                                        id: Name("x"),
                                                         range: 60..61,
                                                         node_index: NodeIndex(None),
-                                                        name: Identifier {
-                                                            id: Name("x"),
-                                                            range: 60..61,
-                                                            node_index: NodeIndex(None),
-                                                        },
-                                                        annotation: None,
                                                     },
+                                                    annotation: None,
                                                     default: None,
                                                 },
                                             ],
-                                            vararg: None,
-                                            kwonlyargs: [],
-                                            kwarg: None,
                                         },
                                     ),
                                     body: Name(
@@ -241,41 +234,23 @@ Module(
   |
 1 | x += *a and b
   |       ^^^^^^^ Syntax Error: Boolean expression cannot be used here
-2 | x += *yield x
-3 | x += *yield from x
-  |
-
-
-  |
-1 | x += *a and b
-2 | x += *yield x
-  |       ^^^^^^^ Syntax Error: Yield expression cannot be used here
-3 | x += *yield from x
-4 | x += *lambda x: x
-  |
-
-
-  |
-1 | x += *a and b
-2 | x += *yield x
-3 | x += *yield from x
-  |       ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
-4 | x += *lambda x: x
-5 | x += y := 1
-  |
 
 
   |
 2 | x += *yield x
+  |       ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+
+
+  |
 3 | x += *yield from x
+  |       ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+
+
+  |
 4 | x += *lambda x: x
   |       ^^^^^^^^^^^ Syntax Error: Lambda expression cannot be used here
-5 | x += y := 1
-  |
 
 
   |
-3 | x += *yield from x
-4 | x += *lambda x: x
 5 | x += y := 1
   |        ^^ Syntax Error: Expected a statement

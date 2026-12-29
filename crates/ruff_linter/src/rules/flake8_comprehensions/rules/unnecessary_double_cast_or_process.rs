@@ -16,7 +16,8 @@ use crate::rules::flake8_comprehensions::fixes;
 /// ## Why is this bad?
 /// It's unnecessary to double-cast or double-process iterables by wrapping
 /// the listed functions within an additional `list()`, `set()`, `sorted()`, or
-/// `tuple()` call. Doing so is redundant and can be confusing for readers.
+/// `tuple()` call. Doing so is redundant, inefficient, and potentially
+/// confusing for readers.
 ///
 /// ## Example
 /// ```python
@@ -49,7 +50,7 @@ use crate::rules::flake8_comprehensions::fixes;
 /// This rule's fix is marked as unsafe, as it may occasionally drop comments
 /// when rewriting the call. In most cases, though, comments will be preserved.
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.70", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.70", category = Category::Performance)]
 pub(crate) struct UnnecessaryDoubleCastOrProcess {
     inner: String,
     outer: String,

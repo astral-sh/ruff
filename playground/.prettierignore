@@ -2,4 +2,5 @@
 ruff/dist
 ruff/ruff_wasm
 ty/dist
+shared/toml_wasm
 ty/ty_wasm

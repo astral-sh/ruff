@@ -38,11 +38,7 @@ Module(
                     parameters: Parameters {
                         range: 4..4,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [],
@@ -112,11 +108,7 @@ Module(
                     parameters: Parameters {
                         range: 27..27,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [],
@@ -154,16 +146,10 @@ Module(
 ## Errors
 
   |
-1 | @foo
 2 | async with x: ...
   | ^^^^^ Syntax Error: Expected class, function definition or async function definition after decorator
-3 | @foo
-4 | x = 1
-  |
 
 
   |
-2 | async with x: ...
-3 | @foo
 4 | x = 1
   | ^ Syntax Error: Expected class, function definition or async function definition after decorator

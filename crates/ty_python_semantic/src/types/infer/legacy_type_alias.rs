@@ -24,7 +24,7 @@ use crate::reachability::ReachabilityConstraintsExtension;
 use crate::types::definition_resolution::{ImportAliasResolution, resolve_definition};
 use crate::types::{
     BoundTypeVarInstance, GenericContext, KnownInstanceType, SpecialFormType, Type, TypeVarKind,
-    binding_type,
+    binding_type, definition_expression_type,
 };
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 
@@ -43,69 +43,84 @@ pub(super) struct LegacyTypeAliasDefinition<'db> {
     pub(super) is_implicit: bool,
 }
 
-/// Resolve a definition as a possible legacy type alias.
+/// A source assignment referenced in a type expression.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct TypeExpressionAssignment<'db> {
+    /// The assignment after following imports, before following any aliases.
+    pub(super) definition: Definition<'db>,
+    pub(super) alias: Option<LegacyTypeAliasDefinition<'db>>,
+}
+
+/// Resolve imports once for both alias inference and computed-value diagnostics.
 ///
-/// Resolve imports and implicit forwarding assignments to the underlying alias definition.
+/// Other definitions, such as classes, need neither check. During cycle recovery
+/// we have no alias yet, but can still check the original definition for a computed value.
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial=|_, _, _, definition| Some(TypeExpressionAssignment { definition, alias: None }),
+    heap_size=ruff_memory_usage::heap_size
+)]
+pub(super) fn type_expression_assignment<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> Option<TypeExpressionAssignment<'db>> {
+    let source = resolve_imported_definition(db, definition)?;
+    if !matches!(
+        source.kind(db),
+        DefinitionKind::Assignment(_) | DefinitionKind::AnnotatedAssignment(_)
+    ) {
+        return None;
+    }
+    // Classify the source in this query. Querying the source separately would
+    // change which assignment receives the diagnostic for a forwarding cycle.
+    Some(TypeExpressionAssignment {
+        definition: source,
+        alias: legacy_type_alias_definition(db, source),
+    })
+}
+
+/// Classify an assignment as a possible legacy type alias.
+///
+/// Resolve implicit forwarding assignments to the underlying alias definition.
 /// Return `None` in these cases:
 ///
-/// - An import cannot be resolved to a single definition.
-/// - The definition is not an eligible assignment: for example, a class definition, an
-///   unpacking assignment, an ordinary annotated variable, an unannotated assignment of a
-///   string literal, or an assignment whose right-hand side is a call.
+/// - The assignment is ineligible: for example, an unpacking assignment,
+///   an ordinary annotated variable, or an unannotated assignment whose
+///   right-hand side is a string literal or a call.
 /// - An implicit name or attribute assignment forwards a class, special form, type variable,
 ///   PEP 695 alias, or module. References such as `List = list` use their existing value type
 ///   instead of re-inferring the assignment's right-hand side as an alias.
 ///
 /// Thus, `None` does not establish that a reference is invalid. Conversely, `Some` identifies
 /// a candidate whose right-hand side still needs to be validated by type-expression inference.
-///
-/// This query keeps callers independent of the defining file's AST.
-#[salsa::tracked(returns(copy), cycle_initial=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-pub(super) fn legacy_type_alias_definition<'db>(
+fn legacy_type_alias_definition<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> Option<LegacyTypeAliasDefinition<'db>> {
-    let definition = resolve_imported_definition(db, definition)?;
-
-    let module;
-    let (value, annotation) = match definition.kind(db) {
-        DefinitionKind::Assignment(assignment) if assignment.unpack().is_none() => {
-            module = parsed_module(db, definition.python_file(db)).load(db);
-            let value = assignment.value(&module);
-            // The parser represents a missing right-hand side as an invalid name.
-            if value.is_string_literal_expr()
-                || value.as_name_expr().is_some_and(ast::ExprName::is_invalid)
-            {
-                return None;
-            }
-            (value, None)
-        }
-        DefinitionKind::AnnotatedAssignment(assignment) => {
-            module = parsed_module(db, definition.python_file(db)).load(db);
-            (
-                assignment.value(&module)?,
-                Some(assignment.annotation(&module)),
-            )
+    let assignment = match definition.kind(db) {
+        DefinitionKind::Assignment(assignment) if assignment.unpack().is_none() => assignment,
+        DefinitionKind::AnnotatedAssignment(assignment) if assignment.has_value() => {
+            let module = parsed_module(db, definition.python_file(db)).load(db);
+            let annotation = assignment.annotation(&module);
+            // An explicit alias remains an alias even if its right-hand side is invalid.
+            // Annotations using the alias get the fallback from checking the right-hand
+            // side as a type expression, even if the runtime value is a class.
+            return definition_expression_type(db, definition, annotation)
+                .is_typealias_special_form()
+                .then_some(LegacyTypeAliasDefinition {
+                    definition,
+                    is_implicit: false,
+                });
         }
         _ => return None,
     };
-    if !matches!(
-        value,
-        ast::Expr::Name(_)
-            | ast::Expr::Attribute(_)
-            | ast::Expr::Subscript(_)
-            | ast::Expr::BinOp(_)
-            | ast::Expr::StringLiteral(_)
-    ) {
-        return None;
-    }
-    if let Some(annotation) = annotation {
-        return crate::types::definition_expression_type(db, definition, annotation)
-            .is_typealias_special_form()
-            .then_some(LegacyTypeAliasDefinition {
-                definition,
-                is_implicit: false,
-            });
+    let module = parsed_module(db, definition.python_file(db)).load(db);
+    let value = assignment.value(&module);
+    match value {
+        // The parser represents a missing right-hand side as an invalid name.
+        ast::Expr::Name(name) if !name.is_invalid() => {}
+        ast::Expr::Attribute(_) | ast::Expr::Subscript(_) | ast::Expr::BinOp(_) => {}
+        _ => return None,
     }
     if matches!(value, ast::Expr::Name(_) | ast::Expr::Attribute(_)) {
         // For `Items = list[T]; Forwarded = Items`, reuse Items's definition, including
@@ -117,7 +132,7 @@ pub(super) fn legacy_type_alias_definition<'db>(
             if target == definition {
                 return None;
             }
-            legacy_type_alias_definition(db, target)
+            type_expression_assignment(db, target)?.alias
         };
 
         // Resolve straightforward forwarding without inferring the runtime value, which
@@ -170,7 +185,7 @@ pub(super) fn legacy_type_alias_definition<'db>(
 /// produces the existing `int` class, whereas a recognized `NamedTuple` or `type` call
 /// creates a class whose definition is the assignment itself. Unknown source definitions
 /// remain eligible for the usual fallback, including unresolved and ambiguous imports.
-#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 pub(super) fn non_alias_assignment<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
@@ -195,7 +210,7 @@ pub(super) fn non_alias_assignment<'db>(
     if let ast::Expr::Subscript(subscript) = value
         && is_dotted_name(&subscript.value)
     {
-        let base = crate::types::definition_expression_type(db, definition, &subscript.value);
+        let base = definition_expression_type(db, definition, &subscript.value);
         if matches!(
             base,
             Type::ClassLiteral(_)
@@ -283,8 +298,7 @@ fn forwarding_alias_definition<'db>(
         }
         ast::Expr::Attribute(attribute) if attribute.ctx.is_load() => {
             let env = ProgramEnvironment::from_definition(definition);
-            let receiver =
-                crate::types::definition_expression_type(db, definition, &attribute.value);
+            let receiver = definition_expression_type(db, definition, &attribute.value);
             match receiver.member(db, &env, &attribute.attr).place {
                 Place::Defined(place) if place.is_definitely_defined() => {
                     place.provenance.definition()
@@ -416,7 +430,7 @@ fn unique_forwarding_target<'db>(
 /// This can seed a separate non-generic alias query while parameter discovery is incomplete.
 /// Parameters are part of the alias query's key: discovering them later selects a generic
 /// constructor rather than reusing that provisional non-generic value.
-#[salsa::tracked(returns(copy), cycle_initial=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 pub(in crate::types) fn legacy_type_alias_parameters<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
@@ -459,7 +473,8 @@ impl<'db> LegacyTypeVarCollector<'db> {
                 // its runtime value here can also re-enter parameter discovery before recursive
                 // aliases have stable generic contexts.
                 (definition != self.alias_definition
-                    && legacy_type_alias_definition(db, definition).is_none())
+                    && type_expression_assignment(db, definition)
+                        .is_none_or(|assignment| assignment.alias.is_none()))
                 .then(|| binding_type(db, definition))
             }
             ast::Expr::Attribute(attribute) => self

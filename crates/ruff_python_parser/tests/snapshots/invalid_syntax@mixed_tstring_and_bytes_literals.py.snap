@@ -400,61 +400,33 @@ Module(
   |
 1 | t'first' b'second'
   | ^^^^^^^^^^^^^^^^^^ Syntax Error: Cannot mix t-string literals with string or bytes literals
-2 | b'first' t'second'
-3 | t'first' br'second'
-  |
 
 
   |
-1 | t'first' b'second'
 2 | b'first' t'second'
   | ^^^^^^^^^^^^^^^^^^ Syntax Error: Cannot mix t-string literals with string or bytes literals
-3 | t'first' br'second'
-4 | 'first' b'second' t'third'
-  |
 
 
   |
-1 | t'first' b'second'
-2 | b'first' t'second'
 3 | t'first' br'second'
   | ^^^^^^^^^^^^^^^^^^^ Syntax Error: Cannot mix t-string literals with string or bytes literals
-4 | 'first' b'second' t'third'
-5 | b'first' 'second' t'third'
-  |
 
 
   |
-2 | b'first' t'second'
-3 | t'first' br'second'
 4 | 'first' b'second' t'third'
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: Bytes literal cannot be mixed with non-bytes literals
-5 | b'first' 'second' t'third'
-6 | 'first' t'second' 'third' b'fourth'
-  |
 
 
   |
-3 | t'first' br'second'
-4 | 'first' b'second' t'third'
 5 | b'first' 'second' t'third'
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: Bytes literal cannot be mixed with non-bytes literals
-6 | 'first' t'second' 'third' b'fourth'
-7 | b'first' t'second' f'third'
-  |
 
 
   |
-4 | 'first' b'second' t'third'
-5 | b'first' 'second' t'third'
 6 | 'first' t'second' 'third' b'fourth'
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: Cannot mix t-string literals with string or bytes literals
-7 | b'first' t'second' f'third'
-  |
 
 
   |
-5 | b'first' 'second' t'third'
-6 | 'first' t'second' 'third' b'fourth'
 7 | b'first' t'second' f'third'
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ Syntax Error: Cannot mix t-string literals with string or bytes literals

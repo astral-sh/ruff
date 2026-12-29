@@ -6,18 +6,20 @@ use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::token::{Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
-    AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprAttribute, ExprName, ExprUnaryOp, Parameters,
-    Stmt, StmtAssign, UnaryOp,
+    AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprAttribute, ExprName, ExprUnaryOp, Parameter,
+    Parameters, PythonVersion, Stmt, StmtAssign, UnaryOp,
 };
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_module_resolver::file_to_module;
-use ty_python_core::ProgramFile;
-use ty_python_semantic::importer::{ImportAction, ImportRequest, Importer, MembersInScope};
+use ty_python_core::{ProgramFile, semantic_index};
+use ty_python_semantic::importer::{ImportAction, ImportRequest, Importer};
 use ty_python_semantic::types::ide_support::{
-    inlay_hint_call_argument_details, inlay_hint_return_type,
+    inlay_hint_call_argument_details, inlay_hint_parameter_type, inlay_hint_return_type,
 };
-use ty_python_semantic::types::{Type, TypeDetail, TypeDisplayDetails};
+use ty_python_semantic::types::{
+    KnownInstanceType, Type, TypeDetail, TypeDisplayDetails, is_valid_annotation_target,
+};
 use ty_python_semantic::{HasType, SemanticModel};
 
 #[derive(Debug, Clone)]
@@ -38,6 +40,16 @@ impl InlayHint {
     ) -> Option<Self> {
         let InlayHintImportContext { db, file, .. } = context;
 
+        // A hint like `T: <TypeVar instance 'T'>` repeats the declaration in `T = TypeVar("T")`.
+        // Compare definitions so that `Alias = T` still gets a hint identifying `T`.
+        if let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = ty
+            && let Expr::Name(name) = expr
+            && let Some(definition) = typevar.definition(db)
+            && semantic_index(db, file).try_definition(db, name) == Some(definition)
+        {
+            return None;
+        }
+
         let env = ProgramEnvironment::from_file(file);
         // Render the type to a string, and get subspans for all the types that make it up
         let details = ty.display(db, &env).to_string_parts();
@@ -55,7 +67,7 @@ impl InlayHint {
             range.end(),
             &details,
             ": ",
-            annotations_are_valid_syntax(assignment),
+            matches!(assignment.targets.as_slice(), [target] if is_valid_annotation_target(db, file, target)),
         ))
     }
 
@@ -99,6 +111,10 @@ impl InlayHint {
 
                     // Possibly import the current type and return the qualified name
                     let mut qualified_name = |dynamic_importer: &mut DynamicImporter<'_, 'db>| {
+                        if !allow_edits {
+                            return None;
+                        }
+
                         let type_definition = ty.definition(db, &env)?;
                         let definition = type_definition.definition()?;
 
@@ -131,6 +147,15 @@ impl InlayHint {
                         let definition_name = definition_name
                             .as_deref()
                             .unwrap_or(&details.label[start..end]);
+
+                        // `types.GeneratorType` is only subscriptable at runtime on Python 3.13+.
+                        if file.python_version(db) < PythonVersion::PY313
+                            && module.is_known(db, ty_module_resolver::KnownModule::Types)
+                            && matches!(definition_name, "GeneratorType" | "CoroutineType")
+                        {
+                            allow_edits = false;
+                            return None;
+                        }
 
                         if should_skip_import(db, module, *ty) {
                             return None;
@@ -376,6 +401,10 @@ pub fn inlay_hints(
 
 /// Settings to control the behavior of inlay hints.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each hint kind can be enabled independently"
+)]
 pub struct InlayHintSettings {
     /// Whether to show variable type hints.
     ///
@@ -384,6 +413,9 @@ pub struct InlayHintSettings {
     /// x": Literal[1]" = 1
     /// ```
     pub variable_types: bool,
+
+    /// Whether to show inferred types for unannotated function parameters.
+    pub parameter_types: bool,
 
     /// Whether to show call argument names.
     ///
@@ -402,7 +434,7 @@ pub struct InlayHintSettings {
 
 impl InlayHintSettings {
     pub fn any_enabled(&self) -> bool {
-        self.variable_types || self.call_argument_names || self.return_types
+        self.variable_types || self.parameter_types || self.call_argument_names || self.return_types
     }
 }
 
@@ -410,6 +442,7 @@ impl Default for InlayHintSettings {
     fn default() -> Self {
         Self {
             variable_types: true,
+            parameter_types: true,
             call_argument_names: true,
             return_types: true,
         }
@@ -447,12 +480,20 @@ impl<'a, 'db> InlayHintVisitor<'a, 'db> {
             db,
             model: SemanticModel::new(db, file),
             importer: Importer::new(db, file, ast),
-            tokens: ast.tokens(),
+            tokens: ast.tokens(db),
             hints: Vec::new(),
             pending_return_hint: None,
             assignment: None,
             range,
             settings,
+        }
+    }
+
+    fn import_context(&self) -> InlayHintImportContext<'_, 'db> {
+        InlayHintImportContext {
+            db: self.db,
+            file: self.model.program_file(),
+            importer: &self.importer,
         }
     }
 
@@ -467,14 +508,8 @@ impl<'a, 'db> InlayHintVisitor<'a, 'db> {
             return;
         };
 
-        let context = InlayHintImportContext {
-            db: self.db,
-            file: self.model.program_file(),
-            importer: &self.importer,
-        };
-
         if let Some(inlay_hint) =
-            InlayHint::variable_type(context, expr, assignment, ty, self.tokens)
+            InlayHint::variable_type(self.import_context(), expr, assignment, ty, self.tokens)
         {
             self.hints.push(inlay_hint);
         }
@@ -488,7 +523,7 @@ impl<'a, 'db> InlayHintVisitor<'a, 'db> {
         navigation_target: Option<NavigationTarget>,
         mode: ArgumentHintMode,
     ) {
-        if !self.settings.call_argument_names || name.starts_with('_') {
+        if name.starts_with('_') {
             return;
         }
 
@@ -556,15 +591,7 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
                 {
                     self.pending_return_hint = Some((
                         function.parameters.as_ref(),
-                        InlayHint::return_type(
-                            InlayHintImportContext {
-                                db: self.db,
-                                file: self.model.program_file(),
-                                importer: &self.importer,
-                            },
-                            function,
-                            ty,
-                        ),
+                        InlayHint::return_type(self.import_context(), function, ty),
                     ));
                 }
             }
@@ -576,6 +603,29 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
         source_order::walk_stmt(self, stmt);
     }
 
+    fn visit_parameter(&mut self, parameter: &'a Parameter) {
+        let position = parameter.name().end();
+        if self.settings.parameter_types
+            && self.range.contains_inclusive(position)
+            && let Some(ty) = inlay_hint_parameter_type(&self.model, parameter)
+        {
+            let details = ty
+                .display(self.db, &self.model.program_environment())
+                .to_string_parts();
+
+            self.hints.push(InlayHint::type_annotation(
+                self.import_context(),
+                parameter.into(),
+                position,
+                &details,
+                ": ",
+                false,
+            ));
+        }
+
+        source_order::walk_parameter(self, parameter);
+    }
+
     fn visit_expr(&mut self, expr: &'a Expr) {
         match expr {
             Expr::Name(ExprName { ctx, .. }) | Expr::Attribute(ExprAttribute { ctx, .. })
@@ -585,8 +635,12 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
                 source_order::walk_expr(self, expr);
             }
             Expr::Call(call) => {
-                let details = inlay_hint_call_argument_details(self.db, &self.model, call)
-                    .unwrap_or_default();
+                let details =
+                    if self.settings.call_argument_names && !call.arguments.args.is_empty() {
+                        inlay_hint_call_argument_details(self.db, &self.model, call)
+                    } else {
+                        None
+                    };
 
                 self.visit_expr(&call.func);
 
@@ -595,8 +649,9 @@ impl<'a> SourceOrderVisitor<'a> for InlayHintVisitor<'a, '_> {
                 let mut positional_index = 0;
                 for arg_or_keyword in call.arguments.iter_source_order() {
                     if let ArgOrKeyword::Arg(argument) = arg_or_keyword {
-                        if let Some((name, parameter_label_offset)) =
-                            details.argument_names.get(&positional_index)
+                        if let Some(details) = &details
+                            && let Some((name, parameter_label_offset)) =
+                                details.argument_names.get(&positional_index)
                             && !arg_matches_name(argument, name)
                         {
                             // A keyword cannot precede a plain positional argument. `args` also
@@ -750,22 +805,6 @@ fn should_skip_import(db: &dyn Db, module: ty_module_resolver::Module, ty: Type)
     module.is_known(db, ty_module_resolver::KnownModule::Builtins) || ty.is_none(db)
 }
 
-fn annotations_are_valid_syntax(stmt_assign: &StmtAssign) -> bool {
-    if stmt_assign.targets.len() > 1 {
-        return false;
-    }
-
-    if stmt_assign
-        .targets
-        .iter()
-        .any(|target| matches!(target, Expr::Tuple(_)))
-    {
-        return false;
-    }
-
-    true
-}
-
 fn is_ignored_variable_assignment_target(expr: &Expr) -> bool {
     let Expr::Name(name) = expr else {
         return false;
@@ -785,10 +824,8 @@ struct DynamicallyImportedMember {
 
 struct DynamicImporter<'a, 'db> {
     importer: &'a Importer<'db>,
-    /// The node used to compute members in scope (lazily).
+    /// The node at which to resolve name conflicts for this hint.
     scope_node: AnyNodeRef<'a>,
-    scope_offset: TextSize,
-    members: Option<MembersInScope<'db>>,
     /// Deduplicate imports within this hint, preserving their order. Each hint must
     /// include its own imports because hints can be applied independently.
     dynamic_imports: FxIndexMap<DynamicallyImportedMember, ImportAction>,
@@ -799,8 +836,6 @@ impl<'a, 'db> DynamicImporter<'a, 'db> {
         Self {
             importer,
             scope_node,
-            scope_offset: scope_node.range().start(),
-            members: None,
             dynamic_imports: FxIndexMap::default(),
         }
     }
@@ -816,11 +851,9 @@ impl<'a, 'db> DynamicImporter<'a, 'db> {
         symbol_name: &str,
         label_text: &str,
     ) -> Option<String> {
-        // Ensure members are computed before borrowing other fields.
-        let members = self.members.get_or_insert_with(|| {
-            self.importer
-                .members_in_scope_at(self.scope_node, self.scope_offset)
-        });
+        let members = self
+            .importer
+            .members_for_import(self.scope_node, module_name, symbol_name);
 
         // Check if the label is like `foo.A`
         let mut is_possibly_qualified_name = label_text.contains('.');
@@ -848,7 +881,7 @@ impl<'a, 'db> DynamicImporter<'a, 'db> {
                 ImportRequest::import_from(module_name, symbol_name)
             };
 
-            self.importer.import(request, members)
+            self.importer.import(request, &members)
         });
 
         qualified_symbol_text(action).map(str::to_string)
@@ -884,7 +917,9 @@ mod tests {
     use super::*;
 
     use crate::NavigationTarget;
-    use crate::tests::{IntoDiagnostic, diagnostic_touches_vendored_file};
+    use crate::tests::{
+        IntoDiagnostic, diagnostic_touches_vendored_file, pytest_cursor_test_builder,
+    };
     use insta::{assert_snapshot, internals::SettingsBindDropGuard};
     use itertools::Itertools;
     use ruff_db::{
@@ -904,7 +939,7 @@ mod tests {
         DbWithTestSystem, DbWithWritableSystem, SystemPathBuf, SystemVirtualPath,
     };
     use ty_project::metadata::options::{AnalysisOptions, Options};
-    use ty_project::{ProjectMetadata, SemanticDb as _};
+    use ty_project::{Db as _, ProjectMetadata, SemanticDb as _};
     use ty_python_core::semantic_index;
     use ty_python_semantic::ReturnTypeInference;
 
@@ -930,47 +965,10 @@ mod tests {
     }
 
     fn inlay_hint_test_with_options(source: &str, options: Options) -> InlayHintTest {
-        const START: &str = "<START>";
-        const END: &str = "<END>";
-
         let mut project = ProjectMetadata::new("test", SystemPathBuf::from("/"));
         project.set_override_options(options);
-        let mut db = ty_project::TestDb::new(project);
 
-        let source = dedent(source);
-
-        let start = source.find(START);
-        let end = source
-            .find(END)
-            .map(|x| if start.is_some() { x - START.len() } else { x })
-            .unwrap_or(source.len());
-
-        let range = TextRange::new(
-            TextSize::try_from(start.unwrap_or_default()).unwrap(),
-            TextSize::try_from(end).unwrap(),
-        );
-
-        let source = source.replace(START, "");
-        let source = source.replace(END, "");
-
-        db.write_file("main.py", source)
-            .expect("write to memory file system to be successful");
-
-        let file = system_path_to_file(&db, "main.py").expect("newly written file to existing");
-
-        let mut insta_settings = insta::Settings::clone_current();
-        insta_settings.add_filter(r#"\\(\w\w|\.|")"#, "/$1");
-        // Filter out TODO types because they are different between debug and release builds.
-        insta_settings.add_filter(r"@Todo\(.+\)", "@Todo");
-
-        let insta_settings_guard = insta_settings.bind_to_scope();
-
-        InlayHintTest {
-            db,
-            file,
-            range,
-            _insta_settings_guard: insta_settings_guard,
-        }
+        inlay_hint_test_with_db(ty_project::TestDb::new(project), "main.py", source)
     }
 
     fn return_type_hint_test(source: &str) -> InlayHintTest {
@@ -984,6 +982,83 @@ mod tests {
                 ..Options::default()
             },
         )
+    }
+
+    #[test]
+    fn parameter_hints_show_fixture_types_by_default() {
+        let mut test = pytest_inlay_hint_test(
+            "
+            import pytest
+
+            @pytest.fixture
+            def username() -> str: ...
+
+            class TestUser:
+                def test_user(self, username): ...
+            ",
+        );
+
+        assert_snapshot!(test.inlay_hints(), @"
+
+        import pytest
+
+        @pytest.fixture
+        def username() -> str: ...
+
+        class TestUser:
+            def test_user(self, username[: str]): ...
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class str(Sequence[str]):
+           |       ^^^
+        info: Source
+          --> main2.py:LL:36
+           |
+        LL |     def test_user(self, username[: str]): ...
+           |                                    ^^^
+        ");
+    }
+
+    #[test]
+    fn parameter_hints_skip_unknown_types() {
+        let mut test = inlay_hint_test("def test_user(missing) -> None: pass");
+
+        assert_snapshot!(test.inlay_hints(), @"def test_user(missing) -> None: pass");
+    }
+
+    #[test]
+    fn disabling_parameter_hints_hides_fixture_types() {
+        let mut test = pytest_inlay_hint_test(
+            "
+            import pytest
+
+            @pytest.fixture
+            def username() -> str: ...
+
+            class TestUser:
+                def test_user(self, username): ...
+            ",
+        );
+
+        assert_snapshot!(
+            test.inlay_hints_with_settings(&InlayHintSettings {
+                parameter_types: false,
+                ..InlayHintSettings::default()
+            }),
+            @"
+
+        import pytest
+
+        @pytest.fixture
+        def username() -> str: ...
+
+        class TestUser:
+            def test_user(self, username): ...
+        "
+        );
     }
 
     #[test]
@@ -1254,7 +1329,6 @@ mod tests {
             return "a" if isinstance(x, str) else 0
         "#);
 
-        // TODO: Show a `str` return-type hint once async return-type inference is supported.
         let mut test = return_type_hint_test(
             r#"
         async def asynchronous(x: int):
@@ -1263,9 +1337,196 @@ mod tests {
         );
         assert_snapshot!(test.inlay_hints(), @r#"
 
-        async def asynchronous(x: int):
+        async def asynchronous(x: int)[ -> str]:
             return f"{x}"
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class str(Sequence[str]):
+           |       ^^^
+        info: Source
+          --> main2.py:LL:36
+           |
+        LL | async def asynchronous(x: int)[ -> str]:
+           |                                    ^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 |
+          - async def asynchronous(x: int):
+        2 + async def asynchronous(x: int) -> str:
+        3 |     return f"{x}"
+          |
         "#);
+
+        let mut test = return_type_hint_test(
+            r#"
+        def generator():
+            yield 1
+            return "done"
+        "#,
+        );
+        test.db.set_python_version(PythonVersion::PY313);
+        assert_snapshot!(test.inlay_hints(), @r#"
+
+        def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+            yield 1
+            return "done"
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/types.pyi:LL:7
+           |
+        LL | class GeneratorType(Generator[_YieldT_co, _SendT_contra, _ReturnT_co]):
+           |       ^^^^^^^^^^^^^
+        info: Source
+          --> main2.py:LL:21
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                     ^^^^^^^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:1
+           |
+        LL | Literal: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:35
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                   ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class int:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:43
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                           ^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:7
+           |
+        LL | class Any:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:47
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                               ^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:1
+           |
+        LL | Literal: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:52
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                                    ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class str(Sequence[str]):
+           |       ^^^
+        info: Source
+          --> main2.py:LL:60
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                                            ^^^^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 + from types import GeneratorType
+        2 + from typing import Literal
+        3 + from typing import Any
+        4 |
+          - def generator():
+        5 + def generator() -> GeneratorType[Literal[1], Any, Literal["done"]]:
+        6 |     yield 1
+          |
+        "#);
+
+        let mut test = return_type_hint_test(
+            r#"
+        async def async_generator():
+            yield 1
+        "#,
+        );
+        assert_snapshot!(test.inlay_hints(), @"
+
+        async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+            yield 1
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/types.pyi:LL:7
+           |
+        LL | class AsyncGeneratorType(AsyncGenerator[_YieldT_co, _SendT_contra]):
+           |       ^^^^^^^^^^^^^^^^^^
+        info: Source
+          --> main2.py:LL:33
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+           |                                 ^^^^^^^^^^^^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:1
+           |
+        LL | Literal: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:52
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+           |                                                    ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class int:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:60
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+           |                                                            ^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:7
+           |
+        LL | class Any:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:64
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+           |                                                                ^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 + from types import AsyncGeneratorType
+        2 + from typing import Literal
+        3 + from typing import Any
+        4 |
+          - async def async_generator():
+        5 + async def async_generator() -> AsyncGeneratorType[Literal[1], Any]:
+        6 |     yield 1
+          |
+        ");
     }
 
     #[test]
@@ -1499,7 +1760,7 @@ Source with applied edits:
 
             let mut buf = String::new();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
 
             let diag = diagnostic.into_diagnostic();
             let config =
@@ -2545,6 +2806,40 @@ Source with applied edits:
     }
 
     #[test]
+    fn attribute_hint_edits_require_a_method_receiver() {
+        let test = inlay_hint_test(
+            "
+            class C:
+                def method(this, other: C, s: str) -> None:
+                    this.a = len(s)
+                    other.a = len(s)
+                    def inner() -> None:
+                        this.b = len(s)
+
+                @staticmethod
+                def static(self: C, s: str) -> None:
+                    self.a = len(s)
+            ",
+        );
+        let hints = test.collect_hints(&InlayHintSettings {
+            variable_types: true,
+            parameter_types: false,
+            call_argument_names: false,
+            return_types: false,
+        });
+        let [receiver, other, captured, static_param] = hints.as_slice() else {
+            panic!("Expected four attribute hints, got {hints:?}");
+        };
+        for hint in &hints {
+            assert_eq!(hint.display().to_string(), ": int");
+        }
+        assert!(!receiver.text_edits.is_empty());
+        assert!(other.text_edits.is_empty());
+        assert!(!captured.text_edits.is_empty());
+        assert!(static_param.text_edits.is_empty());
+    }
+
+    #[test]
     fn test_match_name_binding() {
         let mut test = inlay_hint_test(
             r#"
@@ -3312,6 +3607,35 @@ Source with applied edits:
         8 | x[: Literal[Color.RED]] = Color.RED
           |                   ^^^
         ");
+    }
+
+    #[test]
+    fn enum_member_name_that_is_not_an_identifier() {
+        // Both branches get a hint. Only the first offers an edit because `Color["not-green"]`
+        // isn't a valid argument to `Literal` in a type annotation.
+        let test = inlay_hint_test(
+            r#"
+            from enum import Enum
+
+            Color = Enum("Color", ["RED", "not-green"])
+
+            def f(color: Color) -> None:
+                <START>if color is Color.RED:
+                    red = color
+                else:
+                    other = color<END>
+            "#,
+        );
+
+        let hints = test.collect_hints(&InlayHintSettings::default());
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].display().to_string(), ": Literal[Color.RED]");
+        assert!(!hints[0].text_edits.is_empty());
+        assert_eq!(
+            hints[1].display().to_string(),
+            r#": Literal[Color["not-green"]]"#
+        );
+        assert!(hints[1].text_edits.is_empty());
     }
 
     #[test]
@@ -5759,10 +6083,10 @@ Source with applied edits:
         my_func(x="hello")
         ---------------------------------------------
         info[inlay-hint-location]: Inlay Hint Target
-          --> stdlib/typing_extensions.pyi:LL:9
+          --> stdlib/typing.pyi:LL:5
            |
-        LL |         LiteralString as LiteralString,
-           |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        LL |     LiteralString: _SpecialForm
+           |     ^^^^^^^^^^^^^
         info: Source
           --> main2.py:LL:9
            |
@@ -7052,6 +7376,33 @@ Source with applied edits:
         5 |
           |
         ");
+    }
+
+    // The hint for `other` should show the field's type without offering to insert it
+    // as an annotation, since `<TypeVar instance 'T'>` isn't valid Python syntax.
+    #[test]
+    fn field_with_typevar_default_has_no_annotation_edit() {
+        let test = inlay_hint_test(
+            "
+            from dataclasses import dataclass, field
+            from typing import TypeVar
+
+            T = TypeVar('T')
+
+            @dataclass
+            class C:
+                item: object = field(default=T)
+                <START>other = item<END>
+            ",
+        );
+
+        let hints = test.collect_hints(&InlayHintSettings::default());
+        assert_eq!(hints.len(), 1);
+        assert_eq!(
+            hints[0].display().to_string(),
+            ": dataclasses.Field[<TypeVar instance 'T'>]"
+        );
+        assert!(hints[0].text_edits.is_empty());
     }
 
     #[test]
@@ -8698,6 +9049,55 @@ Source with applied edits:
             } else {
                 Edit::range_replacement(self.new_text.clone(), self.range)
             }
+        }
+    }
+
+    fn pytest_inlay_hint_test(source: &str) -> InlayHintTest {
+        let db = pytest_cursor_test_builder().build_db_with_site_packages();
+
+        inlay_hint_test_with_db(db, "test_user.py", source)
+    }
+
+    fn inlay_hint_test_with_db(
+        mut db: ty_project::TestDb,
+        file_name: &str,
+        source: &str,
+    ) -> InlayHintTest {
+        const START: &str = "<START>";
+        const END: &str = "<END>";
+
+        let source = dedent(source);
+
+        let start = source.find(START);
+        let end = source
+            .find(END)
+            .map(|x| if start.is_some() { x - START.len() } else { x })
+            .unwrap_or(source.len());
+
+        let range = TextRange::new(
+            TextSize::try_from(start.unwrap_or_default()).unwrap(),
+            TextSize::try_from(end).unwrap(),
+        );
+
+        let source = source.replace(START, "");
+        let source = source.replace(END, "");
+
+        let path = db.project().root(&db).join(file_name);
+        db.write_file(&path, source)
+            .expect("write to memory file system to be successful");
+
+        let file = system_path_to_file(&db, &path).expect("newly written file to exist");
+
+        let mut insta_settings = insta::Settings::clone_current();
+        insta_settings.add_filter(r#"\\(\w\w|\.|")"#, "/$1");
+
+        let insta_settings_guard = insta_settings.bind_to_scope();
+
+        InlayHintTest {
+            db,
+            file,
+            range,
+            _insta_settings_guard: insta_settings_guard,
         }
     }
 }

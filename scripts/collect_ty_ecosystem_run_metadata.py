@@ -4,29 +4,10 @@
 # requires-python = ">=3.11"
 # dependencies = []
 #
-# [tool.ty.analysis]
-# return-type-inference = "always"
-#
-# [tool.ty.rules]
-# truthiness-test-of-none-union = "warn"
-# blanket-ignore-comment = "warn"
-# missing-type-argument = "warn"
-# possibly-unresolved-reference = "warn"
-# unsound-return-statement = "warn"
-# unsound-yield = "warn"
-# unsupported-dynamic-base = "warn"
-# division-by-zero = "warn"
-# dynamic-function-decorator-return = "warn"
-# unsound-assignment = "warn"
-# redundant-condition-strict = "warn"
-# disjoint-cast = "warn"
-# missing-direct-dependency = "warn"
-#
 # [tool.uv]
 # no-build = true
 # exclude-newer = "P7D"
 # require-build-hashes = true
-# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 """Collect exact ecosystem-run inputs and preserve evidence for runtime inspection."""
@@ -416,7 +397,7 @@ def render_metadata(metadata: dict[str, Any]) -> str:
 
 def write_metadata(metadata: dict[str, Any], output: Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(render_metadata(metadata))
+    output.write_text(render_metadata(metadata), encoding="utf-8")
 
 
 def main() -> None:

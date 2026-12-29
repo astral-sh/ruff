@@ -1,0 +1,120 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/t_docstring.py
+---
+## Input
+
+```python
+def tea():
+    t" not a docstring"
+
+def tea2():
+    t' also not a docstring'
+
+def triple_quoted_template():
+    t"""   not a docstring   """
+
+def triple_quoted_template2():
+    t'''
+      also not a docstring
+      '''
+
+def raw_template():
+    rt"  not a docstring  "
+
+def capitalized_template():
+    T" NOT A DOCSTRING"
+
+class Pot:
+    t"  not a docstring either  "
+
+t"  module level, still not a docstring  "
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -21,7 +21,7 @@
+ 
+ 
+ def capitalized_template():
+-    T" NOT A DOCSTRING"
++    t" NOT A DOCSTRING"
+ 
+ 
+ class Pot:
+```
+
+## Ruff Output
+
+```python
+def tea():
+    t" not a docstring"
+
+
+def tea2():
+    t" also not a docstring"
+
+
+def triple_quoted_template():
+    t"""   not a docstring   """
+
+
+def triple_quoted_template2():
+    t"""
+      also not a docstring
+      """
+
+
+def raw_template():
+    rt"  not a docstring  "
+
+
+def capitalized_template():
+    t" NOT A DOCSTRING"
+
+
+class Pot:
+    t"  not a docstring either  "
+
+
+t"  module level, still not a docstring  "
+```
+
+## Black Output
+
+```python
+def tea():
+    t" not a docstring"
+
+
+def tea2():
+    t" also not a docstring"
+
+
+def triple_quoted_template():
+    t"""   not a docstring   """
+
+
+def triple_quoted_template2():
+    t"""
+      also not a docstring
+      """
+
+
+def raw_template():
+    rt"  not a docstring  "
+
+
+def capitalized_template():
+    T" NOT A DOCSTRING"
+
+
+class Pot:
+    t"  not a docstring either  "
+
+
+t"  module level, still not a docstring  "
+```

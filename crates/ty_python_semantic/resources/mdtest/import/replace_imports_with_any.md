@@ -132,6 +132,65 @@ from .bar import val2  # error: [import-not-found]
 reveal_type(val)  # revealed: Any
 ```
 
+## Submodules imported with `from`
+
+We match the full name of a submodule, even in relative imports. If a package only sometimes defines
+`__getattr__`, that affects names supplied by the fallback, not real submodules.
+
+```toml
+[analysis]
+replace-imports-with-any = ["pkg.*_pb2"]
+```
+
+`pkg/__init__.py`:
+
+```py
+value_pb2: int = 1
+
+if input():
+    def __getattr__(name: str) -> str:
+        return name
+```
+
+`pkg/value_pb2.py`:
+
+```py
+```
+
+`pkg/gen_pb2.py`:
+
+```py
+MyClass = object()
+```
+
+`pkg/other.py`:
+
+```py
+from . import gen_pb2
+from . import missing  # error: [possibly-missing-import]
+
+reveal_type(gen_pb2)  # revealed: Any
+```
+
+Both import forms work in annotations. A package attribute keeps its type even when it shares its
+name with a matching submodule.
+
+`main.py`:
+
+```py
+import pkg.gen_pb2 as gen
+from pkg import gen_pb2, other, value_pb2
+
+reveal_type(gen)  # revealed: Any
+reveal_type(gen_pb2)  # revealed: Any
+reveal_type(other)  # revealed: <module 'pkg.other'>
+reveal_type(value_pb2)  # revealed: int
+
+def f(x: gen.MyClass, y: gen_pb2.MyClass):
+    reveal_type(x)  # revealed: Any
+    reveal_type(y)  # revealed: Any
+```
+
 ## Non-matching modules are unaffected
 
 ```toml

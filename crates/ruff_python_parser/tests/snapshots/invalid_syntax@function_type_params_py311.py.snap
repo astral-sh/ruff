@@ -26,30 +26,25 @@ Module(
                             range: 51..54,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                TypeParam {
+                                    range: 52..53,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("T"),
                                         range: 52..53,
-                                        name: Identifier {
-                                            id: Name("T"),
-                                            range: 52..53,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
+                                        node_index: NodeIndex(None),
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
                     parameters: Parameters {
                         range: 54..56,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -89,11 +84,7 @@ Module(
                     parameters: Parameters {
                         range: 71..73,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -119,8 +110,6 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.11"}
-2 | def foo[T](): ...
 3 | def foo[](): ...
   |         ^ Syntax Error: Type parameter list cannot be empty
 
@@ -128,15 +117,10 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.11"}
 2 | def foo[T](): ...
   |        ^^^ Syntax Error: Cannot use type parameter lists on Python 3.11 (syntax was added in Python 3.12)
-3 | def foo[](): ...
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.11"}
-2 | def foo[T](): ...
 3 | def foo[](): ...
   |        ^^ Syntax Error: Cannot use type parameter lists on Python 3.11 (syntax was added in Python 3.12)

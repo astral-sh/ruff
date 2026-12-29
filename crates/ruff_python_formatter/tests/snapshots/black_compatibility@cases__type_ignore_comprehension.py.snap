@@ -1,0 +1,157 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/type_ignore_comprehension.py
+---
+## Input
+
+```python
+values = [item.value for item in  # type: ignore[attr-defined]
+    items  # type: ignore[union-attr]
+]
+
+values = [item.value for item  # type: ignore[attr-defined]
+    in items  # type: ignore[union-attr]
+]
+
+values = [item for item in items if  # type: ignore[operator]
+    item > 0  # type: ignore[operator]
+]
+
+mapping = {key: value for key, value in  # type: ignore[attr-defined]
+    data.items()  # type: ignore[union-attr]
+}
+
+total = sum(item.value for item in  # type: ignore[attr-defined]
+    items  # type: ignore[union-attr]
+)
+
+callbacks = [lambda item  # type: ignore[misc]
+    : item.value  # type: ignore[attr-defined]
+]
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,34 +1,31 @@
+ values = [
+     item.value
+-    for item in  # type: ignore[attr-defined]
+-    items  # type: ignore[union-attr]
++    for item in items  # type: ignore[attr-defined]  # type: ignore[union-attr]
+ ]
+ 
+ values = [
+     item.value
+-    for item  # type: ignore[attr-defined]
+-    in items  # type: ignore[union-attr]
++    for item in items  # type: ignore[attr-defined]  # type: ignore[union-attr]
+ ]
+ 
+ values = [
+     item
+-    for item in items  # type: ignore[operator]
+-    if item > 0  # type: ignore[operator]
++    for item in items
++    if item > 0  # type: ignore[operator]  # type: ignore[operator]
+ ]
+ 
+ mapping = {
+     key: value
+-    for key, value in  # type: ignore[attr-defined]
+-    data.items()  # type: ignore[union-attr]
++    for key, value in data.items()  # type: ignore[attr-defined]  # type: ignore[union-attr]
+ }
+ 
+ total = sum(
+     item.value
+-    for item in  # type: ignore[attr-defined]
+-    items  # type: ignore[union-attr]
++    for item in items  # type: ignore[attr-defined]  # type: ignore[union-attr]
+ )
+ 
+ callbacks = [
+-    lambda item  # type: ignore[misc]
+-    : item.value  # type: ignore[attr-defined]
++    lambda item: (  # type: ignore[misc]
++        item.value
++    )  # type: ignore[attr-defined]
+ ]
+```
+
+## Ruff Output
+
+```python
+values = [
+    item.value
+    for item in items  # type: ignore[attr-defined]  # type: ignore[union-attr]
+]
+
+values = [
+    item.value
+    for item in items  # type: ignore[attr-defined]  # type: ignore[union-attr]
+]
+
+values = [
+    item
+    for item in items
+    if item > 0  # type: ignore[operator]  # type: ignore[operator]
+]
+
+mapping = {
+    key: value
+    for key, value in data.items()  # type: ignore[attr-defined]  # type: ignore[union-attr]
+}
+
+total = sum(
+    item.value
+    for item in items  # type: ignore[attr-defined]  # type: ignore[union-attr]
+)
+
+callbacks = [
+    lambda item: (  # type: ignore[misc]
+        item.value
+    )  # type: ignore[attr-defined]
+]
+```
+
+## Black Output
+
+```python
+values = [
+    item.value
+    for item in  # type: ignore[attr-defined]
+    items  # type: ignore[union-attr]
+]
+
+values = [
+    item.value
+    for item  # type: ignore[attr-defined]
+    in items  # type: ignore[union-attr]
+]
+
+values = [
+    item
+    for item in items  # type: ignore[operator]
+    if item > 0  # type: ignore[operator]
+]
+
+mapping = {
+    key: value
+    for key, value in  # type: ignore[attr-defined]
+    data.items()  # type: ignore[union-attr]
+}
+
+total = sum(
+    item.value
+    for item in  # type: ignore[attr-defined]
+    items  # type: ignore[union-attr]
+)
+
+callbacks = [
+    lambda item  # type: ignore[misc]
+    : item.value  # type: ignore[attr-defined]
+]
+```

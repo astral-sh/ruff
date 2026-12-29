@@ -339,66 +339,24 @@ Module(
 
   |
 1 | f"hello
-  |   ^^^^^ Syntax Error: f-string: unterminated string
-2 | 1 + 1
+  |   ^^^^^ Syntax Error: f-string: missing closing quote
+
+
+  |
 3 | f"hello {x
-  |
+  |           ^ Syntax Error: f-string: missing closing quote
 
 
   |
-1 | f"hello
-  |        ^ Syntax Error: Expected FStringEnd, found newline
-2 | 1 + 1
-3 | f"hello {x
-4 | 2 + 2
-  |
-
-
-  |
-1 | f"hello
-2 | 1 + 1
-3 | f"hello {x
-  |           ^ Syntax Error: f-string: unterminated string
-4 | 2 + 2
-5 | f"hello {x:
-  |
-
-
-  |
-2 | 1 + 1
-3 | f"hello {x
 4 | 2 + 2
   | ^ Syntax Error: f-string: expecting `}`
-5 | f"hello {x:
-6 | 3 + 3
-  |
 
 
   |
-1 | f"hello
-2 | 1 + 1
-3 | f"hello {x
-  |           ^ Syntax Error: Expected FStringEnd, found newline
-4 | 2 + 2
-5 | f"hello {x:
-6 | 3 + 3
-  |
-
-
-  |
-3 | f"hello {x
-4 | 2 + 2
 5 | f"hello {x:
   |            ^ Syntax Error: f-string: newlines are not allowed in format specifiers when using single quotes
-6 | 3 + 3
-7 | f"hello {x}
-  |
 
 
   |
-5 | f"hello {x:
-6 | 3 + 3
 7 | f"hello {x}
-  |            ^ Syntax Error: f-string: unterminated string
-8 | 4 + 4
-  |
+  |            ^ Syntax Error: f-string: missing closing quote

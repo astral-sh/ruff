@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::name::Name;
 use ruff_python_ast::token::{self, Tokens, parenthesized_range};
-use ruff_python_ast::{self as ast, Arguments, ExceptHandler, Expr, ExprList, Parameters, Stmt};
+use ruff_python_ast::{self as ast, Arguments, Expr, ExprList, Parameters, Stmt};
 use ruff_python_codegen::Stylist;
 use ruff_python_index::Indexer;
 use ruff_python_semantic::SemanticModel;
@@ -224,9 +224,13 @@ pub(crate) fn remove_argument<T: Ranged>(
         .find(|arg| arg.range() == argument.range())
         .context("Unable to find argument")?;
 
-    let parenthesized_range =
-        token::parenthesized_range(arg.value().into(), arguments.into(), tokens)
-            .unwrap_or(arg.range());
+    let parenthesized_range = match arg {
+        ast::ArgOrKeyword::Keyword(keyword) => keyword.range(),
+        ast::ArgOrKeyword::Arg(expr) => {
+            token::parenthesized_range(expr.into(), arguments.into(), tokens)
+                .unwrap_or(expr.range())
+        }
+    };
 
     if !after.is_empty() {
         // Case 1: argument or keyword is _not_ the last node, so delete from the start of the
@@ -272,10 +276,10 @@ pub(crate) fn remove_argument<T: Ranged>(
 /// The new argument will be inserted before the first existing keyword argument in `arguments`, if
 /// there are any present. Otherwise, the new argument is added to the end of the argument list.
 pub(crate) fn add_argument(argument: &str, arguments: &Arguments, tokens: &Tokens) -> Edit {
-    if let Some(ast::Keyword { range, value, .. }) = arguments.keywords.first() {
-        let keyword = parenthesized_range(value.into(), arguments.into(), tokens).unwrap_or(*range);
+    if let Some(keyword) = arguments.keywords.first() {
+        // The keyword's range starts at its name, even if its value is parenthesized.
         Edit::insertion(format!("{argument}, "), keyword.start())
-    } else if let Some(last) = arguments.iter_source_order().last() {
+    } else if let Some(last) = arguments.iter_source_order().next_back() {
         // Case 1: existing arguments, so append after the last argument.
         let last = parenthesized_range(last.value().into(), arguments.into(), tokens)
             .unwrap_or(last.range());
@@ -287,7 +291,16 @@ pub(crate) fn add_argument(argument: &str, arguments: &Arguments, tokens: &Token
 }
 
 /// Remove the member at the given index from a sequence of expressions.
-pub(crate) fn remove_member(elts: &[ast::Expr], index: usize, source: &str) -> Result<Edit> {
+pub(crate) fn remove_member(
+    elts: &[ast::Expr],
+    index: usize,
+    parent: AnyNodeRef,
+    source: &str,
+    tokens: &Tokens,
+) -> Result<Edit> {
+    let range =
+        parenthesized_range((&elts[index]).into(), parent, tokens).unwrap_or(elts[index].range());
+
     if index < elts.len() - 1 {
         // Case 1: the expression is _not_ the last node, so delete from the start of the
         // expression to the end of the subsequent comma.
@@ -306,7 +319,7 @@ pub(crate) fn remove_member(elts: &[ast::Expr], index: usize, source: &str) -> R
             })
             .context("Unable to find next token")?;
 
-        Ok(Edit::deletion(elts[index].start(), next.start()))
+        Ok(Edit::deletion(range.start(), next.start()))
     } else if index > 0 {
         // Case 2: the expression is the last node, but not the _only_ node, so delete from the
         // start of the previous comma to the end of the expression.
@@ -318,11 +331,11 @@ pub(crate) fn remove_member(elts: &[ast::Expr], index: usize, source: &str) -> R
             .find(|token| token.kind == SimpleTokenKind::Comma)
             .context("Unable to find trailing comma")?;
 
-        Ok(Edit::deletion(comma.start(), elts[index].end()))
+        Ok(Edit::deletion(comma.start(), range.end()))
     } else {
         // Case 3: expression is the only node, so delete it.
         // Ex) Delete `"a"` in `{"a"}`.
-        Ok(Edit::range_deletion(elts[index].range()))
+        Ok(Edit::range_deletion(range))
     }
 }
 
@@ -335,29 +348,42 @@ pub(crate) fn add_parameter(
     parameters: &Parameters,
     source: &str,
 ) -> Option<Edit> {
-    if let Some(last) = parameters.args.iter().rfind(|arg| arg.default.is_none()) {
-        // Case 1: at least one regular parameter without a default, so append after the last one.
-        Some(Edit::insertion(format!(", {parameter}"), last.end()))
-    } else if let Some(first) = parameters.args.first() {
+    let mut first_regular = None;
+    let mut last_positional_only = None;
+    let mut separator = None;
+    for arg in parameters.iter().rev() {
+        match arg.kind {
+            ast::ParameterKind::PositionalOrKeyword => {
+                if !arg.has_default() {
+                    // Case 1: at least one regular parameter without a default, so append
+                    // after the last one.
+                    return Some(Edit::insertion(format!(", {parameter}"), arg.end()));
+                }
+                first_regular = Some(arg);
+            }
+            ast::ParameterKind::PositionalOnly => {
+                last_positional_only.get_or_insert(arg);
+            }
+            ast::ParameterKind::Vararg | ast::ParameterKind::KeywordOnly => {
+                separator = Some(SimpleTokenKind::Star);
+            }
+            ast::ParameterKind::Kwarg => {
+                separator.get_or_insert(SimpleTokenKind::DoubleStar);
+            }
+        }
+    }
+
+    // If any positional-only parameter has a default, inserting a non-default
+    // parameter here would be a syntax error (the "default required" constraint carries
+    // through the `/` separator).
+    if last_positional_only.is_some_and(ast::Parameter::has_default) {
+        return None;
+    }
+    if let Some(first) = first_regular {
         // Case 2: all regular parameters have defaults, so insert before the first one.
-        // However, if any positional-only parameter has a default, inserting a non-default
-        // parameter here would be a syntax error (the "default required" constraint carries
-        // through the `/` separator).
-        if parameters
-            .posonlyargs
-            .last()
-            .is_some_and(|p| p.default.is_some())
-        {
-            return None;
-        }
         Some(Edit::insertion(format!("{parameter}, "), first.start()))
-    } else if let Some(last) = parameters.posonlyargs.last() {
+    } else if let Some(last) = last_positional_only {
         // Case 3: no regular parameters, but positional-only parameters exist.
-        // If any positional-only parameter has a default, we can't add a non-default parameter
-        // after the `/` separator — that would be a syntax error.
-        if last.default.is_some() {
-            return None;
-        }
         // Insert after the `/` separator.
         let mut tokenizer = SimpleTokenizer::starts_at(last.end(), source);
         let slash = tokenizer
@@ -370,26 +396,13 @@ pub(crate) fn add_parameter(
         } else {
             Some(Edit::insertion(format!(", {parameter}"), slash.end()))
         }
-    } else if parameters.vararg.is_some() || !parameters.kwonlyargs.is_empty() {
+    } else if let Some(separator) = separator {
         // Case 4: no regular or positional-only parameters, but a vararg (`*args`) or
         // keyword-only parameters exist. Insert before the `*` separator.
-        let pos = parameters.start();
-        let mut tokenizer = SimpleTokenizer::starts_at(pos, source);
-        let star = tokenizer
-            .find(|token| token.kind == SimpleTokenKind::Star)
-            .expect("Unable to find `*` token");
-        Some(Edit::insertion(format!("{parameter}, "), star.start()))
-    } else if parameters.kwarg.is_some() {
         // Case 5: only a `**kwargs` parameter exists. Insert before `**`.
-        let pos = parameters.start();
-        let mut tokenizer = SimpleTokenizer::starts_at(pos, source);
-        let double_star = tokenizer
-            .find(|token| token.kind == SimpleTokenKind::DoubleStar)
-            .expect("Unable to find `**` token");
-        Some(Edit::insertion(
-            format!("{parameter}, "),
-            double_star.start(),
-        ))
+        let token = SimpleTokenizer::starts_at(parameters.start(), source)
+            .find(|token| token.kind == separator)?;
+        Some(Edit::insertion(format!("{parameter}, "), token.start()))
     } else {
         // Case 6: no parameters at all, so add parameter after the opening parenthesis.
         Some(Edit::insertion(
@@ -516,11 +529,7 @@ fn is_lone_child(child: &Stmt, parent: &Stmt) -> bool {
         }) if (is_only(body, child)
             || is_only(orelse, child)
             || is_only(finalbody, child)
-            || handlers.iter().any(|handler| match handler {
-                ExceptHandler::ExceptHandler(ast::ExceptHandlerExceptHandler { body, .. }) => {
-                    is_only(body, child)
-                }
-            })) =>
+            || handlers.iter().any(|handler| is_only(&handler.body, child))) =>
         {
             return true;
         }

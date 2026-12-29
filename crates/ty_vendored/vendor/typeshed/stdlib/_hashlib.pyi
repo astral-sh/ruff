@@ -5,7 +5,7 @@ from _typeshed import ReadableBuffer
 from collections.abc import Callable
 from types import ModuleType
 from typing import AnyStr, Literal, Protocol, TypeAlias, final, overload, type_check_only
-from typing_extensions import Self, disjoint_base
+from typing_extensions import Self, deprecated, disjoint_base
 
 _DigestMod: TypeAlias = str | Callable[[], _HashObject] | ModuleType | None
 _FixedDigestName: TypeAlias = Literal[
@@ -198,9 +198,7 @@ def hmac_new(key: ReadableBuffer, msg: ReadableBuffer = b"", digestmod: _DigestM
 
 if sys.version_info >= (3, 13):
     @overload
-    def new(
-        name: _XofDigestName, data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASHXOF:
+    def new(name: _XofDigestName, data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASHXOF:
         """Return a new hash object using the named algorithm.
 
         An optional string argument may be provided and will be
@@ -209,61 +207,102 @@ if sys.version_info >= (3, 13):
         The MD5 and SHA1 algorithms are always supported.
         """
     @overload
-    def new(
-        name: _FixedDigestName, data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASH: ...
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def new(name: _XofDigestName, *, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASHXOF: ...
     @overload
-    def new(
-        name: str, data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> _HashObjectWithOptionalLength: ...
+    def new(name: _FixedDigestName, data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH: ...
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def new(name: _FixedDigestName, *, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
+    @overload
+    def new(name: str, data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> _HashObjectWithOptionalLength: ...
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def new(name: str, *, usedforsecurity: bool = True, string: ReadableBuffer | None) -> _HashObjectWithOptionalLength: ...
 
-    def openssl_md5(data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None) -> HASH:
+    @overload
+    def openssl_md5(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a md5 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_md5(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha1(data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None) -> HASH:
+    @overload
+    def openssl_sha1(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha1 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha1(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha224(data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None) -> HASH:
+    @overload
+    def openssl_sha224(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha224 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha224(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha256(data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None) -> HASH:
+    @overload
+    def openssl_sha256(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha256 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha256(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha384(data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None) -> HASH:
+    @overload
+    def openssl_sha384(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha384 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha384(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha512(data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None) -> HASH:
+    @overload
+    def openssl_sha512(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha512 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha512(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha3_224(
-        data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASH:
+    @overload
+    def openssl_sha3_224(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha3-224 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha3_224(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha3_256(
-        data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASH:
+    @overload
+    def openssl_sha3_256(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha3-256 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha3_256(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha3_384(
-        data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASH:
+    @overload
+    def openssl_sha3_384(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha3-384 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha3_384(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_sha3_512(
-        data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASH:
+    @overload
+    def openssl_sha3_512(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASH:
         """Returns a sha3-512 hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_sha3_512(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASH: ...
 
-    def openssl_shake_128(
-        data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASHXOF:
+    @overload
+    def openssl_shake_128(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASHXOF:
         """Returns a shake-128 variable hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_shake_128(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASHXOF: ...
 
-    def openssl_shake_256(
-        data: ReadableBuffer = b"", *, usedforsecurity: bool = True, string: ReadableBuffer | None = None
-    ) -> HASHXOF:
+    @overload
+    def openssl_shake_256(data: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASHXOF:
         """Returns a shake-256 variable hash object; optionally initialized with a string"""
+    @overload
+    @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+    def openssl_shake_256(*, usedforsecurity: bool = True, string: ReadableBuffer | None) -> HASHXOF: ...
 else:
     @overload
     def new(name: _XofDigestName, string: ReadableBuffer = b"", *, usedforsecurity: bool = True) -> HASHXOF:

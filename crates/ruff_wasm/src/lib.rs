@@ -1,4 +1,6 @@
 use std::path::Path;
+#[cfg(target_family = "wasm")]
+use std::sync::Once;
 
 use js_sys::Error;
 use ruff_db::diagnostic;
@@ -200,20 +202,26 @@ impl From<&diagnostic::DiagnosticTag> for ExpandedDiagnosticTag {
     }
 }
 
-/// Perform global constructor initialization.
+/// Runs global constructors once per WebAssembly instance.
 #[cfg(target_family = "wasm")]
 #[expect(unsafe_code)]
 pub fn before_main() {
+    static INIT: Once = Once::new();
+
+    // SAFETY: The WebAssembly linker synthesizes this function with the C ABI
+    // and no parameters or return value.
     unsafe extern "C" {
         fn __wasm_call_ctors();
     }
 
-    // Salsa uses the `inventory` crate, which registers global constructors that may need to be
-    // called explicitly on WASM. See <https://github.com/dtolnay/inventory/blob/master/src/lib.rs#L105>
-    // for details.
-    unsafe {
-        __wasm_call_ctors();
-    }
+    // Salsa's `inventory` registrations can require explicit initialization on WebAssembly.
+    // See <https://docs.rs/inventory/#webassembly-and-constructors>.
+    INIT.call_once(|| {
+        // SAFETY: Startup and tests share this guard. The linker can also run
+        // constructors automatically, so linked constructors must tolerate
+        // repeated calls, as `inventory`'s constructors do.
+        unsafe { __wasm_call_ctors() }
+    });
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -280,7 +288,25 @@ impl Workspace {
     #[wasm_bindgen(constructor)]
     pub fn new(options: JsValue, position_encoding: PositionEncoding) -> Result<Workspace, Error> {
         let _guard = ValueSourceGuard::new(ValueSource::Cli, false);
-        let options: Options = serde_wasm_bindgen::from_value(options).map_err(into_error)?;
+        let options = serde_wasm_bindgen::from_value(options).map_err(into_error)?;
+        Self::from_options(options, position_encoding)
+    }
+
+    /// Creates a workspace from the contents of a `ruff.toml` file.
+    #[wasm_bindgen(js_name = fromToml)]
+    pub fn from_toml(
+        contents: &str,
+        position_encoding: PositionEncoding,
+    ) -> Result<Workspace, Error> {
+        let _guard = ValueSourceGuard::new(ValueSource::Cli, true);
+        let options = toml::from_str(contents).map_err(into_error)?;
+        Self::from_options(options, position_encoding)
+    }
+
+    fn from_options(
+        options: Options,
+        position_encoding: PositionEncoding,
+    ) -> Result<Workspace, Error> {
         let configuration =
             Configuration::from_options(options, Some(Path::new(".")), Path::new("."))
                 .map_err(into_error)?;
@@ -497,9 +523,11 @@ impl Workspace {
 
     pub fn comments(&self, contents: &str) -> Result<String, Error> {
         let parsed = ParsedModule::from_source(contents)?;
-        let trivia_ranges = TriviaRanges::from(parsed.parsed.tokens());
-        let comments = pretty_comments(parsed.parsed.syntax(), &trivia_ranges, contents);
-        Ok(comments)
+        Ok(pretty_comments(
+            &parsed.parsed,
+            &parsed.trivia_ranges,
+            contents,
+        ))
     }
 
     /// Parses the content and returns its AST

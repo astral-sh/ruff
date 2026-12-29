@@ -27,12 +27,12 @@ pub(crate) fn check_single_typevar_tuple_pep695(
         TypeParameterOwner::GenericClass(name) => ("Generic class", name),
         TypeParameterOwner::TypeAlias(name) => ("Type alias", name),
     };
-    let mut first_typevar_tuple: Option<&ast::TypeParamTypeVarTuple> = None;
+    let mut first_typevar_tuple: Option<&ast::TypeParam> = None;
 
-    for type_param in type_params {
-        let ast::TypeParam::TypeVarTuple(typevar_tuple) = type_param else {
+    for typevar_tuple in type_params {
+        if typevar_tuple.kind != ast::TypeParamKind::TypeVarTuple {
             continue;
-        };
+        }
 
         let Some(first_typevar_tuple) = first_typevar_tuple else {
             first_typevar_tuple = Some(typevar_tuple);
@@ -73,14 +73,12 @@ pub(crate) fn check_no_default_after_typevar_tuple_pep695(
         context,
         type_params.iter(),
         |param| {
-            param
-                .as_type_var_tuple()
-                .map(|pack| (&pack.name.id, pack.range()))
+            (param.kind == ast::TypeParamKind::TypeVarTuple)
+                .then_some((&param.name.id, param.range()))
         },
         |param| {
-            let typevar = param.as_type_var()?;
-            typevar.default.as_ref()?;
-            Some((&typevar.name.id, typevar.range()))
+            (param.kind == ast::TypeParamKind::TypeVar && param.default.is_some())
+                .then_some((&param.name.id, param.range()))
         },
     );
 }
@@ -93,9 +91,9 @@ pub(in crate::types::infer::builder) fn check_no_default_after_typevar_tuple<'a,
     as_pack: impl FnMut(P) -> Option<(&'a Name, TextRange)>,
     as_defaulted_typevar: impl FnMut(P) -> Option<(&'a Name, TextRange)>,
 ) {
-    if !context.is_lint_enabled(&INVALID_TYPE_VARIABLE_DEFAULT) {
+    let Some(lint) = context.enabled_lint(&INVALID_TYPE_VARIABLE_DEFAULT) else {
         return;
-    }
+    };
 
     let Some((pack_name, pack_range)) = parameters.find_map(as_pack) else {
         return;
@@ -104,7 +102,7 @@ pub(in crate::types::infer::builder) fn check_no_default_after_typevar_tuple<'a,
     let Some((&(first_name, first_range), others)) = defaults.split_first() else {
         return;
     };
-    let Some(builder) = context.report_lint(&INVALID_TYPE_VARIABLE_DEFAULT, first_range) else {
+    let Some(builder) = context.report_enabled_lint(lint, first_range) else {
         return;
     };
 

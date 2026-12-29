@@ -13,51 +13,27 @@ use crate::context::NodeLevel;
 use crate::prelude::*;
 use crate::statement::suite::should_insert_blank_line_after_class_in_stub_file;
 
-/// Formats the leading comments of a node.
-pub(crate) fn leading_node_comments<'a, T>(node: T) -> FormatLeadingComments<'a>
-where
-    T: Into<AnyNodeRef<'a>>,
-{
-    FormatLeadingComments::Node(node.into())
-}
-
 /// Formats the passed comments as leading comments
 pub(crate) const fn leading_comments(comments: &[SourceComment]) -> FormatLeadingComments<'_> {
-    FormatLeadingComments::Comments(comments)
+    FormatLeadingComments(comments)
 }
 
 #[derive(Copy, Clone, Debug)]
-pub(crate) enum FormatLeadingComments<'a> {
-    Node(AnyNodeRef<'a>),
-    Comments(&'a [SourceComment]),
-}
+pub(crate) struct FormatLeadingComments<'a>(&'a [SourceComment]);
 
 impl Format<PyFormatContext<'_>> for FormatLeadingComments<'_> {
     fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
-        fn write_leading_comments(
-            comments: &[SourceComment],
-            f: &mut PyFormatter,
-        ) -> FormatResult<()> {
-            for comment in comments.iter().filter(|comment| comment.is_unformatted()) {
-                let lines_after_comment = lines_after(comment.end(), f.context().source());
-                write!(
-                    f,
-                    [format_comment(comment), empty_lines(lines_after_comment)]
-                )?;
+        for comment in self.0.iter().filter(|comment| comment.is_unformatted()) {
+            let lines_after_comment = lines_after(comment.end(), f.context().source());
+            write!(
+                f,
+                [format_comment(comment), empty_lines(lines_after_comment)]
+            )?;
 
-                comment.mark_formatted();
-            }
-
-            Ok(())
+            comment.mark_formatted();
         }
 
-        match self {
-            FormatLeadingComments::Node(node) => {
-                let comments = f.context().comments().clone();
-                write_leading_comments(comments.leading(*node), f)
-            }
-            FormatLeadingComments::Comments(comments) => write_leading_comments(comments, f),
-        }
+        Ok(())
     }
 }
 

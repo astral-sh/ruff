@@ -3,7 +3,7 @@
 import email.message
 import io
 import sys
-from _typeshed import StrPath, SupportsItems, SupportsNoArgReadline, SupportsRead, SupportsWrite, Unused
+from _typeshed import FloatInt, StrPath, SupportsItems, SupportsNoArgReadline, SupportsRead, SupportsWrite, Unused
 from abc import ABCMeta, abstractmethod
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from types import GenericAlias, TracebackType
@@ -467,7 +467,7 @@ class MaildirMessage(Message):
     def get_date(self) -> int:
         """Return delivery date of message, in seconds since the epoch."""
 
-    def set_date(self, date: float) -> None:
+    def set_date(self, date: FloatInt) -> None:
         """Set delivery date of message, in seconds since the epoch."""
 
     def get_info(self) -> str:

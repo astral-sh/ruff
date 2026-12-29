@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 49..51,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Named(
@@ -87,51 +83,44 @@ Module(
                     parameters: Parameters {
                         range: 74..89,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 75..88,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
-                                    range: 75..88,
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("arg"),
+                                    range: 75..78,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("arg"),
-                                        range: 75..78,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Named(
-                                            ExprNamed {
-                                                node_index: NodeIndex(None),
-                                                range: 81..87,
-                                                target: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 81..82,
-                                                        id: Name("x"),
-                                                        ctx: Store,
-                                                    },
-                                                ),
-                                                value: NumberLiteral(
-                                                    ExprNumberLiteral {
-                                                        node_index: NodeIndex(None),
-                                                        range: 86..87,
-                                                        value: Int(
-                                                            1,
-                                                        ),
-                                                    },
-                                                ),
-                                            },
-                                        ),
-                                    ),
                                 },
+                                annotation: Some(
+                                    Named(
+                                        ExprNamed {
+                                            node_index: NodeIndex(None),
+                                            range: 81..87,
+                                            target: Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 81..82,
+                                                    id: Name("x"),
+                                                    ctx: Store,
+                                                },
+                                            ),
+                                            value: NumberLiteral(
+                                                ExprNumberLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 86..87,
+                                                    value: Int(
+                                                        1,
+                                                    ),
+                                                },
+                                            ),
+                                        },
+                                    ),
+                                ),
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -165,11 +154,7 @@ Module(
                     parameters: Parameters {
                         range: 104..106,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -188,45 +173,38 @@ Module(
                                 parameters: Parameters {
                                     range: 117..131,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 118..130,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
-                                                range: 118..130,
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
+                                                range: 118..119,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("x"),
-                                                    range: 118..119,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: Some(
-                                                    Yield(
-                                                        ExprYield {
-                                                            node_index: NodeIndex(None),
-                                                            range: 122..129,
-                                                            value: Some(
-                                                                NumberLiteral(
-                                                                    ExprNumberLiteral {
-                                                                        node_index: NodeIndex(None),
-                                                                        range: 128..129,
-                                                                        value: Int(
-                                                                            1,
-                                                                        ),
-                                                                    },
-                                                                ),
-                                                            ),
-                                                        },
-                                                    ),
-                                                ),
                                             },
+                                            annotation: Some(
+                                                Yield(
+                                                    ExprYield {
+                                                        node_index: NodeIndex(None),
+                                                        range: 122..129,
+                                                        value: Some(
+                                                            NumberLiteral(
+                                                                ExprNumberLiteral {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 128..129,
+                                                                    value: Int(
+                                                                        1,
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                                 returns: None,
                                 body: [
@@ -260,11 +238,7 @@ Module(
                                 parameters: Parameters {
                                     range: 146..148,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
+                                    items: [],
                                 },
                                 returns: Some(
                                     Yield(
@@ -316,43 +290,36 @@ Module(
                                 parameters: Parameters {
                                     range: 176..195,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 177..194,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
-                                                range: 177..194,
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
+                                                range: 177..178,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("x"),
-                                                    range: 177..178,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: Some(
-                                                    YieldFrom(
-                                                        ExprYieldFrom {
-                                                            node_index: NodeIndex(None),
-                                                            range: 181..193,
-                                                            value: NumberLiteral(
-                                                                ExprNumberLiteral {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 192..193,
-                                                                    value: Int(
-                                                                        1,
-                                                                    ),
-                                                                },
-                                                            ),
-                                                        },
-                                                    ),
-                                                ),
                                             },
+                                            annotation: Some(
+                                                YieldFrom(
+                                                    ExprYieldFrom {
+                                                        node_index: NodeIndex(None),
+                                                        range: 181..193,
+                                                        value: NumberLiteral(
+                                                            ExprNumberLiteral {
+                                                                node_index: NodeIndex(None),
+                                                                range: 192..193,
+                                                                value: Int(
+                                                                    1,
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                                 returns: None,
                                 body: [
@@ -386,11 +353,7 @@ Module(
                                 parameters: Parameters {
                                     range: 210..212,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
+                                    items: [],
                                 },
                                 returns: Some(
                                     YieldFrom(
@@ -443,11 +406,7 @@ Module(
                     parameters: Parameters {
                         range: 251..253,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -466,11 +425,7 @@ Module(
                                 parameters: Parameters {
                                     range: 264..266,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
+                                    items: [],
                                 },
                                 returns: Some(
                                     Await(
@@ -520,43 +475,36 @@ Module(
                                 parameters: Parameters {
                                     range: 294..310,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 295..309,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
-                                                range: 295..309,
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("arg"),
+                                                range: 295..298,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("arg"),
-                                                    range: 295..298,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: Some(
-                                                    Await(
-                                                        ExprAwait {
-                                                            node_index: NodeIndex(None),
-                                                            range: 301..308,
-                                                            value: NumberLiteral(
-                                                                ExprNumberLiteral {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 307..308,
-                                                                    value: Int(
-                                                                        1,
-                                                                    ),
-                                                                },
-                                                            ),
-                                                        },
-                                                    ),
-                                                ),
                                             },
+                                            annotation: Some(
+                                                Await(
+                                                    ExprAwait {
+                                                        node_index: NodeIndex(None),
+                                                        range: 301..308,
+                                                        value: NumberLiteral(
+                                                            ExprNumberLiteral {
+                                                                node_index: NodeIndex(None),
+                                                                range: 307..308,
+                                                                value: Int(
+                                                                    1,
+                                                                ),
+                                                            },
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                                 returns: None,
                                 body: [
@@ -585,75 +533,40 @@ Module(
 ## Semantic Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.14"}
 2 | def f() -> (y := 3): ...
   |             ^^^^^^ Syntax Error: named expression cannot be used within a type annotation
-3 | def g(arg: (x := 1)): ...
-4 | def outer():
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.14"}
-2 | def f() -> (y := 3): ...
 3 | def g(arg: (x := 1)): ...
   |             ^^^^^^ Syntax Error: named expression cannot be used within a type annotation
-4 | def outer():
-5 |     def i(x: (yield 1)): ...
-  |
 
 
   |
-3 | def g(arg: (x := 1)): ...
-4 | def outer():
 5 |     def i(x: (yield 1)): ...
   |               ^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
-6 |     def k() -> (yield 1): ...
-7 |     def m(x: (yield from 1)): ...
-  |
 
 
   |
-4 | def outer():
-5 |     def i(x: (yield 1)): ...
 6 |     def k() -> (yield 1): ...
   |                 ^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
-7 |     def m(x: (yield from 1)): ...
-8 |     def o() -> (yield from 1): ...
-  |
 
 
   |
-5 |     def i(x: (yield 1)): ...
-6 |     def k() -> (yield 1): ...
 7 |     def m(x: (yield from 1)): ...
   |               ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
-8 |     def o() -> (yield from 1): ...
-9 | async def outer():
+
+
   |
+8 |     def o() -> (yield from 1): ...
+  |                 ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
 
 
    |
- 6 |     def k() -> (yield 1): ...
- 7 |     def m(x: (yield from 1)): ...
- 8 |     def o() -> (yield from 1): ...
-   |                 ^^^^^^^^^^^^ Syntax Error: yield expression cannot be used within a type annotation
- 9 | async def outer():
-10 |     def f() -> (await 1): ...
-   |
-
-
-   |
- 8 |     def o() -> (yield from 1): ...
- 9 | async def outer():
 10 |     def f() -> (await 1): ...
    |                 ^^^^^^^ Syntax Error: await expression cannot be used within a type annotation
-11 |     def g(arg: (await 1)): ...
-   |
 
 
    |
- 9 | async def outer():
-10 |     def f() -> (await 1): ...
 11 |     def g(arg: (await 1)): ...
    |                 ^^^^^^^ Syntax Error: await expression cannot be used within a type annotation

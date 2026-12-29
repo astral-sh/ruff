@@ -1,9 +1,9 @@
 import sys
-from _typeshed import MaybeNone
+from _typeshed import FloatInt, MaybeNone
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import _GeneratorContextManager
 from types import TracebackType
-from typing import Any, ClassVar, Final, Generic, Literal, ParamSpec, TypeAlias, TypeVar, overload, type_check_only
+from typing import Any, ClassVar, Generic, Literal, ParamSpec, TypeAlias, TypeVar, overload, type_check_only
 from typing_extensions import Self, disjoint_base
 
 _T = TypeVar("_T")
@@ -1012,16 +1012,16 @@ class PropertyMock(Mock):
 
 if sys.version_info >= (3, 13):
     class ThreadingMixin(Base):
-        DEFAULT_TIMEOUT: Final[float | None] = None
+        DEFAULT_TIMEOUT: ClassVar[float | int | None] = None
 
-        def __init__(self, /, *args: Any, timeout: float | _SentinelObject | None = ..., **kwargs: Any) -> None: ...
+        def __init__(self, /, *args: Any, timeout: FloatInt | _SentinelObject | None = ..., **kwargs: Any) -> None: ...
         # Same as `NonCallableMock.reset_mock.`
         def reset_mock(self, visited: Any = None, *, return_value: bool = False, side_effect: bool = False) -> None:
             """
             See :func:`.Mock.reset_mock()`
             """
 
-        def wait_until_called(self, *, timeout: float | _SentinelObject | None = ...) -> None:
+        def wait_until_called(self, *, timeout: FloatInt | _SentinelObject | None = ...) -> None:
             """Wait until the mock object is called.
 
             `timeout` - time to wait for in seconds, waits forever otherwise.

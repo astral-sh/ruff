@@ -1,0 +1,79 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_after_fmtoff_in_brackets.py
+---
+## Input
+
+```python
+# `# fmt: skip` on the closing bracket of a `# fmt: off` region, which often ends in a
+# comment.
+
+x = [
+    # fmt: off
+    a,  b  # comment
+]  # fmt: skip
+
+x = [
+    # fmt: off
+    a,  b  # comment
+    # fmt: on
+]  # fmt: skip
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,12 +2,12 @@
+ # comment.
+ 
+ x = [
+-# fmt: off
++    # fmt: off
+     a,  b  # comment
+ ]  # fmt: skip
+ 
+ x = [
+-# fmt: off
++    # fmt: off
+     a,  b  # comment
+     # fmt: on
+ ]  # fmt: skip
+```
+
+## Ruff Output
+
+```python
+# `# fmt: skip` on the closing bracket of a `# fmt: off` region, which often ends in a
+# comment.
+
+x = [
+    # fmt: off
+    a,  b  # comment
+]  # fmt: skip
+
+x = [
+    # fmt: off
+    a,  b  # comment
+    # fmt: on
+]  # fmt: skip
+```
+
+## Black Output
+
+```python
+# `# fmt: skip` on the closing bracket of a `# fmt: off` region, which often ends in a
+# comment.
+
+x = [
+# fmt: off
+    a,  b  # comment
+]  # fmt: skip
+
+x = [
+# fmt: off
+    a,  b  # comment
+    # fmt: on
+]  # fmt: skip
+```

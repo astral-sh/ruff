@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 13..15,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -64,30 +60,25 @@ Module(
                             range: 43..54,
                             node_index: NodeIndex(None),
                             type_params: [
-                                TypeVar(
-                                    TypeParamTypeVar {
-                                        node_index: NodeIndex(None),
+                                TypeParam {
+                                    range: 44..53,
+                                    node_index: NodeIndex(None),
+                                    kind: TypeVar,
+                                    name: Identifier {
+                                        id: Name("__debug__"),
                                         range: 44..53,
-                                        name: Identifier {
-                                            id: Name("__debug__"),
-                                            range: 44..53,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        bound: None,
-                                        default: None,
+                                        node_index: NodeIndex(None),
                                     },
-                                ),
+                                    bound: None,
+                                    default: None,
+                                },
                             ],
                         },
                     ),
                     parameters: Parameters {
                         range: 54..56,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -121,27 +112,20 @@ Module(
                     parameters: Parameters {
                         range: 90..101,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 91..100,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("__debug__"),
                                     range: 91..100,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("__debug__"),
-                                        range: 91..100,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -172,27 +156,20 @@ Module(
                                 Parameters {
                                     range: 132..141,
                                     node_index: NodeIndex(None),
-                                    posonlyargs: [],
-                                    args: [
-                                        ParameterWithDefault {
+                                    items: [
+                                        Parameter {
                                             range: 132..141,
                                             node_index: NodeIndex(None),
-                                            parameter: Parameter {
+                                            kind: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("__debug__"),
                                                 range: 132..141,
                                                 node_index: NodeIndex(None),
-                                                name: Identifier {
-                                                    id: Name("__debug__"),
-                                                    range: 132..141,
-                                                    node_index: NodeIndex(None),
-                                                },
-                                                annotation: None,
                                             },
+                                            annotation: None,
                                             default: None,
                                         },
                                     ],
-                                    vararg: None,
-                                    kwonlyargs: [],
-                                    kwarg: None,
                                 },
                             ),
                             body: NumberLiteral(
@@ -217,31 +194,18 @@ Module(
   |
 1 | def __debug__(): ...  # function name
   |     ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-2 | def f[__debug__](): ...  # type parameter name
-3 | def f(__debug__): ...  # parameter name
-  |
 
 
   |
-1 | def __debug__(): ...  # function name
 2 | def f[__debug__](): ...  # type parameter name
   |       ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-3 | def f(__debug__): ...  # parameter name
-4 | lambda __debug__: 0  # lambda parameter name
-  |
 
 
   |
-1 | def __debug__(): ...  # function name
-2 | def f[__debug__](): ...  # type parameter name
 3 | def f(__debug__): ...  # parameter name
   |       ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`
-4 | lambda __debug__: 0  # lambda parameter name
-  |
 
 
   |
-2 | def f[__debug__](): ...  # type parameter name
-3 | def f(__debug__): ...  # parameter name
 4 | lambda __debug__: 0  # lambda parameter name
   |        ^^^^^^^^^ Syntax Error: cannot assign to `__debug__`

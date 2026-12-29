@@ -43,27 +43,20 @@ Module(
                                                         Parameters {
                                                             range: 59..60,
                                                             node_index: NodeIndex(None),
-                                                            posonlyargs: [],
-                                                            args: [
-                                                                ParameterWithDefault {
+                                                            items: [
+                                                                Parameter {
                                                                     range: 59..60,
                                                                     node_index: NodeIndex(None),
-                                                                    parameter: Parameter {
+                                                                    kind: PositionalOrKeyword,
+                                                                    name: Identifier {
+                                                                        id: Name("x"),
                                                                         range: 59..60,
                                                                         node_index: NodeIndex(None),
-                                                                        name: Identifier {
-                                                                            id: Name("x"),
-                                                                            range: 59..60,
-                                                                            node_index: NodeIndex(None),
-                                                                        },
-                                                                        annotation: None,
                                                                     },
+                                                                    annotation: None,
                                                                     default: None,
                                                                 },
                                                             ],
-                                                            vararg: None,
-                                                            kwonlyargs: [],
-                                                            kwarg: None,
                                                         },
                                                     ),
                                                     body: Name(
@@ -106,11 +99,7 @@ Module(
                     parameters: Parameters {
                         range: 77..79,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: None,
                     body: [
@@ -136,16 +125,10 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: { "target-version": "3.7" }
 2 | @(x := lambda x: x)(foo)
   |   ^^^^^^^^^^^^^^^^ Syntax Error: Cannot use named assignment expression (`:=`) on Python 3.7 (syntax was added in Python 3.8)
-3 | def bar(): ...
-  |
 
 
   |
-1 | # parse_options: { "target-version": "3.7" }
 2 | @(x := lambda x: x)(foo)
   |   ^^^^^^^^^^^^^^^^ Syntax Error: Cannot use assignment expression outside function call arguments in a decorator on Python 3.7 (syntax was added in Python 3.9)
-3 | def bar(): ...
-  |

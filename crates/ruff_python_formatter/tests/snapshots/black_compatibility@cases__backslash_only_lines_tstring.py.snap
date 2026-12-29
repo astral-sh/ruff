@@ -1,0 +1,74 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/backslash_only_lines_tstring.py
+---
+## Input
+
+```python
+# t-strings keep the source of every field, with or without =.
+value = 42
+x = t"""Value: {value =\
+\
+}"""
+y = t"""{value +\
+  \
+1}"""
+z = t"""{value
+# comment
+\
+}"""
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -3,10 +3,8 @@
+ x = t"""Value: {value =\
+ \
+ }"""
+-y = t"""{value +\
+-  \
+-1}"""
+-z = t"""{value
+-# comment
+-\
++y = t"""{value + 1}"""
++z = t"""{
++    value
++    # comment
+ }"""
+```
+
+## Ruff Output
+
+```python
+# t-strings keep the source of every field, with or without =.
+value = 42
+x = t"""Value: {value =\
+\
+}"""
+y = t"""{value + 1}"""
+z = t"""{
+    value
+    # comment
+}"""
+```
+
+## Black Output
+
+```python
+# t-strings keep the source of every field, with or without =.
+value = 42
+x = t"""Value: {value =\
+\
+}"""
+y = t"""{value +\
+  \
+1}"""
+z = t"""{value
+# comment
+\
+}"""
+```

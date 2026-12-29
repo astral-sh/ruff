@@ -20,7 +20,7 @@ static EMPTY_VENDORED: std::sync::LazyLock<VendoredFileSystem> = std::sync::Lazy
 #[derive(Clone)]
 pub struct ModuleDb {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: Arc<dyn System + Send + Sync + RefUnwindSafe>,
 }
 
@@ -32,7 +32,7 @@ impl ModuleDb {
     {
         Self {
             storage: salsa::Storage::new(None),
-            files: Files::default(),
+            files: Arc::default(),
             system: Arc::new(system),
         }
     }

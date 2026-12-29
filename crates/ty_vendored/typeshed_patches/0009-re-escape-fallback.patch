@@ -1,0 +1,14 @@
+Temporarily omit the fallback overload so that mapping re.escape over strings
+infers map[str]. Drop this patch once ty handles the overload order correctly.
+https://github.com/astral-sh/ruff/pull/31181
+
+--- a/stdlib/re.pyi
++++ b/stdlib/re.pyi
+@@ -584,7 +584,5 @@ def escape(pattern: AnyStr) -> AnyStr:
+     """
+ @overload
+ def escape(pattern: ReadableBuffer) -> bytes: ...
+-@overload
+-def escape(pattern: str | ReadableBuffer) -> str | bytes: ...
+
+ def purge() -> None:

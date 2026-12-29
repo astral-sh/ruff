@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ruff_db::Db as SourceDb;
 use ruff_db::files::Files;
 use ruff_db::system::{DbWithWritableSystem, InMemorySystem, System, SystemPath, WritableSystem};
@@ -7,7 +9,7 @@ use ruff_db::vendored::VendoredFileSystem;
 #[derive(Clone, Default)]
 pub(crate) struct Db {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: InMemorySystem,
     vendored: VendoredFileSystem,
 }

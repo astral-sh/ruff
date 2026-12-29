@@ -91,11 +91,8 @@ Module(
   |
 1 | x + *y
   |     ^^ Syntax Error: Starred expression cannot be used here
-2 | x ** *y
-  |
 
 
   |
-1 | x + *y
 2 | x ** *y
   |      ^^ Syntax Error: Starred expression cannot be used here

@@ -6,6 +6,7 @@ use std::num::{
     NonZeroU64, NonZeroU128,
 };
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use char_str::CharStr;
 use glob::Pattern;
@@ -368,6 +369,13 @@ impl CacheKey for PathBuf {
     #[inline]
     fn cache_key(&self, state: &mut CacheKeyHasher) {
         self.as_path().cache_key(state);
+    }
+}
+
+impl CacheKey for SystemTime {
+    #[inline]
+    fn cache_key(&self, state: &mut CacheKeyHasher) {
+        self.hash(state);
     }
 }
 

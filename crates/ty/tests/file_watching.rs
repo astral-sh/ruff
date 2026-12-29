@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::io::Write;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, anyhow};
 use insta::assert_snapshot;
@@ -12,11 +12,11 @@ use ruff_db::files::{File, FileError, system_path_to_file};
 use ruff_db::source::source_text;
 use ruff_db::system::{
     OsSystem, System, SystemPath, SystemPathBuf, TestSystem, UserConfigDirectoryOverrideGuard,
-    file_time_now,
 };
 use ruff_python_ast::PythonVersion;
 use ruff_python_trivia::textwrap::dedent;
 use ruff_ranged_value::{RangedValue, ValueSource};
+use ty_combine::Combine;
 use ty_module_resolver::{Module, ModuleName};
 use ty_project::metadata::options::{EnvironmentOptions, Options, OutputFormat, SrcOptions};
 use ty_project::metadata::pyproject::{PyProject, Tool};
@@ -25,7 +25,7 @@ use ty_project::metadata::value::{RelativeGlobPattern, RelativePathBuf};
 #[cfg(unix)]
 use ty_project::watch::watch_paths;
 use ty_project::watch::{ChangeEvent, ProjectWatcher, directory_watcher};
-use ty_project::{ChangeResult, Db, ProjectDatabase, ProjectMetadata, UvWorkspace};
+use ty_project::{ChangeResult, Db, ProjectDatabase, ProjectMetadata, UseUv, UvWorkspace};
 use ty_python_core::platform::PythonPlatform;
 use ty_static::EnvVars;
 
@@ -438,6 +438,7 @@ impl<'a> SetupContext<'a> {
 
     /// Controls whether setup starts watching. Defaults to true.
     /// When false, call [`TestCase::start_watching`] after preparing the filesystem.
+    #[cfg(feature = "test-uv")]
     fn set_watch(&mut self, watch: bool) {
         self.watch = watch;
     }
@@ -526,7 +527,7 @@ where
     let SetupContext {
         options,
         config_file_override,
-        override_options,
+        mut override_options,
         fallback_options,
         included_paths,
         allow_invalid_settings,
@@ -555,10 +556,16 @@ where
         project.set_fallback_options(fallback_options);
     }
     project.apply_configuration_files(&system)?;
+    if let Some(mode) = UseUv::from_system(&system) {
+        override_options = Some(
+            Options::from_uv_mode(Some(RangedValue::cli(mode)))
+                .combine(override_options.unwrap_or_default()),
+        );
+    }
     if let Some(override_options) = override_options {
         project.set_override_options(override_options);
     }
-    if project.use_uv().workspace_discovery_enabled() {
+    if project.project_uses_uv() {
         let workspace = UvWorkspace::discover(&project_path, &system);
         project.apply_uv_workspace(&system, workspace)?;
     }
@@ -663,8 +670,7 @@ fn write_file(path: impl AsRef<SystemPath>, content: &str) -> anyhow::Result<()>
 fn update_file(path: impl AsRef<SystemPath>, content: &str) -> anyhow::Result<()> {
     let path = path.as_ref().as_std_path();
 
-    let metadata = path.metadata()?;
-    let last_modified_time = filetime::FileTime::from_last_modification_time(&metadata);
+    let last_modified_time = path.metadata()?.modified()?;
 
     let mut file = std::fs::OpenOptions::new()
         .create(false)
@@ -676,15 +682,13 @@ fn update_file(path: impl AsRef<SystemPath>, content: &str) -> anyhow::Result<()
     loop {
         file.sync_all()?;
 
-        let modified_time = filetime::FileTime::from_last_modification_time(&path.metadata()?);
-
-        if modified_time != last_modified_time {
+        if path.metadata()?.modified()? != last_modified_time {
             break Ok(());
         }
 
         std::thread::sleep(Duration::from_nanos(10));
 
-        filetime::set_file_handle_times(&file, None, Some(file_time_now()))?;
+        file.set_modified(SystemTime::now())?;
     }
 }
 
@@ -1710,7 +1714,7 @@ fn shared_script_search_paths_remain_watched_until_unused() -> anyhow::Result<()
     // Neither script uses this path now, so edits to it should no longer produce watch events.
     let changes = case.try_stop_watch(event_for_file("dependency.py"), Duration::from_millis(100));
 
-    assert_eq!(changes, Err(vec![]));
+    changes.expect_err("unexpected dependency.py event or rescan after removing the last user");
     Ok(())
 }
 
@@ -1916,7 +1920,7 @@ fn change_python_version_and_platform() -> anyhow::Result<()> {
         case.render_diagnostics(&case.db().check()),
         @"
     bar.py:6:13: info[revealed-type] Revealed type: `tuple[Literal[3], Literal[11]]`
-    bar.py:7:1: error[unresolved-attribute] Module `os` has no member `getegid`
+    bar.py:7:1: error[missing-attribute] Module `os` has no member `getegid`
     ");
 
     // Change the python version
@@ -3005,6 +3009,7 @@ fn project_reload_preserves_override_options() -> anyhow::Result<()> {
             unresolved-reference = "ignore"
             "#,
             ValueSource::Cli,
+            None,
         )?);
         Ok(())
     })?;
@@ -3020,10 +3025,34 @@ fn project_reload_preserves_override_options() -> anyhow::Result<()> {
         error-on-warning = false
         "#,
         ValueSource::Cli,
+        None,
     )?)?;
 
     assert_eq!(case.db().check_file(foo).as_slice(), &[]);
 
+    Ok(())
+}
+
+#[test]
+fn project_manager_override_prevents_uv_sync_after_reload() -> anyhow::Result<()> {
+    let mut case = setup(|context: &mut SetupContext| {
+        context.write_project_file("ty.toml", "project-manager.project = 'none'")?;
+        context.set_override_options(Options::from_toml_str(
+            "project-manager.project = 'none'",
+            ValueSource::Cli,
+            None,
+        )?);
+        Ok(())
+    })?;
+
+    update_file(
+        case.project_path("ty.toml"),
+        "project-manager.project = 'uv'",
+    )?;
+    let changes = case.stop_watch(event_for_file("ty.toml"));
+    let changes = case.apply_changes(&changes);
+    assert!(!case.db().project().metadata(case.db()).project_uses_uv());
+    assert!(changes.project_sync_path().is_none());
     Ok(())
 }
 
@@ -3038,6 +3067,7 @@ fn project_reload_preserves_fallback_options() -> anyhow::Result<()> {
             division-by-zero = "warn"
             "#,
             ValueSource::Editor,
+            None,
         )?);
         Ok(())
     })?;
@@ -3056,6 +3086,7 @@ fn project_reload_preserves_fallback_options() -> anyhow::Result<()> {
         error-on-warning = false
         "#,
         ValueSource::Cli,
+        None,
     )?)?;
 
     assert_snapshot!(
@@ -3330,6 +3361,28 @@ mod uv_metadata {
     "#;
 
     #[test]
+    fn project_manager_reloads_on_configuration_changes() -> anyhow::Result<()> {
+        let mut case = setup_with_system(
+            [
+                ("pyproject.toml", MANIFEST),
+                ("ty.toml", "project-manager.project = 'none'"),
+                ("main.py", "value = 1"),
+            ],
+            |system| system.set_env_var(EnvVars::UV, "missing-ty-project-uv"),
+        )?;
+        assert_eq!(case.db().check().as_slice(), &[]);
+
+        update_file_and_wait_for_uv_sync(&mut case, "ty.toml", "project-manager.project = 'uv'")?;
+        let diagnostics = case.db().check();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id().as_str(), "project-manager");
+
+        update_file_and_wait_for_uv_sync(&mut case, "ty.toml", "project-manager.project = 'none'")?;
+        assert_eq!(case.db().check().as_slice(), &[]);
+        Ok(())
+    }
+
+    #[test]
     fn project_refresh_applies_settings_despite_uv_errors() -> anyhow::Result<()> {
         let mut case = setup_uv(
             UseUv::On,
@@ -3365,7 +3418,7 @@ mod uv_metadata {
         let diagnostics = case.db().check();
         assert_snapshot!(
             case.render_diagnostics(&diagnostics),
-            @"pyproject.toml: warning[uv-metadata] Failed to load uv metadata: Failed to parse: pyproject.toml"
+            @"pyproject.toml: warning[project-manager] Failed to load project metadata from uv: Failed to parse: pyproject.toml"
         );
         assert_eq!(project.program_settings(case.db()), &program_settings);
 
@@ -3409,7 +3462,7 @@ mod uv_metadata {
         let diagnostics = case.db().check();
         assert_snapshot!(
             case.render_diagnostics(&diagnostics),
-            @"warning[uv-metadata] Failed to load uv metadata: No `pyproject.toml` found in current directory or any parent directory"
+            @"warning[project-manager] Failed to load project metadata from uv: No `pyproject.toml` found in current directory or any parent directory"
         );
 
         std::fs::write(case.project_path("pyproject.toml").as_std_path(), MANIFEST)?;
@@ -3800,7 +3853,7 @@ mod uv_metadata {
         apply_changes_and_synchronize_project(&mut case, &changes)?;
         assert_snapshot!(
             case.render_diagnostics(&case.db().check()),
-            @"<temp_dir>/pyproject.toml: warning[uv-metadata] Failed to load uv metadata: Failed to build `example @ file://<temp_dir>/project`"
+            @"<temp_dir>/pyproject.toml: warning[project-manager] Failed to load project metadata from uv: Failed to build `example @ file://<temp_dir>/project`"
         );
         Ok(())
     }
@@ -3861,7 +3914,7 @@ mod uv_metadata {
         })?;
         assert_snapshot!(
             case.render_diagnostics(&case.db().check()),
-            @"pyproject.toml: warning[uv-metadata] Failed to load uv metadata: Failed to build `example @ file://<temp_dir>/project`"
+            @"pyproject.toml: warning[project-manager] Failed to load project metadata from uv: Failed to build `example @ file://<temp_dir>/project`"
         );
 
         // Move the complete member into place without editing either manifest.
@@ -3931,7 +3984,7 @@ mod uv_metadata {
         apply_changes_and_synchronize_project(&mut case, &deleted)?;
         assert_snapshot!(
             case.render_diagnostics(&case.db().check()),
-            @"pyproject.toml: warning[uv-metadata] Failed to load uv metadata: Failed to build `example @ file://<temp_dir>/project`"
+            @"pyproject.toml: warning[project-manager] Failed to load project metadata from uv: Failed to build `example @ file://<temp_dir>/project`"
         );
         Ok(())
     }
@@ -4090,7 +4143,7 @@ mod uv_metadata {
         let diagnostics = case.db().check();
         assert_snapshot!(
             case.render_diagnostics(&diagnostics),
-            @"pyproject.toml: warning[uv-metadata] Failed to load uv dependency metadata: uv did not provide a Python environment"
+            @"pyproject.toml: warning[project-manager] Failed to load uv dependency metadata: uv did not provide a Python environment"
         );
 
         run_uv(&case, &["venv", "--offline"])?;
@@ -4100,10 +4153,9 @@ mod uv_metadata {
         Ok(())
     }
 
-    /// Installing the dependency with `uv pip install` clears the import-not-found diagnostic
-    /// and uv metadata warning without changing the project's manifest or lockfile.
+    /// Installing the dependency clears the import error without changing the manifest or lockfile.
     #[test]
-    fn uv_pip_install_clears_import_and_metadata_errors() -> anyhow::Result<()> {
+    fn uv_pip_install_clears_import_not_found() -> anyhow::Result<()> {
         let mut case = setup_uv(
             UseUv::On,
             &[
@@ -4141,7 +4193,6 @@ mod uv_metadata {
         // The optional dependency is resolved but not installed by setup's `uv sync`.
         assert_snapshot!(case.render_diagnostics(&case.db().check()), @"
         main.py:1:8: error[import-not-found] Cannot resolve imported module `dependency`
-        pyproject.toml: warning[uv-metadata] Failed to load uv dependency metadata: uv metadata has no module ownership or editable source paths
         ");
 
         // Installing a local package changes the environment without editing the project's
@@ -4153,10 +4204,9 @@ mod uv_metadata {
         Ok(())
     }
 
-    /// Uninstalling the dependency with `uv pip uninstall` reports an import-not-found
-    /// diagnostic and uv metadata warning without changing the project's manifest or lockfile.
+    /// Uninstalling the dependency makes the import fail without changing the manifest or lockfile.
     #[test]
-    fn uv_pip_uninstall_reports_import_and_metadata_errors() -> anyhow::Result<()> {
+    fn uv_pip_uninstall_reports_import_not_found() -> anyhow::Result<()> {
         let mut case = setup_uv(
             UseUv::On,
             &[
@@ -4198,7 +4248,6 @@ mod uv_metadata {
         apply_changes_and_synchronize_project(&mut case, &deleted)?;
         assert_snapshot!(case.render_diagnostics(&case.db().check()), @"
         main.py:1:8: error[import-not-found] Cannot resolve imported module `dependency`
-        pyproject.toml: warning[uv-metadata] Failed to load uv dependency metadata: uv metadata has no module ownership or editable source paths
         ");
         Ok(())
     }
@@ -4328,7 +4377,7 @@ mod uv_metadata {
 
         assert_snapshot!(
             case.render_diagnostics(&case.db().check()),
-            @"script.py:2:1: error[uv-metadata] Failed to load uv metadata: TOML parse error at line 2, column 17"
+            @"script.py:2:1: error[project-manager] Setting up the Python environment with uv failed: TOML parse error at line 2, column 17"
         );
 
         update_and_synchronize_script(

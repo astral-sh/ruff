@@ -1,0 +1,13 @@
+---
+source: crates/ruff_python_ast_integration_tests/tests/visitor.rs
+expression: visitor.output
+---
+- StmtMatch
+  - ExprName
+  - MatchCase
+    - PatternMatchClass
+      - ExprName
+      - PatternMatchValue
+        - ExprNumberLiteral
+      - PatternMatchAs
+    - StmtPass

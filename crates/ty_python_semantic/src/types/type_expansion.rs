@@ -113,8 +113,7 @@ impl<'db> TypeExpander<'_, 'db> {
                     };
                 }
 
-                if let Some(enum_members) = enum_member_literals(db, class.class_literal(db), None)
-                {
+                if let Some(enum_members) = enum_member_literals(db, class.class_literal(db)) {
                     return Some(enum_members.collect());
                 }
 

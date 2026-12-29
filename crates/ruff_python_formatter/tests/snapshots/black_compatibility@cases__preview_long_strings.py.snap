@@ -45,6 +45,9 @@ T1 = ("The is a short string", "This is a really long string that can't possibly
 
 T2 = ("This is a really long string that can't be expected to fit in one line and is the only child of a tuple literal.",)
 
+# Test case for https://github.com/psf/black/issues/4912 - unassigned long string with trailing comma
+"A long string literal that is not assigned to a variable, exceeds line length when string-processing is enabled, and has a trailing comma (to make it a one-item tuple)",
+
 func_with_keywords(my_arg, my_kwarg="Long keyword strings also need to be wrapped, but they will probably need to be handled a little bit differently.")
 
 bad_split1 = (
@@ -355,7 +358,7 @@ x = {
 ```diff
 --- Black
 +++ Ruff
-@@ -1,175 +1,108 @@
+@@ -1,181 +1,113 @@
 -x = (
 -    "This is a really long string that can't possibly be expected to fit all together"
 -    " on one line. In fact it may even take up three or more lines... like four or"
@@ -448,11 +451,11 @@ x = {
 +    ): "This is a really really really long string that has to go inside of a dictionary. It is {soooo} bad (#{x}).".format(
 +        sooo="soooo", x=2
      ),
-     "A %s %s"
--    % ("formatted", "string"): (
+-    "A %s %s" % ("formatted", "string"): (
 -        "This is a really really really long string that has to go inside of a"
 -        " dictionary. It is %s bad (#%d)." % ("soooo", 2)
 -    ),
++    "A %s %s"
 +    % (
 +        "formatted",
 +        "string",
@@ -556,6 +559,15 @@ x = {
 +    "This is a really long string that can't be expected to fit in one line and is the only child of a tuple literal.",
  )
  
+ # Test case for https://github.com/psf/black/issues/4912 - unassigned long string with trailing comma
+ (
+-    "A long string literal that is not assigned to a variable, exceeds line length when"
+-    " string-processing is enabled, and has a trailing comma (to make it a one-item"
+-    " tuple)"
+-),
++    "A long string literal that is not assigned to a variable, exceeds line length when string-processing is enabled, and has a trailing comma (to make it a one-item tuple)",
++)
+ 
  func_with_keywords(
      my_arg,
 -    my_kwarg=(
@@ -574,7 +586,7 @@ x = {
  )
  
  bad_split2 = (
-@@ -205,11 +138,9 @@
+@@ -211,11 +143,9 @@
      xxx,
      yyy,
      zzz,
@@ -589,7 +601,7 @@ x = {
  )
  
  bad_split_func3(
-@@ -228,29 +159,28 @@
+@@ -234,29 +164,28 @@
  )
  
  inline_comments_func1(
@@ -629,7 +641,7 @@ x = {
  )
  
  fmt_string2 = "But what about when the string is {} but {}".format(
-@@ -259,8 +189,8 @@
+@@ -265,8 +194,8 @@
  )
  
  old_fmt_string1 = (
@@ -640,7 +652,7 @@ x = {
  )
  
  old_fmt_string2 = "This is a %s %s %s %s" % (
-@@ -271,8 +201,7 @@
+@@ -277,8 +206,7 @@
  )
  
  old_fmt_string3 = (
@@ -650,7 +662,7 @@ x = {
      % (
          "really really really really really",
          "old",
-@@ -281,26 +210,14 @@
+@@ -287,26 +215,14 @@
      )
  )
  
@@ -681,7 +693,7 @@ x = {
      "Arg #2",
      "Arg #3",
      "Arg #4",
-@@ -316,79 +233,75 @@
+@@ -322,79 +238,75 @@
  triple_quote_string = """This is a really really really long triple quote string assignment and it should not be touched."""
  
  assert some_type_of_boolean_expression, (
@@ -786,7 +798,7 @@ x = {
      x,
      y,
      z,
-@@ -397,7 +310,7 @@
+@@ -403,7 +315,7 @@
  func_with_bad_parens(
      x,
      y,
@@ -795,7 +807,7 @@ x = {
      z,
  )
  
-@@ -408,50 +321,27 @@
+@@ -414,50 +326,27 @@
      + CONCATENATED
      + "using the '+' operator."
  )
@@ -854,7 +866,7 @@ x = {
  
  long_unmergable_string_with_pragma = (
      "This is a really long string that can't be merged because it has a likely pragma at the end"  # type: ignore
-@@ -468,49 +358,24 @@
+@@ -474,49 +363,24 @@
      " of it."
  )
  
@@ -913,7 +925,7 @@ x = {
  )
  
  dict_with_lambda_values = {
-@@ -522,65 +387,58 @@
+@@ -528,65 +392,58 @@
  
  # Complex string concatenations with a method call in the middle.
  code = (
@@ -997,7 +1009,7 @@ x = {
  )
  
  log.info(
-@@ -588,7 +446,7 @@
+@@ -594,7 +451,7 @@
  )
  
  log.info(
@@ -1006,14 +1018,8 @@ x = {
  )
  
  x = {
-@@ -597,10 +455,10 @@
-     )
- }
- x = {
--    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
--        "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
--    ),
-+    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx",
+@@ -606,5 +463,7 @@
+     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx",
  }
  x = {
 -    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxx"
@@ -1121,6 +1127,11 @@ T1 = (
 
 T2 = (
     "This is a really long string that can't be expected to fit in one line and is the only child of a tuple literal.",
+)
+
+# Test case for https://github.com/psf/black/issues/4912 - unassigned long string with trailing comma
+(
+    "A long string literal that is not assigned to a variable, exceeds line length when string-processing is enabled, and has a trailing comma (to make it a one-item tuple)",
 )
 
 func_with_keywords(
@@ -1570,8 +1581,7 @@ D4 = {
         "This is a really really really long string that has to go inside of a"
         " dictionary. It is {soooo} bad (#{x}).".format(sooo="soooo", x=2)
     ),
-    "A %s %s"
-    % ("formatted", "string"): (
+    "A %s %s" % ("formatted", "string"): (
         "This is a really really really long string that has to go inside of a"
         " dictionary. It is %s bad (#%d)." % ("soooo", 2)
     ),
@@ -1654,6 +1664,13 @@ T2 = (
         " the only child of a tuple literal."
     ),
 )
+
+# Test case for https://github.com/psf/black/issues/4912 - unassigned long string with trailing comma
+(
+    "A long string literal that is not assigned to a variable, exceeds line length when"
+    " string-processing is enabled, and has a trailing comma (to make it a one-item"
+    " tuple)"
+),
 
 func_with_keywords(
     my_arg,
@@ -2094,9 +2111,7 @@ x = {
     )
 }
 x = {
-    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
-        "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
-    ),
+    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx",
 }
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxx"

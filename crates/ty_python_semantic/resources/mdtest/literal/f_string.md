@@ -3,7 +3,7 @@
 ## Expression
 
 ```py
-from typing_extensions import Literal
+from typing_extensions import Annotated, Literal
 
 def _(x: Literal[0], y: str, z: Literal[False]):
     reveal_type(f"hello")  # revealed: Literal["hello"]
@@ -13,6 +13,9 @@ def _(x: Literal[0], y: str, z: Literal[False]):
     reveal_type(f"-{y}-")  # revealed: str
     reveal_type(f"-{y}-" f"--" "--")  # revealed: str  # fmt:skip
     reveal_type(f"{z} == {False} is {True}")  # revealed: Literal["False == False is True"]
+
+    # The string representation of `Annotated` includes the value of `y`.
+    reveal_type(f"{Annotated[int, y]}")  # revealed: str
 ```
 
 ## Narrowed enum complements

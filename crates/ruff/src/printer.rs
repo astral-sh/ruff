@@ -9,12 +9,10 @@ use itertools::{Itertools, iterate};
 use ruff_linter::linter::FixTable;
 use serde::Serialize;
 
-use ruff_db::diagnostic::{
-    Diagnostic, DiagnosticStylesheet, DisplayDiagnosticConfig, SecondaryCode, fmt_with_hyperlink,
-};
+use ruff_db::diagnostic::{Diagnostic, DiagnosticStylesheet, SecondaryCode, fmt_with_hyperlink};
 use ruff_linter::fs::relativize_path;
 use ruff_linter::logging::LogLevel;
-use ruff_linter::message::{RenderContext, render_diagnostics};
+use ruff_linter::message::{RenderContext, diagnostic_display_config, render_diagnostics};
 use ruff_linter::notify_user;
 use ruff_linter::preview::is_human_readable_names_enabled;
 use ruff_linter::settings::flags::{self};
@@ -242,10 +240,9 @@ impl Printer {
         let context = RenderContext::new(&diagnostics.notebook_indexes);
         let fixables = FixableStatistics::try_from(diagnostics, self.unsafe_fixes);
 
-        let config = DisplayDiagnosticConfig::new("ruff")
+        let config = diagnostic_display_config(preview)
             .preview(preview.is_enabled())
             .prefer_rule_codes(prefer_rule_codes)
-            .hide_severity(true)
             .color(!cfg!(test) && colored::control::SHOULD_COLORIZE.should_colorize())
             .with_show_fix_status(show_fix_status(self.fix_mode, fixables.as_ref()))
             .with_fix_applicability(self.unsafe_fixes.required_applicability());
@@ -351,10 +348,7 @@ impl Printer {
 
                 // By default, we mimic Flake8's `--statistics` format.
                 for statistic in &statistics {
-                    let code = statistic
-                        .code
-                        .map(SecondaryCode::as_str)
-                        .unwrap_or_default();
+                    let code = statistic.code.map_or_default(SecondaryCode::as_str);
                     let padding_width = code_width - code.len();
 
                     writeln!(
@@ -428,10 +422,9 @@ impl Printer {
             }
 
             let context = RenderContext::new(&diagnostics.notebook_indexes);
-            let config = DisplayDiagnosticConfig::new("ruff")
+            let config = diagnostic_display_config(preview)
                 .preview(preview.is_enabled())
                 .prefer_rule_codes(prefer_rule_codes)
-                .hide_severity(true)
                 .color(!cfg!(test) && colored::control::SHOULD_COLORIZE.should_colorize())
                 .with_show_fix_status(show_fix_status(self.fix_mode, fixables.as_ref()))
                 .with_fix_applicability(self.unsafe_fixes.required_applicability());

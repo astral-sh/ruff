@@ -1,6 +1,5 @@
 use ruff_formatter::{FormatContext, FormatError, format_args, write};
-use ruff_python_ast::PythonVersion;
-use ruff_python_ast::{StmtWith, WithItem};
+use ruff_python_ast::{PythonVersion, StmtWith, WithItem};
 use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange};
 
@@ -245,6 +244,16 @@ enum WithItemsLayout<'a> {
     ///    # trailing
     /// ): pass
     /// ```
+    ///
+    /// Or because the single item is a tuple that needs parentheses:
+    ///
+    /// ```python
+    /// with ((a, b)):  # One context manager: the tuple (a, b).
+    ///     pass
+    ///
+    /// with (a, b):  # Two context managers: a and b.
+    ///     pass
+    /// ```
     Parenthesized,
 }
 
@@ -277,6 +286,22 @@ impl<'a> WithItemsLayout<'a> {
         }
 
         if let [single] = with.items.as_slice() {
+            // Without the outer parentheses, `with ((a, b)):` becomes
+            // `with (a, b):`, which parses as two context managers instead of one.
+            // The list of `with` items must be nonempty, and neither a starred
+            // expression nor a bare assignment expression can be a `with` item.
+            if single.optional_vars.is_none()
+                && let Some(tuple) = single.context_expr.as_tuple_expr()
+                && !tuple.is_empty()
+                && !tuple.iter().any(|element| {
+                    element.is_starred_expr()
+                        || (element.is_named_expr()
+                            && !context.is_expression_parenthesized(element.into()))
+                })
+            {
+                return Ok(Self::Parenthesized);
+            }
+
             // If the with item itself has comments (not the context expression), then keep the parentheses
             // ```python
             // with (

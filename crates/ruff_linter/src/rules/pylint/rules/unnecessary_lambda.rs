@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{self as ast, Expr, ExprLambda, Parameter, ParameterWithDefault, visitor};
+use ruff_python_ast::{self as ast, Expr, ExprLambda, Parameter, visitor};
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
@@ -99,9 +99,8 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
     // function.
     if parameters.as_ref().is_some_and(|parameters| {
         parameters
-            .args
-            .iter()
-            .any(|ParameterWithDefault { default, .. }| default.is_some())
+            .iter_positional_or_keyword()
+            .any(Parameter::has_default)
     }) {
         return;
     }
@@ -140,8 +139,10 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
                 .filter(|arg| !arg.is_starred_expr())
                 .collect::<Vec<_>>();
 
+            let (vararg, kwarg) = parameters.variadics();
+
             // Ex) `lambda **kwargs: func(**kwargs)`
-            match parameters.kwarg.as_ref() {
+            match kwarg {
                 None => {
                     if !call_kwargs.is_empty() {
                         return;
@@ -163,7 +164,7 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
             }
 
             // Ex) `lambda *args: func(*args)`
-            match parameters.vararg.as_ref() {
+            match vararg {
                 None => {
                     if !call_varargs.is_empty() {
                         return;
@@ -185,21 +186,20 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
             }
 
             // Ex) `lambda x, y: func(x, y)`
-            let lambda_posargs: Vec<&Parameter> = parameters
-                .args
-                .iter()
-                .map(|ParameterWithDefault { parameter, .. }| parameter)
-                .collect::<Vec<_>>();
-            if call_posargs.len() != lambda_posargs.len() {
-                return;
-            }
-            for (param, arg) in lambda_posargs.iter().zip(call_posargs) {
+            let mut lambda_posargs = parameters.iter_positional_or_keyword();
+            for arg in call_posargs {
+                let Some(param) = lambda_posargs.next() else {
+                    return;
+                };
                 let Expr::Name(ast::ExprName { id, .. }) = arg else {
                     return;
                 };
                 if id.as_str() != param.name.as_str() {
                     return;
                 }
+            }
+            if lambda_posargs.next().is_some() {
+                return;
             }
         }
     }

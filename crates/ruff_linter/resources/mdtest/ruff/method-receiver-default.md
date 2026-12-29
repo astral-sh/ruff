@@ -71,7 +71,6 @@ help: Remove default value from receiver parameter
   |
 note: This is an unsafe fix and may change runtime behavior
 
-
 error[RUF077]: Receiver parameter should not have a default value
  --> src/mdtest_snippet.py:6:51
   |

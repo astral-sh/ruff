@@ -6,9 +6,9 @@ python-version = "3.13"
 ```
 
 A lot of ty's diagnostics are emitted as a direct result of a type-to-type assignability check
-(`invalid-assignment`, `invalid-argument-type` or `invalid-method-override`). Types can be complex,
-and so we can often help users understand the incompatibility by focusing on the relevant parts of
-the two types that are being compared.
+(`invalid-assignment`, `invalid-argument-type` or `incompatible-method-override`). Types can be
+complex, and so we can often help users understand the incompatibility by focusing on the relevant
+parts of the two types that are being compared.
 
 ## Basic
 
@@ -210,6 +210,50 @@ error[invalid-assignment]: Object of type `tuple[int, str]` is not assignable to
 info: a tuple of length 2 is not assignable to a tuple of length 3
 ```
 
+The first elements of the outer tuples match when both variable segments are empty. The diagnostic
+only describes the incompatible second element.
+
+```py
+from typing import Any
+
+type Source = tuple[tuple[int], *tuple[Any, ...]]
+type Target = tuple[*tuple[tuple[str], ...], tuple[int]]
+
+def _(source: tuple[Source, bytes]):
+    target: tuple[Target, None] = source  # snapshot
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `tuple[Source, bytes]` is not assignable to `tuple[Target, None]`
+  --> src/mdtest_snippet.py:11:35
+   |
+11 |     target: tuple[Target, None] = source  # snapshot
+   |             -------------------   ^^^^^^ Incompatible value of type `tuple[Source, bytes]`
+   |             |
+   |             Declared type
+info: the second tuple element is not compatible: `bytes` is not assignable to `None`
+```
+
+When no length works, we report the mismatch once, even if it occurs at multiple lengths.
+
+```py
+type OnlyStr = tuple[*tuple[tuple[str], ...], tuple[str]]
+
+def _(source: Source):
+    target: OnlyStr = source  # snapshot
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Source` is not assignable to `OnlyStr`
+  --> src/mdtest_snippet.py:15:23
+   |
+15 |     target: OnlyStr = source  # snapshot
+   |             -------   ^^^^^^ Incompatible value of type `Source`
+   |             |
+   |             Declared type
+info: the first tuple element is not compatible: `int` is not assignable to `str`
+```
+
 ## Repeated successful comparisons before a mismatch
 
 Successful comparisons remain memoized while collecting context for a later mismatch. Fully
@@ -223,16 +267,16 @@ type Sixteen[T] = Quad[Quad[T]]
 type Nested[T] = Sixteen[Sixteen[Sixteen[Sixteen[Sixteen[T]]]]]
 
 def check(source: tuple[Nested[int], int]) -> tuple[Nested[object], str]:
-    return source  # snapshot: invalid-return-type
+    return source  # snapshot: invalid-explicit-return
 ```
 
 ```snapshot
-error[invalid-return-type]: Return type does not match returned value
+error[invalid-explicit-return]: Return type does not match returned value
  --> src/mdtest_snippet.py:7:12
   |
 6 | def check(source: tuple[Nested[int], int]) -> tuple[Nested[object], str]:
   |                                               -------------------------- Expected `tuple[Nested[object], str]` because of return type
-7 |     return source  # snapshot: invalid-return-type
+7 |     return source  # snapshot: invalid-explicit-return
   |            ^^^^^^ expected `tuple[Nested[object], str]`, found `tuple[Nested[int], int]`
 info: the second tuple element is not compatible: `int` is not assignable to `str`
 ```
@@ -249,16 +293,16 @@ class Receiver:
         return 0
 
 def check_receiver(receiver: Receiver) -> Callable[[Nested[int], str], int]:
-    return receiver.method  # snapshot: invalid-return-type
+    return receiver.method  # snapshot: invalid-explicit-return
 ```
 
 ```snapshot
-error[invalid-return-type]: Return type does not match returned value
+error[invalid-explicit-return]: Return type does not match returned value
   --> src/mdtest_snippet.py:15:12
    |
 14 | def check_receiver(receiver: Receiver) -> Callable[[Nested[int], str], int]:
    |                                           --------------------------------- Expected `(Nested[int], str, /) -> int` because of return type
-15 |     return receiver.method  # snapshot: invalid-return-type
+15 |     return receiver.method  # snapshot: invalid-explicit-return
    |            ^^^^^^^^^^^^^^^ expected `(Nested[int], str, /) -> int`, found `bound method Receiver.method[S](x: Nested[S], y: int) -> int`
 info: the second parameter has an incompatible type: `str` is not assignable to `int`
 ```
@@ -626,7 +670,7 @@ class Child1(Parent):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `method`
+error[incompatible-method-override]: Invalid override of method `method`
  --> src/mdtest_snippet.py:7:9
   |
 7 |     def method(self, x: bytes) -> bool:
@@ -654,7 +698,7 @@ class ChildYX(ParentXY):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `method`
+error[incompatible-method-override]: Invalid override of method `method`
   --> src/mdtest_snippet.py:15:9
    |
 15 |     def method(self, *, y: int, x: bytes) -> bool:
@@ -678,7 +722,7 @@ class Child2(Parent):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `method`
+error[incompatible-method-override]: Invalid override of method `method`
   --> src/mdtest_snippet.py:19:9
    |
 19 |     def method(self, x: str) -> None:
@@ -702,7 +746,7 @@ class Child3(Parent):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `method`
+error[lost-keyword-for-regular-parameter]: Override of method `method` disallows keyword arguments allowed by the method on the base class
   --> src/mdtest_snippet.py:23:9
    |
 23 |     def method(self, y: str):
@@ -915,7 +959,7 @@ def f(d: D) -> Mapping[str, int]:
 ```
 
 ```snapshot
-error[invalid-return-type]: Return type does not match returned value
+error[invalid-explicit-return]: Return type does not match returned value
   --> src/mdtest_snippet.py:40:12
    |
 39 | def f(d: D) -> Mapping[str, int]:
@@ -944,7 +988,7 @@ def _(value: Empty) -> Mapping[str, int] | Mapping[str, str]:
 ```
 
 ```snapshot
-error[invalid-return-type]: Return type does not match returned value
+error[invalid-explicit-return]: Return type does not match returned value
  --> src/mdtest_snippet.py:8:12
   |
 7 | def _(value: Empty) -> Mapping[str, int] | Mapping[str, str]:
@@ -962,9 +1006,8 @@ help: A subclass of `Empty` could validly add a new field of an arbitrary type, 
 
 ## Generic `TypedDict` field conflicts in overload diagnostics
 
-A generic `TypedDict` relation can be unsatisfiable without being the `never` terminal. Capturing
-its type variable from an enclosing function keeps the overload non-generic while retaining the
-conflicting constraints. The resulting diagnostic should explain which field introduced them.
+A non-generic overload can refer to a type variable from its enclosing function. That variable is
+fixed when checking the overload, so the diagnostic explains why the first field is incompatible.
 
 ```py
 from typing import Generic, TypeVar, TypedDict, overload
@@ -981,17 +1024,17 @@ class Fixed(TypedDict):
 
 def outer(value: T) -> None:
     @overload
-    def inner(value: Fixed) -> None: ...  # snapshot: invalid-overload
+    def inner(value: Fixed) -> None: ...  # snapshot: inconsistent-overload-implementation
     @overload
     def inner(value: str) -> None: ...
     def inner(value: Pair[T] | str) -> None: ...
 ```
 
 ```snapshot
-error[invalid-overload]: Implementation does not accept all arguments of this overload
+error[inconsistent-overload-implementation]: Implementation does not accept all arguments of this overload
   --> src/mdtest_snippet.py:15:9
    |
-15 |     def inner(value: Fixed) -> None: ...  # snapshot: invalid-overload
+15 |     def inner(value: Fixed) -> None: ...  # snapshot: inconsistent-overload-implementation
    |         ^^^^^
 16 |     @overload
 17 |     def inner(value: str) -> None: ...
@@ -1000,15 +1043,15 @@ error[invalid-overload]: Implementation does not accept all arguments of this ov
 info: Implementation signature `(value: Pair[T@outer] | str) -> None` is not assignable to overload signature `(value: Fixed) -> None`
 info: parameter `value` has an incompatible type: `Fixed` is not assignable to `Pair[T@outer] | str`
 info: └── type `Fixed` is not assignable to any element of the union `Pair[T@outer] | str`
-info:     ├── field "second" on TypedDict `Fixed` has type `str` which is not assignable to type `T@outer` expected by TypedDict `Pair`
+info:     ├── field "first" on TypedDict `Fixed` has type `int` which is not assignable to type `T@outer` expected by TypedDict `Pair`
 info:     └── ... omitted 1 union element without additional context
 ```
 
-## Stop checking callable parameters after incompatible generic constraints
+## Stop checking callable parameters after an incompatibility
 
-Once earlier parameters produce an unsatisfiable nonterminal constraint set, continuing to a later
-parameter must not replace the diagnostic context that explains the original incompatibility. The
-type variable belongs to the enclosing function, so the overload itself remains non-generic.
+An incompatibility in a later parameter does not replace the diagnostic context from the first
+incompatible parameter. The type variable belongs to the enclosing function, so the overload itself
+remains non-generic.
 
 ```py
 from typing import Generic, TypeVar, TypedDict, overload
@@ -1025,17 +1068,17 @@ class Fixed(TypedDict):
 
 def outer(value: T) -> None:
     @overload
-    def inner(value: Fixed, later: int) -> None: ...  # snapshot: invalid-overload
+    def inner(value: Fixed, later: int) -> None: ...  # snapshot: inconsistent-overload-implementation
     @overload
     def inner(value: str, later: str) -> None: ...
     def inner(value: Pair[T] | str, later: str) -> None: ...
 ```
 
 ```snapshot
-error[invalid-overload]: Implementation does not accept all arguments of this overload
+error[inconsistent-overload-implementation]: Implementation does not accept all arguments of this overload
   --> src/mdtest_snippet.py:15:9
    |
-15 |     def inner(value: Fixed, later: int) -> None: ...  # snapshot: invalid-overload
+15 |     def inner(value: Fixed, later: int) -> None: ...  # snapshot: inconsistent-overload-implementation
    |         ^^^^^
 16 |     @overload
 17 |     def inner(value: str, later: str) -> None: ...
@@ -1044,7 +1087,7 @@ error[invalid-overload]: Implementation does not accept all arguments of this ov
 info: Implementation signature `(value: Pair[T@outer] | str, later: str) -> None` is not assignable to overload signature `(value: Fixed, later: int) -> None`
 info: parameter `value` has an incompatible type: `Fixed` is not assignable to `Pair[T@outer] | str`
 info: └── type `Fixed` is not assignable to any element of the union `Pair[T@outer] | str`
-info:     ├── field "second" on TypedDict `Fixed` has type `str` which is not assignable to type `T@outer` expected by TypedDict `Pair`
+info:     ├── field "first" on TypedDict `Fixed` has type `int` which is not assignable to type `T@outer` expected by TypedDict `Pair`
 info:     └── ... omitted 1 union element without additional context
 ```
 
@@ -1356,8 +1399,8 @@ info:     └── parameter `y` has an incompatible type: `str` is not assigna
 ## Recursive protocol diagnostic context
 
 A value-constrained type parameter makes the recursive `child` override valid for each permitted
-specialization. The explicit receiver on `Outer.expose` preserves unresolved type variables while
-diagnostic context is collected, including the incompatible recursive member and its return type.
+specialization. When checking `Outer[int]`, the diagnostic follows the return type of `expose` to
+the incompatible `value` method. Its return type is the caller's `T`, which need not be `int`.
 
 ```py
 from __future__ import annotations
@@ -1390,12 +1433,12 @@ error[invalid-assignment]: Object of type `Concrete[T@diagnose]` is not assignab
    |              ----------   ^^^^^ Incompatible value of type `Concrete[T@diagnose]`
    |              |
    |              Declared type
-info: type `Concrete[T@diagnose]` is not assignable to protocol `Chain[int]`
-info: └── protocol member `child` is incompatible
-info:     └── incompatible return types: `Concrete[str]` is not assignable to `Chain[int]`
-info:         └── type `Concrete[str]` is not assignable to protocol `Chain[int]`
+info: type `Concrete[T@diagnose]` is not assignable to protocol `Outer[int]`
+info: └── protocol member `expose` is incompatible
+info:     └── incompatible return types: `Concrete[T@diagnose]` is not assignable to `Chain[int]`
+info:         └── type `Concrete[T@diagnose]` is not assignable to protocol `Chain[int]`
 info:             └── protocol member `value` is incompatible
-info:                 └── incompatible return types: `str` is not assignable to `int`
+info:                 └── incompatible return types: `T@diagnose` is not assignable to `int`
 ```
 
 ## Recursive protocols in a union after overload comparison
@@ -1422,16 +1465,16 @@ class Source[T](HasPacket[T], Protocol):
     def __call__(self, x: str) -> Source[tuple[T]]: ...
 
 def check(source: Source[bytes]) -> Callable[[int], Source[str]] | HasPacket[str]:
-    return source  # snapshot: invalid-return-type
+    return source  # snapshot: invalid-explicit-return
 ```
 
 ```snapshot
-error[invalid-return-type]: Return type does not match returned value
+error[invalid-explicit-return]: Return type does not match returned value
   --> src/mdtest_snippet.py:18:12
    |
 17 | def check(source: Source[bytes]) -> Callable[[int], Source[str]] | HasPacket[str]:
    |                                     --------------------------------------------- Expected `((int, /) -> Source[str]) | HasPacket[str]` because of return type
-18 |     return source  # snapshot: invalid-return-type
+18 |     return source  # snapshot: invalid-explicit-return
    |            ^^^^^^ expected `((int, /) -> Source[str]) | HasPacket[str]`, found `Source[bytes]`
 info: type `Source[bytes]` is not assignable to any element of the union `((int, /) -> Source[str]) | HasPacket[str]`
 info: ├── type `Source[bytes]` has inferred callable type `Overload[(x: int) -> Source[bytes], (x: str) -> Source[tuple[bytes]]]`
@@ -1875,7 +1918,6 @@ info: `set` is invariant in its type parameter
 info: Consider using the covariant supertype `collections.abc.Set`
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `dict[str, bool]` is not assignable to `dict[str, int]`
   --> src/mdtest_snippet.py:10:30
    |
@@ -1887,7 +1929,6 @@ info: `dict` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `dict[bool, str]` is not assignable to `dict[int, str]`
   --> src/mdtest_snippet.py:13:30
    |
@@ -1898,7 +1939,6 @@ error[invalid-assignment]: Object of type `dict[bool, str]` is not assignable to
 info: `dict` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `dict[bool, bool]` is not assignable to `dict[int, int]`
   --> src/mdtest_snippet.py:16:30
    |
@@ -1908,7 +1948,6 @@ error[invalid-assignment]: Object of type `dict[bool, bool]` is not assignable t
    |             Declared type
 info: `dict` is invariant in its first and second type parameters
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `defaultdict[str, bool]` is not assignable to `defaultdict[str, int]`
   --> src/mdtest_snippet.py:19:37
@@ -1921,7 +1960,6 @@ info: `defaultdict` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `defaultdict[bool, str]` is not assignable to `defaultdict[int, str]`
   --> src/mdtest_snippet.py:22:37
    |
@@ -1931,7 +1969,6 @@ error[invalid-assignment]: Object of type `defaultdict[bool, str]` is not assign
    |             Declared type
 info: `defaultdict` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `OrderedDict[str, bool]` is not assignable to `OrderedDict[str, int]`
   --> src/mdtest_snippet.py:25:37
@@ -1944,7 +1981,6 @@ info: `OrderedDict` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `OrderedDict[bool, str]` is not assignable to `OrderedDict[int, str]`
   --> src/mdtest_snippet.py:28:37
    |
@@ -1954,7 +1990,6 @@ error[invalid-assignment]: Object of type `OrderedDict[bool, str]` is not assign
    |             Declared type
 info: `OrderedDict` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `ChainMap[str, bool]` is not assignable to `ChainMap[str, int]`
   --> src/mdtest_snippet.py:31:34
@@ -1967,7 +2002,6 @@ info: `ChainMap` is invariant in its second type parameter
 info: Consider using the supertype `collections.abc.Mapping`, which is covariant in its value type
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `ChainMap[bool, str]` is not assignable to `ChainMap[int, str]`
   --> src/mdtest_snippet.py:34:34
    |
@@ -1977,7 +2011,6 @@ error[invalid-assignment]: Object of type `ChainMap[bool, str]` is not assignabl
    |             Declared type
 info: `ChainMap` is invariant in its first type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `deque[bool]` is not assignable to `deque[int]`
   --> src/mdtest_snippet.py:37:26
@@ -1990,7 +2023,6 @@ info: `deque` is invariant in its type parameter
 info: Consider using the covariant supertype `collections.abc.Sequence`
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
 
-
 error[invalid-assignment]: Object of type `Counter[bool]` is not assignable to `Counter[int]`
   --> src/mdtest_snippet.py:40:28
    |
@@ -2000,7 +2032,6 @@ error[invalid-assignment]: Object of type `Counter[bool]` is not assignable to `
    |             Declared type
 info: `Counter` is invariant in its type parameter
 info: For more information, see https://docs.astral.sh/ty/reference/typing-faq/#invariant-generics
-
 
 error[invalid-assignment]: Object of type `MutableSequence[bool]` is not assignable to `MutableSequence[int]`
   --> src/mdtest_snippet.py:43:36
@@ -2073,20 +2104,20 @@ def _(source: tuple[bool, bool]):
 
 ## Error context in other scenarios
 
-### In `invalid-return-type` diagnostics
+### In `invalid-explicit-return` diagnostics
 
 ```py
 def f() -> tuple[int, str]:
-    return 1, b""  # snapshot: invalid-return-type
+    return 1, b""  # snapshot: invalid-explicit-return
 ```
 
 ```snapshot
-error[invalid-return-type]: Return type does not match returned value
+error[invalid-explicit-return]: Return type does not match returned value
  --> src/mdtest_snippet.py:2:12
   |
 1 | def f() -> tuple[int, str]:
   |            --------------- Expected `tuple[int, str]` because of return type
-2 |     return 1, b""  # snapshot: invalid-return-type
+2 |     return 1, b""  # snapshot: invalid-explicit-return
   |            ^^^^^^ expected `tuple[int, str]`, found `tuple[Literal[1], Literal[b""]]`
 info: the second tuple element is not compatible: `Literal[b""]` is not assignable to `str`
 ```

@@ -25,11 +25,7 @@ Module(
                     parameters: Parameters {
                         range: 7..9,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         BinOp(
@@ -87,11 +83,7 @@ Module(
                     parameters: Parameters {
                         range: 35..37,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         Lambda(
@@ -102,27 +94,20 @@ Module(
                                     Parameters {
                                         range: 48..49,
                                         node_index: NodeIndex(None),
-                                        posonlyargs: [],
-                                        args: [
-                                            ParameterWithDefault {
+                                        items: [
+                                            Parameter {
                                                 range: 48..49,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
+                                                kind: PositionalOrKeyword,
+                                                name: Identifier {
+                                                    id: Name("x"),
                                                     range: 48..49,
                                                     node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("x"),
-                                                        range: 48..49,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
                                                 },
+                                                annotation: None,
                                                 default: None,
                                             },
                                         ],
-                                        vararg: None,
-                                        kwonlyargs: [],
-                                        kwarg: None,
                                     },
                                 ),
                                 body: Name(
@@ -167,11 +152,7 @@ Module(
                     parameters: Parameters {
                         range: 65..67,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
+                        items: [],
                     },
                     returns: Some(
                         If(

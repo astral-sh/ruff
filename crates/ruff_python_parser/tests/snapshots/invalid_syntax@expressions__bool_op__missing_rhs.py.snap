@@ -81,6 +81,3 @@ Module(
   |
 1 | x and
   |      ^ Syntax Error: Expected an expression
-2 |
-3 | 1 + 2
-  |

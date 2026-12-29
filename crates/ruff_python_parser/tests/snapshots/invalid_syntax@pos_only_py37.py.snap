@@ -25,27 +25,20 @@ Module(
                     parameters: Parameters {
                         range: 50..56,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 51..52,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOnly,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 51..52,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 51..52,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        args: [],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -79,43 +72,32 @@ Module(
                     parameters: Parameters {
                         range: 69..81,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 70..71,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOnly,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 70..71,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 70..71,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [
-                            ParameterWithDefault {
+                            Parameter {
                                 range: 76..77,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("b"),
                                     range: 76..77,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("b"),
-                                        range: 76..77,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -149,54 +131,44 @@ Module(
                     parameters: Parameters {
                         range: 94..110,
                         node_index: NodeIndex(None),
-                        posonlyargs: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 95..96,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOnly,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 95..96,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 95..96,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
-                        ],
-                        args: [],
-                        vararg: Some(
                             Parameter {
                                 range: 98..103,
                                 node_index: NodeIndex(None),
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 99..103,
                                     node_index: NodeIndex(None),
                                 },
                                 annotation: None,
+                                default: None,
                             },
-                        ),
-                        kwonlyargs: [
-                            ParameterWithDefault {
+                            Parameter {
                                 range: 108..109,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("b"),
                                     range: 108..109,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("b"),
-                                        range: 108..109,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -230,27 +202,20 @@ Module(
                     parameters: Parameters {
                         range: 123..130,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 124..125,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 124..125,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 124..125,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
@@ -276,27 +241,16 @@ Module(
 ## Errors
 
   |
-1 | # parse_options: {"target-version": "3.7"}
-2 | def foo(a, /): ...
 3 | def foo(a, /, b, /): ...
   |                  ^ Syntax Error: Only one '/' separator allowed
-4 | def foo(a, *args, /, b): ...
-5 | def foo(a, //): ...
-  |
 
 
   |
-2 | def foo(a, /): ...
-3 | def foo(a, /, b, /): ...
 4 | def foo(a, *args, /, b): ...
   |                   ^ Syntax Error: '/' parameter must appear before '*' parameter
-5 | def foo(a, //): ...
-  |
 
 
   |
-3 | def foo(a, /, b, /): ...
-4 | def foo(a, *args, /, b): ...
 5 | def foo(a, //): ...
   |            ^^ Syntax Error: Expected `,`, found `//`
 
@@ -304,28 +258,15 @@ Module(
 ## Unsupported Syntax Errors
 
   |
-1 | # parse_options: {"target-version": "3.7"}
 2 | def foo(a, /): ...
   |            ^ Syntax Error: Cannot use positional-only parameter separator on Python 3.7 (syntax was added in Python 3.8)
-3 | def foo(a, /, b, /): ...
-4 | def foo(a, *args, /, b): ...
-  |
 
 
   |
-1 | # parse_options: {"target-version": "3.7"}
-2 | def foo(a, /): ...
 3 | def foo(a, /, b, /): ...
   |            ^ Syntax Error: Cannot use positional-only parameter separator on Python 3.7 (syntax was added in Python 3.8)
-4 | def foo(a, *args, /, b): ...
-5 | def foo(a, //): ...
-  |
 
 
   |
-2 | def foo(a, /): ...
-3 | def foo(a, /, b, /): ...
 4 | def foo(a, *args, /, b): ...
   |                   ^ Syntax Error: Cannot use positional-only parameter separator on Python 3.7 (syntax was added in Python 3.8)
-5 | def foo(a, //): ...
-  |

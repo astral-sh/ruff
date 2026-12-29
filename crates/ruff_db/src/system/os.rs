@@ -9,10 +9,9 @@ use super::walk_directory::{
 };
 use crate::max_parallelism;
 use crate::system::{
-    Command, CommandExecutor, DirectoryEntry, FileType, Metadata, Result, System, SystemPath,
-    SystemPathBuf, SystemVirtualPath, WhichError, WhichResult, WritableSystem,
+    Command, CommandExecutor, DirectoryEntry, FileType, Metadata, ProgramVersion, Result, System,
+    SystemPath, SystemPathBuf, SystemVirtualPath, WhichError, WhichResult, WritableSystem,
 };
-use filetime::FileTime;
 use ruff_notebook::{Notebook, NotebookError};
 use std::num::NonZeroUsize;
 use std::process::Output;
@@ -28,6 +27,7 @@ pub struct OsSystem {
 #[derive(Default, Debug)]
 struct OsSystemInner {
     cwd: SystemPathBuf,
+    program_version: Option<ProgramVersion>,
 
     /// Overrides the user's configuration directory for testing.
     /// This is an `Option<Option<..>>` to allow setting an override of `None`.
@@ -37,7 +37,15 @@ struct OsSystemInner {
 
 impl OsSystem {
     pub fn new(cwd: impl AsRef<SystemPath>) -> Self {
-        let cwd = cwd.as_ref();
+        Self::new_impl(cwd.as_ref(), None)
+    }
+
+    /// Creates a system with the given working directory and program version.
+    pub fn new_with_version(cwd: impl AsRef<SystemPath>, version: ProgramVersion) -> Self {
+        Self::new_impl(cwd.as_ref(), Some(version))
+    }
+
+    fn new_impl(cwd: &SystemPath, program_version: Option<ProgramVersion>) -> Self {
         assert!(cwd.as_utf8_path().is_absolute());
 
         tracing::debug!(
@@ -50,6 +58,7 @@ impl OsSystem {
             // Spreading `..Default` because it isn't possible to feature gate the initializer of a single field.
             inner: Arc::new(OsSystemInner {
                 cwd: cwd.to_path_buf(),
+                program_version,
                 ..Default::default()
             }),
         }
@@ -71,10 +80,9 @@ impl OsSystem {
 impl System for OsSystem {
     fn path_metadata(&self, path: &SystemPath) -> Result<Metadata> {
         let metadata = path.as_std_path().metadata()?;
-        let last_modified = FileTime::from_last_modification_time(&metadata);
 
         Ok(Metadata {
-            revision: last_modified.into(),
+            revision: metadata.modified()?.into(),
             permissions: Self::permissions(&metadata),
             file_type: metadata.file_type().into(),
         })
@@ -132,6 +140,10 @@ impl System for OsSystem {
 
     fn command_executor(&self) -> Option<&dyn CommandExecutor> {
         Some(self)
+    }
+
+    fn program_version(&self) -> Option<&ProgramVersion> {
+        self.inner.program_version.as_ref()
     }
 
     fn current_directory(&self) -> &SystemPath {

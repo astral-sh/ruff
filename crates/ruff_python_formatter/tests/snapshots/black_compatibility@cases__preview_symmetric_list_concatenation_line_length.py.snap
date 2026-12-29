@@ -1,0 +1,47 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_symmetric_list_concatenation_line_length.py
+---
+## Input
+
+```python
+values = [first_value, second_value] + [third_value, fourth_value]
+short_values = [first_value] + [second_value]
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,5 +1,5 @@
+-values = (
+-    [first_value, second_value]
+-    + [third_value, fourth_value]
+-)
++values = [first_value, second_value] + [
++    third_value,
++    fourth_value,
++]
+ short_values = [first_value] + [second_value]
+```
+
+## Ruff Output
+
+```python
+values = [first_value, second_value] + [
+    third_value,
+    fourth_value,
+]
+short_values = [first_value] + [second_value]
+```
+
+## Black Output
+
+```python
+values = (
+    [first_value, second_value]
+    + [third_value, fourth_value]
+)
+short_values = [first_value] + [second_value]
+```

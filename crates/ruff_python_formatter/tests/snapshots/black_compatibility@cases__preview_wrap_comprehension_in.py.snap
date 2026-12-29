@@ -38,6 +38,20 @@ lcomp3 = [
 # Don't remove parens around ternaries
 expected = [i for i in (a if b else c)]
 
+# Don't remove parens around lambdas; without them the trailing comprehension
+# clauses would be parsed as part of the lambda body, producing invalid code
+lambda_iter = [i for i in (lambda: 0) if i]
+lambda_iter_no_clause = [i for i in (lambda x: x)]
+
+# A lambda or ternary iterable must keep at least one pair of parens, but any
+# redundant nested pairs are collapsed down to a single pair
+double_lambda_iter = [i for i in ((lambda: 0)) if i]
+double_lambda_no_clause = [i for i in ((lambda x: x))]
+double_ternary = [i for i in ((a if b else c))]
+triple_lambda = [i for i in (((lambda: 0))) if i]
+[a for a in (yield b)]
+[a for a in (((yield b)))]
+
 # Nested arrays
 # First in will not be split because it would still be too long
 [[
@@ -74,6 +88,73 @@ dict_with_really_long_names = {
         dictionary
     )
 }
+
+# Short `in`s with delimiters should retain up to one level of parens
+filtered_trait_instructions: list[str] = [
+    trait for trait in ((traits_instructions or [])) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions or []) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions or [] if trait
+]
+
+# Short `in`s without delimiters (or only dots) should remove parens
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits.instructions) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits.instructions if trait
+]
+
+# comments
+[
+    a
+    for a in
+    # foo0
+    (
+        # foo1
+        (b)
+        # foo2
+    )
+    # foo3
+]
+
+[
+    a
+    for a in
+    # foo4
+    ((b))
+]
+
+[
+    a
+    for a in (
+        # foo5
+        (b)
+    )
+]
+
+[
+    a
+    for a in (
+        (b)
+        # foo6
+    )
+]
+
+[
+    a
+    for a in ((b))
+    # foo7
+]
 ```
 
 ## Black Differences
@@ -116,18 +197,27 @@ dict_with_really_long_names = {
  ]
  
  # Don't split the `in` if it's not too long
-@@ -47,9 +39,7 @@
-     [
-         x
-         for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
--        for y in (
--            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
--        )
-+        for y in xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-     ]
- ]
+@@ -57,46 +49,38 @@
  
-@@ -58,31 +48,23 @@
+ # Nested arrays
+ # First in will not be split because it would still be too long
+-[[
+-    x
+-    for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+-    for y in (
+-        xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+-    )
+-]]
++[
++    [
++        x
++        for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
++        for y in xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
++    ]
++]
+ 
+ # Multiple comprehensions, only split the second `in`
+ graph_path_expressions_in_local_constraint_refinements = [
      graph_path_expression
      for refined_constraint in self._local_constraint_refinements.values()
      if refined_constraint is not None
@@ -164,6 +254,41 @@ dict_with_really_long_names = {
 -    for key in dictionary
 +    for key in (dictionary)
  }
+ 
+ # Short `in`s with delimiters should retain up to one level of parens
+@@ -112,13 +96,13 @@
+ 
+ # Short `in`s without delimiters (or only dots) should remove parens
+ filtered_trait_instructions: list[str] = [
+-    trait for trait in traits_instructions if trait
++    trait for trait in (traits_instructions) if trait
+ ]
+ filtered_trait_instructions: list[str] = [
+     trait for trait in traits_instructions if trait
+ ]
+ filtered_trait_instructions: list[str] = [
+-    trait for trait in traits.instructions if trait
++    trait for trait in (traits.instructions) if trait
+ ]
+ filtered_trait_instructions: list[str] = [
+     trait for trait in traits.instructions if trait
+@@ -141,7 +125,7 @@
+     a
+     for a in
+     # foo4
+-    b
++    (b)
+ ]
+ 
+ [
+@@ -162,6 +146,6 @@
+ 
+ [
+     a
+-    for a in b
++    for a in (b)
+     # foo7
+ ]
 ```
 
 ## Ruff Output
@@ -204,6 +329,20 @@ lcomp3 = [
 # Don't remove parens around ternaries
 expected = [i for i in (a if b else c)]
 
+# Don't remove parens around lambdas; without them the trailing comprehension
+# clauses would be parsed as part of the lambda body, producing invalid code
+lambda_iter = [i for i in (lambda: 0) if i]
+lambda_iter_no_clause = [i for i in (lambda x: x)]
+
+# A lambda or ternary iterable must keep at least one pair of parens, but any
+# redundant nested pairs are collapsed down to a single pair
+double_lambda_iter = [i for i in (lambda: 0) if i]
+double_lambda_no_clause = [i for i in (lambda x: x)]
+double_ternary = [i for i in (a if b else c)]
+triple_lambda = [i for i in (lambda: 0) if i]
+[a for a in (yield b)]
+[a for a in (yield b)]
+
 # Nested arrays
 # First in will not be split because it would still be too long
 [
@@ -239,6 +378,73 @@ dict_with_really_long_names = {
     key_with_super_really_long_name: key_with_super_really_long_name
     for key in (dictionary)
 }
+
+# Short `in`s with delimiters should retain up to one level of parens
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions or []) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions or []) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions or [] if trait
+]
+
+# Short `in`s without delimiters (or only dots) should remove parens
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits.instructions) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits.instructions if trait
+]
+
+# comments
+[
+    a
+    for a in
+    # foo0
+    (
+        # foo1
+        b
+        # foo2
+    )
+    # foo3
+]
+
+[
+    a
+    for a in
+    # foo4
+    (b)
+]
+
+[
+    a
+    for a in (
+        # foo5
+        b
+    )
+]
+
+[
+    a
+    for a in (
+        b
+        # foo6
+    )
+]
+
+[
+    a
+    for a in (b)
+    # foo7
+]
 ```
 
 ## Black Output
@@ -287,17 +493,29 @@ lcomp3 = [
 # Don't remove parens around ternaries
 expected = [i for i in (a if b else c)]
 
+# Don't remove parens around lambdas; without them the trailing comprehension
+# clauses would be parsed as part of the lambda body, producing invalid code
+lambda_iter = [i for i in (lambda: 0) if i]
+lambda_iter_no_clause = [i for i in (lambda x: x)]
+
+# A lambda or ternary iterable must keep at least one pair of parens, but any
+# redundant nested pairs are collapsed down to a single pair
+double_lambda_iter = [i for i in (lambda: 0) if i]
+double_lambda_no_clause = [i for i in (lambda x: x)]
+double_ternary = [i for i in (a if b else c)]
+triple_lambda = [i for i in (lambda: 0) if i]
+[a for a in (yield b)]
+[a for a in (yield b)]
+
 # Nested arrays
 # First in will not be split because it would still be too long
-[
-    [
-        x
-        for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-        for y in (
-            xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
-        )
-    ]
-]
+[[
+    x
+    for x in bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    for y in (
+        xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+    )
+]]
 
 # Multiple comprehensions, only split the second `in`
 graph_path_expressions_in_local_constraint_refinements = [
@@ -332,4 +550,71 @@ dict_with_really_long_names = {
     key_with_super_really_long_name: key_with_super_really_long_name
     for key in dictionary
 }
+
+# Short `in`s with delimiters should retain up to one level of parens
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions or []) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in (traits_instructions or []) if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions or [] if trait
+]
+
+# Short `in`s without delimiters (or only dots) should remove parens
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits_instructions if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits.instructions if trait
+]
+filtered_trait_instructions: list[str] = [
+    trait for trait in traits.instructions if trait
+]
+
+# comments
+[
+    a
+    for a in
+    # foo0
+    (
+        # foo1
+        b
+        # foo2
+    )
+    # foo3
+]
+
+[
+    a
+    for a in
+    # foo4
+    b
+]
+
+[
+    a
+    for a in (
+        # foo5
+        b
+    )
+]
+
+[
+    a
+    for a in (
+        b
+        # foo6
+    )
+]
+
+[
+    a
+    for a in b
+    # foo7
+]
 ```

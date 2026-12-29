@@ -113,9 +113,7 @@ fn lexical_name_path_component_for_leaf(
         | DefinitionKind::WithItem(_)
         | DefinitionKind::MatchPattern(_)
         | DefinitionKind::ExceptHandler(_)
-        | DefinitionKind::TypeVar(_)
-        | DefinitionKind::ParamSpec(_)
-        | DefinitionKind::TypeVarTuple(_)
+        | DefinitionKind::TypeParam(_)
         | DefinitionKind::LoopHeader(_)
         | DefinitionKind::NestedBindings(_) => {
             // Not yet implemented

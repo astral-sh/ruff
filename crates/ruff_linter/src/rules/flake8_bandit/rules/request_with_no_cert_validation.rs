@@ -33,7 +33,7 @@ use crate::codes::Category;
 /// ## References
 /// - [Common Weakness Enumeration: CWE-295](https://cwe.mitre.org/data/definitions/295.html)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.213", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.213", category = Category::Suspicious)]
 pub(crate) struct RequestWithNoCertValidation {
     string: String,
 }

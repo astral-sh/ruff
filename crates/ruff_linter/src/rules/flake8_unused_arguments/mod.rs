@@ -7,26 +7,10 @@ mod tests {
     use std::path::Path;
 
     use anyhow::Result;
-    use test_case::test_case;
 
     use crate::registry::Rule;
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
-
-    #[test_case(Rule::UnusedFunctionArgument, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedMethodArgument, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedClassMethodArgument, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedStaticMethodArgument, Path::new("ARG.py"))]
-    #[test_case(Rule::UnusedLambdaArgument, Path::new("ARG.py"))]
-    fn rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_unused_arguments").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
 
     #[test]
     fn ignore_variadic_names() -> Result<()> {
@@ -37,11 +21,11 @@ mod tests {
                     ignore_variadic_names: true,
                 },
                 ..settings::LinterSettings::for_rules(vec![
-                    Rule::UnusedFunctionArgument,
-                    Rule::UnusedMethodArgument,
-                    Rule::UnusedClassMethodArgument,
-                    Rule::UnusedStaticMethodArgument,
-                    Rule::UnusedLambdaArgument,
+                    Rule::UnusedFunctionParameter,
+                    Rule::UnusedMethodParameter,
+                    Rule::UnusedClassMethodParameter,
+                    Rule::UnusedStaticMethodParameter,
+                    Rule::UnusedLambdaParameter,
                 ])
             },
         )?;
@@ -58,11 +42,11 @@ mod tests {
                     ignore_variadic_names: false,
                 },
                 ..settings::LinterSettings::for_rules(vec![
-                    Rule::UnusedFunctionArgument,
-                    Rule::UnusedMethodArgument,
-                    Rule::UnusedClassMethodArgument,
-                    Rule::UnusedStaticMethodArgument,
-                    Rule::UnusedLambdaArgument,
+                    Rule::UnusedFunctionParameter,
+                    Rule::UnusedMethodParameter,
+                    Rule::UnusedClassMethodParameter,
+                    Rule::UnusedStaticMethodParameter,
+                    Rule::UnusedLambdaParameter,
                 ])
             },
         )?;

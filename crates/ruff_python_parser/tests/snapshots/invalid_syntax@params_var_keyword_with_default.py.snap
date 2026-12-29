@@ -13,7 +13,7 @@ Module(
             FunctionDef(
                 StmtFunctionDef {
                     node_index: NodeIndex(None),
-                    range: 0..36,
+                    range: 0..42,
                     is_async: false,
                     decorator_list: [],
                     name: Identifier {
@@ -23,138 +23,127 @@ Module(
                     },
                     type_params: None,
                     parameters: Parameters {
-                        range: 7..20,
+                        range: 7..37,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
+                        items: [
+                            Parameter {
                                 range: 8..9,
                                 node_index: NodeIndex(None),
-                                parameter: Parameter {
+                                kind: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 8..9,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("a"),
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
+                                annotation: None,
                                 default: None,
                             },
-                        ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: Some(
                             Parameter {
-                                range: 11..19,
+                                range: 11..36,
                                 node_index: NodeIndex(None),
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("kwargs"),
                                     range: 13..19,
                                     node_index: NodeIndex(None),
                                 },
                                 annotation: None,
+                                default: Some(
+                                    Dict(
+                                        ExprDict {
+                                            node_index: NodeIndex(None),
+                                            range: 20..36,
+                                            items: [
+                                                DictItem {
+                                                    key: Some(
+                                                        StringLiteral(
+                                                            ExprStringLiteral {
+                                                                node_index: NodeIndex(None),
+                                                                range: 21..24,
+                                                                value: StringLiteralValue {
+                                                                    inner: Single(
+                                                                        StringLiteral {
+                                                                            range: 21..24,
+                                                                            node_index: NodeIndex(None),
+                                                                            value: "b",
+                                                                            flags: StringLiteralFlags {
+                                                                                quote_style: Single,
+                                                                                prefix: Empty,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ),
+                                                    value: NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 26..27,
+                                                            value: Int(
+                                                                1,
+                                                            ),
+                                                        },
+                                                    ),
+                                                },
+                                                DictItem {
+                                                    key: Some(
+                                                        StringLiteral(
+                                                            ExprStringLiteral {
+                                                                node_index: NodeIndex(None),
+                                                                range: 29..32,
+                                                                value: StringLiteralValue {
+                                                                    inner: Single(
+                                                                        StringLiteral {
+                                                                            range: 29..32,
+                                                                            node_index: NodeIndex(None),
+                                                                            value: "c",
+                                                                            flags: StringLiteralFlags {
+                                                                                quote_style: Single,
+                                                                                prefix: Empty,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ),
+                                                    value: NumberLiteral(
+                                                        ExprNumberLiteral {
+                                                            node_index: NodeIndex(None),
+                                                            range: 34..35,
+                                                            value: Int(
+                                                                2,
+                                                            ),
+                                                        },
+                                                    ),
+                                                },
+                                            ],
+                                        },
+                                    ),
+                                ),
                             },
-                        ),
+                        ],
                     },
                     returns: None,
                     body: [
                         Expr(
                             StmtExpr {
                                 node_index: NodeIndex(None),
-                                range: 20..36,
-                                value: Dict(
-                                    ExprDict {
+                                range: 39..42,
+                                value: EllipsisLiteral(
+                                    ExprEllipsisLiteral {
                                         node_index: NodeIndex(None),
-                                        range: 20..36,
-                                        items: [
-                                            DictItem {
-                                                key: Some(
-                                                    StringLiteral(
-                                                        ExprStringLiteral {
-                                                            node_index: NodeIndex(None),
-                                                            range: 21..24,
-                                                            value: StringLiteralValue {
-                                                                inner: Single(
-                                                                    StringLiteral {
-                                                                        range: 21..24,
-                                                                        node_index: NodeIndex(None),
-                                                                        value: "b",
-                                                                        flags: StringLiteralFlags {
-                                                                            quote_style: Single,
-                                                                            prefix: Empty,
-                                                                            triple_quoted: false,
-                                                                            unclosed: false,
-                                                                        },
-                                                                    },
-                                                                ),
-                                                            },
-                                                        },
-                                                    ),
-                                                ),
-                                                value: NumberLiteral(
-                                                    ExprNumberLiteral {
-                                                        node_index: NodeIndex(None),
-                                                        range: 26..27,
-                                                        value: Int(
-                                                            1,
-                                                        ),
-                                                    },
-                                                ),
-                                            },
-                                            DictItem {
-                                                key: Some(
-                                                    StringLiteral(
-                                                        ExprStringLiteral {
-                                                            node_index: NodeIndex(None),
-                                                            range: 29..32,
-                                                            value: StringLiteralValue {
-                                                                inner: Single(
-                                                                    StringLiteral {
-                                                                        range: 29..32,
-                                                                        node_index: NodeIndex(None),
-                                                                        value: "c",
-                                                                        flags: StringLiteralFlags {
-                                                                            quote_style: Single,
-                                                                            prefix: Empty,
-                                                                            triple_quoted: false,
-                                                                            unclosed: false,
-                                                                        },
-                                                                    },
-                                                                ),
-                                                            },
-                                                        },
-                                                    ),
-                                                ),
-                                                value: NumberLiteral(
-                                                    ExprNumberLiteral {
-                                                        node_index: NodeIndex(None),
-                                                        range: 34..35,
-                                                        value: Int(
-                                                            2,
-                                                        ),
-                                                    },
-                                                ),
-                                            },
-                                        ],
+                                        range: 39..42,
                                     },
                                 ),
                             },
                         ),
                     ],
-                },
-            ),
-            Expr(
-                StmtExpr {
-                    node_index: NodeIndex(None),
-                    range: 39..42,
-                    value: EllipsisLiteral(
-                        ExprEllipsisLiteral {
-                            node_index: NodeIndex(None),
-                            range: 39..42,
-                        },
-                    ),
                 },
             ),
         ],
@@ -165,19 +154,4 @@ Module(
 
   |
 1 | def foo(a, **kwargs={'b': 1, 'c': 2}): ...
-  |                    ^ Syntax Error: Parameter with `*` or `**` cannot have default value
-
-
-  |
-1 | def foo(a, **kwargs={'b': 1, 'c': 2}): ...
-  |                     ^ Syntax Error: Expected `)`, found `{`
-
-
-  |
-1 | def foo(a, **kwargs={'b': 1, 'c': 2}): ...
-  |                                     ^ Syntax Error: Expected newline, found `)`
-
-
-  |
-1 | def foo(a, **kwargs={'b': 1, 'c': 2}): ...
-  |                                      ^ Syntax Error: Expected a statement
+  |                    ^^^^^^^^^^^^^^^^^ Syntax Error: Parameter with `*` or `**` cannot have a default value

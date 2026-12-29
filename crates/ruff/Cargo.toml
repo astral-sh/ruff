@@ -1,6 +1,6 @@
 [package]
 name = "ruff"
-version = "0.17.3"
+version = "0.17.8"
 description = "An extremely fast Python linter and code formatter"
 authors = { workspace = true }
 edition = { workspace = true }
@@ -47,7 +47,6 @@ clap = { workspace = true, features = ["derive", "env", "wrap_help"] }
 clap_complete_command = { workspace = true }
 clearscreen = { workspace = true }
 colored = { workspace = true }
-filetime = { workspace = true }
 globwalk = { workspace = true }
 ignore = { workspace = true }
 indexmap = { workspace = true }

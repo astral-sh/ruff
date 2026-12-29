@@ -1,16 +1,17 @@
 use std::assert_matches;
 use std::sync::Arc;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use camino::Utf8Path;
 
 use mdtest::{
-    Failures, FileFailures, MarkdownEdit, TestFile, TestOutcome, attempt_test, matcher, parser,
+    DiagnosticAssertions, Failure, Fixture, RunOptions, TestContext, TestFile, attempt_test, parser,
 };
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::source::source_text;
 use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf};
+use ruff_linter::settings::types::PreviewMode;
 use ruff_linter::source_kind::SourceKind;
 use ruff_linter::test::test_contents;
 use ruff_linter::toml::lint_toml;
@@ -27,7 +28,6 @@ pub fn run(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
     source: &str,
-    snapshot_path: &Utf8Path,
     short_title: &str,
     test_name: &str,
     crate_name: &str,
@@ -37,39 +37,53 @@ pub fn run(
 
     let mut db = Db::setup();
 
-    mdtest::run(
-        absolute_fixture_path,
-        relative_fixture_path,
-        source,
+    let fixture = Fixture {
+        path: absolute_fixture_path,
+        relative_path: relative_fixture_path,
         test_name,
         crate_name,
-        &suite,
-        |test, _assertion, _output_format| {
-            run_test(&mut db, relative_fixture_path, snapshot_path, test)
-        },
-    )
+    };
+    suite.run(&fixture, |test, cx| {
+        // An editor can convert both the input and the expected fix to LF without
+        // causing a snapshot mismatch. Check the input before running the linter.
+        if short_title.ends_with("-crlf.md") {
+            let blocks = test
+                .files()
+                .filter(|file| matches!(file.lang, "py" | "pyi" | "python"))
+                .flat_map(parser::EmbeddedFile::blocks);
+            for (block, code) in blocks {
+                if !code.contains("\r\n")
+                    || code.split("\r\n").any(|line| line.contains(['\r', '\n']))
+                {
+                    cx.fail_block(
+                        block,
+                        &Failure::new(
+                            "Use CRLF line endings in Python blocks in `*-crlf.md` files.",
+                        ),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        run_test(&mut db, test, cx)
+    })
 }
 
 fn run_test(
     db: &mut Db,
-    relative_fixture_path: &Utf8Path,
-    snapshot_path: &Utf8Path,
     test: &parser::MarkdownTest<Options>,
-) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures> {
+    cx: &mut TestContext<'_>,
+) -> anyhow::Result<()> {
     // Initialize the system and remove all files and directories to reset the system to a clean state.
     db.use_in_memory_system();
 
     let project_root = SystemPathBuf::from("/src");
-    db.create_directory_all(&project_root)
-        .expect("Creating the project root to succeed");
+    db.create_directory_all(&project_root)?;
 
     let test_files: Vec<_> = test
         .files()
-        .filter_map(|embedded| {
-            if embedded.lang == "ignore" {
-                return None;
-            }
-
+        .filter(|embedded| embedded.lang != "ignore")
+        .map(|embedded| {
             assert_matches!(
                 embedded.lang,
                 "py" | "pyi" | "python" | "ipynb" | "toml",
@@ -78,36 +92,46 @@ fn run_test(
 
             let full_path = embedded.full_path(&project_root);
 
-            db.write_file(&full_path, &*embedded.code).unwrap();
+            db.write_file(&full_path, &*embedded.code)?;
 
-            let file = system_path_to_file(db, full_path).unwrap();
+            let file = system_path_to_file(db, full_path)?;
 
-            Some(TestFile {
+            Ok(TestFile {
                 file,
-                code_blocks: embedded.code_blocks.clone(),
+                source: embedded,
             })
         })
-        .collect();
+        .collect::<anyhow::Result<_>>()?;
 
-    let settings = Configuration::from_options(
+    let configuration = Configuration::from_options(
         test.configuration().clone(),
         None,
         project_root.as_std_path(),
     )
-    .expect("Failed to construct configuration from options")
-    .into_settings(project_root.as_std_path())
-    .expect("Failed to construct settings");
+    .context("Failed to construct configuration from options")?;
+    let run_both = configuration.preview.is_none() && configuration.lint.preview.is_none();
+    let preview = run_both.then(|| {
+        let mut preview = configuration.clone();
+        preview.lint.preview = Some(PreviewMode::Enabled);
+        preview
+    });
 
-    let mut all_diagnostics = vec![];
+    for configuration in std::iter::once(configuration).chain(preview) {
+        let settings = configuration
+            .into_settings_for_mdtest(project_root.as_std_path())
+            .context("Failed to construct settings")?;
+        let options = RunOptions {
+            qualifier: Some(match settings.linter.preview {
+                PreviewMode::Disabled => "stable",
+                PreviewMode::Enabled => "preview",
+            }),
+            qualifiers: run_both.then_some(&["stable", "preview"]),
+            ..RunOptions::default()
+        };
 
-    // Edits for updating changed inline snapshots.
-    let mut markdown_edits = vec![];
-
-    let mut panic_info = None;
-
-    let failures: Failures = test_files
-        .iter()
-        .filter_map(|test_file| {
+        let assertions = DiagnosticAssertions::new(db, "ruff", options);
+        let mut panic_info = None;
+        for test_file in &test_files {
             let mdtest_result = attempt_test(
                 |file| {
                     let source = source_text(db, file);
@@ -139,13 +163,13 @@ fn run_test(
 
             let mut diagnostics = match mdtest_result {
                 Ok(diagnostics) => diagnostics,
-                Err(failures) => {
+                Err(error) => {
                     if test.should_expect_panic().is_ok() {
-                        panic_info = Some(failures.info);
-                        return None;
+                        panic_info = Some(error.info);
+                    } else {
+                        error.report(db, cx, "run mdtest", None, options.qualifier);
                     }
-
-                    return Some(failures.into_file_failures(db, "run mdtest", None));
+                    continue;
                 }
             };
             normalize_diagnostics(test_file.file, &mut diagnostics);
@@ -160,52 +184,13 @@ fn run_test(
                 .resolve_target_version(path.as_std_path())
                 .parser_version();
 
-            let failure = match matcher::match_file(
-                db,
-                test_file.file,
-                python_version,
-                &diagnostics,
-                mdtest::RunOptions::default(),
-            )
-            .and_then(|inline_diagnostics| {
-                mdtest::validate_inline_snapshot(
-                    db,
-                    "ruff",
-                    test_file,
-                    &inline_diagnostics,
-                    &mut markdown_edits,
-                    str::to_owned,
-                )
-            }) {
-                Ok(()) => None,
-                Err(line_failures) => Some(FileFailures {
-                    backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                    by_line: line_failures,
-                }),
-            };
+            assertions.check_file(cx, test_file, python_version, &diagnostics);
+        }
 
-            all_diagnostics.extend(diagnostics);
-
-            failure
-        })
-        .collect();
-
-    mdtest::check_panic(test, panic_info);
-    mdtest::snapshot_diagnostics(
-        test,
-        db,
-        "ruff",
-        relative_fixture_path,
-        snapshot_path,
-        &all_diagnostics,
-        |_| true,
-    );
-
-    if failures.is_empty() {
-        Ok((TestOutcome::Success, markdown_edits))
-    } else {
-        Err(failures)
+        mdtest::check_panic(test, panic_info);
     }
+
+    Ok(())
 }
 
 /// Replace Ruff-style `SourceFile`s in `diagnostics` with Salsa-backed `File`s for use in `mdtest`.
