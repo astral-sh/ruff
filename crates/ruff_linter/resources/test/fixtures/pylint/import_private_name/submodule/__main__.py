@@ -6,6 +6,8 @@ from i import _j
 from k import _l as m
 import _aaa
 import bbb.ccc._ddd as eee  # Panicked in https://github.com/astral-sh/ruff/pull/5920
+import _pytest.outcomes
+import pytest._outcomes
 
 # Non-errors.
 import n
@@ -33,8 +35,10 @@ from _rr import ss
 from tt._uu import vv
 from _ww.xx import yy as zz
 import _ddd as ddd
+import _typing_sub.outcomes
 
 some_variable: _nn = None
+some_other_variable: _typing_sub.outcomes.Skipped = None
 
 def func(arg: qq) -> ss:
     pass
@@ -57,3 +61,4 @@ from os import _exit as process_exit
 from another_module import _exit as another_exit
 from os import _private_member
 from os import _exit as os_exit, _other_private_member
+import os._exit

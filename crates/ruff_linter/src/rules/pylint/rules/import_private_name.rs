@@ -1,10 +1,8 @@
-use std::borrow::Cow;
-
 use itertools::Itertools;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, helpers::is_dunder, name::QualifiedName};
-use ruff_python_semantic::{AnyImport, FromImport, Import, Imported, ResolvedReference, Scope};
+use ruff_python_ast::{self as ast, helpers::is_dunder};
+use ruff_python_semantic::{Imported, ResolvedReference, Scope};
 use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::Ranged;
 
@@ -80,26 +78,24 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
             continue;
         };
 
-        let import_info = match import {
-            AnyImport::Import(import) => ImportInfo::from(import),
-            AnyImport::FromImport(import) => ImportInfo::from(import),
-            AnyImport::SubmoduleImport(_) => continue,
-        };
+        let module_name = import.module_name();
+        let member_name = import.member_name();
+        let qualified_name = import.qualified_name();
 
-        let Some(root_module) = import_info.module_name.first() else {
+        let Some(root_module) = module_name.first() else {
             continue;
         };
 
         // Relative imports are not a public API.
         // Ex) `from . import foo`
-        if import_info.module_name.starts_with(&["."]) {
+        if module_name.starts_with(&["."]) {
             continue;
         }
 
         // We can also ignore dunder names.
         // Ex) `from __future__ import annotations`
         // Ex) `from foo import __version__`
-        if is_dunder(root_module) || is_dunder(&import_info.member_name) {
+        if is_dunder(root_module) || is_dunder(&member_name) {
             continue;
         }
 
@@ -115,8 +111,7 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
 
         // Ignore public imports; require at least one private name.
         // Ex) `from foo import bar`
-        let Some((index, private_name)) = import_info
-            .qualified_name
+        let Some((index, private_name)) = qualified_name
             .segments()
             .iter()
             .find_position(|name| name.starts_with('_') && !is_dunder(name))
@@ -124,7 +119,7 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
             continue;
         };
 
-        if is_underscore_prefixed_public_member(import_info.qualified_name) {
+        if is_underscore_prefixed_public_member(qualified_name) {
             continue;
         }
 
@@ -140,13 +135,13 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
 
         let name = (*private_name).to_string();
         let module = if index > 0 {
-            Some(import_info.qualified_name.segments()[..index].join("."))
+            Some(qualified_name.segments()[..index].join("."))
         } else {
             None
         };
         let range = match binding.source.map(|id| checker.semantic().statement(id)) {
             Some(ast::Stmt::ImportFrom(ast::StmtImportFrom { module, names, .. })) => {
-                if index < import_info.module_name.len() {
+                if index < module_name.len() {
                     module.as_ref().map_or(binding.range(), |module| {
                         SimpleTokenizer::starts_at(module.start(), checker.locator().contents())
                             .skip_trivia()
@@ -159,7 +154,7 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
                 } else {
                     names
                         .iter()
-                        .find(|alias| alias.name.as_str() == import_info.member_name)
+                        .find(|alias| alias.name.as_str() == member_name)
                         .map_or(binding.range(), |alias| alias.name.range())
                 }
             }
@@ -173,37 +168,4 @@ pub(crate) fn import_private_name(checker: &Checker, scope: &Scope) {
 /// Returns `true` if the [`ResolvedReference`] is in a typing context.
 fn is_typing(reference: &ResolvedReference) -> bool {
     reference.in_typing_context() || reference.in_runtime_evaluated_annotation()
-}
-
-#[expect(clippy::struct_field_names)]
-struct ImportInfo<'a> {
-    module_name: &'a [&'a str],
-    member_name: Cow<'a, str>,
-    qualified_name: &'a QualifiedName<'a>,
-}
-
-impl<'a> From<&'a FromImport<'_>> for ImportInfo<'a> {
-    fn from(import: &'a FromImport) -> Self {
-        let module_name = import.module_name();
-        let member_name = import.member_name();
-        let qualified_name = import.qualified_name();
-        Self {
-            module_name,
-            member_name,
-            qualified_name,
-        }
-    }
-}
-
-impl<'a> From<&'a Import<'_>> for ImportInfo<'a> {
-    fn from(import: &'a Import) -> Self {
-        let module_name = import.module_name();
-        let member_name = import.member_name();
-        let qualified_name = import.qualified_name();
-        Self {
-            module_name,
-            member_name,
-            qualified_name,
-        }
-    }
 }
