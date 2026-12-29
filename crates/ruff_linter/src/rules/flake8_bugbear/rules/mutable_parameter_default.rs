@@ -1,7 +1,7 @@
 use std::fmt::Write;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::helpers::is_docstring_stmt;
+use ruff_python_ast::helpers::{any_over_expr, is_docstring_stmt};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{self as ast, Expr, Parameter};
@@ -10,7 +10,7 @@ use ruff_python_semantic::analyze::function_type::is_stub;
 use ruff_python_semantic::analyze::typing::{is_immutable_annotation, is_mutable_expr};
 use ruff_python_trivia::{indentation_at_offset, textwrap};
 use ruff_source_file::LineRanges;
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
@@ -18,7 +18,7 @@ use crate::preview::{
     is_b006_check_guaranteed_mutable_expr_enabled,
     is_b006_unsafe_fix_preserve_assignment_expr_enabled,
 };
-use crate::{Edit, Fix, FixAvailability, Violation};
+use crate::{Edit, Fix, FixAvailability, Locator, Violation};
 
 /// ## What it does
 /// Checks for uses of mutable objects as function parameter defaults.
@@ -168,10 +168,8 @@ fn move_initialization(
         return None;
     }
 
-    let range = match parenthesized_range(default.into(), parameter.into(), checker.tokens()) {
-        Some(range) => range,
-        None => default.range(),
-    };
+    let parenthesized = parenthesized_range(default.into(), parameter.into(), checker.tokens());
+    let range = parenthesized.unwrap_or(default.range());
     // Set the default argument value to `None`.
     let default_edit = Edit::range_replacement("None".to_string(), range);
 
@@ -180,37 +178,53 @@ fn move_initialization(
         return Some(Fix::unsafe_edit(default_edit));
     }
 
+    // Determine the indentation depth of the function body.
+    let indentation = indentation_at_offset(statement.start(), locator.contents())?;
+    let line_ending = stylist.line_ending().as_str();
+
     // Add an `if`, to set the argument to its original value if still `None`.
     let mut content = String::new();
     let _ = write!(&mut content, "if {} is None:", parameter.name());
-    content.push_str(stylist.line_ending().as_str());
+    content.push_str(line_ending);
     content.push_str(stylist.indentation());
-    if is_b006_unsafe_fix_preserve_assignment_expr_enabled(checker.settings()) {
-        let _ = write!(
-            &mut content,
-            "{} = {}",
-            parameter.name(),
-            locator.slice(
-                parenthesized_range(default.into(), parameter.into(), checker.tokens())
-                    .unwrap_or(default.range())
-            )
-        );
+    let _ = write!(&mut content, "{} = ", parameter.name());
+
+    let mut content = if is_b006_unsafe_fix_preserve_assignment_expr_enabled(checker.settings()) {
+        let default_source = locator.slice(range);
+        let needs_parentheses = parenthesized.is_none()
+            && matches!(
+                default,
+                Expr::Call(call)
+                    if locator
+                        .contains_line_break(TextRange::new(call.start(), call.arguments.start()))
+            );
+        let preserve_multiline_string = contains_multiline_string(default, locator);
+
+        if preserve_multiline_string {
+            // Preserve the indentation within multiline string literals to avoid changing their
+            // values.
+            content = textwrap::indent(&content, indentation).into_owned();
+        }
+
+        if needs_parentheses {
+            content.push('(');
+            content.push_str(default_source);
+            content.push(')');
+        } else {
+            content.push_str(default_source);
+        }
+        content.push_str(line_ending);
+
+        if preserve_multiline_string {
+            content
+        } else {
+            textwrap::indent(&content, indentation).into_owned()
+        }
     } else {
-        let _ = write!(
-            &mut content,
-            "{} = {}",
-            parameter.name(),
-            checker.generator().expr(default)
-        );
-    }
-
-    content.push_str(stylist.line_ending().as_str());
-
-    // Determine the indentation depth of the function body.
-    let indentation = indentation_at_offset(statement.start(), locator.contents())?;
-
-    // Indent the edit to match the body indentation.
-    let mut content = textwrap::indent(&content, indentation).to_string();
+        content.push_str(&checker.generator().expr(default));
+        content.push_str(line_ending);
+        textwrap::indent(&content, indentation).into_owned()
+    };
 
     // Find the position to insert the initialization after docstring and imports
     let mut pos = locator.line_start(statement.start());
@@ -230,7 +244,7 @@ fn move_initialization(
             } else if locator.full_line_end(statement.end()) == locator.text_len() {
                 // If the statement is at the end of the file, without a trailing newline, insert
                 // _after_ it with an extra newline.
-                content = format!("{}{}", stylist.line_ending().as_str(), content);
+                content = format!("{line_ending}{content}");
                 pos = locator.full_line_end(statement.end());
                 break;
             } else {
@@ -245,4 +259,15 @@ fn move_initialization(
 
     let initialization_edit = Edit::insertion(content, pos);
     Some(Fix::unsafe_edits(default_edit, [initialization_edit]))
+}
+
+/// Returns `true` if any string literal part in the expression spans multiple lines.
+fn contains_multiline_string(expr: &Expr, locator: &Locator) -> bool {
+    any_over_expr(expr, |expr| {
+        ast::StringLike::try_from(expr).is_ok_and(|string_like| {
+            string_like
+                .parts()
+                .any(|part| locator.contains_line_break(part.range()))
+        })
+    })
 }
