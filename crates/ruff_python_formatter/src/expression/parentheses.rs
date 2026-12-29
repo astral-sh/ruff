@@ -1,7 +1,8 @@
 use ruff_formatter::prelude::tag::Condition;
 use ruff_formatter::{Argument, Arguments, format_args, write};
 use ruff_python_ast::AnyNodeRef;
-use ruff_text_size::{Ranged, TextRange};
+use ruff_python_trivia::{SimpleTokenKind, first_non_trivia_token};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::comments::{
     SourceComment, dangling_comments, dangling_open_parenthesis_comments, trailing_comments,
@@ -101,6 +102,24 @@ pub enum Parentheses {
 
     /// Never add parentheses
     Never,
+}
+
+impl Parentheses {
+    /// Returns `Always` for `Point((x))` and `Never` for `Point(x)` in calls and class patterns.
+    pub(crate) fn for_single_argument(
+        argument: impl Ranged,
+        arguments_end: TextSize,
+        source: &str,
+    ) -> Self {
+        // The final closing parenthesis belongs to the argument list.
+        if first_non_trivia_token(argument.end(), source).is_some_and(|token| {
+            token.kind() == SimpleTokenKind::RParen && token.end() < arguments_end
+        }) {
+            Self::Always
+        } else {
+            Self::Never
+        }
+    }
 }
 
 /// Formats `content` enclosed by the `left` and `right` parentheses. The implementation also ensures

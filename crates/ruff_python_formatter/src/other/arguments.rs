@@ -1,6 +1,6 @@
 use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, StringFlags, StringLike};
-use ruff_python_trivia::{PythonWhitespace, SimpleTokenKind, SimpleTokenizer};
-use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
+use ruff_python_trivia::PythonWhitespace;
+use ruff_text_size::{Ranged, TextLen, TextRange};
 
 use crate::builders::grouped_comma_separated;
 use crate::expression::expr_generator::GeneratorExpParentheses;
@@ -61,13 +61,7 @@ impl FormatNodeRule<Arguments> for FormatArguments {
                     );
                 }
                 ([arg], []) => {
-                    let parentheses = if is_single_argument_parenthesized(arg, range.end(), source)
-                    {
-                        Parentheses::Always
-                    } else {
-                        // A comment on the opening parenthesis implies a parenthesized argument.
-                        Parentheses::Never
-                    };
+                    let parentheses = Parentheses::for_single_argument(arg, range.end(), source);
                     joiner.entry(arg, &arg.format().with_options(parentheses));
                 }
                 _ => {
@@ -105,31 +99,6 @@ impl FormatNodeRule<Arguments> for FormatArguments {
             .with_dangling_comments(dangling_comments)
             .fmt(f)
     }
-}
-
-fn is_single_argument_parenthesized(argument: &Expr, call_end: TextSize, source: &str) -> bool {
-    let mut has_seen_r_paren = false;
-
-    for token in
-        SimpleTokenizer::new(source, TextRange::new(argument.end(), call_end)).skip_trivia()
-    {
-        match token.kind() {
-            SimpleTokenKind::RParen => {
-                if has_seen_r_paren {
-                    return true;
-                }
-                has_seen_r_paren = true;
-            }
-            // Skip over any trailing comma
-            SimpleTokenKind::Comma => continue,
-            _ => {
-                // Passed the arguments
-                break;
-            }
-        }
-    }
-
-    false
 }
 
 /// Returns `true` if the arguments can hug directly to the enclosing parentheses in the call, as
