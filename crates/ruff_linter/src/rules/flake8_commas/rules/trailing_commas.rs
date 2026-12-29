@@ -60,14 +60,7 @@ impl From<(TokenKind, TextRange)> for SimpleToken {
     fn from((tok, range): (TokenKind, TextRange)) -> Self {
         let ty = match tok {
             TokenKind::Identifier => TokenType::Named,
-            TokenKind::Int
-            | TokenKind::Float
-            | TokenKind::Complex
-            | TokenKind::String
-            | TokenKind::Ellipsis
-            | TokenKind::True
-            | TokenKind::False
-            | TokenKind::None => TokenType::Literal,
+            kind if kind.is_literal() => TokenType::Literal,
             TokenKind::Newline => TokenType::Newline,
             TokenKind::NonLogicalNewline => TokenType::NonLogicalNewline,
             TokenKind::Lpar => TokenType::OpeningBracket,

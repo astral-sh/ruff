@@ -325,6 +325,17 @@ pub enum TokenKind {
 }
 
 impl TokenKind {
+    pub const LITERALS: [Self; 8] = [
+        Self::Int,
+        Self::Float,
+        Self::Complex,
+        Self::String,
+        Self::Ellipsis,
+        Self::True,
+        Self::False,
+        Self::None,
+    ];
+
     /// Returns `true` if this is an end of file token.
     #[inline]
     pub const fn is_eof(self) -> bool {
@@ -439,6 +450,12 @@ impl TokenKind {
                 | TokenKind::In
                 | TokenKind::Is
         )
+    }
+
+    /// Returns `true` for single-token literals, excluding f-strings and t-strings.
+    #[inline]
+    pub fn is_literal(self) -> bool {
+        Self::LITERALS.contains(&self)
     }
 
     /// Returns `true` if this is a singleton token i.e., `True`, `False`, or `None`.
