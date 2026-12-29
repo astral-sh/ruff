@@ -141,7 +141,7 @@ impl Session {
     }
 
     /// Updates a notebook document at the associated `key` with potentially new
-    /// cell, metadata, and version values.
+    /// cell, metadata, and version values. Returns the URIs of closed cells.
     ///
     /// The document key must point to a notebook document or cell, or this will
     /// throw an error.
@@ -151,7 +151,7 @@ impl Session {
         cells: Option<NotebookDocumentCellChanges>,
         metadata: Option<serde_json::Map<String, serde_json::Value>>,
         version: DocumentVersion,
-    ) -> crate::Result<()> {
+    ) -> crate::Result<Vec<Uri>> {
         let encoding = self.encoding();
         self.index
             .update_notebook_document(key, cells, metadata, version, encoding)

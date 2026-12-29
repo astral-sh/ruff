@@ -145,26 +145,27 @@ impl Index {
     pub(super) fn update_notebook_document(
         &mut self,
         key: &DocumentKey,
-        cells: Option<lsp_types::NotebookDocumentCellChanges>,
+        mut cells: Option<lsp_types::NotebookDocumentCellChanges>,
         metadata: Option<serde_json::Map<String, serde_json::Value>>,
         new_version: DocumentVersion,
         encoding: PositionEncoding,
-    ) -> crate::Result<()> {
-        // update notebook cell index
-        if let Some(lsp_types::NotebookDocumentCellChangeStructure {
-            did_open: Some(did_open),
-            ..
-        }) = cells.as_ref().and_then(|cells| cells.structure.as_ref())
-        {
+    ) -> crate::Result<Vec<Uri>> {
+        let mut closed = Vec::new();
+        if let Some(structure) = cells.as_mut().and_then(|cells| cells.structure.as_mut()) {
             let Some(path) = self.uri_for_key(key).cloned() else {
                 anyhow::bail!("Tried to open unavailable document `{key}`");
             };
 
-            for opened_cell in did_open {
+            // VS Code can close a cell on a language change without a textDocument/didClose.
+            for cell in structure.did_close.take().into_iter().flatten() {
+                if self.notebook_cells.get(&cell.uri) == Some(&path) {
+                    closed.push(cell.uri);
+                }
+            }
+            for opened_cell in structure.did_open.iter().flatten() {
                 self.notebook_cells
                     .insert(opened_cell.uri.clone(), path.clone());
             }
-            // deleted notebook cells are closed via textDocument/didClose - we don't close them here.
         }
 
         let controller = self.document_controller_for_key(key)?;
@@ -173,7 +174,11 @@ impl Index {
         };
 
         notebook.update(cells, metadata, new_version, encoding)?;
-        Ok(())
+        closed.retain(|uri| notebook.cell_document_by_uri(uri).is_none());
+        for uri in &closed {
+            self.notebook_cells.remove(uri);
+        }
+        Ok(closed)
     }
 
     pub(super) fn open_workspace_folder(
@@ -316,11 +321,6 @@ impl Index {
     }
 
     pub(super) fn close_document(&mut self, key: &DocumentKey) -> crate::Result<()> {
-        // Notebook cells URIs are removed from the index here, instead of during
-        // `update_notebook_document`. This is because a notebook cell, as a text document,
-        // is requested to be `closed` by VS Code after the notebook gets updated.
-        // This is not documented in the LSP specification explicitly, and this assumption
-        // may need revisiting in the future as we support more editors with notebook support.
         if let DocumentKey::NotebookCell(uri) = key {
             if self.notebook_cells.remove(uri).is_none() {
                 tracing::warn!("Tried to remove a notebook cell that does not exist: {uri}",);

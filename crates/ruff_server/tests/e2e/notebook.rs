@@ -24,8 +24,7 @@ struct NotebookChange {
     updated_cells: NotebookDocumentCellChanges,
 }
 
-#[test]
-fn pull_diagnostics_for_notebook_cells() -> Result<()> {
+fn open_notebook_with_diagnostics() -> Result<(crate::TestServer, [lsp_types::Uri; 3])> {
     let mut server = TestServerBuilder::new()?
         .with_workspace(".")?
         .with_file(
@@ -72,6 +71,54 @@ fn pull_diagnostics_for_notebook_cells() -> Result<()> {
         },
     );
 
+    Ok((server, cell_uris))
+}
+
+#[test]
+fn clear_diagnostics_when_cell_language_changes() -> Result<()> {
+    let (mut server, cell_uris) = open_notebook_with_diagnostics()?;
+    let before = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert_eq!(before[&cell_uris[0]].len(), 1);
+    assert_eq!(before[&cell_uris[1]].len(), 1);
+
+    // VS Code sends only a notebook change when a cell switches away from Python.
+    server.send_notification::<DidChangeNotebookDocumentNotification>(
+        DidChangeNotebookDocumentParams {
+            notebook_document: VersionedNotebookDocumentIdentifier {
+                uri: server.file_uri("test.ipynb"),
+                version: 1,
+            },
+            change: NotebookDocumentChangeEvent {
+                metadata: None,
+                cells: Some(NotebookDocumentCellChanges {
+                    structure: Some(lsp_types::NotebookDocumentCellChangeStructure {
+                        array: lsp_types::NotebookCellArrayChange {
+                            start: 0,
+                            delete_count: 1,
+                            cells: None,
+                        },
+                        did_open: None,
+                        did_close: Some(vec![TextDocumentIdentifier {
+                            uri: cell_uris[0].clone(),
+                        }]),
+                    }),
+                    data: None,
+                    text_content: None,
+                }),
+            },
+        },
+    );
+
+    let after = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert!(after[&cell_uris[0]].is_empty());
+    assert_eq!(after[&cell_uris[1]].len(), 1);
+    assert!(after[&cell_uris[2]].is_empty());
+    Ok(())
+}
+
+#[test]
+fn pull_diagnostics_for_notebook_cells() -> Result<()> {
+    let (mut server, cell_uris) = open_notebook_with_diagnostics()?;
     let expected_diagnostics = server.collect_publish_diagnostic_notifications(cell_uris.len());
     assert_eq!(expected_diagnostics[&cell_uris[0]].len(), 1);
     assert_eq!(expected_diagnostics[&cell_uris[1]].len(), 1);

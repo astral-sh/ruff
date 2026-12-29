@@ -1,6 +1,8 @@
 use crate::server::Result;
 use crate::server::api::LSPResult;
-use crate::server::api::diagnostics::publish_diagnostics_for_document;
+use crate::server::api::diagnostics::{
+    clear_diagnostics_for_document, publish_diagnostics_for_document,
+};
 use crate::session::{Client, Session};
 use lsp_server::ErrorCode;
 use lsp_types::{self as types, DidChangeNotebookDocumentNotification};
@@ -21,9 +23,13 @@ impl super::SyncNotificationHandler for DidChangeNotebook {
         }: types::DidChangeNotebookDocumentParams,
     ) -> Result<()> {
         let key = session.key_from_uri(uri);
-        session
+        let closed_cells = session
             .update_notebook_document(&key, cells, metadata, version)
             .with_failure_code(ErrorCode::InternalError)?;
+
+        for uri in closed_cells {
+            clear_diagnostics_for_document(uri, version, client)?;
+        }
 
         // publish new diagnostics
         let snapshot = session

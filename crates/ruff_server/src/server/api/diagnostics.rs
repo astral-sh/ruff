@@ -1,6 +1,6 @@
 use crate::{
     lint::DiagnosticsMap,
-    session::{Client, DocumentQuery, DocumentSnapshot},
+    session::{Client, DocumentSnapshot},
 };
 
 use super::LSPResult;
@@ -45,15 +45,16 @@ pub(super) fn publish_diagnostics_for_document(
 }
 
 pub(super) fn clear_diagnostics_for_document(
-    query: &DocumentQuery,
+    uri: lsp_types::Uri,
+    version: crate::edit::DocumentVersion,
     client: &Client,
 ) -> crate::server::Result<()> {
     client
         .send_notification::<lsp_types::PublishDiagnosticsNotification>(
             lsp_types::PublishDiagnosticsParams {
-                uri: query.make_key().into_uri(),
+                uri,
                 diagnostics: vec![],
-                version: Some(query.version()),
+                version: Some(version),
             },
         )
         .with_failure_code(lsp_server::ErrorCode::InternalError)?;
