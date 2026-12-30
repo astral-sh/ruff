@@ -352,6 +352,47 @@ label_thresholds[label_id] = label_quantiles[label_id][
 ]
 ```
 
+When a single or augmented assignment target accesses an attribute on a subscript, call, or
+parenthesized expression, we parenthesize the right-hand side instead of splitting inside the
+target
+([#13761](https://github.com/astral-sh/ruff/issues/13761)).
+
+```py
+my_object.elemnt[
+    0
+].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+my_object.elemnt[
+    0
+].subelement += SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+my_object.elemnt(
+    0
+).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+(
+    my_object.elemnt[0]
+).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+```
+
+```py {data-mdtest="snapshot"}
+my_object.elemnt[0].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.elemnt[0].subelement += (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.elemnt(0).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+(my_object.elemnt[0]).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+```
+
 ## End-of-line comments
 
 When we add parentheses around the value, we still need to print the comment exactly once.

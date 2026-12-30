@@ -69,8 +69,9 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
             .fmt(f)?;
         }
         // Avoid parenthesizing the value for single-target assignments where the
-        // target has its own parentheses (list, dict, tuple, ...) and the target expands.
-        else if has_target_own_parentheses(first, f.context())
+        // target can split on its own (list, dict, tuple, subscript, attribute on
+        // a parenthesized value, ...) and the target expands.
+        else if !should_parenthesize_target(first, f.context())
             && !f.context().is_expression_parenthesized(first.into())
         {
             FormatStatementsLastExpression::RightToLeft {
@@ -512,27 +513,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .with_mode(BestFittingMode::AllLines)
                         .fmt(f)?;
                     } else {
-                        best_fit_parenthesize(&format_once(|f| {
-                            inline_comments.mark_formatted();
-
-                            value.format().with_options(Parentheses::Never).fmt(f)?;
-
-                            if !inline_comments.is_empty() {
-                                // If the expressions exceeds the line width, format the comments in the parentheses
-                                if_group_breaks(&inline_comments).fmt(f)?;
-                            }
-
-                            Ok(())
-                        }))
-                        .with_group_id(Some(group_id))
-                        .fmt(f)?;
-
-                        if !inline_comments.is_empty() {
-                            // If the line fits into the line width, format the comments after the parenthesized expression
-                            if_group_fits_on_line(&inline_comments)
-                                .with_group_id(Some(group_id))
-                                .fmt(f)?;
-                        }
+                        format_best_fit_parenthesize_with_comments(value, &inline_comments, f)?;
                     }
 
                     Ok(())
@@ -616,25 +597,19 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 let last_target = before_operator.memoized();
                 let last_target_breaks = last_target.inspect(f)?.will_break();
 
-                // Don't parenthesize the `value` if it is known that the target will break.
-                // This is mainly a performance optimisation that avoids unnecessary memoization
-                // and using the costly `BestFitting` layout if it is already known that only the last variant
-                // can ever fit because the left breaks.
+                // When the target already breaks, keep it split and let the value parenthesize
+                // if its last line plus the value overflows (e.g., `a[\n b\n].long_attr = (...)`).
                 if format_implicit_flat.is_none()
                     && format_interpolated_string.is_none()
                     && last_target_breaks
                 {
-                    return write!(
-                        f,
-                        [
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
-                            value.format().with_options(Parentheses::Never),
-                            inline_comments
-                        ]
-                    );
+                    write!(f, [last_target, space(), operator, space()])?;
+
+                    return if should_inline_comments {
+                        format_best_fit_parenthesize_with_comments(value, &inline_comments, f)
+                    } else {
+                        maybe_parenthesize_value(value, *statement).fmt(f)
+                    };
                 }
 
                 let format_value = format_with(|f| {
@@ -1030,10 +1005,23 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .fmt(f)
                     }
                 } else {
+                    let split_target_best_fit_value = format_with(|f| {
+                        write!(
+                            f,
+                            [
+                                group(&last_target).should_expand(true),
+                                space(),
+                                operator,
+                                space(),
+                            ]
+                        )?;
+                        format_best_fit_parenthesize_with_comments(value, &inline_comments, f)
+                    });
+
                     best_fitting![
                         single_line,
                         flat_target_parenthesize_value,
-                        split_target_flat_value
+                        split_target_best_fit_value
                     ]
                     .fmt(f)
                 }
@@ -1328,11 +1316,11 @@ fn should_non_inlineable_use_best_fit(
 
 /// Returns `true` for targets that have their own set of parentheses when they split,
 /// in which case we want to avoid parenthesizing the assigned value.
-pub(super) fn has_target_own_parentheses(target: &Expr, context: &PyFormatContext) -> bool {
+fn has_target_own_parentheses(target: &Expr, context: &PyFormatContext) -> bool {
     matches!(target, Expr::Tuple(_)) || has_own_parentheses(target, context).is_some()
 }
 
-fn should_parenthesize_target(target: &Expr, context: &PyFormatContext) -> bool {
+pub(super) fn should_parenthesize_target(target: &Expr, context: &PyFormatContext) -> bool {
     !(has_target_own_parentheses(target, context)
         || is_attribute_with_parenthesized_value(target, context))
 }
@@ -1347,6 +1335,40 @@ fn is_attribute_with_parenthesized_value(target: &Expr, context: &PyFormatContex
         Expr::Call(ExprCall { arguments, .. }) => !arguments.is_empty(),
         _ => false,
     }
+}
+
+/// Formats `value` with `best_fit_parenthesize`, placing `inline_comments` inside
+/// the parentheses if it expands or after the value if it stays flat.
+fn format_best_fit_parenthesize_with_comments(
+    value: &Expr,
+    inline_comments: &OptionalParenthesesInlinedComments<'_>,
+    f: &mut PyFormatter,
+) -> FormatResult<()> {
+    let group_id = f.group_id("optional_parentheses");
+
+    best_fit_parenthesize(&format_once(|f| {
+        inline_comments.mark_formatted();
+
+        value.format().with_options(Parentheses::Never).fmt(f)?;
+
+        if !inline_comments.is_empty() {
+            // If the expressions exceeds the line width, format the comments in the parentheses
+            if_group_breaks(inline_comments).fmt(f)?;
+        }
+
+        Ok(())
+    }))
+    .with_group_id(Some(group_id))
+    .fmt(f)?;
+
+    if !inline_comments.is_empty() {
+        // If the line fits into the line width, format the comments after the parenthesized expression
+        if_group_fits_on_line(inline_comments)
+            .with_group_id(Some(group_id))
+            .fmt(f)?;
+    }
+
+    Ok(())
 }
 
 /// Like [`maybe_parenthesize_expression`] but with special handling for lambdas.
