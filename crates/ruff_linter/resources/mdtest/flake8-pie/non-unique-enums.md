@@ -194,3 +194,52 @@ class FakeEnum2(enum.Enum):
     C = cast(SomeType, ...)
 
 ```
+
+## Distinct objects
+
+Each call to the built-in `object()` creates a distinct value, including when
+the object is part of a tuple.
+
+```py
+from enum import Enum
+
+class Sentinel(Enum):
+    A = object()
+    B = object()
+    C = (object(), 1)
+    D = (object(), 1)
+```
+
+## Qualified calls
+
+```py
+import builtins
+from enum import Enum
+
+class Qualified(Enum):
+    A = builtins.object()
+    B = builtins.object()
+    C = object()
+    D = object()
+```
+
+## Repeated references and shadowing
+
+A shared object and repeated calls to a shadowed `object` can still be duplicates.
+
+```py
+from enum import Enum
+
+shared = object()
+
+class Shared(Enum):
+    A = shared
+    B = shared  # error: [non-unique-enums]
+
+def object():
+    return shared
+
+class Shadowed(Enum):
+    A = object()
+    B = object()  # error: [non-unique-enums]
+```
