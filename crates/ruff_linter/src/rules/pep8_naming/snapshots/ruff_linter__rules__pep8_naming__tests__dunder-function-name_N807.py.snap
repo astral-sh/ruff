@@ -1,0 +1,31 @@
+---
+source: crates/ruff_linter/src/rules/pep8_naming/mod.rs
+---
+N807 Function name should not start and end with `__`
+  --> N807.py:15:5
+   |
+14 | # N807: undocumented module-level dunder.
+15 | def __my_function__():
+   |     ^^^^^^^^^^^^^^^
+16 |     pass
+   |
+
+N807 Function name should not start and end with `__`
+  --> N807.py:21:9
+   |
+19 | def outer():
+20 |     # N807: the module-level exceptions do not apply to nested functions.
+21 |     def __getattr__(name):
+   |         ^^^^^^^^^^^
+22 |         raise AttributeError(name)
+   |
+
+N807 Function name should not start and end with `__`
+  --> N807.py:24:9
+   |
+22 |         raise AttributeError(name)
+23 |
+24 |     def __reduce_ex__(protocol):
+   |         ^^^^^^^^^^^^^
+25 |         return (lambda: None, ())
+   |

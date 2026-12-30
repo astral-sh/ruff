@@ -63,8 +63,13 @@ pub(crate) fn dunder_function_name(
     if !visibility::is_magic(name) {
         return;
     }
-    // Allowed under PEP 562 (https://peps.python.org/pep-0562/).
-    if matches!(scope.kind, ScopeKind::Module) && (name == "__getattr__" || name == "__dir__") {
+    // Allowed under PEP 562 (https://peps.python.org/pep-0562/), plus
+    // `__reduce_ex__`, which `pickle` looks up on the module when pickling it
+    // (https://docs.python.org/3/library/pickle.html#object.__reduce_ex__;
+    // see also https://github.com/python/cpython/issues/87259).
+    if matches!(scope.kind, ScopeKind::Module)
+        && (name == "__getattr__" || name == "__dir__" || name == "__reduce_ex__")
+    {
         return;
     }
     // Ignore any explicitly-allowed names.
