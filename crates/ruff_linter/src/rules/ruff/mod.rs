@@ -467,6 +467,21 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn ruf100_noqa_in_leading_comment() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("ruff/RUF100_8.py"),
+            &settings::LinterSettings::for_rules(vec![
+                Rule::UnusedSuppressionComment,
+                Rule::CatchExceptionOrBaseException,
+                Rule::LineTooLong,
+                Rule::UnusedImport,
+            ]),
+        )?;
+        assert_diagnostics!(diagnostics);
+        Ok(())
+    }
+
     #[test_case(Path::new("ruff/RUF102.py"))]
     #[test_case(Path::new("ruff/RUF102_1.py"))]
     fn unknown_rule_in_suppression_comment_external_rules(path: &Path) -> Result<()> {

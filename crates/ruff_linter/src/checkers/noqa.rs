@@ -6,6 +6,7 @@ use itertools::Itertools;
 use rustc_hash::FxHashSet;
 
 use ruff_python_trivia::CommentRanges;
+use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::fix::edits::delete_comment;
@@ -126,6 +127,21 @@ pub(crate) fn check_noqa(
                     .map(|line| (&line.parsed_file_exemption, &line.matches, true)),
             );
         for (directive, matches, is_file_level) in directives {
+            // A `# noqa` embedded in a *leading* comment (e.g. commented-out
+            // code: `# except Exception:  # noqa: BLE001`) is not a real
+            // trailing directive — it only takes effect once the line is
+            // uncommented. For such directives, AST-based codes are treated
+            // as used (the commented code will need them again), while
+            // codes that apply to the physical line / comment itself are
+            // still checked.
+            let in_leading_comment = !is_file_level && {
+                let prefix_start = directive.range().start();
+                let line_text = locator.slice(TextRange::new(
+                    locator.line_range(prefix_start).start(),
+                    prefix_start,
+                ));
+                line_text.trim_start().starts_with('#')
+            };
             match directive {
                 Directive::All(all) => {
                     if check_unused_noqa && matches.is_empty() {
@@ -198,7 +214,11 @@ pub(crate) fn check_noqa(
                                 .iter()
                                 .any(|external| code.starts_with(external));
 
-                            if is_code_used {
+                            if is_code_used
+                                || (in_leading_comment
+                                    && Rule::from_code(code)
+                                        .is_ok_and(|r| r.lint_source().is_ast()))
+                            {
                                 valid_codes.push(original_code);
                             } else if let Ok(rule) = Rule::from_code(code) {
                                 if context.is_rule_enabled(rule) {
