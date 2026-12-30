@@ -647,6 +647,26 @@ only at the first attribute that precedes
 a call or subscript. The preview formatting breaks _before_ this attribute,
 while the stable formatting breaks _after_ the call or subscript.
 
+### Assignments to attributes of a subscript or call
+
+When an assignment exceeds the `line-length` and its target is an attribute of an expression with
+brackets, such as a subscript or a call with arguments, the stable style breaks inside the target:
+
+```python
+my_object.items[
+    0
+].status = SomeEnumName.A_VERY_LONG_ENUM_MEMBER_NAME_THAT_DOES_NOT_FIT_ON_THE_SAME_LINE
+```
+
+The preview style keeps the target on one line if it fits and parenthesizes the value instead,
+like the stable style does for targets such as `my_object.items[0]`:
+
+```python
+my_object.items[0].status = (
+    SomeEnumName.A_VERY_LONG_ENUM_MEMBER_NAME_THAT_DOES_NOT_FIT_ON_THE_SAME_LINE
+)
+```
+
 ## Sorting imports
 
 Currently, the Ruff formatter does not sort imports. To sort imports and format,

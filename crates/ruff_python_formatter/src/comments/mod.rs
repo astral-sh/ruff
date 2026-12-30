@@ -474,6 +474,45 @@ impl<'a> Comments<'a> {
 
         visitor.has_comment
     }
+
+    /// Marks the comments of `node` and of all its descendants as unformatted.
+    ///
+    /// Formatting a node marks its comments as formatted, and formatting skips comments
+    /// that are already marked. Call this method before formatting a node a second time,
+    /// for example in another variant of a `best_fitting!` layout, to keep its comments.
+    pub(crate) fn mark_unformatted(&self, node: AnyNodeRef) {
+        use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
+
+        struct Visitor<'a> {
+            comments: &'a Comments<'a>,
+        }
+
+        impl Visitor<'_> {
+            fn mark_unformatted(&self, node: AnyNodeRef) {
+                let comments = self.comments.leading_dangling_trailing(node);
+
+                for comment in comments
+                    .leading
+                    .iter()
+                    .chain(comments.dangling)
+                    .chain(comments.trailing)
+                {
+                    comment.mark_unformatted();
+                }
+            }
+        }
+
+        impl<'a> SourceOrderVisitor<'a> for Visitor<'a> {
+            fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
+                self.mark_unformatted(node);
+                TraversalSignal::Traverse
+            }
+        }
+
+        let mut visitor = Visitor { comments: self };
+        visitor.mark_unformatted(node);
+        node.visit_source_order(&mut visitor);
+    }
 }
 
 pub(crate) type LeadingDanglingTrailingComments<'a> = LeadingDanglingTrailing<'a, SourceComment>;

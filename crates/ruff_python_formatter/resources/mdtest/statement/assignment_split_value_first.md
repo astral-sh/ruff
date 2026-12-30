@@ -352,6 +352,503 @@ label_thresholds[label_id] = label_quantiles[label_id][
 ]
 ```
 
+## Attribute targets that can break before the attribute
+
+A target such as `my_object.element[0].subelement` can only break inside its subscript. If the
+target fits on one line, we keep it there and parenthesize the value, like we do for a target that
+is a subscript itself.
+
+```py
+my_object.element[0].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddd
+
+my_object.element[0].subelement.another = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbd
+
+my_object.method(argument).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddd
+
+my_object.element[0].subelement = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.element[
+    0
+].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddd
+
+my_object.element[
+    0
+].subelement.another = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbd
+
+my_object.method(
+    argument
+).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddd
+
+my_object.element[
+    0
+].subelement = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+# --- preview
+my_object.element[0].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddd
+)
+
+my_object.element[0].subelement.another = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbd
+)
+
+my_object.method(argument).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddd
+)
+
+my_object.element[0].subelement = (
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+)
+```
+
+A call or a list in the value position breaks inside its own parentheses, which keeps the target
+flat without any extra parentheses.
+
+```py
+my_object.element[0].subelement = some_function_name(first_argument, second_argument, third_arg)
+
+my_object.element[0].subelement = [first_element, second_element, third_element, fourth_element]
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[0].subelement = some_function_name(
+    first_argument, second_argument, third_arg
+)
+
+my_object.element[0].subelement = [
+    first_element,
+    second_element,
+    third_element,
+    fourth_element,
+]
+```
+
+An end-of-line comment stays after the closing parenthesis if the value is an attribute chain.
+It moves inside the parentheses together with a name.
+
+```py
+my_object.element[0].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeee  # comment
+
+my_object.element[0].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # comment
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.element[
+    0
+].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeee  # comment
+
+my_object.element[
+    0
+].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # comment
+
+# --- preview
+my_object.element[0].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeee
+)  # comment
+
+my_object.element[0].subelement = (
+    a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # comment
+)
+```
+
+A target with more than one subscript stays on one line as well, like the target
+`hass.data[DOMAIN][entry_id]` does in stable. Black breaks inside the last subscript instead.
+
+```py
+hass.data[DOMAIN][config_entry.entry_id].hass_async_add_entities_aaaaaaaaaaa = async_add_entities
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+hass.data[DOMAIN][
+    config_entry.entry_id
+].hass_async_add_entities_aaaaaaaaaaa = async_add_entities
+
+# --- preview
+hass.data[DOMAIN][config_entry.entry_id].hass_async_add_entities_aaaaaaaaaaa = (
+    async_add_entities
+)
+```
+
+The first target is too long to fit on one line, so we break inside its subscript and leave the
+value beside the equals sign. The second target fits, and we parenthesize the value even though
+the value is still too long on a line of its own.
+
+```py
+my_object.element[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb].subelement = SomeEnumName.VALUE
+
+my_object.element[0].subelement = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.element[
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+].subelement = SomeEnumName.VALUE
+
+my_object.element[
+    0
+].subelement = aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+# --- preview
+my_object.element[
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+].subelement = SomeEnumName.VALUE
+
+my_object.element[0].subelement = (
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+)
+```
+
+A trailing comma or a comment forces the subscript to expand. The attribute after the closing
+bracket leaves less room for the value than an indented line of its own, so we still
+parenthesize a name or a string if that makes it fit.
+
+```py
+my_object.element[0, 1,].subelement = a_long_variable_name_that_only_fits_on_a_line_of_its_own_aaaaaaaaaaaaaaaaa
+
+my_object.element[  # comment
+    0
+].subelement = "a long string that only fits on a line of its own aaaaaaaaaaaaaaaaaaaaaaaa"  # c
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[
+    0,
+    1,
+].subelement = (
+    a_long_variable_name_that_only_fits_on_a_line_of_its_own_aaaaaaaaaaaaaaaaa
+)
+
+my_object.element[  # comment
+    0
+].subelement = (
+    "a long string that only fits on a line of its own aaaaaaaaaaaaaaaaaaaaaaaa"  # c
+)
+```
+
+An attribute chain, call or subscript after a target that has to break is formatted like in the
+stable style: we parenthesize it if it doesn't fit after the attribute. That's the case for a
+target with a trailing comma, and for a target that is too long to fit on one line.
+
+```py
+my_object.element[0, 1,].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+my_object.element[0, 1,].subelement = some_function_name(first_argument, second_argument, third_arg)
+
+my_object.element[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[
+    0,
+    1,
+].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.element[
+    0,
+    1,
+].subelement = some_function_name(first_argument, second_argument, third_arg)
+
+my_object.element[
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+```
+
+We keep the parentheses around an attribute chain that has an end-of-line comment. Removing them
+would move the comment in front of the pragma comment, which would stop the pragma from working.
+
+```py
+my_object.element[0].subelement = (SomeEnumName.VALUE  # comment
+)  # type: ignore[assignment]
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[0].subelement = (
+    SomeEnumName.VALUE  # comment
+)  # type: ignore[assignment]
+```
+
+An assignment with a type comment keeps the stable layout. Parenthesizing the value would move
+the type comment inside the parentheses, where it is a syntax error for tools that parse type
+comments. A `# type: ignore` comment is not a type comment.
+
+```py
+my_object.element[0].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: int
+
+my_object.element[0].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: ignore
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.element[
+    0
+].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: int
+
+my_object.element[
+    0
+].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: ignore
+
+# --- preview
+my_object.element[
+    0
+].subelement = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: int
+
+my_object.element[0].subelement = (
+    a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: ignore
+)
+```
+
+We keep the comments of a target when the value is an f-string that has to stay multiline.
+
+```py
+my_object.element[  # comment
+    0
+].subelement = f"{[
+    1,
+    2,
+]}"
+
+my_object.element[  # comment
+    0
+] = f"{[
+    1,
+    2,
+]}"
+
+my_object.element[  # comment
+    0
+].subelement = f"{[
+    1,
+    2,
+]}" "implicitly concatenated"
+
+first = my_object.element[  # comment
+    0
+] = f"{[
+    1,
+    2,
+]}"
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[  # comment
+    0
+].subelement = f"{
+    [
+        1,
+        2,
+    ]
+}"
+
+my_object.element[  # comment
+    0
+] = f"{
+    [
+        1,
+        2,
+    ]
+}"
+
+my_object.element[  # comment
+    0
+].subelement = (
+    f"{
+        [
+            1,
+            2,
+        ]
+    }"
+    "implicitly concatenated"
+)
+
+first = my_object.element[  # comment
+    0
+] = f"{
+    [
+        1,
+        2,
+    ]
+}"
+```
+
+A call or subscript in the value position can break inside its own brackets. If it doesn't fit
+beside the target, we only parenthesize it if all of its lines fit then. Otherwise, the extra
+indentation could push a line over the limit that fits when we break the target instead, which
+is what the second assignment below shows.
+
+```py
+my_object.element[0].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(argument)
+
+my_object.element[0].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.element[
+    0
+].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(
+    argument
+)
+
+my_object.element[
+    0
+].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+)
+
+# --- preview
+my_object.element[0].subelement = (
+    a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(argument)
+)
+
+my_object.element[
+    0
+].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+)
+```
+
+A comment inside the brackets of the value doesn't change the layout.
+
+```py
+my_object.element[0].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(argument,  # comment
+)
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.element[
+    0
+].subelement = a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(
+    argument,  # comment
+)
+
+# --- preview
+my_object.element[0].subelement = (
+    a_function_name_that_does_not_fit_beside_the_target_aaaaaaaaaaaaaaaaaaaa(
+        argument,  # comment
+    )
+)
+```
+
+The same layout applies to the other targets that can break before their last attribute: a
+receiver in parentheses, a list or another collection, and a call without arguments that follows
+a call or subscript.
+
+```py
+(my_object).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddd
+
+[first, second].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddd
+
+factory(argument)().subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddd
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+(
+    my_object
+).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddd
+)
+
+[
+    first,
+    second,
+].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddd
+
+factory(
+    argument
+)().subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddd
+
+# --- preview
+(my_object).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddd
+)
+
+[first, second].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddd
+)
+
+factory(argument)().subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddd
+)
+```
+
+A target with a number as its receiver keeps the stable layout. We add parentheses around the
+number, so a rule that looks at the parentheses would give a different result when formatting
+the output again.
+
+```py
+10.5.subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddddddddddddddddddd
+```
+
+```py {data-mdtest="snapshot"}
+(
+    10.5
+).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddddddddddddddddddd
+)
+```
+
+We preserve parentheses around the target, and with them the stable layout.
+
+```py
+(my_object.element[0].subelement) = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddd
+```
+
+```py {data-mdtest="snapshot"}
+(
+    my_object.element[0].subelement
+) = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddd
+```
+
+Augmented and annotated assignments still break the target first, which matches Black.
+
+```py
+my_object.element[0].subelement += SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddd
+
+my_object.element[0].subelement: SomeType = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebb
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[
+    0
+].subelement += SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddd
+
+my_object.element[
+    0
+].subelement: SomeType = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebb
+```
+
+## Implicit concatenated strings after an attribute target
+
+```toml
+preview = "enabled"
+```
+
+We join the two parts and parenthesize the joined string together with its comment. The stable
+style produces the same output at first, but then breaks the target when formatting that output
+again. Keeping the target together avoids this.
+
+```py
+my_object.element[0].subelement = "aaaaaaaaaaaaaaaaaaaaaaaaaaa" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"  # comment
+```
+
+```py {data-mdtest="snapshot"}
+my_object.element[0].subelement = (
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"  # comment
+)
+```
+
 ## End-of-line comments
 
 When we add parentheses around the value, we still need to print the comment exactly once.

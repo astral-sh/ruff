@@ -1,4 +1,4 @@
-use ruff_formatter::{FormatError, RemoveSoftLinesBuffer, format_args, write};
+use ruff_formatter::{FormatContext, FormatError, RemoveSoftLinesBuffer, format_args, write};
 use ruff_python_ast::{
     AnyNodeRef, Expr, ExprAttribute, ExprCall, FString, Operator, StmtAssign, StringLike, TString,
     TypeParams,
@@ -9,16 +9,18 @@ use crate::comments::{
     Comments, LeadingDanglingTrailingComments, SourceComment, trailing_comments,
 };
 use crate::context::{NodeLevel, WithNodeLevel};
+use crate::expression::expr_attribute::is_base_ten_number_literal;
 use crate::expression::expr_lambda::ExprLambdaLayout;
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, Parentheses, Parenthesize, optional_parentheses,
 };
 use crate::expression::{
-    can_omit_optional_parentheses, has_own_parentheses, has_parentheses,
+    OwnParentheses, can_omit_optional_parentheses, has_own_parentheses, has_parentheses,
     maybe_parenthesize_expression,
 };
 use crate::other::interpolated_string::InterpolatedStringLayout;
 use crate::prelude::*;
+use crate::preview::is_prefer_splitting_value_over_attribute_target_enabled;
 use crate::statement::trailing_semicolon;
 use crate::string::StringLikeExtensions;
 use crate::string::implicit::{
@@ -70,7 +72,24 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
         }
         // Avoid parenthesizing the value for single-target assignments where the
         // target has its own parentheses (list, dict, tuple, ...) and the target expands.
-        else if has_target_own_parentheses(first, f.context())
+        //
+        // In preview, do the same for an attribute target that can split inside its receiver.
+        // Otherwise, the target would split even when parenthesizing the value is enough
+        // to make everything fit.
+        //
+        // ```python
+        // my_object.element[0].subelement = (
+        //     SomeEnumName.VERY_LONG_ENUM_VALUE
+        // )
+        // ```
+        //
+        // An assignment with a type comment keeps the stable layout. Parenthesizing the
+        // value moves the statement's end-of-line comment inside the parentheses, and a
+        // type comment is a syntax error there for tools that parse type comments.
+        else if (has_target_own_parentheses(first, f.context())
+            || (is_prefer_splitting_value_over_attribute_target_enabled(f.context())
+                && is_attribute_with_splittable_receiver(first, f.context())
+                && !has_type_comment(item, f.context())))
             && !f.context().is_expression_parenthesized(first.into())
         {
             FormatStatementsLastExpression::RightToLeft {
@@ -577,6 +596,17 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 let comments = f.context().comments().clone();
                 let expression_comments = comments.leading_dangling_trailing(*value);
 
+                // Whether the target is an attribute that only uses this layout in preview,
+                // see `FormatStmtAssign`. All other targets that use this layout end with
+                // a closing bracket or, for type parameters, a keyword.
+                let is_attribute_target =
+                    is_prefer_splitting_value_over_attribute_target_enabled(f.context())
+                        && matches!(
+                            statement,
+                            AnyNodeRef::StmtAssign(StmtAssign { targets, .. })
+                                if matches!(targets.as_slice(), [Expr::Attribute(_)])
+                        );
+
                 // Don't inline comments for attribute and call expressions for black compatibility
                 let inline_comments = if should_inline_comments
                     || format_implicit_flat.is_some()
@@ -589,6 +619,17 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     )
                 } else if expression_comments.has_leading()
                     || expression_comments.has_trailing_own_line()
+                    // Keep the parentheses around a value with an end-of-line comment after
+                    // an attribute target, like `LeftToRight` does. Removing them would move
+                    // the comment in front of the statement's own end-of-line comment, which
+                    // stops a pragma comment like `# type: ignore` from working:
+                    //
+                    // ```python
+                    // my_object.element[0].subelement = (
+                    //     SomeEnumName.VALUE  # comment
+                    // )  # type: ignore
+                    // ```
+                    || (is_attribute_target && expression_comments.has_trailing())
                 {
                     None
                 } else {
@@ -616,6 +657,63 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 let last_target = before_operator.memoized();
                 let last_target_breaks = last_target.inspect(f)?.will_break();
 
+                // A target with its own parentheses ends with the closing bracket when it
+                // splits. That leaves the value as much space after `] = ` as it has on an
+                // indented line of its own, which is why the layouts below never
+                // parenthesize a value that isn't a string once the target splits.
+                //
+                // That reasoning doesn't hold for the attribute targets that use this layout
+                // in preview, because an attribute follows the closing bracket. For those,
+                // parenthesize a value without any split points after a split target if
+                // that makes it fit, which is also what `LeftToRight` does:
+                //
+                // ```python
+                // my_object.element[
+                //     first_index,
+                //     second_index,
+                // ].a_long_attribute_name = (
+                //     "a string that only fits on a line of its own"  # comment
+                // )
+                // ```
+                //
+                // The layouts for implicit concatenated strings already try to parenthesize
+                // the joined string after a split target. Doing the same here is necessary
+                // to get the same result when formatting the joined string again.
+                let best_fit_value_after_split_target =
+                    should_inline_comments && is_attribute_target;
+
+                // An attribute chain, call or subscript has split points of its own. After an
+                // attribute target that splits, format it like `LeftToRight` does, which
+                // parenthesizes the value if it doesn't fit after the attribute:
+                //
+                // ```python
+                // my_object.element[
+                //     first_index,
+                //     second_index,
+                // ].a_long_attribute_name = (
+                //     SomeEnumName.A_VALUE_THAT_ONLY_FITS_ON_A_LINE_OF_ITS_OWN
+                // )
+                // ```
+                //
+                // The layouts below do the same if the target only splits because it is too long.
+                let parenthesize_value_after_split_target = is_attribute_target
+                    && !should_inline_comments
+                    && format_implicit_flat.is_none()
+                    && format_interpolated_string.is_none();
+
+                if parenthesize_value_after_split_target && last_target_breaks {
+                    return write!(
+                        f,
+                        [
+                            last_target,
+                            space(),
+                            operator,
+                            space(),
+                            maybe_parenthesize_value(value, *statement)
+                        ]
+                    );
+                }
+
                 // Don't parenthesize the `value` if it is known that the target will break.
                 // This is mainly a performance optimisation that avoids unnecessary memoization
                 // and using the costly `BestFitting` layout if it is already known that only the last variant
@@ -624,6 +722,22 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     && format_interpolated_string.is_none()
                     && last_target_breaks
                 {
+                    if best_fit_value_after_split_target {
+                        return write!(
+                            f,
+                            [
+                                last_target,
+                                space(),
+                                operator,
+                                space(),
+                                FormatBestFitValue {
+                                    value: &value.format().with_options(Parentheses::Never),
+                                    inline_comments: &inline_comments,
+                                }
+                            ]
+                        );
+                    }
+
                     return write!(
                         f,
                         [
@@ -733,20 +847,80 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 // For subscripts, try breaking the subscript first
                 // For attribute chains that contain any parenthesized value: Try expanding the parenthesized value first.
                 if value.is_call_expr() || value.is_subscript_expr() || value.is_attribute_expr() {
-                    best_fitting![
-                        single_line,
-                        // Avoid parenthesizing the call expression if the `(` fit on the line
-                        format_args![
-                            last_target,
-                            space(),
-                            operator,
-                            space(),
-                            group(&format_value).should_expand(true),
-                        ],
-                        flat_target_parenthesize_value,
-                        split_target_flat_value
-                    ]
-                    .fmt(f)
+                    // Avoid parenthesizing the call expression if the `(` fit on the line
+                    let flat_target_split_value = format_with(|f| {
+                        write!(
+                            f,
+                            [
+                                last_target,
+                                space(),
+                                operator,
+                                space(),
+                                group(&format_value).should_expand(true),
+                            ]
+                        )
+                    });
+
+                    if !parenthesize_value_after_split_target {
+                        return best_fitting![
+                            single_line,
+                            flat_target_split_value,
+                            flat_target_parenthesize_value,
+                            split_target_flat_value
+                        ]
+                        .fmt(f);
+                    }
+
+                    // Split the target and parenthesize the value if it doesn't fit after the
+                    // attribute, like `LeftToRight` does.
+                    let split_target_maybe_parenthesize_value = format_with(|f| {
+                        // This formats the value a second time. Reset its comments because
+                        // they would be skipped otherwise.
+                        comments.mark_unformatted((*value).into());
+
+                        write!(
+                            f,
+                            [
+                                group(&last_target).should_expand(true),
+                                space(),
+                                operator,
+                                space(),
+                                maybe_parenthesize_value(value, *statement)
+                            ]
+                        )
+                    });
+
+                    if is_name_or_attribute_of_name(value) {
+                        // The value can't split. Parenthesizing it never makes a line longer
+                        // than splitting the target does.
+                        best_fitting![
+                            single_line,
+                            flat_target_split_value,
+                            flat_target_parenthesize_value,
+                            split_target_maybe_parenthesize_value
+                        ]
+                        .fmt(f)
+                    } else {
+                        // The value can split inside its own brackets. Parenthesizing it
+                        // indents its content by one more level than splitting the target
+                        // does. Only parenthesize it if all of its lines fit then:
+                        //
+                        // ```python
+                        // my_object.element[0].subelement = (
+                        //     a_function_name_that_does_not_fit_after_the_target(argument)
+                        // )
+                        // ```
+                        best_fitting![
+                            single_line,
+                            flat_target_split_value,
+                            best_fitting![
+                                flat_target_parenthesize_value,
+                                split_target_maybe_parenthesize_value
+                            ]
+                            .with_mode(BestFittingMode::AllLines)
+                        ]
+                        .fmt(f)
+                    }
                 } else if let Some(format_implicit_flat) = &format_implicit_flat {
                     // F-String containing an expression with a magic trailing comma, a comment, or a
                     // multiline debug expression should never be joined. Use the default layout.
@@ -762,10 +936,13 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     {
                         inline_comments.mark_unformatted();
 
+                        // Write the memoized target. Formatting `before_operator` again
+                        // would drop the target's comments because they're already marked
+                        // as formatted.
                         return write!(
                             f,
                             [
-                                before_operator,
+                                last_target,
                                 space(),
                                 operator,
                                 space(),
@@ -908,10 +1085,13 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     if format_value.inspect(f)?.will_break() {
                         inline_comments.mark_unformatted();
 
+                        // Write the memoized target. Formatting `before_operator` again
+                        // would drop the target's comments because they're already marked
+                        // as formatted.
                         return write!(
                             f,
                             [
-                                before_operator,
+                                last_target,
                                 space(),
                                 operator,
                                 space(),
@@ -1030,15 +1210,78 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .fmt(f)
                     }
                 } else {
-                    best_fitting![
-                        single_line,
-                        flat_target_parenthesize_value,
-                        split_target_flat_value
-                    ]
-                    .fmt(f)
+                    // Split the target. Only parenthesize the value if it follows an attribute
+                    // and the parentheses make it fit.
+                    let split_target = format_with(|f| {
+                        if best_fit_value_after_split_target {
+                            write!(
+                                f,
+                                [
+                                    group(&last_target).should_expand(true),
+                                    space(),
+                                    operator,
+                                    space(),
+                                    FormatBestFitValue {
+                                        value: &format_value,
+                                        inline_comments: &inline_comments,
+                                    }
+                                ]
+                            )
+                        } else {
+                            split_target_flat_value.fmt(f)
+                        }
+                    });
+
+                    best_fitting![single_line, flat_target_parenthesize_value, split_target].fmt(f)
                 }
             }
         }
+    }
+}
+
+/// Formats an assignment's value and the comments that can be inlined into its parentheses.
+///
+/// Only parenthesizes the value if it doesn't fit otherwise and fits, together with its
+/// comments, when parenthesized:
+///
+/// ```python
+/// ].attribute = short_value  # comment
+/// ].attribute = (
+///     a_value_that_is_too_long_to_fit_after_the_equals_sign  # comment
+/// )
+/// ```
+struct FormatBestFitValue<'a, 'ast> {
+    /// The value, formatted without parentheses.
+    value: &'a dyn Format<PyFormatContext<'ast>>,
+    inline_comments: &'a OptionalParenthesesInlinedComments<'a>,
+}
+
+impl<'ast> Format<PyFormatContext<'ast>> for FormatBestFitValue<'_, 'ast> {
+    fn fmt(&self, f: &mut Formatter<PyFormatContext<'ast>>) -> FormatResult<()> {
+        let FormatBestFitValue {
+            value,
+            inline_comments,
+        } = self;
+
+        if inline_comments.is_empty() {
+            return best_fit_parenthesize(&format_with(|f| value.fmt(f))).fmt(f);
+        }
+
+        // Format the comments inside the parentheses if the value gets parenthesized
+        // and after the value otherwise.
+        let group_id = f.group_id("optional_parentheses");
+
+        write!(
+            f,
+            [
+                best_fit_parenthesize(&format_with(|f| {
+                    value.fmt(f)?;
+                    if_group_breaks(inline_comments).fmt(f)
+                }))
+                .with_group_id(Some(group_id)),
+                if_group_fits_on_line(inline_comments).with_group_id(Some(group_id))
+            ]
+        )
     }
 }
 
@@ -1335,6 +1578,84 @@ pub(super) fn has_target_own_parentheses(target: &Expr, context: &PyFormatContex
 fn should_parenthesize_target(target: &Expr, context: &PyFormatContext) -> bool {
     !(has_target_own_parentheses(target, context)
         || is_attribute_with_parenthesized_value(target, context))
+}
+
+/// Returns `true` if `target` is an attribute and the expression before the attribute can
+/// split, as in `a.b[c].d`, `a.b(c).d.e`, `a(b)().c` or `[a, b].c`.
+///
+/// The result doesn't change when the formatted code is formatted again. That's why a number
+/// literal doesn't count, with or without parentheses: the formatter adds parentheses
+/// around the literal in `1.5.real`.
+fn is_attribute_with_splittable_receiver(target: &Expr, context: &PyFormatContext) -> bool {
+    let Expr::Attribute(ExprAttribute { value, .. }) = target else {
+        return false;
+    };
+
+    can_receiver_split(value, context)
+}
+
+fn can_receiver_split(receiver: &Expr, context: &PyFormatContext) -> bool {
+    if is_base_ten_number_literal(receiver, context.source()) {
+        return false;
+    }
+
+    if context.is_expression_parenthesized(receiver.into()) {
+        return true;
+    }
+
+    match receiver {
+        Expr::Attribute(ExprAttribute { value, .. }) => can_receiver_split(value, context),
+        Expr::Subscript(_) => true,
+        // A call without arguments can't split inside its parentheses.
+        Expr::Call(ExprCall {
+            func, arguments, ..
+        }) => !arguments.is_empty() || can_receiver_split(func, context),
+        _ => has_own_parentheses(receiver, context) == Some(OwnParentheses::NonEmpty),
+    }
+}
+
+/// Returns `true` if a trailing comment of the assignment or of its value contains a type
+/// comment, such as `# type: int`. A `# type: ignore` comment isn't a type comment.
+///
+/// The comments of the value are included because that is where the comment of a
+/// parenthesized value ends up after formatting:
+///
+/// ```python
+/// target = (
+///     value  # type: int
+/// )
+/// ```
+///
+/// A type comment that follows another comment on the same line counts as well, because
+/// that is what removing the parentheses of a value with its own comment produces:
+///
+/// ```python
+/// target = value  # comment  # type: int
+/// ```
+fn has_type_comment(assignment: &StmtAssign, context: &PyFormatContext) -> bool {
+    let comments = context.comments();
+
+    comments
+        .trailing(assignment)
+        .iter()
+        .chain(comments.trailing(assignment.value.as_ref()))
+        .any(|comment| {
+            comment
+                .slice()
+                .text(context.source_code())
+                .split('#')
+                .filter_map(|part| part.trim_start().strip_prefix("type:"))
+                .any(|annotation| !annotation.trim_start().starts_with("ignore"))
+        })
+}
+
+/// Returns `true` for a name and for an attribute chain that starts with a name, like `a.b.c`.
+fn is_name_or_attribute_of_name(expr: &Expr) -> bool {
+    match expr {
+        Expr::Name(_) => true,
+        Expr::Attribute(ExprAttribute { value, .. }) => is_name_or_attribute_of_name(value),
+        _ => false,
+    }
 }
 
 fn is_attribute_with_parenthesized_value(target: &Expr, context: &PyFormatContext) -> bool {
