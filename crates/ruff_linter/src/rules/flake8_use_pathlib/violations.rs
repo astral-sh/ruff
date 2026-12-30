@@ -77,9 +77,9 @@ pub(crate) enum Joiner {
 ///
 /// `os.path.splitext()` specifically returns a tuple of the file root and
 /// extension (e.g., given `splitext('/foo/bar.py')`, `os.path.splitext()`
-/// returns `("foo/bar", ".py")`. These outputs can be reconstructed through a
+/// returns `("/foo/bar", ".py")`. These outputs can be reconstructed through a
 /// combination of `Path.suffix` (`".py"`), `Path.stem` (`"bar"`), and
-/// `Path.parent` (`"foo"`).
+/// `Path.parent` (`"/foo"`).
 ///
 /// ## Examples
 /// ```python
@@ -96,6 +96,15 @@ pub(crate) enum Joiner {
 /// root = path.parent / path.stem
 /// ext = path.suffix
 /// ```
+///
+/// ## Fix safety
+/// In preview mode, Ruff can fix direct reads of the stem or extension of a
+/// string literal containing a simple filename with an extension. Each
+/// dot-separated component must contain only ASCII letters, digits, underscores,
+/// or hyphens. This ensures that `pathlib` preserves the result. For example,
+/// `os.path.splitext("report.csv/")[1]` returns an empty string, while
+/// `Path("report.csv/").suffix` returns `".csv"`, so Ruff leaves this case for
+/// manual review.
 ///
 /// ## Known issues
 /// While using `pathlib` can improve the readability and type safety of your code,
@@ -115,6 +124,8 @@ pub(crate) enum Joiner {
 pub(crate) struct OsPathSplitext;
 
 impl Violation for OsPathSplitext {
+    const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
+
     #[derive_message_formats]
     fn message(&self) -> String {
         "`os.path.splitext()` should be replaced by `Path.suffix`, `Path.stem`, and `Path.parent`"
