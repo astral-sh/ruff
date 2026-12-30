@@ -24,10 +24,10 @@ use ty_python_core::{
     ProgramFile, global_scope, place_table, receiver_attribute_places, semantic_index, use_def_map,
 };
 
-use crate::place::{Place, implicit_builtins_symbol_scope};
-use crate::types::{
-    ClassBase, ClassLiteral, ClassType, MemberLookupPolicy, SubclassOfInner, Type, binding_type,
-};
+use crate::place::implicit_builtins_symbol_scope;
+use crate::types::bound_super::BoundSuperType;
+use crate::types::class::StaticClassLiteral;
+use crate::types::{ClassBase, ClassLiteral, ClassType, SubclassOfInner, Type, binding_type};
 use crate::{Db, FxIndexSet, ProgramEnvironment, module_docstring};
 
 /// Controls whether local import aliases should be resolved to their targets or returned as-is.
@@ -408,23 +408,7 @@ pub(crate) fn definitions_for_attribute<'db>(
         }
 
         if let Type::BoundSuper(bound_super) = ty {
-            let member = bound_super.find_name_in_mro_after_pivot(
-                db,
-                env,
-                name_str,
-                MemberLookupPolicy::default(),
-            );
-            if let Place::Defined(defined) = member.place
-                && let Some(definition) = defined.provenance.definition()
-            {
-                resolved.extend(resolve_definition(
-                    db,
-                    env,
-                    definition,
-                    Some(name_str),
-                    ImportAliasResolution::ResolveAliases,
-                ));
-            }
+            resolved.extend(super_member_definitions(db, env, bound_super, name_str));
             continue;
         }
 
@@ -483,6 +467,60 @@ pub(crate) fn definitions_for_attribute<'db>(
     resolved
 }
 
+/// Finds the member definitions selected by `super(pivot, owner).member_name`.
+///
+/// Like normal MRO member lookup, this stops at the first class that defines the member, but it
+/// starts after the pivot class and only considers class-body definitions. `super()` doesn't read
+/// the instance's `__dict__`, so it can't return an attribute assigned through `self`.
+pub(crate) fn super_member_definitions<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    bound_super: BoundSuperType<'db>,
+    member_name: &str,
+) -> Vec<ResolvedDefinition<'db>> {
+    let Some(mro) = bound_super.mro_after_pivot(db, env) else {
+        return Vec::new();
+    };
+
+    mro.filter_map(ClassBase::into_class)
+        .filter_map(|class| class.static_class_literal(db))
+        .find_map(|class_literal| {
+            let definitions =
+                definitions_for_class_body_member(db, env, class_literal, member_name);
+            (!definitions.is_empty()).then_some(definitions)
+        })
+        .unwrap_or_default()
+}
+
+fn definitions_for_class_body_member<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class_literal: StaticClassLiteral<'db>,
+    attribute_name: &str,
+) -> Vec<ResolvedDefinition<'db>> {
+    let class_scope = class_literal.body_scope(db);
+    let class_place_table = ty_python_core::place_table(db, class_scope);
+
+    let Some(place_id) = class_place_table.symbol_id(attribute_name) else {
+        return Vec::new();
+    };
+
+    let use_def = use_def_map(db, class_scope);
+    resolve_reachable_definitions(
+        db,
+        env,
+        attribute_name,
+        use_def
+            .reachable_symbol_declarations(place_id)
+            .filter_map(|declaration| declaration.declaration.definition())
+            .chain(
+                use_def
+                    .reachable_symbol_bindings(place_id)
+                    .filter_map(|binding| binding.binding.definition()),
+            ),
+    )
+}
+
 fn definitions_for_attribute_in_class_hierarchy<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -495,32 +533,15 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
         .filter_map(ClassBase::into_class)
         .filter_map(|cls: ClassType<'db>| cls.static_class_literal(db))
     {
-        let class_scope = ancestor.body_scope(db);
-        let class_place_table = ty_python_core::place_table(db, class_scope);
-
-        // Look for class-level declarations and bindings
-        if let Some(place_id) = class_place_table.symbol_id(attribute_name) {
-            let use_def = use_def_map(db, class_scope);
-            let resolved_in_scope = resolve_reachable_definitions(
-                db,
-                env,
-                attribute_name,
-                use_def
-                    .reachable_symbol_declarations(place_id)
-                    .filter_map(|declaration| declaration.declaration.definition())
-                    .chain(
-                        use_def
-                            .reachable_symbol_bindings(place_id)
-                            .filter_map(|binding| binding.binding.definition()),
-                    ),
-            );
-            if !resolved_in_scope.is_empty() {
-                resolved.extend(resolved_in_scope);
-                break 'scopes;
-            }
+        let resolved_in_scope =
+            definitions_for_class_body_member(db, env, ancestor, attribute_name);
+        if !resolved_in_scope.is_empty() {
+            resolved.extend(resolved_in_scope);
+            break 'scopes;
         }
 
         // Look for instance attributes in method scopes (e.g., self.x = 1)
+        let class_scope = ancestor.body_scope(db);
         let index = semantic_index(db, class_scope.program_file(db));
 
         for (function_scope_id, place_id) in

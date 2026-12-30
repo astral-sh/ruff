@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use crate::FxIndexSet;
 use crate::place::implicit_builtins_symbol_scope;
 use crate::reachability::is_range_reachable;
+use crate::types::bound_super::BoundSuperType;
 use crate::types::call::bind::CheckTypesMode;
 use crate::types::call::{Binding, Bindings, CallArguments, CallError, MatchedArgument};
 use crate::types::class::{DynamicClassAnchor, DynamicEnumAnchor, DynamicNamedTupleAnchor};
@@ -616,6 +617,44 @@ fn mro_member_definitions<'db>(
         .find_map(|class| {
             own_member_definitions(db, class.class_literal(db), member_name, accessor_role)
         })
+}
+
+/// Finds the member definitions selected by `super(pivot, owner).member_name`.
+///
+/// Like [`mro_member_definitions`], this stops at the first class that defines the member, but it
+/// starts after the pivot class and only considers class-body definitions. `super()` doesn't read
+/// the instance's `__dict__`, so it can't return an attribute assigned through `self`.
+#[expect(
+    dead_code,
+    reason = "goto-implementation (#31933) will call this helper"
+)]
+pub(crate) fn super_member_definitions<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    bound_super: BoundSuperType<'db>,
+    member_name: &str,
+    accessor_role: Option<PropertyAccessorRole>,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    let definitions =
+        definition_resolution::super_member_definitions(db, env, bound_super, member_name);
+    if definitions.is_empty() {
+        return None;
+    }
+
+    let definitions = definitions
+        .into_iter()
+        .filter(|resolved| {
+            resolved.definition().is_none_or(|definition| {
+                property_accessor_role_matches(db, definition, accessor_role)
+            })
+        })
+        .filter_map(|resolved| {
+            let definition = resolved.definition()?;
+            member_implementation_definition(db, definition)
+        })
+        .collect::<Vec<_>>();
+
+    (!definitions.is_empty()).then_some(definitions)
 }
 
 /// Returns member definitions for `member_name` that are declared directly in `class`.
