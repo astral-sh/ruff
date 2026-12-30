@@ -77,10 +77,10 @@ pub(crate) fn non_unique_enums(checker: &Checker, parent: &Stmt, body: &[Stmt]) 
             continue;
         };
 
-        if is_call_to_enum_auto(semantic, value) {
+        if is_distinct_value_call(semantic, value) {
             continue;
         } else if let Expr::Tuple(ast::ExprTuple { elts, .. }) = value.as_ref() {
-            if elts.iter().any(|elt| is_call_to_enum_auto(semantic, elt)) {
+            if elts.iter().any(|elt| is_distinct_value_call(semantic, elt)) {
                 continue;
             }
         }
@@ -102,9 +102,11 @@ pub(crate) fn non_unique_enums(checker: &Checker, parent: &Stmt, body: &[Stmt]) 
     }
 }
 
-fn is_call_to_enum_auto(semantic: &SemanticModel, expr: &Expr) -> bool {
-    expr.as_call_expr()
-        .is_some_and(|call| semantic.matches_qualified_name(&call.func, &["enum", "auto"]))
+fn is_distinct_value_call(semantic: &SemanticModel, expr: &Expr) -> bool {
+    expr.as_call_expr().is_some_and(|call| {
+        semantic.matches_qualified_name(&call.func, &["enum", "auto"])
+            || (call.arguments.is_empty() && semantic.match_builtin_expr(&call.func, "object"))
+    })
 }
 
 /// Whether the value is a bare ellipsis literal (`A = ...`)
