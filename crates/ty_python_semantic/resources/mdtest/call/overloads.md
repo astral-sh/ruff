@@ -1061,18 +1061,10 @@ type CAB = C | AB
 type Either[T, U] = T | U
 
 def _(member: C | AB, alias: CAB, generic: C | Either[A, B]) -> None:
-    # TODO: should not error, should reveal `C | A | B`
-    # error: [no-matching-overload]
-    reveal_type(f(member))  # revealed: Unknown
-    # TODO: should not error, should reveal `C | A | B`
-    # error: [no-matching-overload]
-    reveal_type(f(*(member,)))  # revealed: Unknown
-    # TODO: should not error, should reveal `C | A | B`
-    # error: [no-matching-overload]
-    reveal_type(f(alias))  # revealed: Unknown
-    # TODO: should not error, should reveal `C | A | B`
-    # error: [no-matching-overload]
-    reveal_type(f(generic))  # revealed: Unknown
+    reveal_type(f(member))  # revealed: C | A | B
+    reveal_type(f(*(member,)))  # revealed: C | A | B
+    reveal_type(f(alias))  # revealed: C | A | B
+    reveal_type(f(generic))  # revealed: C | A | B
 ```
 
 ### Expanding recursive aliases

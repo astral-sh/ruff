@@ -1,4 +1,6 @@
 use crate::Db;
+use std::borrow::Cow;
+
 use itertools::Itertools;
 
 use crate::ProgramEnvironment;
@@ -119,21 +121,31 @@ impl<'db> TypeExpander<'_, 'db> {
 
                 None
             }
-            Type::Union(union) => Some(
-                union
-                    .elements(db)
-                    .iter()
-                    .flat_map(|element| match element {
-                        Type::EnumComplement(complement) => {
-                            complement.remaining_literal_types(db, env)
-                        }
-                        Type::Intersection(intersection) => intersection
-                            .finite_alternatives(db, env)
-                            .unwrap_or_else(|| vec![*element]),
-                        _ => vec![*element],
-                    })
-                    .collect(),
-            ),
+            Type::Union(union) => {
+                // A member such as `AB` in `C | AB`, where `type AB = A | B`, stands for
+                // further members of the union.
+                let elements: Cow<'_, [Type<'db>]> = if union.has_aliases(db) {
+                    let mut elements = Vec::new();
+                    union.for_each_expanded_element(db, |element| elements.push(element));
+                    Cow::Owned(elements)
+                } else {
+                    Cow::Borrowed(union.elements(db))
+                };
+                Some(
+                    elements
+                        .iter()
+                        .flat_map(|element| match element {
+                            Type::EnumComplement(complement) => {
+                                complement.remaining_literal_types(db, env)
+                            }
+                            Type::Intersection(intersection) => intersection
+                                .finite_alternatives(db, env)
+                                .unwrap_or_else(|| vec![*element]),
+                            _ => vec![*element],
+                        })
+                        .collect(),
+                )
+            }
             // For type aliases, expand the underlying value type.
             Type::TypeAlias(alias) => self
                 .visitor
