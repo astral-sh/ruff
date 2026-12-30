@@ -1025,6 +1025,56 @@ def _(x: Alias) -> None:
     reveal_type(f(*(x,)))  # revealed: A | B
 ```
 
+### Expanding PEP 695 type aliases inside a union
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+A PEP 695 type alias can also be one member of a larger union, including the value of another alias.
+Expanding the union also expands the members of such an alias. mypy and pyright accept the direct
+calls below. Neither of them expands a union unpacked from `*args`, with or without an alias.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+class A: ...
+class B: ...
+class C: ...
+
+@overload
+def f(x: A) -> A: ...
+@overload
+def f(x: B) -> B: ...
+@overload
+def f(x: C) -> C: ...
+```
+
+```py
+from overloaded import A, B, C, f
+
+type AB = A | B
+type CAB = C | AB
+type Either[T, U] = T | U
+
+def _(member: C | AB, alias: CAB, generic: C | Either[A, B]) -> None:
+    # TODO: should not error, should reveal `C | A | B`
+    # error: [no-matching-overload]
+    reveal_type(f(member))  # revealed: Unknown
+    # TODO: should not error, should reveal `C | A | B`
+    # error: [no-matching-overload]
+    reveal_type(f(*(member,)))  # revealed: Unknown
+    # TODO: should not error, should reveal `C | A | B`
+    # error: [no-matching-overload]
+    reveal_type(f(alias))  # revealed: Unknown
+    # TODO: should not error, should reveal `C | A | B`
+    # error: [no-matching-overload]
+    reveal_type(f(generic))  # revealed: Unknown
+```
+
 ### Expanding recursive aliases
 
 A recursive alias whose outermost type is a union can match several overloads. Its recursive members
