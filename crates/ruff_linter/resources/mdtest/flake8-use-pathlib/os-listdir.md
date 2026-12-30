@@ -207,3 +207,132 @@ os.listdir(1)
 
 os.listdir(path=1)
 ```
+
+## Current directory
+
+Omitting the path or passing `None` lists the current directory. These calls should suggest
+`Path().iterdir()`, since `Path(None)` raises `TypeError`.
+
+```py
+import os
+
+# snapshot: os-listdir
+os.listdir()
+
+# snapshot: os-listdir
+os.listdir(None)
+
+# snapshot: os-listdir
+os.listdir(path=None)
+```
+
+```snapshot
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | os.listdir()
+  | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+  |
+1 | import os
+2 + import pathlib
+3 |
+4 | # snapshot: os-listdir
+  - os.listdir()
+5 + pathlib.Path().iterdir()
+6 |
+  |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:7:1
+  |
+7 | os.listdir(None)
+  | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+  |
+1 | import os
+2 + import pathlib
+3 |
+--------------------------------------------------------------------------------
+7 | # snapshot: os-listdir
+  - os.listdir(None)
+8 + pathlib.Path().iterdir()
+9 |
+  |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+  --> src/mdtest_snippet.py:10:1
+   |
+10 | os.listdir(path=None)
+   | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+   |
+1  | import os
+2  + import pathlib
+3  |
+--------------------------------------------------------------------------------
+10 | # snapshot: os-listdir
+   - os.listdir(path=None)
+11 + pathlib.Path().iterdir()
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+## Imported aliases
+
+The current-directory suggestion reuses an existing `Path` alias.
+
+```py
+from os import listdir as entries
+from pathlib import Path as Directory
+
+# snapshot: os-listdir
+entries(None)
+```
+
+```snapshot
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | entries(None)
+  | ^^^^^^^
+help: Replace with `Path(...).iterdir()`
+  |
+4 | # snapshot: os-listdir
+  - entries(None)
+5 + Directory().iterdir()
+  |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+## Unpacked arguments
+
+The path cannot be determined from unpacked arguments. Report the diagnostic without a suggestion.
+
+```py
+import os
+
+# snapshot: os-listdir
+os.listdir(*paths)
+
+# snapshot: os-listdir
+os.listdir(**kwargs)
+```
+
+```snapshot
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:4:1
+  |
+4 | os.listdir(*paths)
+  | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+
+error[PTH208]: Use `pathlib.Path.iterdir()` instead.
+ --> src/mdtest_snippet.py:7:1
+  |
+7 | os.listdir(**kwargs)
+  | ^^^^^^^^^^
+help: Replace with `Path(...).iterdir()`
+```
