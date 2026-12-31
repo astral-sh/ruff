@@ -437,10 +437,10 @@ impl<'db> BytesLiteralType<'db> {
 pub struct EnumLiteralType<'db> {
     /// The enum class this literal belongs to.
     #[returns(copy)]
-    pub(crate) enum_class_literal: EnumClassLiteral<'db>,
+    pub enum_class_literal: EnumClassLiteral<'db>,
     /// The name of the enum member
     #[returns(ref)]
-    pub(crate) name: Name,
+    pub name: Name,
 }
 
 // The Salsa heap is tracked separately.

@@ -88,7 +88,8 @@ use crate::types::diagnostic::{
     report_bad_dunder_get_call, report_bad_import_call,
 };
 pub use crate::types::display::{DisplaySettings, TypeDetail, TypeDisplayDetails};
-pub(crate) use crate::types::enums::{EnumClassLiteral, EnumComplementType, enum_metadata};
+pub use crate::types::enums::EnumClassLiteral;
+pub(crate) use crate::types::enums::{EnumComplementType, enum_metadata};
 pub(crate) use crate::types::equality::{
     ComparisonSoundnessPolicy, enum_has_distinct_member_equality, equality_truthiness,
 };
@@ -127,14 +128,14 @@ use crate::types::visitor::{
     any_over_type, any_over_type_including_alias_arguments, dynamic_content,
 };
 use crate::{Db, FxOrderSet, HasType, NameKind, Program, SemanticModel};
-pub(crate) use class::{ClassLiteral, ClassType, GenericAlias, StaticClassLiteral};
-pub use class::{KnownClass, MethodDecorator, SlotDescriptorType};
+pub use class::{
+    ClassLiteral, KnownClass, MethodDecorator, SlotDescriptorType, StaticClassLiteral,
+};
+pub(crate) use class::{ClassType, GenericAlias};
 use instance::Protocol;
 pub use instance::{NominalInstanceType, ProtocolInstanceType};
-pub use literal::StringLiteralType;
-pub(crate) use literal::{
-    BytesLiteralType, EnumLiteralType, LiteralValueType, LiteralValueTypeKind,
-};
+pub(crate) use literal::{BytesLiteralType, LiteralValueType, LiteralValueTypeKind};
+pub use literal::{EnumLiteralType, StringLiteralType};
 pub use special_form::SpecialFormType;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::ScopedPlaceId;
@@ -2129,7 +2130,7 @@ impl From<DataclassTransformerFlags> for DataclassFlags {
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct DataclassParams<'db> {
     #[returns(copy)]
-    flags: DataclassFlags,
+    pub flags: DataclassFlags,
 
     #[returns(deref)]
     field_specifiers: Box<[Type<'db>]>,
@@ -3605,7 +3606,7 @@ impl<'db> Type<'db> {
         }
     }
 
-    pub(crate) const fn as_enum_literal(self) -> Option<EnumLiteralType<'db>> {
+    pub const fn as_enum_literal(self) -> Option<EnumLiteralType<'db>> {
         match self {
             Type::LiteralValue(literal) => literal.as_enum(),
             _ => None,

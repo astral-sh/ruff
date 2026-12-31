@@ -12,9 +12,9 @@ pub(super) use self::named_tuple::{
     DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, NamedTupleField, NamedTupleSpec,
 };
 pub use self::slots::SlotDescriptorType;
+pub use self::static_literal::StaticClassLiteral;
 pub(crate) use self::static_literal::{
-    ExpandedClassBaseEntry, FrozenDataclassDispatch, StaticClassHeader, StaticClassLiteral,
-    expanded_class_base_entries,
+    ExpandedClassBaseEntry, FrozenDataclassDispatch, StaticClassHeader, expanded_class_base_entries,
 };
 pub(super) use self::typed_dict::{
     DynamicTypedDictAnchor, DynamicTypedDictLiteral, TypedDictGetOverloads,
@@ -1016,7 +1016,7 @@ impl<'db> ClassLiteral<'db> {
     }
 
     /// Returns the static class definition if this is one.
-    pub(crate) fn as_static(self) -> Option<StaticClassLiteral<'db>> {
+    pub fn as_static(self) -> Option<StaticClassLiteral<'db>> {
         match self {
             Self::Static(class) => Some(class),
             Self::Dynamic(_)
