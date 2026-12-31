@@ -276,6 +276,38 @@ kind = "inherent_method"
 level = "expect"
 reason = "lets third-party library users inspect an inferred string literal"
 
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Type::<'db>::as_enum_literal"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users inspect an inferred enum member"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::EnumClassLiteral"
+kind = "reexport"
+level = "expect"
+reason = "lets third-party library users name the enum class returned by `EnumLiteralType::enum_class_literal`"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::class::ClassLiteral::<'db>::as_static"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users reach the dataclass parameters of a class"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::class::static_literal::StaticClassLiteral::<'db>::dataclass_params"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users read the flags of a dataclass"
+
 # Keep APIs referenced by public documentation or paired with sibling APIs.
 
 [[override]]

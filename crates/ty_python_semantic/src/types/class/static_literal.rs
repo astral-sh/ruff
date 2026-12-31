@@ -1174,7 +1174,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     /// Return `true` if this class constitutes a typed dict specification (inherits from
     /// `typing.TypedDict` or `typing_extensions.TypedDict`, either directly or indirectly).
-    pub fn is_typed_dict(self, db: &'db dyn Db) -> bool {
+    pub(crate) fn is_typed_dict(self, db: &'db dyn Db) -> bool {
         self.classification_flags(db, self.header(db))
             .contains(ClassInstanceFlags::TYPED_DICT)
     }
