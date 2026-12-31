@@ -314,6 +314,11 @@ pub enum MagicTrailingComma {
     #[default]
     Respect,
     Ignore,
+    /// Ignore a trailing comma when deciding whether a group expands, but
+    /// still emit it when the group expands for another reason (e.g. it
+    /// doesn't fit on one line). This keeps the output compatible with
+    /// `missing-trailing-comma` (COM812).
+    IgnoreButKeepWhenExpanded,
 }
 
 impl MagicTrailingComma {
@@ -324,6 +329,10 @@ impl MagicTrailingComma {
     pub const fn is_ignore(self) -> bool {
         matches!(self, Self::Ignore)
     }
+
+    pub const fn is_ignore_but_keep_when_expanded(self) -> bool {
+        matches!(self, Self::IgnoreButKeepWhenExpanded)
+    }
 }
 
 impl fmt::Display for MagicTrailingComma {
@@ -331,6 +340,7 @@ impl fmt::Display for MagicTrailingComma {
         f.write_str(match self {
             MagicTrailingComma::Respect => "respect",
             MagicTrailingComma::Ignore => "ignore",
+            MagicTrailingComma::IgnoreButKeepWhenExpanded => "ignore-but-keep-when-expanded",
         })
     }
 }
@@ -342,6 +352,9 @@ impl FromStr for MagicTrailingComma {
         match s {
             "respect" | "Respect" => Ok(Self::Respect),
             "ignore" | "Ignore" => Ok(Self::Ignore),
+            "ignore-but-keep-when-expanded" | "IgnoreButKeepWhenExpanded" => {
+                Ok(Self::IgnoreButKeepWhenExpanded)
+            }
             // TODO: replace this error with a diagnostic
             _ => Err("Value not supported for MagicTrailingComma"),
         }

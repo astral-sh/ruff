@@ -10,7 +10,7 @@ use crate::prelude::*;
 pub(crate) fn has_magic_trailing_comma(range: TextRange, context: &PyFormatContext) -> bool {
     match context.options().magic_trailing_comma() {
         MagicTrailingComma::Respect => has_trailing_comma(range, context),
-        MagicTrailingComma::Ignore => false,
+        MagicTrailingComma::Ignore | MagicTrailingComma::IgnoreButKeepWhenExpanded => false,
     }
 }
 

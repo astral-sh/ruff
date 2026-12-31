@@ -271,7 +271,8 @@ impl UvFormatCommand {
             "format.skip-magic-trailing-comma = {}",
             match self.options.magic_trailing_comma() {
                 ruff_python_formatter::MagicTrailingComma::Respect => "false",
-                ruff_python_formatter::MagicTrailingComma::Ignore => "true",
+                ruff_python_formatter::MagicTrailingComma::Ignore
+                | ruff_python_formatter::MagicTrailingComma::IgnoreButKeepWhenExpanded => "true",
             }
         ));
 

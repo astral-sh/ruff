@@ -1,4 +1,4 @@
-use ruff_formatter::{Argument, Arguments, format_args, write};
+use ruff_formatter::{Argument, Arguments, FormatContext, format_args, write};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::context::{NodeLevel, WithNodeLevel};
@@ -131,6 +131,7 @@ pub(crate) struct JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'state> {
     entries: Entries,
     sequence_end: TextSize,
     trailing_comma: TrailingComma,
+    suppress_trailing_comma_when_expanded: bool,
 }
 
 impl<'fmt, 'ast, 'buf, 'state> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'state> {
@@ -141,7 +142,18 @@ impl<'fmt, 'ast, 'buf, 'state> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'stat
             entries: Entries::None,
             sequence_end,
             trailing_comma: TrailingComma::default(),
+            suppress_trailing_comma_when_expanded: false,
         }
+    }
+
+    /// Suppresses the trailing comma that `IgnoreButKeepWhenExpanded` otherwise
+    /// emits when the sequence's group breaks. Used for call arguments in the
+    /// hugging layout (`foo([...])`), where the closing parenthesis follows the
+    /// last argument directly and `missing-trailing-comma` (COM812) requires no
+    /// comma -- emitting one would instead trip `unnecessary-trailing-comma`.
+    pub(crate) fn with_suppressed_trailing_comma_when_expanded(mut self, suppress: bool) -> Self {
+        self.suppress_trailing_comma_when_expanded = suppress;
+        self
     }
 
     /// Set the trailing comma behavior for the builder. Trailing commas will only be inserted if
@@ -236,13 +248,39 @@ impl<'fmt, 'ast, 'buf, 'state> JoinCommaSeparatedBuilder<'fmt, 'ast, 'buf, 'stat
 
                 // If there is a single entry, only keep the magic trailing comma, don't add it if
                 // it wasn't there -- unless the trailing comma behavior is set to one-or-more.
+                //
+                // `IgnoreButKeepWhenExpanded`: the trailing comma must not key off the
+                // innermost enclosing group. For call arguments there is an outer group,
+                // and arguments that fit on one indented line leave the inner group flat
+                // even though the outer group expanded -- which would silently drop the
+                // comma that `missing-trailing-comma` requires. When the caller tagged
+                // the sequence group, key the comma off that group instead.
+                let magic_mode = self.fmt.context().options().magic_trailing_comma();
+                let ignore_but_keep = magic_mode.is_ignore_but_keep_when_expanded()
+                    && !self.suppress_trailing_comma_when_expanded;
+                let sequence_group_id = if ignore_but_keep {
+                    self.fmt.context().sequence_group_id()
+                } else {
+                    None
+                };
                 if magic_trailing_comma
+                    || ignore_but_keep
                     || self.trailing_comma == TrailingComma::OneOrMore
                     || self.entries.is_more_than_one()
                 {
-                    token_if_breaks(",").fmt(self.fmt)?;
+                    if let Some(group_id) = sequence_group_id {
+                        if_group_breaks(&token(","))
+                            .with_group_id(Some(group_id))
+                            .fmt(self.fmt)?;
+                    } else {
+                        token_if_breaks(",").fmt(self.fmt)?;
+                    }
                 }
 
+                // `expand_parent` forces the enclosing group to break, which is what
+                // makes a respected magic trailing comma visible. It is only emitted for
+                // a respected magic comma -- never for `IgnoreButKeepWhenExpanded`, whose
+                // comma must appear only when the group breaks for another reason.
                 if magic_trailing_comma {
                     expand_parent().fmt(self.fmt)?;
                 }

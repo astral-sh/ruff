@@ -213,6 +213,11 @@ pub struct FormatterSettings {
 
     pub magic_trailing_comma: MagicTrailingComma,
 
+    /// When `true` (set when `skip-magic-trailing-comma` is enabled together with
+    /// `missing-trailing-comma` / COM812), a trailing comma does not force its group
+    /// to expand, but is still emitted when the group expands for another reason.
+    pub ignore_but_keep_trailing_comma_when_expanded: bool,
+
     pub line_ending: LineEnding,
 
     pub docstring_code_format: DocstringCode,
@@ -257,7 +262,11 @@ impl FormatterSettings {
             .with_indent_width(self.indent_width)
             .with_quote_style(self.quote_style)
             .with_nested_string_quote_style(self.nested_string_quote_style)
-            .with_magic_trailing_comma(self.magic_trailing_comma)
+            .with_magic_trailing_comma(if self.ignore_but_keep_trailing_comma_when_expanded {
+                MagicTrailingComma::IgnoreButKeepWhenExpanded
+            } else {
+                self.magic_trailing_comma
+            })
             .with_preview(self.preview)
             .with_line_ending(line_ending)
             .with_line_width(self.line_width)
@@ -294,6 +303,7 @@ impl Default for FormatterSettings {
             quote_style: default_options.quote_style(),
             nested_string_quote_style: default_options.nested_string_quote_style(),
             magic_trailing_comma: default_options.magic_trailing_comma(),
+            ignore_but_keep_trailing_comma_when_expanded: false,
             docstring_code_format: default_options.docstring_code(),
             docstring_code_line_width: default_options.docstring_code_line_width(),
         }

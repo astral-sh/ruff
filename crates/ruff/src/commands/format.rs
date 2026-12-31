@@ -1147,11 +1147,20 @@ pub(super) fn warn_incompatible_formatter_settings<'a>(
             // ):
             //     pass
             // ```
+            //
+            // Exception: with `skip-magic-trailing-comma`, the formatter keeps a trailing
+            // comma when its group expands (see
+            // `FormatterSettings::ignore_but_keep_trailing_comma_when_expanded`), so the
+            // two settings are compatible in that combination.
             Rule::MissingTrailingComma,
             // The formatter always removes blank lines before the docstring.
             Rule::IncorrectBlankLineBeforeClassDocstring,
         ] {
-            if setting.linter.rules.enabled(rule) {
+            let compatible = rule == Rule::MissingTrailingComma
+                && setting
+                    .formatter
+                    .ignore_but_keep_trailing_comma_when_expanded;
+            if setting.linter.rules.enabled(rule) && !compatible {
                 incompatible_rules.insert(rule);
             }
         }

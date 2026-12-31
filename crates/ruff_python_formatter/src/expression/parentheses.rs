@@ -1,5 +1,5 @@
 use ruff_formatter::prelude::tag::Condition;
-use ruff_formatter::{Argument, Arguments, format_args, write};
+use ruff_formatter::{Argument, Arguments, GroupId, format_args, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::{Ranged, TextRange};
 
@@ -118,6 +118,7 @@ where
         left,
         comments: &[],
         hug: false,
+        group_id: None,
         content: Argument::new(content),
         right,
     }
@@ -127,6 +128,7 @@ pub(crate) struct FormatParenthesized<'content, 'ast> {
     left: &'static str,
     comments: &'content [SourceComment],
     hug: bool,
+    group_id: Option<GroupId>,
     content: Argument<'content, PyFormatContext<'ast>>,
     right: &'static str,
 }
@@ -152,6 +154,14 @@ impl<'content, 'ast> FormatParenthesized<'content, 'ast> {
     pub(crate) fn with_hugging(self, hug: bool) -> FormatParenthesized<'content, 'ast> {
         FormatParenthesized { hug, ..self }
     }
+
+    /// Sets the group id of the group wrapping the content (when not hugging).
+    pub(crate) fn with_group_id(
+        self,
+        group_id: Option<GroupId>,
+    ) -> FormatParenthesized<'content, 'ast> {
+        FormatParenthesized { group_id, ..self }
+    }
 }
 
 impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
@@ -164,13 +174,16 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatParenthesized<'_, 'ast> {
                 if self.hug {
                     content.fmt(f)
                 } else {
-                    group(&soft_block_indent(&content)).fmt(f)
+                    group(&soft_block_indent(&content))
+                        .with_id(self.group_id)
+                        .fmt(f)
                 }
             } else {
                 group(&format_args![
                     dangling_open_parenthesis_comments(self.comments),
                     soft_block_indent(&content),
                 ])
+                .with_id(self.group_id)
                 .fmt(f)
             }
         });

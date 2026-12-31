@@ -273,6 +273,8 @@ impl Configuration {
             magic_trailing_comma: format
                 .magic_trailing_comma
                 .unwrap_or(format_defaults.magic_trailing_comma),
+            // Set below, once the enabled lint rules are known.
+            ignore_but_keep_trailing_comma_when_expanded: false,
             docstring_code_format: format
                 .docstring_code_format
                 .unwrap_or(format_defaults.docstring_code_format),
@@ -312,6 +314,17 @@ impl Configuration {
         let line_length = self.line_length.unwrap_or_default();
 
         let rules = lint.as_rule_table(lint_preview, allow_preview_rules)?;
+
+        // `missing-trailing-comma` (COM812) requires a trailing comma wherever the
+        // formatter breaks a group. With `skip-magic-trailing-comma`, keep such commas
+        // when the group expands instead of dropping them -- see
+        // `FormatterSettings::ignore_but_keep_trailing_comma_when_expanded`.
+        let mut formatter = formatter;
+        if formatter.magic_trailing_comma.is_ignore()
+            && rules.enabled(Rule::MissingTrailingComma)
+        {
+            formatter.ignore_but_keep_trailing_comma_when_expanded = true;
+        }
 
         // LinterSettings validation
         let isort = lint

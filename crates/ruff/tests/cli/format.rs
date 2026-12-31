@@ -1113,6 +1113,41 @@ if condition:
 }
 
 #[test]
+fn skip_magic_trailing_comma_with_missing_trailing_comma() -> Result<()> {
+    let test = CliTest::with_files([
+        (
+            "ruff.toml",
+            r#"
+[lint]
+select = ["COM812"]
+
+[format]
+skip-magic-trailing-comma = true
+"#,
+        ),
+        (
+            "test.py",
+            r#"
+result = some_long_function_name(first_argument, second_argument, third_argument, fourth_argument)
+"#,
+        ),
+    ])?;
+
+    assert_cmd_snapshot!(test.format_command()
+        .arg("--config")
+        .arg("ruff.toml")
+        .arg("test.py"), @r#"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    1 file reformatted
+
+    ----- stderr -----
+    "#);
+    Ok(())
+}
+
+#[test]
 fn deprecated_options() -> Result<()> {
     let test = CliTest::with_file(
         "ruff.toml",
@@ -1231,7 +1266,6 @@ def say_hy(name: str):
     1 file reformatted
 
     ----- stderr -----
-    warning: The following rule may cause conflicts when used with the formatter: `missing-trailing-comma` (`COM812`). To avoid unexpected behavior, we recommend disabling this rule, either by removing it from the `lint.select` or `lint.extend-select` configuration, or adding it to the `lint.ignore` configuration.
     warning: The `format.indent-style="tab"` option is incompatible with `tab-indentation` (`W191`), which lints against all uses of tabs. We recommend disabling these rules when using the formatter, which enforces a consistent indentation style. Alternatively, set the `format.indent-style` option to `"space"`.
     warning: The `lint.flake8-implicit-str-concat.allow-multiline = false` option is incompatible with the formatter unless `single-line-implicit-string-concatenation` (`ISC001`) is enabled. We recommend enabling `single-line-implicit-string-concatenation` (`ISC001`) or setting `allow-multiline=true`.
     warning: The `format.indent-style="tab"` option is incompatible with `docstring-tab-indentation` (`D206`), with requires space-based indentation. We recommend disabling these rules when using the formatter, which enforces a consistent indentation style. Alternatively, set the `format.indent-style` option to `"space"`.
@@ -1289,7 +1323,6 @@ def say_hy(name: str):
     	print(f"Hy {name}")
 
     ----- stderr -----
-    warning: The following rule may cause conflicts when used with the formatter: `missing-trailing-comma` (`COM812`). To avoid unexpected behavior, we recommend disabling this rule, either by removing it from the `lint.select` or `lint.extend-select` configuration, or adding it to the `lint.ignore` configuration.
     warning: The `format.indent-style="tab"` option is incompatible with `tab-indentation` (`W191`), which lints against all uses of tabs. We recommend disabling these rules when using the formatter, which enforces a consistent indentation style. Alternatively, set the `format.indent-style` option to `"space"`.
     warning: The `format.indent-style="tab"` option is incompatible with `docstring-tab-indentation` (`D206`), with requires space-based indentation. We recommend disabling these rules when using the formatter, which enforces a consistent indentation style. Alternatively, set the `format.indent-style` option to `"space"`.
     warning: The `flake8-quotes.inline-quotes="single"` option is incompatible with the formatter's `format.quote-style="double"`. We recommend disabling `bad-quotes-inline-string` (`Q000`) and `avoidable-escaped-quote` (`Q003`) when using the formatter, which enforces a consistent quote style. Alternatively, set both options to either `"single"` or `"double"`.

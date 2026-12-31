@@ -192,6 +192,9 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                     write!(f, [token(",")])?;
                 }
             } else {
+                // `token_if_breaks` is only visible when the group expands, so in
+                // `IgnoreButKeepWhenExpanded` mode this keeps a source trailing comma
+                // exactly when the parameters expanded for another reason.
                 write!(f, [token_if_breaks(",")])?;
 
                 if f.options().magic_trailing_comma().is_respect()

@@ -31,6 +31,10 @@ pub struct PyFormatContext<'a> {
     docstring: Option<Quote>,
     /// The state of the formatter with respect to f-strings and t-strings.
     interpolated_string_state: InterpolatedStringState,
+    /// The id of the enclosing sequence group (e.g. call arguments) that a
+    /// `JoinCommaSeparatedBuilder` trailing comma should key off of in
+    /// `IgnoreButKeepWhenExpanded` mode. `None` outside such a sequence.
+    sequence_group_id: Option<GroupId>,
 }
 
 impl<'a> PyFormatContext<'a> {
@@ -48,6 +52,7 @@ impl<'a> PyFormatContext<'a> {
             trivia,
             tokens,
             node_level: NodeLevel::TopLevel(TopLevelStatementPosition::Other),
+            sequence_group_id: None,
             indent_level: IndentLevel::new(0),
             docstring: None,
             interpolated_string_state: InterpolatedStringState::Outside,
@@ -60,6 +65,14 @@ impl<'a> PyFormatContext<'a> {
 
     pub(crate) fn set_node_level(&mut self, level: NodeLevel) {
         self.node_level = level;
+    }
+
+    pub(crate) fn set_sequence_group_id(&mut self, group_id: Option<GroupId>) {
+        self.sequence_group_id = group_id;
+    }
+
+    pub(crate) fn sequence_group_id(&self) -> Option<GroupId> {
+        self.sequence_group_id
     }
 
     pub(crate) fn node_level(&self) -> NodeLevel {
@@ -301,6 +314,65 @@ where
             .state_mut()
             .context_mut()
             .set_node_level(self.saved_level);
+    }
+}
+
+/// Sets the sequence group id for the lifetime of this struct, restoring the
+/// previous id on drop.
+pub(crate) struct WithSequenceGroupId<'ast, 'buf, B>
+where
+    B: Buffer<Context = PyFormatContext<'ast>>,
+{
+    buffer: &'buf mut B,
+    saved_group_id: Option<GroupId>,
+}
+
+impl<'ast, 'buf, B> WithSequenceGroupId<'ast, 'buf, B>
+where
+    B: Buffer<Context = PyFormatContext<'ast>>,
+{
+    pub(crate) fn new(group_id: Option<GroupId>, buffer: &'buf mut B) -> Self {
+        let context = buffer.state_mut().context_mut();
+        let saved_group_id = context.sequence_group_id();
+
+        context.set_sequence_group_id(group_id);
+
+        Self {
+            buffer,
+            saved_group_id,
+        }
+    }
+}
+
+impl<'ast, 'buf, B> Deref for WithSequenceGroupId<'ast, 'buf, B>
+where
+    B: Buffer<Context = PyFormatContext<'ast>>,
+{
+    type Target = B;
+
+    fn deref(&self) -> &Self::Target {
+        self.buffer
+    }
+}
+
+impl<'ast, 'buf, B> DerefMut for WithSequenceGroupId<'ast, 'buf, B>
+where
+    B: Buffer<Context = PyFormatContext<'ast>>,
+{
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.buffer
+    }
+}
+
+impl<'ast, 'buf, B> Drop for WithSequenceGroupId<'ast, 'buf, B>
+where
+    B: Buffer<Context = PyFormatContext<'ast>>,
+{
+    fn drop(&mut self) {
+        self.buffer
+            .state_mut()
+            .context_mut()
+            .set_sequence_group_id(self.saved_group_id);
     }
 }
 

@@ -3,6 +3,7 @@ use ruff_python_ast::{ArgOrKeyword, Arguments, Expr, StringFlags, StringLike};
 use ruff_python_trivia::{PythonWhitespace, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
+use crate::context::WithSequenceGroupId;
 use crate::expression::expr_generator::GeneratorExpParentheses;
 use crate::expression::is_expression_huggable;
 use crate::expression::parentheses::{Parentheses, empty_parenthesized, parenthesized};
@@ -34,9 +35,13 @@ impl FormatNodeRule<Arguments> for FormatArguments {
             return write!(f, [empty_parenthesized("(", dangling, ")")]);
         }
 
+        let is_hugging = is_arguments_huggable(item, f.context());
+
         let all_arguments = format_with(|f: &mut PyFormatter| {
             let source = f.context().source();
-            let mut joiner = f.join_comma_separated(range.end());
+            let mut joiner = f
+                .join_comma_separated(range.end())
+                .with_suppressed_trailing_comma_when_expanded(is_hugging);
             match args.as_ref() {
                 [arg] if keywords.is_empty() => {
                     match arg {
@@ -88,6 +93,20 @@ impl FormatNodeRule<Arguments> for FormatArguments {
         let comments = f.context().comments().clone();
         let dangling_comments = comments.dangling(item);
 
+        // In `IgnoreButKeepWhenExpanded` mode the trailing comma keys off the group
+        // that breaks when the arguments span multiple lines (see
+        // `JoinCommaSeparatedBuilder::finish`). Normally that is the group created
+        // around the parenthesized arguments, but in the hugging layout the content
+        // is emitted directly, so the group is the one around `all_arguments`.
+        let arguments_group_id = f.group_id("call_arguments");
+
+        let outer_group = format_with(|f: &mut PyFormatter| {
+            let mut f = WithSequenceGroupId::new(Some(arguments_group_id), f);
+            let inner_group =
+                group(&all_arguments).with_id(is_hugging.then_some(arguments_group_id));
+            write!(f, [inner_group])
+        });
+
         write!(
             f,
             [
@@ -106,8 +125,9 @@ impl FormatNodeRule<Arguments> for FormatArguments {
                 //     hey_this_is_a_very_long_call, it_has_funny_attributes_asdf_asdf, really=True
                 // )
                 // ```
-                parenthesized("(", &group(&all_arguments), ")")
-                    .with_hugging(is_arguments_huggable(item, f.context()))
+                parenthesized("(", &outer_group, ")")
+                    .with_hugging(is_hugging)
+                    .with_group_id((!is_hugging).then_some(arguments_group_id))
                     .with_dangling_comments(dangling_comments)
             ]
         )
