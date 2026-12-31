@@ -93,3 +93,49 @@ class MatchingArgsButAbstract:
     @abstractmethod
     def __repr__(self) -> str: ...
 ```
+
+## Implementing abstract methods
+
+Removing the implementation of an abstract method would leave the subclass abstract.
+Once a base class provides a concrete implementation, a further override is redundant.
+
+```pyi
+from abc import abstractmethod
+from typing import override
+
+class Base:
+    @abstractmethod
+    def __str__(self) -> str: ...
+
+class Child(Base):
+    @override
+    def __str__(self) -> str: ...
+    def __repr__(self) -> str: ...  # error: [str-or-repr-defined-in-stub]
+
+class Grandchild(Child):
+    @override
+    def __str__(self) -> str: ...  # error: [str-or-repr-defined-in-stub]
+
+class GenericBase[T]:
+    @abstractmethod
+    def __repr__(self) -> str: ...
+
+class Concrete(GenericBase[int]):
+    def __repr__(self) -> str: ...
+```
+
+## Nested classes
+
+A nested class can inherit from a sibling defined in the enclosing class.
+
+```pyi
+from abc import abstractmethod
+
+class Outer:
+    class Base:
+        @abstractmethod
+        def __str__(self) -> str: ...
+
+    class Child(Base):
+        def __str__(self) -> str: ...
+```

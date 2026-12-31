@@ -2,6 +2,7 @@ use ruff_python_ast as ast;
 use ruff_python_ast::Stmt;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::helpers::map_subscript;
 use ruff_python_ast::identifier::Identifier;
 use ruff_python_semantic::analyze::visibility::is_abstract;
 
@@ -64,9 +65,10 @@ pub(crate) fn str_or_repr_defined_in_stub(checker: &Checker, stmt: &Stmt) {
         return;
     }
 
-    if !checker.semantic().current_scope().kind.is_class() {
+    let semantic = checker.semantic();
+    let Some(class) = semantic.current_scope().kind.as_class() else {
         return;
-    }
+    };
 
     // It is a violation only if the method signature matches that of `object.__str__`
     // or `object.__repr__` exactly and the method is not decorated as abstract.
@@ -77,12 +79,28 @@ pub(crate) fn str_or_repr_defined_in_stub(checker: &Checker, stmt: &Stmt) {
         return;
     }
 
-    if is_abstract(decorator_list, checker.semantic()) {
+    if is_abstract(decorator_list, semantic) {
         return;
     }
 
-    if !checker.semantic().match_builtin_expr(returns, "str") {
+    if !semantic.match_builtin_expr(returns, "str") {
         return;
+    }
+
+    // Resolve bases where the class is defined, outside its own namespace.
+    let Some(parent_scope) = semantic.first_non_type_parent_scope_id(semantic.scope_id) else {
+        return;
+    };
+    for base in class.bases() {
+        if let Some(base_id) = semantic.lookup_attribute_in_scope(map_subscript(base), parent_scope)
+            && let Some(scope_id) = semantic.binding(base_id).kind.as_class_definition()
+            && let Some(member_id) = semantic.scopes[*scope_id].get(name.as_str())
+            && let Some(Stmt::FunctionDef(method)) = semantic.binding(member_id).statement(semantic)
+            && is_abstract(&method.decorator_list, semantic)
+        {
+            // Removing the implementation would leave the class abstract.
+            return;
+        }
     }
 
     let mut diagnostic = checker.report_diagnostic(
