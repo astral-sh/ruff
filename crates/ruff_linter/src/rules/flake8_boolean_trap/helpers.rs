@@ -23,6 +23,7 @@ fn is_allowed_func_call(name: &str) -> bool {
             | "count"
             | "failIfEqual"
             | "failUnlessEqual"
+            | "Field"
             | "float"
             | "fromkeys"
             | "get"

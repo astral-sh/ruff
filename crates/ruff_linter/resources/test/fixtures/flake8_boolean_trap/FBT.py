@@ -72,6 +72,7 @@ next(iter([]), False)
 sa.func.coalesce(tbl.c.valid, False)
 setVisible(True)
 set_visible(True)
+Field(True)
 
 from multiprocessing import Value as m_Value
 m_Value("b", True)
