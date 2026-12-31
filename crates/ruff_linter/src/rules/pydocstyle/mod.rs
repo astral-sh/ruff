@@ -228,4 +228,83 @@ mod tests {
         assert_diagnostics!(diagnostics);
         Ok(())
     }
+
+    #[test]
+    fn doctest_numpy() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("pydocstyle/doctest_numpy.py"),
+            &settings::LinterSettings {
+                pydocstyle: Settings {
+                    convention: Some(Convention::Numpy),
+                    ..Settings::default()
+                },
+                preview: settings::types::PreviewMode::Enabled,
+                ..settings::LinterSettings::for_rules([
+                    Rule::IncorrectlyCapitalizedDocstringSectionName,
+                    Rule::MissingNewlineAfterDocstringSectionName,
+                    Rule::MissingDocstringSectionUnderline,
+                    Rule::BlankLineBeforeDocstringSectionUnderline,
+                    Rule::IncorrectDocstringSectionUnderlineLength,
+                    Rule::MissingBlankLineAfterDocstringSection,
+                    Rule::MissingBlankLineBeforeDocstringSection,
+                    Rule::ExtraBlankLineBeforeDocstringSectionContent,
+                    Rule::EmptyDocstringSection,
+                    Rule::IncorrectDocstringSectionOrder,
+                ])
+            },
+        )?;
+        assert_diagnostics!(diagnostics);
+        Ok(())
+    }
+
+    #[test]
+    fn doctest_google() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("pydocstyle/doctest_google.py"),
+            &settings::LinterSettings {
+                pydocstyle: Settings {
+                    convention: Some(Convention::Google),
+                    ..Settings::default()
+                },
+                preview: settings::types::PreviewMode::Enabled,
+                ..settings::LinterSettings::for_rules([
+                    Rule::OverIndentedDocstringSection,
+                    Rule::IncorrectlyCapitalizedDocstringSectionName,
+                    Rule::MissingBlankLineAfterDocstringSection,
+                    Rule::MissingBlankLineBeforeDocstringSection,
+                    Rule::ExtraBlankLineBeforeDocstringSectionContent,
+                    Rule::EmptyDocstringSection,
+                    Rule::DocstringSectionNameWithoutColon,
+                    Rule::IncorrectDocstringSectionOrder,
+                ])
+            },
+        )?;
+        assert_diagnostics!(diagnostics);
+        Ok(())
+    }
+
+    #[test]
+    fn doctest_unspecified() -> Result<()> {
+        let diagnostics = test_path(
+            Path::new("pydocstyle/doctest_numpy.py"),
+            &settings::LinterSettings {
+                pydocstyle: Settings::default(),
+                preview: settings::types::PreviewMode::Enabled,
+                ..settings::LinterSettings::for_rules([
+                    Rule::IncorrectlyCapitalizedDocstringSectionName,
+                    Rule::MissingNewlineAfterDocstringSectionName,
+                    Rule::MissingDocstringSectionUnderline,
+                    Rule::BlankLineBeforeDocstringSectionUnderline,
+                    Rule::IncorrectDocstringSectionUnderlineLength,
+                    Rule::MissingBlankLineAfterDocstringSection,
+                    Rule::MissingBlankLineBeforeDocstringSection,
+                    Rule::ExtraBlankLineBeforeDocstringSectionContent,
+                    Rule::EmptyDocstringSection,
+                    Rule::IncorrectDocstringSectionOrder,
+                ])
+            },
+        )?;
+        assert_diagnostics!(diagnostics);
+        Ok(())
+    }
 }

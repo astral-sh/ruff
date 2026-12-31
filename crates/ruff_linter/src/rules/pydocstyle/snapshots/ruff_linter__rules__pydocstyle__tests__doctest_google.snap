@@ -1,0 +1,36 @@
+---
+source: crates/ruff_linter/src/rules/pydocstyle/mod.rs
+---
+D410 [*] Missing blank line after section ("Examples")
+  --> doctest_google.py:44:5
+   |
+42 |     """Summary.
+43 |
+44 |     Examples:
+   |     ^^^^^^^^
+45 |         >>> f()
+46 |         output.
+   |
+help: Add blank line after "Examples"
+   |
+46 |         output.
+47 +
+48 |     Returns:
+   |
+
+D411 [*] Missing blank line before section ("Returns")
+  --> doctest_google.py:47:5
+   |
+45 |         >>> f()
+46 |         output.
+47 |     Returns:
+   |     ^^^^^^^
+48 |         A real section dedented below the doctest prompt is still recognized.
+49 |     """
+   |
+help: Add blank line before "Returns"
+   |
+46 |         output.
+47 +
+48 |     Returns:
+   |

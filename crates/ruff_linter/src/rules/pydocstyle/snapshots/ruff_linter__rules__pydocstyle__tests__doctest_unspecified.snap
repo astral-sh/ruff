@@ -1,0 +1,122 @@
+---
+source: crates/ruff_linter/src/rules/pydocstyle/mod.rs
+---
+D420 Section "Notes" appears after section "Examples" but should be before it
+  --> doctest_numpy.py:75:5
+   |
+73 |         a: 1
+74 |
+75 |     Notes
+   |     ^^^^^
+76 |     -----
+77 |     A real section after a blank line is still recognized.
+   |
+
+D420 Section "returns" appears after section "Examples" but should be before it
+  --> doctest_numpy.py:90:5
+   |
+88 |         a: 1
+89 |
+90 |     returns:
+   |     ^^^^^^^
+91 |     A malformed real section after a blank line is still flagged.
+92 |     """
+   |
+
+D405 [*] Section name should be properly capitalized ("returns")
+  --> doctest_numpy.py:90:5
+   |
+88 |         a: 1
+89 |
+90 |     returns:
+   |     ^^^^^^^
+91 |     A malformed real section after a blank line is still flagged.
+92 |     """
+   |
+help: Capitalize "returns"
+   |
+89 |
+   -     returns:
+90 +     Returns:
+91 |     A malformed real section after a blank line is still flagged.
+   |
+
+D407 [*] Missing dashed underline after section ("returns")
+  --> doctest_numpy.py:90:5
+   |
+88 |         a: 1
+89 |
+90 |     returns:
+   |     ^^^^^^^
+91 |     A malformed real section after a blank line is still flagged.
+92 |     """
+   |
+help: Add dashed line under "returns"
+   |
+90 |     returns:
+91 +     -------
+92 |     A malformed real section after a blank line is still flagged.
+   |
+
+D406 [*] Section name should end with a newline ("returns")
+  --> doctest_numpy.py:90:5
+   |
+88 |         a: 1
+89 |
+90 |     returns:
+   |     ^^^^^^^
+91 |     A malformed real section after a blank line is still flagged.
+92 |     """
+   |
+help: Add newline after "returns"
+   |
+89 |
+   -     returns:
+90 +     returns
+91 |     A malformed real section after a blank line is still flagged.
+   |
+
+D410 [*] Missing blank line after section ("Examples")
+   --> doctest_numpy.py:98:5
+    |
+ 96 |     """Summary.
+ 97 |
+ 98 |     Examples
+    |     ^^^^^^^^
+ 99 |     --------
+100 |     >>>not_a_doctest.
+    |
+help: Add blank line after "Examples"
+    |
+100 |     >>>not_a_doctest.
+101 +
+102 |     Returns
+    |
+
+D420 Section "Returns" appears after section "Examples" but should be before it
+   --> doctest_numpy.py:101:5
+    |
+ 99 |     --------
+100 |     >>>not_a_doctest.
+101 |     Returns
+    |     ^^^^^^^
+102 |     -------
+103 |     Still detected because `>>>not_a_doctest` lacks whitespace after `>>>`.
+    |
+
+D411 [*] Missing blank line before section ("Returns")
+   --> doctest_numpy.py:101:5
+    |
+ 99 |     --------
+100 |     >>>not_a_doctest.
+101 |     Returns
+    |     ^^^^^^^
+102 |     -------
+103 |     Still detected because `>>>not_a_doctest` lacks whitespace after `>>>`.
+    |
+help: Add blank line before "Returns"
+    |
+100 |     >>>not_a_doctest.
+101 +
+102 |     Returns
+    |

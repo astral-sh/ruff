@@ -169,12 +169,19 @@ impl<'a> SectionContexts<'a> {
         // See: https://github.com/astral-sh/ruff/issues/23562
         let mut directive_indent = None;
 
+        // Track active doctest blocks (starting at a `>>>` prompt). Following
+        // continuation (`...`) and expected output lines belong to the doctest
+        // until a blank line or a line indented less than the `>>>` prompt.
+        // See: https://github.com/astral-sh/ruff/issues/29512
+        let mut doctest_indent = None;
+
         while let Some(line) = lines.next() {
             let indent = leading_space(&line);
             let indent_size = indent.text_len();
+            let is_blank = line.trim().is_empty();
 
             if let Some(active_indent) = directive_indent
-                && (line.trim().is_empty() || indent_size > active_indent)
+                && (is_blank || indent_size > active_indent)
             {
                 previous_line = Some(line);
                 continue;
@@ -182,13 +189,31 @@ impl<'a> SectionContexts<'a> {
 
             directive_indent = None;
 
-            if line.trim_start().starts_with(".. ") {
+            if let Some(active_indent) = doctest_indent
+                && !is_blank
+                && indent_size >= active_indent
+            {
+                previous_line = Some(line);
+                continue;
+            }
+
+            doctest_indent = None;
+
+            let unindented = &line[indent.len()..];
+
+            if unindented.starts_with(".. ") {
                 directive_indent = Some(indent_size);
                 previous_line = Some(line);
                 continue;
             }
 
-            if let Some(section_kind) = suspected_as_section(&line[indent.len()..], style) {
+            if is_doctest_start(unindented) {
+                doctest_indent = Some(indent_size);
+                previous_line = Some(line);
+                continue;
+            }
+
+            if let Some(section_kind) = suspected_as_section(unindented, style) {
                 let section_name_size = section_kind.text_len();
 
                 if is_docstring_section(
@@ -437,6 +462,14 @@ impl Debug for SectionContext<'_> {
             .field("following_lines", &&self.following_lines_str())
             .finish()
     }
+}
+
+/// Return whether an unindented line starts a Python doctest prompt (`>>>` followed by a space or
+/// end of line), matching Python's `doctest.DocTestParser`.
+fn is_doctest_start(unindented: &str) -> bool {
+    unindented
+        .strip_prefix(">>>")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 fn suspected_as_section(unindented: &str, style: SectionStyle) -> Option<SectionKind> {
