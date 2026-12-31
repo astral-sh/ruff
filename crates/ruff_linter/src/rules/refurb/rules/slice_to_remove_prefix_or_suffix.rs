@@ -47,17 +47,19 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 pub(crate) struct SliceToRemovePrefixOrSuffix {
     affix_kind: AffixKind,
     stmt_or_expression: StmtOrExpr,
+    bytes: bool,
 }
 
 impl AlwaysFixableViolation for SliceToRemovePrefixOrSuffix {
     #[derive_message_formats]
     fn message(&self) -> String {
+        let ty = if self.bytes { "bytes" } else { "str" };
         match self.affix_kind {
             AffixKind::StartsWith => {
-                "Prefer `str.removeprefix()` over conditionally replacing with slice.".to_string()
+                format!("Prefer `{ty}.removeprefix()` over conditionally replacing with slice.")
             }
             AffixKind::EndsWith => {
-                "Prefer `str.removesuffix()` over conditionally replacing with slice.".to_string()
+                format!("Prefer `{ty}.removesuffix()` over conditionally replacing with slice.")
             }
         }
     }
@@ -88,6 +90,7 @@ pub(crate) fn slice_to_remove_affix_expr(checker: &Checker, if_expr: &ast::ExprI
                 SliceToRemovePrefixOrSuffix {
                     affix_kind: kind,
                     stmt_or_expression: StmtOrExpr::Expression,
+                    bytes: matches!(removal_data.affix_query.affix, ast::Expr::BytesLiteral(_)),
                 },
                 if_expr.range,
             );
@@ -122,6 +125,7 @@ pub(crate) fn slice_to_remove_affix_stmt(checker: &Checker, if_stmt: &ast::StmtI
                 SliceToRemovePrefixOrSuffix {
                     affix_kind: kind,
                     stmt_or_expression: StmtOrExpr::Statement,
+                    bytes: matches!(removal_data.affix_query.affix, ast::Expr::BytesLiteral(_)),
                 },
                 if_stmt.range,
             );
@@ -318,6 +322,20 @@ fn affix_removal_data<'a>(
     })
 }
 
+/// Returns the length of a string or bytes literal `affix`.
+///
+/// For strings this is the number of characters (matching Python's slice
+/// indexing); for bytes it is the number of bytes.
+fn affix_literal_len(affix: &ast::Expr) -> Option<usize> {
+    match affix {
+        ast::Expr::StringLiteral(ast::ExprStringLiteral { value, .. }) => {
+            Some(value.chars().count())
+        }
+        ast::Expr::BytesLiteral(ast::ExprBytesLiteral { value, .. }) => Some(value.len()),
+        _ => None,
+    }
+}
+
 /// Tests whether the slice of the given string actually removes the
 /// detected affix.
 ///
@@ -346,16 +364,13 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
                 range: _,
                 node_index: _,
             }),
-            ast::Expr::StringLiteral(ast::ExprStringLiteral {
-                range: _,
-                node_index: _,
-                value: string_val,
-            }),
-        ) => num
-            .as_int()
-            // Only support prefix removal for size at most `usize::MAX`
-            .and_then(ast::Int::as_usize)
-            .is_some_and(|x| x == string_val.chars().count()),
+            affix,
+        ) => {
+            num.as_int()
+                // Only support prefix removal for size at most `usize::MAX`
+                .and_then(ast::Int::as_usize)
+                .is_some_and(|x| affix_literal_len(affix) == Some(x))
+        }
         (
             AffixKind::StartsWith,
             ast::Expr::Call(ast::ExprCall {
@@ -382,11 +397,7 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
                 range: _,
                 node_index: _,
             }),
-            ast::Expr::StringLiteral(ast::ExprStringLiteral {
-                range: _,
-                node_index: _,
-                value: string_val,
-            }),
+            affix,
         ) if let ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
             value: ast::Number::Int(value),
             ..
@@ -395,7 +406,7 @@ fn affix_matches_slice_bound(data: &RemoveAffixData, semantic: &SemanticModel) -
             // Only support prefix removal for size at most `u32::MAX`
             value
                 .as_usize()
-                .is_some_and(|x| x == string_val.chars().count())
+                .is_some_and(|x| affix_literal_len(affix) == Some(x))
         }
         (
             AffixKind::EndsWith,

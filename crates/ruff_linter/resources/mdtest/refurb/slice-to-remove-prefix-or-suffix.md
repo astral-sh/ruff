@@ -552,3 +552,55 @@ help: Use removeprefix instead of assignment conditional upon startswith.
 10 |
    |
 ```
+
+## Bytes literals
+
+`bytes` also has `removeprefix()` and `removesuffix()` methods, so the rule applies to bytes
+literals too.
+
+```py
+def bytes_prefix(data: bytes) -> bytes:
+    # snapshot: slice-to-remove-prefix-or-suffix
+    if data.startswith(b"ab"):
+        data = data[2:]
+    return data
+
+
+def bytes_suffix(data: bytes) -> bytes:
+    # snapshot: slice-to-remove-prefix-or-suffix
+    if data.endswith(b"ab"):
+        data = data[:-2]
+    return data
+```
+
+```snapshot
+error[FURB188]: Prefer `bytes.removeprefix()` over conditionally replacing with slice.
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | /     if data.startswith(b"ab"):
+4 | |         data = data[2:]
+  | |_______________________^
+help: Use removeprefix instead of assignment conditional upon startswith.
+  |
+2 |     # snapshot: slice-to-remove-prefix-or-suffix
+  -     if data.startswith(b"ab"):
+  -         data = data[2:]
+3 +     data = data.removeprefix(b"ab")
+4 |     return data
+  |
+
+error[FURB188]: Prefer `bytes.removesuffix()` over conditionally replacing with slice.
+  --> src/mdtest_snippet.py:10:5
+   |
+10 | /     if data.endswith(b"ab"):
+11 | |         data = data[:-2]
+   | |________________________^
+help: Use removesuffix instead of assignment conditional upon endswith.
+   |
+9  |     # snapshot: slice-to-remove-prefix-or-suffix
+   -     if data.endswith(b"ab"):
+   -         data = data[:-2]
+10 +     data = data.removesuffix(b"ab")
+11 |     return data
+   |
+```
