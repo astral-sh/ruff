@@ -315,12 +315,12 @@ pub struct EnumClassLiteral<'db> {
     #[returns(copy)]
     pub(crate) class_literal: ClassLiteral<'db>,
     #[returns(ref)]
-    pub(crate) member_names: FxOrderSet<Name>,
+    pub member_names: FxOrderSet<Name>,
     #[returns(ref)]
-    pub(crate) aliases: Box<[(Name, Name)]>,
+    pub aliases: Box<[(Name, Name)]>,
     /// Whether the canonical member and alias sets are known exactly.
     #[returns(copy)]
-    pub(super) aliases_are_known: bool,
+    pub aliases_are_known: bool,
     /// Whether the canonical members exhaust the runtime values of this enum class.
     ///
     /// `Flag` classes and transforming metaclasses can create runtime members beyond those

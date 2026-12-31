@@ -226,7 +226,8 @@ impl<'db> StaticClassLiteral<'db> {
         self.header(db).known
     }
 
-    pub(crate) fn dataclass_params(self, db: &'db dyn Db) -> Option<DataclassParams<'db>> {
+    /// Returns the parameters of the dataclass decorator applied directly to this class, if any.
+    pub fn dataclass_params(self, db: &'db dyn Db) -> Option<DataclassParams<'db>> {
         self.header(db).dataclass_params
     }
 
