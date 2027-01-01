@@ -12,7 +12,7 @@ Enabling preview mode does not on its own enable all preview rules. See the [rul
 Preview mode can be enabled with the `--preview` flag on the CLI or by setting `preview = true` in your Ruff
 configuration file.
 
-Preview mode can be configured separately for linting and formatting. To enable preview lint rules without preview style formatting:
+Preview mode can be configured separately for linting and formatting, though setting both is not equivalent to top-level `preview = true`. To enable preview lint rules without preview style formatting:
 
 === "pyproject.toml"
 
