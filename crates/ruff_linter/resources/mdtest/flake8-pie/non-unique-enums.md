@@ -175,37 +175,35 @@ class FakeEnum12(enum.Enum):  # ok
 
 ## Distinct objects
 
-Each call to the built-in `object()` creates a distinct value. Reusing the same
-object creates an alias.
-
-```py
-from enum import Enum
-
-shared = object()
-
-class Sentinel(Enum):
-    A = object()
-    B = object()
-    C = shared
-    D = shared  # error: [non-unique-enums]
-```
-
-The same applies to qualified and aliased calls.
+Each call to the built-in `object()` creates a distinct value.
 
 ```py
 import builtins
 from builtins import object as new
+from enum import Enum
 
-class Qualified(Enum):
-    A = builtins.object()
-    B = builtins.object()
-    C = new()
-    D = new()
+class Sentinel(Enum):
+    A = object()
+    B = object()
+    C = builtins.object()
+    D = builtins.object()
+    E = new()
+    F = new()
 ```
 
-## Calls that can return the same value
+Reusing the same object or converting distinct objects to `True` produces duplicate values.
 
-The class can shadow the built-in `object`.
+```py
+shared = object()
+
+class Duplicate(Enum):
+    A = shared
+    B = shared  # error: [non-unique-enums]
+    C = bool(object())
+    D = bool(object())  # error: [non-unique-enums]
+```
+
+## Shadowed `object`
 
 ```py
 from enum import Enum
@@ -214,14 +212,6 @@ class Shadowed(Enum):
     object = int
     A = object()
     B = object()  # error: [non-unique-enums]
-```
-
-Passing a fresh object to a function does not guarantee a distinct return value.
-
-```py
-class Wrapped(Enum):
-    A = bool(object())
-    B = bool(object())  # error: [non-unique-enums]
 ```
 
 ## Stub files
