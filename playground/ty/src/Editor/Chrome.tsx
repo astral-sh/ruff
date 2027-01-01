@@ -373,6 +373,7 @@ function useCheckResult(
     workspace,
     secondaryTool,
     currentVendoredFileHandle,
+    // oxlint-disable-next-line react/memo-dependencies
     deferredRevision,
   ]);
 }
