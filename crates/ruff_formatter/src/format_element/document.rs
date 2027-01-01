@@ -34,7 +34,6 @@ impl Document {
         #[derive(Debug)]
         enum Enclosing<'a> {
             Group(&'a tag::Group),
-            ConditionalGroup(&'a tag::ConditionalGroup),
             FitsExpanded {
                 tag: &'a tag::FitsExpanded,
                 expands_before: bool,
@@ -48,7 +47,6 @@ impl Document {
         fn expand_parent(enclosing: &[Enclosing]) {
             match enclosing.last() {
                 Some(Enclosing::Group(group)) => group.propagate_expand(),
-                Some(Enclosing::ConditionalGroup(group)) => group.propagate_expand(),
                 Some(Enclosing::FitsExpanded { tag, .. }) => tag.propagate_expand(),
                 _ => {}
             }
@@ -82,14 +80,6 @@ impl Document {
                         }
                         continue;
                     }
-                    FormatElement::Tag(Tag::StartConditionalGroup(group)) => {
-                        enclosing.push(Enclosing::ConditionalGroup(group));
-                        false
-                    }
-                    FormatElement::Tag(Tag::EndConditionalGroup) => match enclosing.pop() {
-                        Some(Enclosing::ConditionalGroup(group)) => !group.mode().is_flat(),
-                        _ => false,
-                    },
                     FormatElement::Interned(interned) => {
                         if let Some(interned_expands) = checked_interned.get(interned) {
                             *interned_expands
@@ -522,29 +512,6 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                             }
                         }
 
-                        StartConditionalGroup(group) => {
-                            write!(
-                                f,
-                                [
-                                    token("conditional_group(condition:"),
-                                    space(),
-                                    group.condition(),
-                                    token(","),
-                                    space()
-                                ]
-                            )?;
-
-                            match group.mode() {
-                                GroupMode::Flat => {}
-                                GroupMode::Expand => {
-                                    write!(f, [token("expand: true,"), space()])?;
-                                }
-                                GroupMode::Propagated => {
-                                    write!(f, [token("expand: propagated,"), space()])?;
-                                }
-                            }
-                        }
-
                         StartIndentIfGroupBreaks(id) => {
                             write!(
                                 f,
@@ -625,7 +592,6 @@ impl Format<IrFormatContext<'_>> for &[FormatElement] {
                         | EndAlign
                         | EndIndent
                         | EndGroup
-                        | EndConditionalGroup
                         | EndBestFitParenthesize
                         | EndLineSuffix
                         | EndDedent

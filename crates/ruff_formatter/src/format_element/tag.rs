@@ -33,16 +33,6 @@ pub enum Tag {
     StartGroup(Group),
     EndGroup,
 
-    /// Creates a logical group similar to [`Tag::StartGroup`] but only if the condition is met.
-    /// This is an optimized representation for (assuming the content should only be grouped if another group fits):
-    ///
-    /// ```text
-    /// if_group_breaks(content, other_group_id),
-    /// if_group_fits_on_line(group(&content), other_group_id)
-    /// ```
-    StartConditionalGroup(ConditionalGroup),
-    EndConditionalGroup,
-
     /// Allows to specify content that gets printed depending on whatever the enclosing group
     /// is printed on a single line or multiple lines. See [`crate::builders::if_group_breaks`] for examples.
     StartConditionalContent(Condition),
@@ -107,7 +97,6 @@ impl Tag {
                 | Tag::StartAlign(_)
                 | Tag::StartDedent(_)
                 | Tag::StartGroup(_)
-                | Tag::StartConditionalGroup(_)
                 | Tag::StartConditionalContent(_)
                 | Tag::StartIndentIfGroupBreaks(_)
                 | Tag::StartFill
@@ -135,7 +124,6 @@ impl Tag {
             StartAlign(_) | EndAlign => TagKind::Align,
             StartDedent(_) | EndDedent => TagKind::Dedent,
             StartGroup(_) | EndGroup => TagKind::Group,
-            StartConditionalGroup(_) | EndConditionalGroup => TagKind::ConditionalGroup,
             StartConditionalContent(_) | EndConditionalContent => TagKind::ConditionalContent,
             StartIndentIfGroupBreaks(_) | EndIndentIfGroupBreaks => TagKind::IndentIfGroupBreaks,
             StartFill | EndFill => TagKind::Fill,
@@ -162,7 +150,6 @@ pub enum TagKind {
     Align,
     Dedent,
     Group,
-    ConditionalGroup,
     ConditionalContent,
     IndentIfGroupBreaks,
     Fill,
@@ -257,33 +244,6 @@ impl Group {
     }
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct ConditionalGroup {
-    mode: Cell<GroupMode>,
-    condition: Condition,
-}
-
-impl ConditionalGroup {
-    pub fn new(condition: Condition) -> Self {
-        Self {
-            mode: Cell::new(GroupMode::Flat),
-            condition,
-        }
-    }
-
-    pub(crate) fn condition(&self) -> Condition {
-        self.condition
-    }
-
-    pub(crate) fn propagate_expand(&self) {
-        self.mode.set(GroupMode::Propagated);
-    }
-
-    pub(crate) fn mode(&self) -> GroupMode {
-        self.mode.get()
-    }
-}
-
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub enum DedentMode {
     /// Reduces the indent by a level (if the current indent is > 0)
@@ -299,51 +259,15 @@ pub struct Condition {
     /// - `Expanded` -> Omitted if the enclosing group fits on a single line, printed if the group breaks over multiple lines.
     pub(crate) mode: PrintMode,
 
-    /// The id of the group for which it should check if it breaks or not. The group must appear in the document
-    /// before the conditional group (but doesn't have to be in the ancestor chain).
+    /// The referenced group must precede the condition in the document.
+    /// It does not have to be an ancestor.
     pub(crate) group_id: Option<GroupId>,
 }
 
 impl Condition {
-    pub(crate) fn new(mode: PrintMode) -> Self {
-        Self {
-            mode,
-            group_id: None,
-        }
-    }
-
-    pub fn if_fits_on_line() -> Self {
-        Self {
-            mode: PrintMode::Flat,
-            group_id: None,
-        }
-    }
-
-    pub fn if_group_fits_on_line(group_id: GroupId) -> Self {
-        Self {
-            mode: PrintMode::Flat,
-            group_id: Some(group_id),
-        }
-    }
-
-    pub fn if_breaks() -> Self {
-        Self {
-            mode: PrintMode::Expanded,
-            group_id: None,
-        }
-    }
-
-    pub fn if_group_breaks(group_id: GroupId) -> Self {
-        Self {
-            mode: PrintMode::Expanded,
-            group_id: Some(group_id),
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn with_group_id(mut self, id: Option<GroupId>) -> Self {
-        self.group_id = id;
-        self
+    /// Matches the print mode of the specified group, or the enclosing group for `None`.
+    pub fn new(mode: PrintMode, group_id: Option<GroupId>) -> Self {
+        Self { mode, group_id }
     }
 }
 
