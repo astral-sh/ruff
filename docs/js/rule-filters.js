@@ -24,7 +24,10 @@
       const [code, identity, category, linter, status] = element.cells;
       return {
         element,
-        text: `${code.textContent} ${identity.querySelector("code").textContent}`.toLowerCase(),
+        // Search the complete row, rather than only the rule code and identity. This makes
+        // ordinary language (for example, the keyword `while`) discover rules whose description
+        // mentions it, and keeps the search behavior consistent with what users see in the table.
+        text: element.textContent.toLowerCase(),
         category: category.textContent.trim(),
         linter: linter.dataset.linter,
         status: status.dataset.status,
