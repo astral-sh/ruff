@@ -10,7 +10,7 @@ UnicodeData File Format 17.0.0.
 import sys
 from _typeshed import ReadOnlyBuffer
 from collections.abc import Iterator
-from typing import Final, Literal, TypeAlias, TypeVar, final, overload
+from typing import Final, Literal, TypeAlias, TypeVar, final, overload, type_check_only
 
 ucd_3_2_0: UCD
 unidata_version: Final[str]
@@ -92,7 +92,16 @@ if sys.version_info >= (3, 15):
     def isxidcontinue(chr: str, /) -> bool:
         """Return True if the character has the XID_Continue property, else False."""
 
-    def iter_graphemes(unistr: str, start: int = 0, end: int = sys.maxsize, /) -> Iterator[str]:
+    # The type exists at runtime but is not exposed as a module attribute.
+    @final
+    @type_check_only
+    class Segment:
+        @property
+        def start(self) -> int: ...
+        @property
+        def end(self) -> int: ...
+
+    def iter_graphemes(unistr: str, start: int = 0, end: int = sys.maxsize, /) -> Iterator[Segment]:
         """Returns an iterator to iterate over grapheme clusters.
 
         It uses extended grapheme cluster rules from TR29.

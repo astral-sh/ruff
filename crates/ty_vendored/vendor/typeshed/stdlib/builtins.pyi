@@ -372,7 +372,7 @@ class super:
 
 _PositiveInteger: TypeAlias = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
 _NegativeInteger: TypeAlias = Literal[-1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12, -13, -14, -15, -16, -17, -18, -19, -20]
-_LiteralInteger = _PositiveInteger | _NegativeInteger | Literal[0]  # noqa: Y026  # TODO: Use TypeAlias once mypy bugs are fixed
+_LiteralInteger: TypeAlias = _PositiveInteger | _NegativeInteger | Literal[0]
 
 @disjoint_base
 class int:
@@ -4250,6 +4250,9 @@ def len(obj: Sized, /) -> int:
 
 license: _sitebuiltins._Printer
 
+# Not reflected here: at class scope this is the mapping the metaclass's `__prepare__`
+# returned, and in code run by `eval()` or `exec()` it is the mapping passed in; either
+# can be a non-`dict`, even read-only. Those cases are rare, so this stays `dict` (#14584).
 def locals() -> dict[str, Any]:
     """Return a dictionary containing the current scope's local variables.
 
@@ -4476,10 +4479,7 @@ def open(
     it already exists), 'x' for creating and writing to a new file, and
     'a' for appending (which on some Unix systems, means that all writes
     append to the end of the file regardless of the current seek position).
-    In text mode, if encoding is not specified the encoding used is platform
-    dependent: locale.getencoding() is called to get the current locale
-    encoding.  (For reading and writing raw bytes use binary mode and leave
-    encoding unspecified.)  The available modes are:
+    The available modes are:
 
     ========= ==========================================================
     Character Meaning
@@ -4504,8 +4504,7 @@ def open(
     binary mode (appending 'b' to the mode argument) return contents as
     bytes objects without any decoding.  In text mode (the default, or when
     't' is appended to the mode argument), the contents of the file are
-    returned as strings, the bytes having been first decoded using a
-    platform-dependent encoding or using the specified encoding if given.
+    decoded using the encoding described below and returned as strings.
 
     buffering is an optional integer used to set the buffering policy.
     Pass 0 to switch buffering off (only allowed in binary mode), 1 to
@@ -4522,10 +4521,11 @@ def open(
       use line buffering.  Other text files use the policy described above
       for binary files.
 
-    encoding is the name of the encoding used to decode or encode the
-    file.  This should only be used in text mode.  The default encoding is
-    platform dependent, but any encoding supported by Python can be
-    passed.  See the codecs module for the list of supported encodings.
+    encoding is the name of the encoding used to decode or encode the file.
+    This should only be used in text mode.  The default encoding is UTF-8;
+    if UTF-8 Mode is disabled, the encoding returned by
+    locale.getencoding() is used instead.  See the codecs module for the
+    list of supported encodings.
 
     errors is an optional string that specifies how encoding errors are to
     be handled---this argument should not be used in binary mode.  Pass
@@ -4975,7 +4975,7 @@ if sys.version_info >= (3, 15):
         locals: Mapping[str, object] | None = None,
         fromlist: Sequence[str] | None = (),
         level: int = 0,
-    ) -> types.LazyImportType:
+    ) -> types.ModuleType | types.LazyImportType:
         """Lazily imports a module.
 
         Returns either the module to be imported or a imp.lazy_module object

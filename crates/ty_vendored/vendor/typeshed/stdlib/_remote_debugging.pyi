@@ -72,7 +72,7 @@ class CoroInfo(structseq[object], tuple[list[_Frame], int | str]):
 
 @final
 class TaskInfo(structseq[object], tuple[int, str, list[CoroInfo], list[CoroInfo]]):
-    """Information about an asyncio task"""
+    """Information about an asyncio task or future"""
 
     __match_args__: Final = ("task_id", "task_name", "coroutine_stack", "awaited_by")
     @property
@@ -92,7 +92,8 @@ class TaskInfo(structseq[object], tuple[int, str, list[CoroInfo], list[CoroInfo]
         """Tasks awaiting this task"""
 
     @property
-    def is_future(self) -> bool: ...
+    def is_future(self) -> bool:
+        """Whether this node is a plain Future rather than a Task"""
 
 @final
 class ThreadInfo(structseq[object], tuple[int, int, list[_Frame]]):
@@ -269,14 +270,17 @@ class RemoteUnwinder:
 
             - thread_id (int): Identifier of the thread, or 0 for tasks in the
               interpreter's fallback task list.
-            - awaited_by (list[TaskInfo]): Tasks registered with this thread.
+            - awaited_by (list[TaskInfo]): Tasks registered with this thread and
+              intermediate futures in their awaited_by chains.
 
         Each TaskInfo contains:
             - task_id (int): Identifier of the task.
-            - task_name (str): Name of the task.
+            - task_name (str): Name of the task, or a generated name for
+              a future.
             - coroutine_stack (list[CoroInfo]): Stack of coroutine frames.
             - awaited_by (list[CoroInfo]): Coroutine information for tasks or futures
               awaiting this task.
+            - is_future (bool, named-only): True for a plain Future.
 
         Each CoroInfo contains:
             - call_stack (list[FrameInfo]): Call stack frames for the coroutine.
@@ -319,13 +323,16 @@ class RemoteUnwinder:
         Returns a list of per-thread results, where each thread result
         contains:
         - Thread ID
-        - List of task information for the running task and all its waiters
+        - List of task or Future information for the running task and all
+          its waiters
 
         Each task info contains:
         - Task ID (memory address)
-        - Task name
+        - Task name, or a generated name for a Future
         - Call stack frames: List of (func_name, filename, lineno)
-        - List of tasks waiting for this task (recursive structure)
+        - List of tasks or Futures waiting for this node
+          (recursive structure)
+        - is_future (bool, named-only): True for a plain Future
 
         Raises:
             RuntimeError: If AsyncioDebug section is not available in the

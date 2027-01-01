@@ -562,7 +562,7 @@ class IntVar(Variable):
 class DoubleVar(Variable):
     """Value holder for float variables."""
 
-    def __init__(self, master: Misc | None = None, value: int | float | None = None, name: str | None = None) -> None:
+    def __init__(self, master: Misc | None = None, value: float | int | None = None, name: str | None = None) -> None:
         """Construct a float variable.
 
         MASTER can be given as master widget.
@@ -573,7 +573,7 @@ class DoubleVar(Variable):
         then the existing value is retained.
         """
 
-    def set(self, value: int | float) -> None:
+    def set(self, value: float | int) -> None:
         """Set the variable to VALUE."""
 
     initialize = set
@@ -1101,7 +1101,7 @@ class Misc:
     def winfo_pathname(self, id: int, displayof: Literal[0] | Misc | None = 0):
         """Return the pathname of the widget given by ID."""
 
-    def winfo_pixels(self, number: int | float | str) -> int:
+    def winfo_pixels(self, number: float | int | str) -> int:
         """Rounded integer value of winfo_fpixels."""
 
     def winfo_pointerx(self) -> int:
@@ -1438,8 +1438,8 @@ class Misc:
         index: int | str | list[int] | tuple[int, ...],
         cnf: _GridIndexInfo = {},
         *,
-        minsize: int | float | str = ...,
-        pad: int | float | str = ...,
+        minsize: float | int | str = ...,
+        pad: float | int | str = ...,
         uniform: str = ...,
         weight: int = ...,
     ) -> _GridIndexInfo | MaybeNone:  # can be None but annoying to check
@@ -1455,8 +1455,8 @@ class Misc:
         index: int | str | list[int] | tuple[int, ...],
         cnf: _GridIndexInfo = {},
         *,
-        minsize: int | float | str = ...,
-        pad: int | float | str = ...,
+        minsize: float | int | str = ...,
+        pad: float | int | str = ...,
         uniform: str = ...,
         weight: int = ...,
     ) -> _GridIndexInfo | MaybeNone:  # can be None but annoying to check
@@ -1469,7 +1469,7 @@ class Misc:
 
     columnconfigure = grid_columnconfigure
     rowconfigure = grid_rowconfigure
-    def grid_location(self, x: int | float | str, y: int | float | str) -> tuple[int, int]:
+    def grid_location(self, x: float | int | str, y: float | int | str) -> tuple[int, int]:
         """Return a tuple of column and row which identify the cell
         at which the pixel at position X and Y inside the container
         widget is located.
@@ -1537,32 +1537,32 @@ class Misc:
         sequence: str,
         *,
         above: Misc | int = ...,
-        borderwidth: int | float | str = ...,
+        borderwidth: float | int | str = ...,
         button: int = ...,
         count: int = ...,
         data: Any = ...,  # anything with usable str() value
         delta: int = ...,
         detail: str = ...,
         focus: bool = ...,
-        height: int | float | str = ...,
+        height: float | int | str = ...,
         keycode: int = ...,
         keysym: str = ...,
         mode: str = ...,
         override: bool = ...,
         place: Literal["PlaceOnTop", "PlaceOnBottom"] = ...,
         root: Misc | int = ...,
-        rootx: int | float | str = ...,
-        rooty: int | float | str = ...,
+        rootx: float | int | str = ...,
+        rooty: float | int | str = ...,
         sendevent: bool = ...,
         serial: int = ...,
         state: int | str = ...,
         subwindow: Misc | int = ...,
         time: int = ...,
         warp: bool = ...,
-        width: int | float | str = ...,
+        width: float | int | str = ...,
         when: Literal["now", "tail", "head", "mark"] = ...,
-        x: int | float | str = ...,
-        y: int | float | str = ...,
+        x: float | int | str = ...,
+        y: float | int | str = ...,
     ) -> None:
         """Generate an event SEQUENCE. Additional
         keyword arguments specify parameter of the event
@@ -1629,7 +1629,7 @@ class XView:
     @overload
     def xview(self, *args) -> None: ...
 
-    def xview_moveto(self, fraction: int | float) -> None:
+    def xview_moveto(self, fraction: float | int) -> None:
         """Adjusts the view in the window so that FRACTION of the
         total width of the canvas is off-screen to the left.
         """
@@ -1640,7 +1640,7 @@ class XView:
         or "pages" (WHAT).
         """
     @overload
-    def xview_scroll(self, number: int | float | str, what: Literal["pixels"]) -> None: ...
+    def xview_scroll(self, number: float | int | str, what: Literal["pixels"]) -> None: ...
 
 class YView:
     """Mix-in class for querying and changing the vertical position
@@ -1653,7 +1653,7 @@ class YView:
     @overload
     def yview(self, *args) -> None: ...
 
-    def yview_moveto(self, fraction: int | float) -> None:
+    def yview_moveto(self, fraction: float | int) -> None:
         """Adjusts the view in the window so that FRACTION of the
         total height of the canvas is off-screen to the top.
         """
@@ -1664,7 +1664,7 @@ class YView:
         "units" or "pages" (WHAT).
         """
     @overload
-    def yview_scroll(self, number: int | float | str, what: Literal["pixels"]) -> None: ...
+    def yview_scroll(self, number: float | int | str, what: Literal["pixels"]) -> None: ...
 
 if sys.platform == "darwin":
     @type_check_only
@@ -2473,10 +2473,10 @@ class Pack:
         expand: bool | Literal[0, 1] = 0,
         fill: Literal["none", "x", "y", "both"] = ...,
         side: Literal["left", "right", "top", "bottom"] = ...,
-        ipadx: int | float | str = ...,
-        ipady: int | float | str = ...,
-        padx: int | float | str | tuple[int | float | str, int | float | str] = ...,
-        pady: int | float | str | tuple[int | float | str, int | float | str] = ...,
+        ipadx: float | int | str = ...,
+        ipady: float | int | str = ...,
+        padx: float | int | str | tuple[float | int | str, float | int | str] = ...,
+        pady: float | int | str | tuple[float | int | str, float | int | str] = ...,
         in_: Misc = ...,
         **kw: Any,  # allow keyword argument named 'in', see #4836
     ) -> None:
@@ -2533,10 +2533,10 @@ class Place:
         *,
         anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = ...,
         bordermode: Literal["inside", "outside", "ignore"] = ...,
-        width: int | float | str = ...,
-        height: int | float | str = ...,
-        x: int | float | str = ...,
-        y: int | float | str = ...,
+        width: float | int | str = ...,
+        height: float | int | str = ...,
+        x: float | int | str = ...,
+        y: float | int | str = ...,
         # str allowed for compatibility with place_info()
         relheight: float | int = ...,
         relwidth: float | int = ...,
@@ -2610,10 +2610,10 @@ class Grid:
         columnspan: int = ...,
         row: int = ...,
         rowspan: int = ...,
-        ipadx: int | float | str = ...,
-        ipady: int | float | str = ...,
-        padx: int | float | str | tuple[int | float | str, int | float | str] = ...,
-        pady: int | float | str | tuple[int | float | str, int | float | str] = ...,
+        ipadx: float | int | str = ...,
+        ipady: float | int | str = ...,
+        padx: float | int | str | tuple[float | int | str, float | int | str] = ...,
+        pady: float | int | str | tuple[float | int | str, float | int | str] = ...,
         sticky: (
             str | list[str] | tuple[str, ...]
         ) = ...,  # consists of letters 'n', 's', 'w', 'e', may contain repeats, may be empty
@@ -2736,28 +2736,28 @@ class Toplevel(BaseWidget, Wm):
         cnf: dict[str, Any] | None = {},
         *,
         background: str = ...,
-        bd: int | float | str = 0,
+        bd: float | int | str = 0,
         bg: str = ...,
-        border: int | float | str = 0,
-        borderwidth: int | float | str = 0,
+        border: float | int | str = 0,
+        borderwidth: float | int | str = 0,
         class_: str = "Toplevel",
         colormap: Literal["new", ""] | Misc = "",
         container: bool = False,
         cursor: _Cursor = "",
-        height: int | float | str = 0,
+        height: float | int | str = 0,
         highlightbackground: str = ...,
         highlightcolor: str = ...,
-        highlightthickness: int | float | str = 0,
+        highlightthickness: float | int | str = 0,
         menu: Menu = ...,
         name: str = ...,
-        padx: int | float | str = 0,
-        pady: int | float | str = 0,
+        padx: float | int | str = 0,
+        pady: float | int | str = 0,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = "flat",
         screen: str = "",  # can't be changed after creating widget
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = 0,
         use: int = ...,
         visual: str | tuple[str, int] = "",
-        width: int | float | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a toplevel widget with the parent MASTER.
 
@@ -2774,21 +2774,21 @@ class Toplevel(BaseWidget, Wm):
         cnf: dict[str, Any] | None = None,
         *,
         background: str = ...,
-        bd: int | float | str = ...,
+        bd: float | int | str = ...,
         bg: str = ...,
-        border: int | float | str = ...,
-        borderwidth: int | float | str = ...,
+        border: float | int | str = ...,
+        borderwidth: float | int | str = ...,
         cursor: _Cursor = ...,
-        height: int | float | str = ...,
+        height: float | int | str = ...,
         highlightbackground: str = ...,
         highlightcolor: str = ...,
-        highlightthickness: int | float | str = ...,
+        highlightthickness: float | int | str = ...,
         menu: Menu = ...,
-        padx: int | float | str = ...,
-        pady: int | float | str = ...,
+        padx: float | int | str = ...,
+        pady: float | int | str = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        width: int | float | str = ...,
+        width: float | int | str = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -2819,11 +2819,11 @@ class Button(Widget):
         activeforeground: str = ...,
         anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = "center",
         background: str = ...,
-        bd: int | float | str = ...,  # same as borderwidth
+        bd: float | int | str = ...,  # same as borderwidth
         bg: str = ...,  # same as background
         bitmap: str = "",
-        border: int | float | str = ...,  # same as borderwidth
-        borderwidth: int | float | str = ...,
+        border: float | int | str = ...,  # same as borderwidth
+        borderwidth: float | int | str = ...,
         command: str | Callable[[], Any] = "",
         compound: Literal["top", "left", "center", "right", "bottom", "none"] = "none",
         cursor: _Cursor = "",
@@ -2834,29 +2834,29 @@ class Button(Widget):
         foreground: str = ...,
         # width and height must be int for buttons containing just text, but
         # buttons with an image accept any screen units.
-        height: int | float | str = 0,
+        height: float | int | str = 0,
         highlightbackground: str = ...,
         highlightcolor: str = ...,
-        highlightthickness: int | float | str = 1,
+        highlightthickness: float | int | str = 1,
         image: _Image | str = "",
         justify: Literal["left", "center", "right"] = "center",
         name: str = ...,
         overrelief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove", ""] = "",
-        padx: int | float | str = ...,
-        pady: int | float | str = ...,
+        padx: float | int | str = ...,
+        pady: float | int | str = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         repeatdelay: int = ...,
         repeatinterval: int = ...,
         state: Literal["normal", "active", "disabled"] = "normal",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        text: str | int | float = "",
+        text: str | float | int = "",
         # We allow the textvariable to be any Variable, not necessarily
         # StringVar. This is useful for e.g. a button that displays the value
         # of an IntVar.
         textvariable: Variable = ...,
         underline: int = -1,
-        width: int | float | str = 0,
-        wraplength: int | float | str = 0,
+        width: float | int | str = 0,
+        wraplength: float | int | str = 0,
     ) -> None:
         """Construct a button widget with the parent MASTER.
 
@@ -2886,11 +2886,11 @@ class Button(Widget):
         activeforeground: str = ...,
         anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = ...,
         background: str = ...,
-        bd: int | float | str = ...,
+        bd: float | int | str = ...,
         bg: str = ...,
         bitmap: str = ...,
-        border: int | float | str = ...,
-        borderwidth: int | float | str = ...,
+        border: float | int | str = ...,
+        borderwidth: float | int | str = ...,
         command: str | Callable[[], Any] = ...,
         compound: Literal["top", "left", "center", "right", "bottom", "none"] = ...,
         cursor: _Cursor = ...,
@@ -2899,25 +2899,25 @@ class Button(Widget):
         fg: str = ...,
         font: _FontDescription = ...,
         foreground: str = ...,
-        height: int | float | str = ...,
+        height: float | int | str = ...,
         highlightbackground: str = ...,
         highlightcolor: str = ...,
-        highlightthickness: int | float | str = ...,
+        highlightthickness: float | int | str = ...,
         image: _Image | str = ...,
         justify: Literal["left", "center", "right"] = ...,
         overrelief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove", ""] = ...,
-        padx: int | float | str = ...,
-        pady: int | float | str = ...,
+        padx: float | int | str = ...,
+        pady: float | int | str = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         repeatdelay: int = ...,
         repeatinterval: int = ...,
         state: Literal["normal", "active", "disabled"] = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: str | int | float = ...,
+        text: str | float | int = ...,
         textvariable: Variable = ...,
         underline: int = ...,
-        width: int | float | str = ...,
-        wraplength: int | float | str = ...,
+        width: float | int | str = ...,
+        wraplength: float | int | str = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -2964,39 +2964,39 @@ class Canvas(Widget, XView, YView):
         cnf: dict[str, Any] | None = {},
         *,
         background: str = ...,
-        bd: int | float | str = 0,
+        bd: float | int | str = 0,
         bg: str = ...,
-        border: int | float | str = 0,
-        borderwidth: int | float | str = 0,
+        border: float | int | str = 0,
+        borderwidth: float | int | str = 0,
         closeenough: float | int = 1.0,
         confine: bool = True,
         cursor: _Cursor = "",
-        height: int | float | str = ...,  # see COORDINATES in canvas manual page
+        height: float | int | str = ...,  # see COORDINATES in canvas manual page
         highlightbackground: str = ...,
         highlightcolor: str = ...,
-        highlightthickness: int | float | str = ...,
+        highlightthickness: float | int | str = ...,
         insertbackground: str = ...,
-        insertborderwidth: int | float | str = 0,
+        insertborderwidth: float | int | str = 0,
         insertofftime: int = 300,
         insertontime: int = 600,
-        insertwidth: int | float | str = 2,
+        insertwidth: float | int | str = 2,
         name: str = ...,
         offset=...,  # undocumented
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = "flat",
         # Setting scrollregion to None doesn't reset it back to empty,
         # but setting it to () does.
-        scrollregion: tuple[int | float | str, int | float | str, int | float | str, int | float | str] | tuple[()] = (),
+        scrollregion: tuple[float | int | str, float | int | str, float | int | str, float | int | str] | tuple[()] = (),
         selectbackground: str = ...,
-        selectborderwidth: int | float | str = 1,
+        selectborderwidth: float | int | str = 1,
         selectforeground: str = ...,
         # man page says that state can be 'hidden', but it can't
         state: Literal["normal", "disabled"] = "normal",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        width: int | float | str = ...,
+        width: float | int | str = ...,
         xscrollcommand: Callable[[str, str], object] | str = "",
-        xscrollincrement: int | float | str = 0,
+        xscrollincrement: float | int | str = 0,
         yscrollcommand: Callable[[str, str], object] | str = "",
-        yscrollincrement: int | float | str = 0,
+        yscrollincrement: float | int | str = 0,
     ) -> None:
         """Construct a canvas widget with the parent MASTER.
 
@@ -3015,35 +3015,35 @@ class Canvas(Widget, XView, YView):
         cnf: dict[str, Any] | None = None,
         *,
         background: str = ...,
-        bd: int | float | str = ...,
+        bd: float | int | str = ...,
         bg: str = ...,
-        border: int | float | str = ...,
-        borderwidth: int | float | str = ...,
+        border: float | int | str = ...,
+        borderwidth: float | int | str = ...,
         closeenough: float | int = ...,
         confine: bool = ...,
         cursor: _Cursor = ...,
-        height: int | float | str = ...,
+        height: float | int | str = ...,
         highlightbackground: str = ...,
         highlightcolor: str = ...,
-        highlightthickness: int | float | str = ...,
+        highlightthickness: float | int | str = ...,
         insertbackground: str = ...,
-        insertborderwidth: int | float | str = ...,
+        insertborderwidth: float | int | str = ...,
         insertofftime: int = ...,
         insertontime: int = ...,
-        insertwidth: int | float | str = ...,
+        insertwidth: float | int | str = ...,
         offset=...,  # undocumented
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
-        scrollregion: tuple[int | float | str, int | float | str, int | float | str, int | float | str] | tuple[()] = ...,
+        scrollregion: tuple[float | int | str, float | int | str, float | int | str, float | int | str] | tuple[()] = ...,
         selectbackground: str = ...,
-        selectborderwidth: int | float | str = ...,
+        selectborderwidth: float | int | str = ...,
         selectforeground: str = ...,
         state: Literal["normal", "disabled"] = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        width: int | float | str = ...,
+        width: float | int | str = ...,
         xscrollcommand: Callable[[str, str], object] | str = ...,
-        xscrollincrement: int | float | str = ...,
+        xscrollincrement: float | int | str = ...,
         yscrollcommand: Callable[[str, str], object] | str = ...,
-        yscrollincrement: int | float | str = ...,
+        yscrollincrement: float | int | str = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -7015,7 +7015,7 @@ class Spinbox(Widget, XView):
     def selection_from(self, index: int) -> None:
         """Set the fixed end of a selection to INDEX."""
 
-    def selection_present(self) -> None:
+    def selection_present(self) -> bool:
         """Return True if there are characters selected in the spinbox, False
         otherwise.
         """

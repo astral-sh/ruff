@@ -1,3 +1,5 @@
+import sys
+from _typeshed import StrOrBytesPath
 from collections.abc import Mapping, Sequence
 from types import ModuleType
 from typing import Any, Final
@@ -15,7 +17,12 @@ __all__ = [
 WINEXE: Final[bool]
 WINSERVICE: Final[bool]
 
-def set_executable(exe: str) -> None: ...
+if sys.version_info >= (3, 11):
+    def set_executable(exe: StrOrBytesPath) -> None: ...
+
+else:
+    def set_executable(exe: str) -> None: ...
+
 def get_executable() -> str: ...
 def is_forking(argv: Sequence[str]) -> bool:
     """

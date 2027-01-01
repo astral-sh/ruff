@@ -223,12 +223,12 @@ def le(a: _SupportsComparisonWith[_T], b: _ComparisonOperand[_T], /) -> Any:
 @overload
 def le(a: _ComparisonOperand[_T], b: _SupportsComparisonWith[_T], /) -> Any: ...
 
-# Equality accepts any operands. Using Any lets mypy infer a callable value type for
-# ops = {"<": lt, "==": eq}, so ops[symbol](a, b) type-checks.
-def eq(a: Any, b: Any, /) -> Any:
+# Note: mypy v2.5.0 combines these with the inequality ops to `function` rather
+#   than Callable[[Any, Any], Any], even if we use `a: Any` and `b: Any` here.
+def eq(a: object, b: object, /) -> Any:
     """Same as a == b."""
 
-def ne(a: Any, b: Any, /) -> Any:
+def ne(a: object, b: object, /) -> Any:
     """Same as a != b."""
 
 @overload

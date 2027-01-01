@@ -2,6 +2,7 @@
 
 from _curses import window
 from collections.abc import Callable
+from typing import Literal
 
 def rectangle(win: window, uly: int, ulx: int, lry: int, lrx: int) -> None:
     """Draw a rectangle with corners at the provided upper-left
@@ -41,7 +42,7 @@ class Textbox:
     def edit(self, validate: Callable[[int], int] | None = None) -> str:
         """Edit in the widget window and collect the results."""
 
-    def do_command(self, ch: str | int) -> None:
+    def do_command(self, ch: str | int) -> Literal[0, 1]:
         """Process a single editing command."""
 
     def gather(self) -> str:

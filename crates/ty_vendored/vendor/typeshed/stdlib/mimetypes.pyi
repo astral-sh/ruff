@@ -133,7 +133,7 @@ class MimeTypes:
     suffix_map: dict[str, str]
     encodings_map: dict[str, str]
     types_map: tuple[dict[str, str], dict[str, str]]
-    types_map_inv: tuple[dict[str, str], dict[str, str]]
+    types_map_inv: tuple[dict[str, list[str]], dict[str, list[str]]]
     def __init__(self, filenames: Iterable[StrPath] = (), strict: bool = True) -> None: ...
     def add_type(self, type: str, ext: str, strict: bool = True) -> None:
         """Add a mapping between a type and an extension.

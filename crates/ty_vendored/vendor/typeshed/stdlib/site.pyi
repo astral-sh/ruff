@@ -97,7 +97,7 @@ if sys.version_info >= (3, 15):
             isolation across instances is required.
             """
 
-        def addsitedir(self, sitedir: str) -> None:
+        def addsitedir(self, sitedir: StrPath) -> None:
             """Add a site directory and accumulate its .pth and .start startup data.
 
             Read the .pth and .start files in *sitedir* and record their
@@ -138,7 +138,7 @@ if sys.version_info >= (3, 15):
             .pth-extended path.
             """
 
-def addsitedir(sitedir: str, known_paths: set[str] | None = None) -> None:
+def addsitedir(sitedir: StrPath, known_paths: set[str] | None = None) -> set[str] | None:
     """Add a site directory and process its startup files.
 
     For batched processing across multiple site directories, build a

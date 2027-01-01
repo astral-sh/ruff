@@ -97,7 +97,7 @@ if sys.version_info >= (3, 14):
             locals: Mapping[str, Any] | None = None,
             type_params: tuple[TypeVar | ParamSpec | TypeVarTuple, ...] | None = None,
             owner: object = None,
-            format: Format = Format.VALUE,  # noqa: Y011
+            format: Format = Format.VALUE,
         ) -> AnnotationForm: ...
 
         @deprecated("Use `ForwardRef.evaluate()` or `typing.evaluate_forward_ref()` instead.")
@@ -243,7 +243,7 @@ if sys.version_info >= (3, 14):
         globals: dict[str, object] | None = None,
         locals: Mapping[str, object] | None = None,
         eval_str: bool = False,
-        format: Format = Format.VALUE,  # noqa: Y011
+        format: Format = Format.VALUE,
     ) -> dict[str, AnnotationForm]: ...
 
     def type_repr(value: object) -> str:

@@ -1532,6 +1532,9 @@ class And(boolop):
 class Or(boolop):
     """Or"""
 
+if sys.version_info >= (3, 16):
+    class Coalesce(boolop): ...
+
 class operator(AST):
     """operator = Add | Sub | Mult | MatMult | Div | Mod | Pow | LShift | RShift | BitOr | BitXor | BitAnd | FloorDiv"""
 

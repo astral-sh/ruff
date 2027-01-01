@@ -60,7 +60,7 @@ def Array(
     """
 @overload
 def Array(
-    typecode_or_type: type[c_char],
+    typecode_or_type: type[c_char] | Literal["c"],
     size_or_initializer: int | Sequence[Any],
     *,
     lock: Literal[True] | _LockLike = True,

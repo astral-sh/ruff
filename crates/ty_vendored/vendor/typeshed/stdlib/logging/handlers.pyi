@@ -432,7 +432,6 @@ class NTEventLogHandler(Handler):
         returns 0.
         """
 
-    # TODO: correct return value?
     def getEventType(self, record: LogRecord) -> int:
         """
         Return the event type for the record.

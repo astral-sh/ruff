@@ -105,7 +105,7 @@ class Future(Awaitable[_T]):
         InvalidStateError.
         """
 
-    def set_exception(self, exception: type | BaseException, /) -> None:
+    def set_exception(self, exception: type[BaseException] | BaseException, /) -> None:
         """Mark the future done and set an exception.
 
         If the future is already done when this method is called, raises

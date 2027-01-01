@@ -46,7 +46,7 @@ class shlex:
     whitespace_split: bool
     infile: str | None
     instream: _ShlexInstream
-    source: str
+    source: str | None
     debug: int
     lineno: int
     token: str

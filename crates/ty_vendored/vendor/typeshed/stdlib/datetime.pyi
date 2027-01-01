@@ -492,7 +492,7 @@ class datetime(date):
             """timestamp[, tz] -> tz's local time from POSIX timestamp."""
 
     @classmethod
-    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .fromtimestamp(datetime.UTC)")
+    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .fromtimestamp(datetime.timezone.utc)")
     def utcfromtimestamp(cls, t: FloatInt, /) -> Self:
         """Create a naive UTC datetime from a POSIX timestamp."""
 
@@ -507,7 +507,7 @@ class datetime(date):
         """
 
     @classmethod
-    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .now(datetime.UTC)")
+    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .now(datetime.timezone.utc)")
     def utcnow(cls) -> Self:
         """Return a new datetime representing UTC day and time."""
 

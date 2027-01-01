@@ -260,7 +260,7 @@ class _ClockInfo(Protocol):
     adjustable: bool
     implementation: str
     monotonic: bool
-    resolution: FloatInt
+    resolution: float
 
 def get_clock_info(name: Literal["monotonic", "perf_counter", "process_time", "time", "thread_time"], /) -> _ClockInfo:
     """get_clock_info(name: str) -> dict

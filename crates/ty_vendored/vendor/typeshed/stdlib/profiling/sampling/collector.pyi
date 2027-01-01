@@ -13,8 +13,7 @@ def normalize_location(location: _Location) -> tuple[int, int, int, int]:
     """Normalize location to a 4-tuple format.
 
     Args:
-        location: tuple (lineno, end_lineno, col_offset, end_col_offset),
-            an integer line number, or None
+        location: tuple (lineno, end_lineno, col_offset, end_col_offset) or None
 
     Returns:
         tuple: (lineno, end_lineno, col_offset, end_col_offset)
@@ -24,8 +23,7 @@ def extract_lineno(location: _Location) -> int:
     """Extract lineno from location.
 
     Args:
-        location: tuple (lineno, end_lineno, col_offset, end_col_offset),
-            an integer line number, or None
+        location: tuple (lineno, end_lineno, col_offset, end_col_offset) or None
 
     Returns:
         int: The line number (0 for synthetic frames)

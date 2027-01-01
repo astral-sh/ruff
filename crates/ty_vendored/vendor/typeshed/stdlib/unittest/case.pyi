@@ -641,7 +641,7 @@ class TestCase:
             function and returns the result of the __enter__ method.
             """
 
-    def doCleanups(self) -> None:
+    def doCleanups(self) -> bool:
         """Execute all cleanup functions. Normally called for you after
         tearDown.
         """

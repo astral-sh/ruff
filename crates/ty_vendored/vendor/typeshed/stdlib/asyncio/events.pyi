@@ -1143,23 +1143,43 @@ if sys.version_info >= (3, 14):
             """
 
 else:
-    @type_check_only
-    class _AbstractEventLoopPolicy:
+    class AbstractEventLoopPolicy:
+        """Abstract policy for accessing the event loop."""
+
         @abstractmethod
-        def get_event_loop(self) -> AbstractEventLoop: ...
+        def get_event_loop(self) -> AbstractEventLoop:
+            """Get the event loop for the current context.
+
+            Returns an event loop object implementing the AbstractEventLoop interface,
+            or raises an exception in case no event loop has been set for the
+            current context and the current policy does not specify to create one.
+
+            It should never return None.
+            """
+
         @abstractmethod
-        def set_event_loop(self, loop: AbstractEventLoop | None) -> None: ...
+        def set_event_loop(self, loop: AbstractEventLoop | None) -> None:
+            """Set the event loop for the current context to loop."""
+
         @abstractmethod
-        def new_event_loop(self) -> AbstractEventLoop: ...
+        def new_event_loop(self) -> AbstractEventLoop:
+            """Create and return a new event loop object according to this
+            policy's rules. If there's need to set this loop as the event loop for
+            the current context, set_event_loop must be called explicitly.
+            """
+
         # Child processes handling (Unix only).
         @abstractmethod
         @deprecated("Deprecated; removed in Python 3.14.")
-        def get_child_watcher(self) -> AbstractChildWatcher: ...
+        def get_child_watcher(self) -> AbstractChildWatcher:
+            """Get the watcher for child processes."""
+
         @abstractmethod
         @deprecated("Deprecated; removed in Python 3.14.")
-        def set_child_watcher(self, watcher: AbstractChildWatcher) -> None: ...
+        def set_child_watcher(self, watcher: AbstractChildWatcher) -> None:
+            """Set the watcher for child processes."""
 
-    AbstractEventLoopPolicy = _AbstractEventLoopPolicy
+    _AbstractEventLoopPolicy = AbstractEventLoopPolicy
 
 if sys.version_info >= (3, 14):
     class _BaseDefaultEventLoopPolicy(_AbstractEventLoopPolicy, metaclass=ABCMeta):

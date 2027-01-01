@@ -321,13 +321,13 @@ def cmp_to_key(mycmp: Callable[[_T, _T], int]) -> Callable[[_T], SupportsAllComp
     """
 
 @disjoint_base
-class partial(Generic[_T]):
+class partial(Generic[_T_co]):
     """Create a new function with partial application of the given arguments
     and keywords.
     """
 
     @property
-    def func(self) -> Callable[..., _T]:
+    def func(self) -> Callable[..., _T_co]:
         """function object to use in future partial calls"""
 
     @property
@@ -338,8 +338,8 @@ class partial(Generic[_T]):
     def keywords(self) -> dict[str, Any]:
         """dictionary of keyword arguments to future partial calls"""
 
-    def __new__(cls, func: Callable[..., _T], /, *args: Any, **kwargs: Any) -> Self: ...
-    def __call__(self, /, *args: Any, **kwargs: Any) -> _T:
+    def __new__(cls, func: Callable[..., _T_co], /, *args: Any, **kwargs: Any) -> Self: ...
+    def __call__(self, /, *args: Any, **kwargs: Any) -> _T_co:
         """Call self as a function."""
 
     if sys.version_info >= (3, 14):
@@ -347,7 +347,7 @@ class partial(Generic[_T]):
         def __get__(self, instance: None, owner: type[Any] | None = None, /) -> Self:
             """Return an attribute of instance, which is of type owner."""
         @overload
-        def __get__(self, instance: object, owner: type[Any] | None = None, /) -> Callable[..., _T]: ...
+        def __get__(self, instance: object, owner: type[Any] | None = None, /) -> Callable[..., _T_co]: ...
 
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """partial is generic over the wrapped function's return type"""

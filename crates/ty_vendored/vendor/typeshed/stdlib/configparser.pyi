@@ -593,7 +593,7 @@ class RawConfigParser(_Parser):
         The section DEFAULT is never returned because it cannot be removed.
         """
 
-    def set(self, section: _SectionName, option: str, value: str | None = None) -> None:
+    def set(self, section: _SectionName, option: str, value: object = None) -> None:
         """Set an option."""
 
     def write(self, fp: SupportsWrite[str], space_around_delimiters: bool = True) -> None:
@@ -640,6 +640,12 @@ class ConfigParser(RawConfigParser):
     def get(
         self, section: _SectionName, option: str, *, raw: bool = False, vars: _Section | None = None, fallback: _T
     ) -> str | _T: ...
+
+    # RawConfigParser accepts any value, but ConfigParser raises TypeError for non-strings
+    def set(self, section: _SectionName, option: str, value: str | None = None) -> None:  # type: ignore[override]
+        """Set an option.  Extends RawConfigParser.set by validating type and
+        interpolation syntax on the value.
+        """
 
 if sys.version_info < (3, 12):
     @deprecated("Deprecated since Python 3.2; removed in Python 3.12. Use `ConfigParser` instead.")

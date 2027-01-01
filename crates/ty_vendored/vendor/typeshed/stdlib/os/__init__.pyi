@@ -1197,7 +1197,7 @@ def getppid() -> int:
     """Return the parent's process id.
 
     If the parent process has already exited, Windows machines will still
-    return its id; others systems will return the id of the 'init' proces
+    return its id; other systems will return the id of the 'init' process
     (1).
     """
 
@@ -2209,77 +2209,165 @@ if sys.platform == "linux" and sys.version_info >= (3, 15):
     @final
     class statx_result:
         @property
-        def stx_mask(self) -> int: ...
+        def stx_mask(self) -> int:
+            """member validity mask"""
+
         @property
-        def stx_blksize(self) -> int: ...
+        def stx_blksize(self) -> int:
+            """blocksize for filesystem I/O"""
+
         @property
-        def stx_attributes(self) -> int: ...
+        def stx_attributes(self) -> int:
+            """Linux inode attribute bits"""
+
         @property
-        def stx_attributes_mask(self) -> int: ...
+        def stx_attributes_mask(self) -> int:
+            """Mask of supported bits in stx_attributes"""
+
         @property
-        def stx_rdev_major(self) -> int: ...
+        def stx_rdev_major(self) -> int:
+            """represented device major number"""
+
         @property
-        def stx_rdev_minor(self) -> int: ...
+        def stx_rdev_minor(self) -> int:
+            """represented device minor number"""
+
         @property
-        def stx_rdev(self) -> int: ...
+        def stx_rdev(self) -> int:
+            """device type (if inode device)"""
+
         @property
-        def stx_dev_major(self) -> int: ...
+        def stx_dev_major(self) -> int:
+            """containing device major number"""
+
         @property
-        def stx_dev_minor(self) -> int: ...
+        def stx_dev_minor(self) -> int:
+            """containing device minor number"""
+
         @property
-        def stx_dev(self) -> int: ...
+        def stx_dev(self) -> int:
+            """device"""
+
         @property
-        def stx_mode(self) -> int | None: ...
+        def stx_mode(self) -> int | None:
+            """protection bits"""
+
         @property
-        def stx_nlink(self) -> int | None: ...
+        def stx_nlink(self) -> int | None:
+            """number of hard links"""
+
         @property
-        def stx_uid(self) -> int | None: ...
+        def stx_uid(self) -> int | None:
+            """user ID of owner"""
+
         @property
-        def stx_gid(self) -> int | None: ...
+        def stx_gid(self) -> int | None:
+            """group ID of owner"""
+
         @property
-        def stx_ino(self) -> int | None: ...
+        def stx_ino(self) -> int | None:
+            """inode"""
+
         @property
-        def stx_size(self) -> int | None: ...
+        def stx_size(self) -> int | None:
+            """total size, in bytes"""
+
         @property
-        def stx_blocks(self) -> int | None: ...
+        def stx_blocks(self) -> int | None:
+            """number of blocks allocated"""
+
         @property
-        def stx_atime(self) -> float | None: ...
+        def stx_atime(self) -> float | None:
+            """time of last access"""
+
         @property
-        def stx_atime_ns(self) -> int | None: ...
+        def stx_atime_ns(self) -> int | None:
+            """time of last access in nanoseconds"""
+
         @property
-        def stx_btime(self) -> float | None: ...
+        def stx_btime(self) -> float | None:
+            """time of creation"""
+
         @property
-        def stx_btime_ns(self) -> int | None: ...
+        def stx_btime_ns(self) -> int | None:
+            """time of creation in nanoseconds"""
+
         @property
-        def stx_ctime(self) -> float | None: ...
+        def stx_ctime(self) -> float | None:
+            """time of last change"""
+
         @property
-        def stx_ctime_ns(self) -> int | None: ...
+        def stx_ctime_ns(self) -> int | None:
+            """time of last change in nanoseconds"""
+
         @property
-        def stx_mtime(self) -> float | None: ...
+        def stx_mtime(self) -> float | None:
+            """time of last modification"""
+
         @property
-        def stx_mtime_ns(self) -> int | None: ...
+        def stx_mtime_ns(self) -> int | None:
+            """time of last modification in nanoseconds"""
+
         @property
-        def stx_mnt_id(self) -> int | None: ...
+        def stx_mnt_id(self) -> int | None:
+            """mount ID"""
+
         @property
-        def stx_dio_mem_align(self) -> int | None: ...
+        def stx_dio_mem_align(self) -> int | None:
+            """direct I/O memory buffer alignment"""
+
         @property
-        def stx_dio_offset_align(self) -> int | None: ...
+        def stx_dio_offset_align(self) -> int | None:
+            """direct I/O file offset alignment"""
+
         @property
-        def stx_subvol(self) -> int | None: ...
+        def stx_subvol(self) -> int | None:
+            """subvolume ID"""
+
         @property
-        def stx_atomic_write_unit_min(self) -> int | None: ...
+        def stx_atomic_write_unit_min(self) -> int | None:
+            """minimum size for direct I/O with torn-write protection"""
+
         @property
-        def stx_atomic_write_unit_max(self) -> int | None: ...
+        def stx_atomic_write_unit_max(self) -> int | None:
+            """maximum size for direct I/O with torn-write protection"""
+
         @property
-        def stx_atomic_write_segments_max(self) -> int | None: ...
+        def stx_atomic_write_segments_max(self) -> int | None:
+            """maximum iovecs for direct I/O with torn-write protection"""
+
         @property
-        def stx_dio_read_offset_align(self) -> int | None: ...
+        def stx_dio_read_offset_align(self) -> int | None:
+            """direct I/O file offset alignment for reads"""
+
         @property
-        def stx_atomic_write_unit_max_opt(self) -> int | None: ...
+        def stx_atomic_write_unit_max_opt(self) -> int | None:
+            """maximum optimized size for direct I/O with torn-write protection"""
 
     def statx(
         path: FileDescriptorOrPath, mask: int, *, flags: int = 0, dir_fd: int | None = None, follow_symlinks: bool = True
-    ) -> statx_result: ...
+    ) -> statx_result:
+        """Perform a statx system call on the given path.
+
+          path
+            Path to be examined; can be string, bytes, a path-like object or
+            open-file-descriptor int.
+          mask
+            A bitmask of STATX_* constants defining the requested information.
+          flags
+            A bitmask of AT_NO_AUTOMOUNT and/or AT_STATX_* flags.
+          dir_fd
+            If not None, it should be a file descriptor open to a directory,
+            and path should be a relative string; path will then be relative to
+            that directory.
+          follow_symlinks
+            If False, and the last element of the path is a symbolic link,
+            statx will examine the symbolic link itself instead of the file
+            the link points to.
+
+        It's an error to use dir_fd or follow_symlinks when specifying path as
+          an open file descriptor.
+        """
 
 def symlink(src: StrOrBytesPath, dst: StrOrBytesPath, target_is_directory: bool = False, *, dir_fd: int | None = None) -> None:
     """Create a symbolic link pointing to src named dst.

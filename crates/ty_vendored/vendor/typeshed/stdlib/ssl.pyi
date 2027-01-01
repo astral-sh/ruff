@@ -654,7 +654,7 @@ class SSLContext(_SSLContext):
     # so making these ClassVars wouldn't be appropriate
     sslobject_class: type[SSLObject]
     sslsocket_class: type[SSLSocket]
-    keylog_filename: str
+    keylog_filename: str | None
     post_handshake_auth: bool
     security_level: int
     """The current security level."""

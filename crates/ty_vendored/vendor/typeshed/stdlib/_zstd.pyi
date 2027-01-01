@@ -279,7 +279,7 @@ def finalize_dict(
     """
 
 def get_frame_info(frame_buffer: ReadableBuffer) -> tuple[int, int]:
-    """Get Zstandard frame infomation from a frame header.
+    """Get Zstandard frame information from a frame header.
 
     frame_buffer
       A bytes-like object, containing the header of a Zstandard frame.

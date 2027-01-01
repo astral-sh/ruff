@@ -49,7 +49,8 @@ def build_async_tree(
     Build a list of strings for pretty-print an async call tree.
 
     The call tree is produced by `get_all_async_stacks()`, prefixing tasks
-    with `task_emoji` and coroutine frames with `cor_emoji`.
+    with `task_emoji`, futures with `fut_emoji`, and coroutine frames with
+    `cor_emoji`.
     """
 
 def build_task_table(result: Collection[_AwaitedInfo]) -> list[list[int | str]]: ...

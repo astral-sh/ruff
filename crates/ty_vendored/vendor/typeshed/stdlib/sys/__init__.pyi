@@ -82,7 +82,7 @@ from typing import Any, Final, Literal, Protocol, TextIO, TypeAlias, TypeVar, fi
 from typing_extensions import LiteralString, Never, deprecated
 
 _T = TypeVar("_T")
-_LazyImportMode: TypeAlias = Literal["normal", "all", "none"]
+_LazyImportMode: TypeAlias = Literal["normal", "all"]  # "none" mode removed per cpython/pull/149389
 _LazyImportFilter: TypeAlias = Callable[[str | None, str, tuple[str, ...] | None], bool]
 
 # see https://github.com/python/typeshed/issues/8513#issue-1333671093 for the rationale behind this alias
@@ -711,10 +711,11 @@ def getfilesystemencodeerrors() -> LiteralString:
 
 if sys.version_info >= (3, 15):
     def get_lazy_imports() -> _LazyImportMode:
-        """Gets the global lazy imports mode.
+        """Return the lazy import mode for the current interpreter.
 
-        Returns "all" if all top level imports are potentially lazy.
-        Returns "normal" if only explicitly marked imports are lazy.
+        The mode is "all" if eligible module-scope imports are potentially lazy.
+        The default mode, "normal", respects the 'lazy' keyword and
+        __lazy_modules__.
         """
 
     def get_lazy_imports_filter() -> _LazyImportFilter | None:
@@ -992,25 +993,25 @@ def get_int_max_str_digits() -> int:
 
 if sys.version_info >= (3, 15):
     def set_lazy_imports(mode: _LazyImportMode) -> None:
-        """Sets the global lazy imports mode.
+        """Set the lazy import mode for the current interpreter.
 
-        The mode parameter must be one of the following strings:
-        - "all": All top-level imports become potentially lazy
-        - "normal": Only explicitly marked imports (with 'lazy' keyword) are
-          lazy
+        The mode parameter must be one of these strings:
+        - "all": Make eligible module-scope imports potentially lazy.
+        - "normal": Respect the 'lazy' keyword and __lazy_modules__.
 
-        In addition to the mode, lazy imports can be controlled via the filter
-        provided to sys.set_lazy_imports_filter
+        The filter from sys.set_lazy_imports_filter can force an eager import.
         """
 
     def set_lazy_imports_filter(filter: _LazyImportFilter | None) -> None:
         """Set the lazy imports filter callback.
 
-        The filter is a callable which disables lazy imports when they
-        would otherwise be enabled. Returns True if the import is still enabled
-        or False to disable it. The callable is called with:
+        The filter receives three positional arguments:
 
-        (importing_module_name, resolved_imported_module_name, [fromlist])
+        (importing_module_name, resolved_imported_module_name, fromlist)
+
+        The filter returns True to allow a lazy import, or False to force an
+        eager import.
+        The filter runs when the import statement executes.
 
         Pass None to clear the filter.
         """

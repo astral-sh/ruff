@@ -86,13 +86,23 @@ def leapdays(y1: int, y2: int) -> int:
     Assume y1 <= y2.
     """
 
-def weekday(year: int, month: int, day: int) -> int:
-    """Return weekday (0-6 ~ Mon-Sun) for year, month (1-12), day (1-31)."""
+if sys.version_info >= (3, 12):
+    def weekday(year: int, month: int, day: int) -> Day:
+        """Return weekday (0-6 ~ Mon-Sun) for year, month (1-12), day (1-31)."""
 
-def monthrange(year: int, month: int) -> tuple[int, int]:
-    """Return weekday of first day of month (0-6 ~ Mon-Sun)
-    and number of days (28-31) for year, month.
-    """
+    def monthrange(year: int, month: int) -> tuple[Day, int]:
+        """Return weekday of first day of month (0-6 ~ Mon-Sun)
+        and number of days (28-31) for year, month.
+        """
+
+else:
+    def weekday(year: int, month: int, day: int) -> int:
+        """Return weekday (0-6 ~ Mon-Sun) for year, month (1-12), day (1-31)."""
+
+    def monthrange(year: int, month: int) -> tuple[int, int]:
+        """Return weekday (0-6 ~ Mon-Sun) and number of days (28-31) for
+        year, month.
+        """
 
 class Calendar:
     """
@@ -245,12 +255,12 @@ def monthcalendar(year: int, month: int) -> list[list[int]]:
     Each row represents a week; days outside this month are zero.
     """
 
-def prweek(theweek: int, width: int) -> None:
+def prweek(theweek: Iterable[tuple[int, int]], width: int) -> None:
     """
     Print a single week (no newline).
     """
 
-def week(theweek: int, width: int) -> str:
+def week(theweek: Iterable[tuple[int, int]], width: int) -> str:
     """
     Returns a single week in a string (no newline).
     """
@@ -295,7 +305,7 @@ class HTMLCalendar(Calendar):
         Return a day as a table cell.
         """
 
-    def formatweek(self, theweek: int) -> str:
+    def formatweek(self, theweek: Iterable[tuple[int, int]]) -> str:
         """
         Return a complete week as a table row.
         """
@@ -366,7 +376,7 @@ class LocaleHTMLCalendar(HTMLCalendar):
 c: TextCalendar
 
 def setfirstweekday(firstweekday: int) -> None: ...
-def format(cols: int, colwidth: int = 20, spacing: int = 6) -> str:
+def format(cols: Iterable[str], colwidth: int = 20, spacing: int = 6) -> None:
     """Prints multi-column formatting for year calendars"""
 
 def formatstring(cols: Iterable[str], colwidth: int = 20, spacing: int = 6) -> str:

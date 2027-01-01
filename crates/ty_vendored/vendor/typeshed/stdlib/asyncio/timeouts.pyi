@@ -22,7 +22,7 @@ class Timeout:
           iteration of the event loop.
         """
 
-    def when(self) -> float | None:
+    def when(self) -> float | int | None:
         """Return the current deadline."""
 
     def reschedule(self, when: FloatInt | None) -> None:

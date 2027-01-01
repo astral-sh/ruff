@@ -1,8 +1,8 @@
 from _typeshed import FloatInt
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from multiprocessing.context import DefaultContext, Process as _Process
 from types import GenericAlias, TracebackType
-from typing import Any, Final, Generic, TypeVar
+from typing import Any, Final, Generic, Literal, TypeVar, overload
 from typing_extensions import Self
 
 __all__ = ["Pool", "ThreadPool"]
@@ -97,15 +97,23 @@ class Pool:
         Asynchronous version of `map()` method.
         """
 
-    def imap(self, func: Callable[[_S], _T], iterable: Iterable[_S], chunksize: int | None = 1) -> IMapIterator[_T]:
+    @overload
+    def imap(self, func: Callable[[_S], _T], iterable: Iterable[_S], chunksize: Literal[1] = 1) -> IMapIterator[_T]:
         """
         Equivalent of `map()` -- can be MUCH slower than `Pool.map()`.
         """
+    @overload
+    def imap(self, func: Callable[[_S], _T], iterable: Iterable[_S], chunksize: int) -> Iterator[_T]: ...
 
-    def imap_unordered(self, func: Callable[[_S], _T], iterable: Iterable[_S], chunksize: int | None = 1) -> IMapIterator[_T]:
+    @overload
+    def imap_unordered(
+        self, func: Callable[[_S], _T], iterable: Iterable[_S], chunksize: Literal[1] = 1
+    ) -> IMapUnorderedIterator[_T]:
         """
         Like `imap()` method but ordering of results is arbitrary.
         """
+    @overload
+    def imap_unordered(self, func: Callable[[_S], _T], iterable: Iterable[_S], chunksize: int) -> Iterator[_T]: ...
 
     def starmap(self, func: Callable[..., _T], iterable: Iterable[Iterable[Any]], chunksize: int | None = None) -> list[_T]:
         """

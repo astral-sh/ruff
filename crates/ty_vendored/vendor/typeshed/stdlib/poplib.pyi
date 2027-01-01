@@ -75,7 +75,7 @@ class POP3:
     sock: socket.socket
     file: BinaryIO
     welcome: bytes
-    def __init__(self, host: str, port: int = 110, timeout: FloatInt = ...) -> None: ...
+    def __init__(self, host: str, port: int = 110, timeout: FloatInt | None = ...) -> None: ...
     def getwelcome(self) -> bytes: ...
     def set_debuglevel(self, level: int) -> None: ...
     def user(self, user: str) -> bytes:
@@ -98,7 +98,8 @@ class POP3:
         Result is tuple of 2 ints (message count, mailbox size)
         """
 
-    def list(self, which: Any | None = None) -> _LongResp:
+    @overload
+    def list(self, which: None = None) -> _LongResp:
         """Request listing, return result.
 
         Result without a message number argument is in form
@@ -107,6 +108,8 @@ class POP3:
         Result when a message number argument is given is a
         single response: the "scan listing" for that message.
         """
+    @overload
+    def list(self, which: Any) -> bytes: ...
 
     def retr(self, which: Any) -> _LongResp:
         """Retrieve whole message number 'which'.
@@ -138,7 +141,7 @@ class POP3:
     def rpop(self, user: str) -> bytes:
         """Send RPOP command to access the mailbox with an alternate user."""
 
-    timestamp: Pattern[str]
+    timestamp: Pattern[bytes]
     def apop(self, user: str, password: str) -> bytes:
         """Authorisation
 
@@ -159,7 +162,7 @@ class POP3:
         """
 
     @overload
-    def uidl(self) -> _LongResp:
+    def uidl(self, which: None = None) -> _LongResp:
         """Return message digest (unique id) list.
 
         If 'which', result contains unique id for that message
@@ -206,7 +209,7 @@ class POP3_SSL(POP3):
 
     if sys.version_info >= (3, 12):
         def __init__(
-            self, host: str, port: int = 995, *, timeout: FloatInt = ..., context: ssl.SSLContext | None = None
+            self, host: str, port: int = 995, *, timeout: FloatInt | None = ..., context: ssl.SSLContext | None = None
         ) -> None: ...
         def stls(self, context: Any = None) -> Never:
             """The method unconditionally raises an exception since the
@@ -222,7 +225,7 @@ class POP3_SSL(POP3):
             port: int = 995,
             keyfile: None = None,
             certfile: None = None,
-            timeout: FloatInt = ...,
+            timeout: FloatInt | None = ...,
             context: ssl.SSLContext | None = None,
         ) -> None: ...
         @overload
@@ -236,7 +239,7 @@ class POP3_SSL(POP3):
             port: int = 995,
             keyfile: StrOrBytesPath | None = None,
             certfile: StrOrBytesPath | None = None,
-            timeout: FloatInt = ...,
+            timeout: FloatInt | None = ...,
             context: None = None,
         ) -> None: ...
 

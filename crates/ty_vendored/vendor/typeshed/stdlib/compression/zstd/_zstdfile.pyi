@@ -85,7 +85,7 @@ class ZstdFile(_streams.BaseStream):
         or .close() is called.
         """
 
-    def flush(self, mode: _ZstdCompressorFlushBlock | _ZstdCompressorFlushFrame = 1) -> bytes:  # type: ignore[override]
+    def flush(self, mode: _ZstdCompressorFlushBlock | _ZstdCompressorFlushFrame = 1) -> None:
         """Flush remaining data to the underlying stream.
 
         The mode argument can be FLUSH_BLOCK or FLUSH_FRAME. Abuse of this

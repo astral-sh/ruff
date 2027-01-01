@@ -213,7 +213,7 @@ r(eturn)
 
 Continue execution until the current function returns.
 
-retval
+rv | retval
 
 Print the return value for the last return of a function.
 
@@ -844,7 +844,7 @@ class Pdb(Bdb, Cmd):
         """
 
     def do_retval(self, arg: str) -> bool | None:
-        """retval
+        """rv | retval
 
         Print the return value for the last return of a function.
         """

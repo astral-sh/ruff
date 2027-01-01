@@ -219,7 +219,7 @@ class Message(Generic[_HeaderT_co, _HeaderParamT_contra]):
     @overload
     def get_all(self, name: str, failobj: _T) -> list[_HeaderT_co] | _T: ...
 
-    def add_header(self, _name: str, _value: str, **_params: _ParamsType) -> None:
+    def add_header(self, _name: str, _value: str | None, **_params: _ParamsType) -> None:
         """Extended header setting.
 
         name is the header field to add.  keyword arguments can be used to set
@@ -473,7 +473,7 @@ class Message(Generic[_HeaderT_co, _HeaderParamT_contra]):
     def set_param(
         self,
         param: str,
-        value: str,
+        value: str | tuple[str, str | None, str],
         header: str = "Content-Type",
         requote: bool = True,
         charset: str | None = None,

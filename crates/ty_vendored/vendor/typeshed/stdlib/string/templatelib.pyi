@@ -5,19 +5,22 @@ from types import GenericAlias
 from typing import Any, Generic, Literal, TypeVar, final, overload
 
 _T = TypeVar("_T")
+_T_co = TypeVar("_T_co", covariant=True)
 
 @final
 class Template:  # TODO: consider making `Template` generic on `TypeVarTuple`
     """Template object"""
 
-    strings: tuple[str, ...]
-    """Strings"""
+    @property
+    def strings(self) -> tuple[str, ...]:
+        """Strings"""
 
-    interpolations: tuple[Interpolation[Any], ...]
-    """Interpolations"""
+    @property
+    def interpolations(self) -> tuple[Interpolation[object], ...]:
+        """Interpolations"""
 
-    def __new__(cls, *args: str | Interpolation[Any]) -> Template: ...
-    def __iter__(self) -> Iterator[str | Interpolation[Any]]:
+    def __new__(cls, *args: str | Interpolation[object]) -> Template: ...
+    def __iter__(self) -> Iterator[str | Interpolation[object]]:
         """Implement iter(self)."""
 
     def __add__(self, other: Template, /) -> Template:
@@ -27,30 +30,34 @@ class Template:  # TODO: consider making `Template` generic on `TypeVarTuple`
         """Template supports [] for generic usage"""
 
     @property
-    def values(self) -> tuple[Any, ...]:  # Tuple of interpolation values, which can have any type
+    def values(self) -> tuple[object, ...]:
         """Values of interpolations"""
 
 @final
-class Interpolation(Generic[_T]):
+class Interpolation(Generic[_T_co]):
     """Interpolation object"""
 
-    value: _T
-    """Value"""
+    @property
+    def value(self) -> _T_co:
+        """Value"""
 
-    expression: str
-    """Expression"""
+    @property
+    def expression(self) -> str:
+        """Expression"""
 
-    conversion: Literal["a", "r", "s"] | None
-    """Conversion"""
+    @property
+    def conversion(self) -> Literal["a", "r", "s"] | None:
+        """Conversion"""
 
-    format_spec: str
-    """Format specifier"""
+    @property
+    def format_spec(self) -> str:
+        """Format specifier"""
 
     __match_args__ = ("value", "expression", "conversion", "format_spec")
 
     def __new__(
-        cls, value: _T, expression: str = "", conversion: Literal["a", "r", "s"] | None = None, format_spec: str = ""
-    ) -> Interpolation[_T]: ...
+        cls, value: _T_co, expression: str = "", conversion: Literal["a", "r", "s"] | None = None, format_spec: str = ""
+    ) -> Interpolation[_T_co]: ...
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """Interpolations are generic over the types of their values"""
 

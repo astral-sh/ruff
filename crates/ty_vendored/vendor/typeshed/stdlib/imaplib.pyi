@@ -165,7 +165,9 @@ class IMAP4:
                 All args except 'message' can be None.
         """
 
-    def authenticate(self, mechanism: str, authobject: Callable[[bytes], bytes | None]) -> tuple[str, str]:
+    def authenticate(
+        self, mechanism: str, authobject: Callable[[bytes], bytes | str | None]
+    ) -> tuple[Literal["OK"], _list[bytes]]:
         """Authenticate command - requires response processing.
 
         'mechanism' specifies which authentication mechanism is to
@@ -633,8 +635,8 @@ class _Authenticator:
 
     mech: Callable[[bytes], bytes | bytearray | memoryview | str | None]
     def __init__(self, mechinst: Callable[[bytes], bytes | bytearray | memoryview | str | None]) -> None: ...
-    def process(self, data: str) -> str: ...
-    def encode(self, inp: bytes | bytearray | memoryview) -> str: ...
+    def process(self, data: str | SizedBuffer) -> bytes: ...
+    def encode(self, inp: bytes | bytearray | memoryview | str) -> bytes: ...
     def decode(self, inp: str | SizedBuffer) -> bytes: ...
 
 def Internaldate2tuple(resp: ReadableBuffer) -> time.struct_time | None:

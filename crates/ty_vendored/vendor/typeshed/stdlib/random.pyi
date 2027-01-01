@@ -254,7 +254,7 @@ class Random(_random.Random):
 
         """
 
-    def triangular(self, low: FloatInt = 0.0, high: FloatInt = 1.0, mode: FloatInt | None = None) -> float:
+    def triangular(self, low: FloatInt = 0.0, high: FloatInt = 1.0, mode: FloatInt | None = None) -> float | int:
         """Triangular distribution.
 
         Continuous distribution bounded by given lower and upper limits,

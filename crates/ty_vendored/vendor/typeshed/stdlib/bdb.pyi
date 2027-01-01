@@ -12,6 +12,7 @@ __all__ = ["BdbQuit", "Bdb", "Breakpoint"]
 _T = TypeVar("_T")
 _P = ParamSpec("_P")
 _Backend: TypeAlias = Literal["settrace", "monitoring"]
+_ExcInfo: TypeAlias = ExcInfo | tuple[type[StopIteration], StopIteration, None]
 
 # A union of code-object flags at runtime.
 # The exact values of code-object flags are implementation details,
@@ -112,7 +113,7 @@ class Bdb:
         Return self.trace_dispatch to continue tracing in this scope.
         """
 
-    def dispatch_exception(self, frame: FrameType, arg: ExcInfo) -> TraceFunction:
+    def dispatch_exception(self, frame: FrameType, arg: _ExcInfo) -> TraceFunction:
         """Invoke user function and return trace function for exception event.
 
         If the debugger stops on this exception, invoke
@@ -163,7 +164,7 @@ class Bdb:
     def user_return(self, frame: FrameType, return_value: Any) -> None:
         """Called when a return trap is set here."""
 
-    def user_exception(self, frame: FrameType, exc_info: ExcInfo) -> None:
+    def user_exception(self, frame: FrameType, exc_info: _ExcInfo) -> None:
         """Called when we stop on an exception."""
 
     def set_until(self, frame: FrameType, lineno: int | None = None) -> None:

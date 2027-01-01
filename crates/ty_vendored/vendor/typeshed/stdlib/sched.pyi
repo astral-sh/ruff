@@ -43,11 +43,11 @@ class Event(NamedTuple):
     kwargs: dict[str, Any]
 
 class scheduler:
-    timefunc: Callable[[], float]
+    timefunc: Callable[[], float | int]
     delayfunc: Callable[[FloatInt], object]
 
     def __init__(
-        self, timefunc: Callable[[], float] = time.monotonic, delayfunc: Callable[[FloatInt], object] = time.sleep
+        self, timefunc: Callable[[], float | int] = time.monotonic, delayfunc: Callable[[FloatInt], object] = time.sleep
     ) -> None:
         """Initialize a new instance, passing the time and delay
         functions
@@ -77,7 +77,7 @@ class scheduler:
 
         """
 
-    def run(self, blocking: bool = True) -> float | None:
+    def run(self, blocking: bool = True) -> float | int | None:
         """Execute events until the queue is empty.
         If blocking is False executes the scheduled events due to
         expire soonest (if any) and then return the deadline of the

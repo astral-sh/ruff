@@ -68,7 +68,6 @@ XXX: provide complete list of token types.
 """
 
 import sys
-from _typeshed import Incomplete
 from collections.abc import Iterable, Iterator
 from email.errors import HeaderParseError, MessageDefect
 from email.policy import Policy
@@ -372,7 +371,7 @@ class ContentType(ParameterizedHeaderValue):
 class ContentDisposition(ParameterizedHeaderValue):
     token_type: str
     as_ew_allowed: bool
-    content_disposition: Incomplete
+    content_disposition: str | None
 
 class ContentTransferEncoding(TokenList):
     token_type: str
@@ -547,7 +546,7 @@ def get_dot_atom(value: str) -> tuple[DotAtom, str]:
     word.
     """
 
-def get_word(value: str) -> tuple[Incomplete, str]:
+def get_word(value: str) -> tuple[Atom | QuotedString, str]:
     """word = atom / quoted-string
 
     Either atom or quoted-string may start with CFWS.  We have to peel off this

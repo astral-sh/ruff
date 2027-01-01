@@ -158,7 +158,7 @@ def repeat(
 ) -> list[float]:
     """Convenience function to create Timer object and call repeat method."""
 
-def main(args: Sequence[str] | None = None, *, _wrap_timer: Callable[[_Timer], _Timer] | None = None) -> None:
+def main(args: Sequence[str] | None = None, *, _wrap_timer: Callable[[_Timer], _Timer] | None = None) -> int | None:
     """Main program, used when run as a script.
 
     The optional 'args' argument specifies the command line to be parsed,

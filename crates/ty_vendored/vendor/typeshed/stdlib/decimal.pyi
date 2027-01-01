@@ -154,7 +154,7 @@ class _ContextManager:
 class DecimalTuple(NamedTuple):
     """DecimalTuple(sign, digits, exponent)"""
 
-    sign: int
+    sign: Literal[0, 1]
     digits: tuple[int, ...]
     exponent: int | Literal["n", "N", "F"]
 
@@ -805,7 +805,14 @@ class Context:
         """Return the sum of x and y."""
 
     def canonical(self, x: Decimal, /) -> Decimal:
-        """Return a new instance of x."""
+        """Returns the same Decimal object.
+
+        As we do not have different encodings for the same number, the
+        received object already is in its canonical form.
+
+        >>> ExtendedContext.canonical(Decimal('2.50'))
+        Decimal('2.50')
+        """
 
     def compare(self, x: _Decimal, y: _Decimal, /) -> Decimal:
         """Compare x and y numerically."""
@@ -1023,7 +1030,7 @@ class Context:
         """Compute a**b.
 
         If 'a' is negative, then 'b' must be integral. The result will be
-        inexact unless 'a' is integral and the result is finite and can be
+        inexact unless 'b' is integral and the result is finite and can be
         expressed exactly in 'precision' digits.  In the Python version the
         result is always correctly rounded, in the C version the result is
         almost always correctly rounded.

@@ -15,7 +15,6 @@ IPV4LENGTH: Final = 32
 IPV6LENGTH: Final = 128
 
 _A = TypeVar("_A", IPv4Address, IPv6Address)
-_N = TypeVar("_N", IPv4Network, IPv6Network)
 
 _RawIPAddress: TypeAlias = int | str | bytes | IPv4Address | IPv6Address
 _RawNetworkPart: TypeAlias = IPv4Network | IPv6Network | IPv4Interface | IPv6Interface
@@ -925,7 +924,8 @@ def summarize_address_range(
     first: IPv4Address | IPv6Address, last: IPv4Address | IPv6Address
 ) -> Iterator[IPv4Network] | Iterator[IPv6Network]: ...
 
-def collapse_addresses(addresses: Iterable[_N]) -> Iterator[_N]:
+@overload
+def collapse_addresses(addresses: Iterable[IPv4Address | IPv4Network]) -> Iterator[IPv4Network]:
     """Collapse a list of IP objects.
 
     Example:
@@ -943,6 +943,8 @@ def collapse_addresses(addresses: Iterable[_N]) -> Iterator[_N]:
         TypeError: If passed a list of mixed version objects.
 
     """
+@overload
+def collapse_addresses(addresses: Iterable[IPv6Address | IPv6Network]) -> Iterator[IPv6Network]: ...
 
 @overload
 def get_mixed_type_key(obj: _A) -> tuple[int, _A]:

@@ -827,8 +827,8 @@ class HtmlDiff:
 
     def make_file(
         self,
-        fromlines: Sequence[str],
-        tolines: Sequence[str],
+        fromlines: Iterable[str],
+        tolines: Iterable[str],
         fromdesc: str = "",
         todesc: str = "",
         context: bool = False,
@@ -855,8 +855,8 @@ class HtmlDiff:
 
     def make_table(
         self,
-        fromlines: Sequence[str],
-        tolines: Sequence[str],
+        fromlines: Iterable[str],
+        tolines: Iterable[str],
         fromdesc: str = "",
         todesc: str = "",
         context: bool = False,

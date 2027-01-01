@@ -163,6 +163,9 @@ if sys.version_info >= (3, 14):
     TSTRING_MIDDLE: Final[int]
     TSTRING_END: Final[int]
 
+if sys.version_info >= (3, 16):
+    COALESCE: Final[int]
+
 def ISTERMINAL(x: int) -> bool: ...
 def ISNONTERMINAL(x: int) -> bool: ...
 def ISEOF(x: int) -> bool: ...

@@ -42,6 +42,7 @@ listings of documented functions, miscellaneous topics, and undocumented
 functions respectively.
 """
 
+from _typeshed import MaybeNone
 from collections.abc import Callable
 from typing import IO, Any, Final
 from typing_extensions import LiteralString
@@ -78,8 +79,8 @@ class Cmd:
     stdin: IO[str]
     stdout: IO[str]
     cmdqueue: list[str]
-    completekey: str
-    def __init__(self, completekey: str = "tab", stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> None:
+    completekey: str | None
+    def __init__(self, completekey: str | None = "tab", stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> None:
         """Instantiate a line-oriented interpreter framework.
 
         The optional argument 'completekey' is the readline name of a
@@ -123,7 +124,9 @@ class Cmd:
         'command' and 'args' may be None if the line couldn't be parsed.
         """
 
-    def onecmd(self, line: str) -> bool:
+    # Returns whatever the do_*() method, default() or emptyline() returned. This is the stop flag,
+    # where None means the same as False.
+    def onecmd(self, line: str) -> bool | MaybeNone:
         """Interpret the argument as though it had been typed in response
         to the prompt.
 
@@ -134,7 +137,7 @@ class Cmd:
 
         """
 
-    def emptyline(self) -> bool:
+    def emptyline(self) -> bool | MaybeNone:
         """Called when an empty line is entered in response to the prompt.
 
         If this method is not overridden, it repeats the last nonempty
@@ -160,7 +163,7 @@ class Cmd:
 
     def completenames(self, text: str, *ignored: Any) -> list[str]: ...
     completion_matches: list[str] | None
-    def complete(self, text: str, state: int) -> list[str] | None:
+    def complete(self, text: str, state: int) -> str | None:
         """Return the next possible completion for 'text'.
 
         If a command has not been entered, then complete against command list.

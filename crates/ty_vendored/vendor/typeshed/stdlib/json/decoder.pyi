@@ -56,12 +56,12 @@ class JSONDecoder:
 
     if sys.version_info >= (3, 15):
         array_hook: Callable[[list[Any]], Any] | None
-    object_hook: Callable[[dict[str, Any]], Any]
+    object_hook: Callable[[dict[str, Any]], Any] | None
     parse_float: Callable[[str], Any]
     parse_int: Callable[[str], Any]
     parse_constant: Callable[[str], Any]
     strict: bool
-    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any]
+    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any] | None
     if sys.version_info >= (3, 15):
         def __init__(
             self,

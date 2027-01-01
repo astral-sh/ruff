@@ -63,8 +63,13 @@ class _ZipStream(Protocol):
 @type_check_only
 class _SupportsReadSeekTell(Protocol):
     def read(self, n: int = ..., /) -> bytes: ...
-    def seek(self, cookie: int, whence: int, /) -> object: ...
+    def seek(self, offset: int, whence: Literal[0, 1, 2] = 0, /) -> object: ...
     def tell(self) -> int: ...
+
+# _SharedFile also accesses file.seekable when opening an archive member.
+@type_check_only
+class _ZipReadable(_SupportsReadSeekTell, Protocol):
+    def seekable(self) -> bool: ...
 
 @type_check_only
 class _ClosableZipStream(_ZipStream, Protocol):
@@ -130,21 +135,8 @@ class _Writer(Protocol):
     def write(self, s: str, /) -> object: ...
 
 @type_check_only
-class _ZipReadable(Protocol):
-    def seek(self, offset: int, whence: int = 0, /) -> int: ...
-    def read(self, n: int = -1, /) -> bytes: ...
-
-@type_check_only
-class _ZipTellable(Protocol):
-    def tell(self) -> int: ...
-
-@type_check_only
-class _ZipReadableTellable(_ZipReadable, _ZipTellable, Protocol): ...
-
-@type_check_only
 class _ZipWritable(Protocol):
     def flush(self) -> None: ...
-    def close(self) -> None: ...
     def write(self, b: bytes, /) -> int: ...
 
 class ZipFile:
@@ -232,7 +224,7 @@ class ZipFile:
         @overload
         def __init__(
             self,
-            file: StrPath | _ZipReadableTellable,
+            file: StrPath | _ZipReadable,
             mode: Literal["a"],
             compression: int = 0,
             allowZip64: bool = True,
@@ -281,7 +273,7 @@ class ZipFile:
         @overload
         def __init__(
             self,
-            file: StrPath | _ZipReadableTellable,
+            file: StrPath | _ZipReadable,
             mode: Literal["a"],
             compression: int = 0,
             allowZip64: bool = True,
@@ -401,9 +393,14 @@ class PyZipFile(ZipFile):
     """Class to create ZIP archives with Python library files and packages."""
 
     def __init__(
-        self, file: str | IO[bytes], mode: _ZipFileMode = "r", compression: int = 0, allowZip64: bool = True, optimize: int = -1
+        self,
+        file: StrPath | IO[bytes],
+        mode: _ZipFileMode = "r",
+        compression: int = 0,
+        allowZip64: bool = True,
+        optimize: int = -1,
     ) -> None: ...
-    def writepy(self, pathname: str, basename: str = "", filterfunc: Callable[[str], bool] | None = None) -> None:
+    def writepy(self, pathname: StrPath, basename: str = "", filterfunc: Callable[[str], bool] | None = None) -> None:
         """Add all files from "pathname" to the ZIP archive.
 
         If pathname is a package directory, search the directory and
