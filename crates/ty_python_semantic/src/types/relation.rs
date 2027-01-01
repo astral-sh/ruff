@@ -30,7 +30,7 @@ use crate::types::{
     ApplyTypeMappingVisitor, CallableType, ClassBase, ClassLiteral, ClassType, CycleDetector,
     IntersectionType, KnownBoundMethodType, KnownClass, KnownInstanceType, LiteralValueTypeKind,
     MaterializationKind, MemberLookupPolicy, PropertyInstanceType, ProtocolInstanceType,
-    SubclassOfInner, SubclassOfType, TypeVarBoundOrConstraints, UnionType, UpcastPolicy,
+    SubclassOfInner, SubclassOfType, StaticClassLiteral, TypeVarBoundOrConstraints, UnionType, UpcastPolicy,
 };
 use crate::{
     Db, Program,
@@ -1481,6 +1481,14 @@ type TypedDictUnionCache<'db, 'c> = FxHashMap<
     (UnionType<'db>, TypeVarSet<'db>, ConstraintSet<'db, 'c>),
 >;
 
+#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
+pub enum RelationSourceIdentity<'db> {
+    Type(TypeIdentity<'db>),
+    /// Collapses growing nominal specializations (e.g. `C[int]`, `C[C[int]]`, ...)
+    /// when checked against a growing protocol so structural recursion terminates.
+    NominalWithGrowingProtocol(StaticClassLiteral<'db>),
+}
+
 impl<'db> HasIdentity<'db>
     for (
         Type<'db>,
@@ -1490,7 +1498,12 @@ impl<'db> HasIdentity<'db>
         TypeVarSet<'db>,
     )
 {
-    type Id = (TypeIdentity<'db>, TypeIdentity<'db>, TypeRelation, bool);
+    type Id = (
+        RelationSourceIdentity<'db>,
+        TypeIdentity<'db>,
+        TypeRelation,
+        bool,
+    );
 
     fn is_same_active_visit(&self, other: &Self) -> bool {
         // Comparing a generic method adds its local binders to the inference scope.
@@ -1500,19 +1513,36 @@ impl<'db> HasIdentity<'db>
     }
 
     fn may_share_identity(&self, db: &'db dyn Db, other: &Self) -> bool {
-        self.0.may_share_type_identity(db, other.0)
+        let may_share_source = self.0.may_share_type_identity(db, other.0)
+            || matches!(
+                (self.0, other.0, self.1, other.1),
+                (
+                    Type::NominalInstance(a),
+                    Type::NominalInstance(b),
+                    Type::ProtocolInstance(_),
+                    Type::ProtocolInstance(_),
+                ) if a
+                    .class_for_redundancy(db)
+                    .zip(b.class_for_redundancy(db))
+                    .is_some_and(|(a, b)| a == b)
+            );
+        may_share_source
             && self.1.may_share_type_identity(db, other.1)
             && self.2 == other.2
             && self.3.is_lazy() == other.3.is_lazy()
     }
 
     fn to_identity(&self, db: &'db dyn Db) -> Self::Id {
-        (
-            self.0.to_type_identity(db),
-            self.1.to_type_identity(db),
-            self.2,
-            self.3.is_lazy(),
-        )
+        let target_id = self.1.to_type_identity(db);
+        let source_id = match (self.0, target_id) {
+            (Type::NominalInstance(nominal), TypeIdentity::GrowingProtocol(_))
+                if let Some(class) = nominal.class_for_redundancy(db) =>
+            {
+                RelationSourceIdentity::NominalWithGrowingProtocol(class)
+            }
+            _ => RelationSourceIdentity::Type(self.0.to_type_identity(db)),
+        };
+        (source_id, target_id, self.2, self.3.is_lazy())
     }
 }
 
