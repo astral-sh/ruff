@@ -15,6 +15,7 @@ YIQ: Luminance, Chrominance (used by composite video signals)
 HLS: Hue, Luminance, Saturation
 HSV: Hue, Saturation, Value
 """
+
 from _typeshed import FloatInt
 from typing import Final
 
