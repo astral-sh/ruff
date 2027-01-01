@@ -1307,6 +1307,70 @@ def contravariant(top: Top[ContravariantCallable], bottom: Bottom[ContravariantC
     reveal_type(bottom)  # revealed: (GenericContravariant[Never], /) -> None
 ```
 
+## Inferring invariant type arguments from materialized types
+
+```toml
+[environment]
+python-version = "3.14"
+
+[analysis]
+strict-generic-narrowing = true
+```
+
+The unbounded top materialization of an invariant class represents the union of all possible
+materializations of that class, without collapsing to any particular specialization. As such, the
+top materialized type contributes no inference constraints to later assignments.
+
+```py
+def make_dict[K, V]() -> dict[K, V]:
+    return dict()
+
+def _(x: object):
+    if isinstance(x, dict):
+        reveal_type(x)  # revealed: Top[dict[Unknown, Unknown]]
+
+        dicts = [x]
+        dicts.append(reveal_type(make_dict()))  # revealed: dict[Unknown, Unknown]
+```
+
+In general, the specialization of an unbounded top or bottom materialization does not contribute
+inference evidence in invariant position. A bottom or top materialization with an explicit lower or
+upper bound may, however, contribute inference evidence.
+
+```py
+from typing import Any, Iterable, Never
+from ty_extensions import Bottom, Intersection, Top
+
+def _():
+    unbounded: Top[dict[Any, Any]] = reveal_type(make_dict())  # revealed: dict[Unknown, Unknown]
+    bounded: Top[dict[str | Any, str & Any]] = reveal_type(make_dict())  # revealed: dict[str, str]
+
+def first_dict[K, V](dicts: Iterable[dict[K, V]]) -> dict[K, V]:
+    return next(iter(dicts))
+
+def _(unbounded: Bottom[dict[Any, Any]], bounded: Bottom[dict[str | Any, str & Any]]):
+    reveal_type(first_dict([bounded]))  # revealed: dict[str, str]
+    reveal_type(first_dict([unbounded]))  # revealed: dict[Unknown, Unknown]
+```
+
+This also applies when the materialization contains an explicit bound of `Never` or `object`.
+
+```py
+def make_dict_gradual[K, V]() -> dict[Intersection[K, Any], V | Any]:
+    return make_dict()
+
+def _():
+    lower: Top[dict[Never, Any]] = reveal_type(make_dict_gradual())  # revealed: dict[Never, Unknown]
+    upper: Top[dict[Any, object]] = reveal_type(make_dict_gradual())  # revealed: dict[Unknown, object]
+
+def first_dict_gradual[K, V](dicts: Iterable[dict[Intersection[K, Any], V | Any]]) -> dict[K, V]:
+    return next(iter(dicts))
+
+def _(lower: Bottom[dict[Never, Any]], upper: Bottom[dict[Any, object]]):
+    reveal_type(first_dict_gradual([lower]))  # revealed: dict[Never, Unknown]
+    reveal_type(first_dict_gradual([upper]))  # revealed: dict[Unknown, object]
+```
+
 ## Bounded generic type parameters
 
 Top materialization of a covariant generic uses the type parameter's declared upper bound. Bottom
