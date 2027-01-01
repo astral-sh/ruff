@@ -1952,7 +1952,7 @@ dependencies = [
  "similar 3.2.1",
  "smallvec",
  "thiserror 2.0.21",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "toml_parser",
  "tracing",
 ]
@@ -2954,7 +2954,7 @@ dependencies = [
  "test-case",
  "thiserror 2.0.21",
  "tikv-jemallocator",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "walkdir",
  "wild",
@@ -3113,7 +3113,7 @@ dependencies = [
  "similar 3.2.1",
  "strum",
  "tempfile",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-indicatif",
  "tracing-subscriber",
@@ -3237,7 +3237,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "thiserror 2.0.21",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "typed-arena",
  "unicode-normalization",
  "unicode-width",
@@ -3542,7 +3542,7 @@ dependencies = [
  "ruff_text_size",
  "schemars",
  "serde",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
@@ -3585,7 +3585,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "thiserror 2.0.21",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-log",
  "tracing-subscriber",
@@ -3652,7 +3652,7 @@ dependencies = [
  "ruff_workspace",
  "serde",
  "serde-wasm-bindgen",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
@@ -3696,7 +3696,7 @@ dependencies = [
  "shellexpand",
  "strum",
  "tempfile",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "unicode-normalization",
 ]
 
@@ -4362,9 +4362,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.2+spec-1.1.0"
+version = "1.2.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5426cb1b964690d913f6c5c1a1ae0b42f428ec506bb4d452876d7a209c9bca3b"
+checksum = "26b1f26e9485c1fa43ee89fe76e9f3fb9e2e52bb227f8594b4d687496b83d073"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -4420,7 +4420,7 @@ version = "0.0.0"
 dependencies = [
  "serde",
  "serde-wasm-bindgen",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "toml_parser",
  "wasm-bindgen",
 ]
@@ -4548,7 +4548,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "tikv-jemallocator",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "tracing-flame",
  "tracing-subscriber",
@@ -4600,7 +4600,7 @@ dependencies = [
  "ruff_text_size",
  "serde",
  "tempfile",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "ty_ide",
  "ty_module_resolver",
  "ty_project",
@@ -4716,7 +4716,7 @@ dependencies = [
  "strum_macros",
  "tempfile",
  "thiserror 2.0.21",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "ty_combine",
  "ty_module_resolver",
@@ -4910,7 +4910,7 @@ dependencies = [
  "serde",
  "tempfile",
  "test-case",
- "toml 1.2.2+spec-1.1.0",
+ "toml 1.2.3+spec-1.1.0",
  "tracing",
  "ty_module_resolver",
  "ty_python_core",
