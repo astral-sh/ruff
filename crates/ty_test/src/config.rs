@@ -169,6 +169,8 @@ pub(crate) struct Environment {
 pub(crate) struct Analysis {
     pub(crate) return_type_inference: Option<ReturnTypeInference>,
 
+    pub(crate) pytest_fixture_inference: Option<bool>,
+
     /// Whether narrowing with generic classes uses the top materialization.
     pub(crate) strict_generic_narrowing: Option<bool>,
 

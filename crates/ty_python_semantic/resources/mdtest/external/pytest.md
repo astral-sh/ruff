@@ -149,6 +149,44 @@ def test_parametrized(username):
     reveal_type(username)  # revealed: Unknown
 ```
 
+## Disabling fixture inference
+
+```toml
+[environment]
+python-version = "3.13"
+python = "/.venv"
+
+[analysis]
+pytest-fixture-inference = false
+```
+
+`/.venv/<path-to-site-packages>/_pytest/fixtures.pyi`:
+
+```pyi
+def fixture[F](func: F) -> F: ...
+```
+
+`test_user.py`:
+
+```py
+from _pytest.fixtures import fixture
+
+@fixture
+def username() -> str:
+    return "Ada"
+
+@fixture
+def greeting(username):
+    reveal_type(username)  # revealed: Unknown
+    return f"Hello, {username}"
+
+def test_user(username):
+    reveal_type(username)  # revealed: Unknown
+
+def test_annotated(username: int):
+    reveal_type(username)  # revealed: int
+```
+
 ## Inferring return types across fixtures
 
 Inferred return types can be applied to fixture inference just as if the return types were manually
