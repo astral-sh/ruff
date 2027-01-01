@@ -313,6 +313,22 @@ ones that don't suit your needs.
 If you run into any issues or have any suggestions about the new categories, please share any
 feedback in the [tracking issue](https://github.com/astral-sh/ruff/issues/27959)!
 
+### Syntax errors and Python versions
+
+Ruff reports syntax errors separately from ordinary lint rules. A syntax error prevents the file
+from being parsed, so Ruff cannot run the rest of its rule checks on that file. The diagnostic
+usually includes the source location and a short explanation of the invalid syntax.
+
+Some syntax is valid only for particular Python versions. Set [`target-version`](settings.md#target-version)
+to the Python version your project supports so Ruff can distinguish valid newer syntax from syntax
+that should be reported for an older target. For example, a `match` statement requires Python 3.10
+or newer. When a syntax error depends on the target version, the diagnostic explains the version
+constraint so you can either update the target or rewrite the code.
+
+Syntax errors are not suppressible with a `# noqa` comment on the invalid line because the parser
+must understand the file before Ruff can interpret suppression comments. Fix the syntax or adjust
+the target version first, then use the rule documentation for any remaining diagnostics.
+
 ## Fixes
 
 Ruff supports automatic fixes for a variety of lint errors. For example, Ruff can remove unused
