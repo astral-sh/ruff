@@ -313,6 +313,18 @@ ones that don't suit your needs.
 If you run into any issues or have any suggestions about the new categories, please share any
 feedback in the [tracking issue](https://github.com/astral-sh/ruff/issues/27959)!
 
+### Rule availability and Python versions
+
+Some rules are only meaningful when your project targets a particular Python version. A rule's
+documentation may state a minimum version when its check depends on syntax or behavior introduced
+in that release. Ruff uses the project's [`target-version`](settings.md#target-version) when it
+decides whether a version-sensitive rule applies.
+
+If a rule starts reporting diagnostics after you change `target-version` or the `requires-python`
+metadata that Ruff infers, check the rule page for its minimum Python version. The rule may have
+been inactive for the previous target, or the new target may make the relevant behavior available.
+Keeping `target-version` aligned with the versions you support makes these diagnostics predictable.
+
 ## Fixes
 
 Ruff supports automatic fixes for a variety of lint errors. For example, Ruff can remove unused
