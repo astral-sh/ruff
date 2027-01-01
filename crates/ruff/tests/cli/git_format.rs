@@ -1,0 +1,171 @@
+use std::path::Path;
+use std::process::Command;
+
+use anyhow::{Context, Result};
+use insta_cmd::get_cargo_bin;
+
+use super::{BIN_NAME, CliTest};
+
+fn git(root: &Path, args: &[&str]) -> Result<()> {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .context("Failed to run git")?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+fn init_repo(root: &Path) -> Result<()> {
+    git(root, &["init", "-q"])
+}
+
+fn commit(root: &Path, message: &str) -> Result<()> {
+    git(root, &["add", "-A"])?;
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Ruff Test",
+            "-c",
+            "user.email=ruff@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            message,
+        ],
+    )
+}
+
+fn git_format(test: &CliTest, args: &[&str]) -> Result<std::process::Output> {
+    Ok(Command::new(get_cargo_bin(BIN_NAME))
+        .current_dir(test.root())
+        .arg("--isolated")
+        .arg("git-format")
+        .args(args)
+        .output()?)
+}
+
+#[test]
+fn formats_only_changed_lines() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "untouched=[1,2]\nchanged = 1\n")?;
+    init_repo(test.root())?;
+    commit(test.root(), "initial")?;
+
+    test.write_file("test.py", "untouched=[1,2]\nchanged=2\n")?;
+
+    let output = git_format(&test, &[])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nchanged = 2\n");
+    Ok(())
+}
+
+#[test]
+fn formats_multiple_hunks_in_one_file() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "a = 1\nb = 2\nc=[3,4]\nd = 4\ne = 5\n")?;
+    init_repo(test.root())?;
+    commit(test.root(), "initial")?;
+
+    test.write_file("test.py", "a=1\nb = 2\nc=[3,4]\nd = 4\ne=5\n")?;
+
+    let output = git_format(&test, &[])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        test.read_file("test.py")?,
+        "a = 1\nb = 2\nc=[3,4]\nd = 4\ne = 5\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn check_and_diff_do_not_write() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "untouched=[1,2]\nchanged = 1\n")?;
+    init_repo(test.root())?;
+    commit(test.root(), "initial")?;
+
+    test.write_file("test.py", "untouched=[1,2]\nchanged=2\n")?;
+
+    let check = git_format(&test, &["--check"])?;
+    assert_eq!(check.status.code(), Some(1));
+    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nchanged=2\n");
+
+    let diff = git_format(&test, &["--diff"])?;
+    assert_eq!(diff.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&diff.stdout);
+    assert!(stdout.contains("-changed=2"), "{stdout}");
+    assert!(stdout.contains("+changed = 2"), "{stdout}");
+    assert!(!stdout.contains("-untouched"), "{stdout}");
+    assert!(!stdout.contains("+untouched"), "{stdout}");
+    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nchanged=2\n");
+    Ok(())
+}
+
+#[test]
+fn deletion_only_change_is_ignored() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "untouched=[1,2]\nremoved = 1\nkept = 2\n")?;
+    init_repo(test.root())?;
+    commit(test.root(), "initial")?;
+
+    test.write_file("test.py", "untouched=[1,2]\nkept = 2\n")?;
+
+    let output = git_format(&test, &[])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nkept = 2\n");
+    Ok(())
+}
+
+#[test]
+fn formats_changed_file_with_space_in_name() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("my file.py", "unchanged=[1,2]\n")?;
+    init_repo(test.root())?;
+    commit(test.root(), "initial")?;
+
+    test.write_file("my file.py", "unchanged=[1,2]\nchanged=2\n")?;
+
+    let output = git_format(&test, &[])?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        test.read_file("my file.py")?,
+        "unchanged=[1,2]\nchanged = 2\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn fails_outside_git_repository() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "x=1\n")?;
+
+    let output = git_format(&test, &[])?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Git"), "{stderr}");
+    Ok(())
+}

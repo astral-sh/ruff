@@ -17,6 +17,7 @@ use tempfile::TempDir;
 
 mod analyze_graph;
 mod format;
+mod git_format;
 mod lint;
 mod show_settings;
 mod version;

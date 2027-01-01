@@ -570,7 +570,9 @@ mod tests {
 
     use crate::cache::{self, ChangeData, FileCache, FileCacheData, FileCacheKey};
     use crate::cache::{Cache, RelativePathBuf, ScriptCacheMode};
-    use crate::commands::format::{FormatCommandError, FormatMode, FormatResult, format_path};
+    use crate::commands::format::{
+        FormatCommandError, FormatMode, FormatRanges, FormatResult, format_path,
+    };
     use crate::diagnostics::{Diagnostics, lint_path};
 
     fn test_project(root: &Path, cache_dir: PathBuf, rule: &str) -> Project {
@@ -1193,7 +1195,7 @@ mod tests {
                 &ConfigArguments::default(),
                 SourceType::Python(PySourceType::Python),
                 FormatMode::Write,
-                None,
+                FormatRanges::None,
                 Some(cache),
             )
         }

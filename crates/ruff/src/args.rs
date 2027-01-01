@@ -161,6 +161,8 @@ pub enum Command {
     GenerateShellCompletion { shell: clap_complete_command::Shell },
     /// Run the Ruff formatter on the given files or directories.
     Format(FormatCommand),
+    /// Run the Ruff formatter on the lines changed relative to a Git revision.
+    GitFormat(GitFormatCommand),
     /// Run the language server.
     Server(ServerCommand),
     /// Run analysis over Python source code.
@@ -613,6 +615,21 @@ pub struct FormatCommand {
     output_format: Option<OutputFormat>,
 }
 
+#[derive(Clone, Debug, clap::Parser)]
+pub struct GitFormatCommand {
+    /// The Git revision to compare the working tree against.
+    #[arg(default_value = "HEAD")]
+    revision: String,
+    /// Avoid writing any formatted files back; instead, exit with a non-zero status code if any
+    /// files would have been modified, and zero otherwise.
+    #[arg(long)]
+    check: bool,
+    /// Avoid writing any formatted files back; instead, exit with a non-zero status code and the
+    /// difference between the current file and how the formatted file would look like.
+    #[arg(long)]
+    diff: bool,
+}
+
 #[derive(Copy, Clone, Debug, clap::Parser)]
 pub struct ServerCommand {
     /// Treat all workspaces as untrusted, disabling the uv formatter backend.
@@ -901,6 +918,27 @@ impl FormatCommand {
     }
 }
 
+impl GitFormatCommand {
+    /// Partition the CLI into command-line arguments and configuration
+    /// overrides.
+    pub fn partition(
+        self,
+        global_options: GlobalConfigArgs,
+    ) -> anyhow::Result<(GitFormatArguments, ConfigArguments)> {
+        let arguments = GitFormatArguments {
+            revision: self.revision,
+            check: self.check,
+            diff: self.diff,
+        };
+
+        let config_args = ConfigArguments::from_cli_arguments(
+            global_options,
+            ExplicitConfigOverrides::default(),
+        )?;
+        Ok((arguments, config_args))
+    }
+}
+
 impl AnalyzeGraphCommand {
     /// Partition the CLI into command-line arguments and configuration
     /// overrides.
@@ -1179,6 +1217,13 @@ pub struct FormatArguments {
     pub stdin_filename: Option<PathBuf>,
     pub range: Option<FormatRange>,
     pub exit_non_zero_on_format: bool,
+}
+
+#[derive(Debug)]
+pub struct GitFormatArguments {
+    pub revision: String,
+    pub check: bool,
+    pub diff: bool,
 }
 
 /// A text range specified by line and column numbers.
