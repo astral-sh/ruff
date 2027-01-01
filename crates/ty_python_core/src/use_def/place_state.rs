@@ -711,13 +711,13 @@ impl PlaceState {
         }
     }
 
-    /// Applies a pending join to the current constraint of each live binding.
+    /// Replaces each live binding's narrowing constraint with the result of `apply`.
     pub(super) fn map_narrowing_constraints(
         &mut self,
-        mut apply: impl FnMut(ScopedNarrowingConstraint) -> ScopedNarrowingConstraint,
+        mut apply: impl FnMut(&LiveBinding) -> ScopedNarrowingConstraint,
     ) {
         for binding in self.bindings.live_bindings.as_mut_slice() {
-            binding.narrowing_constraint = apply(binding.narrowing_constraint);
+            binding.narrowing_constraint = apply(binding);
         }
     }
 

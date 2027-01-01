@@ -2265,8 +2265,12 @@ impl PendingReachability {
                         PendingNarrowing::Constraint(gate) => {
                             state.record_narrowing_constraint(narrowing_constraints, gate);
                         }
-                        PendingNarrowing::Join(..) => state.map_narrowing_constraints(|prefix| {
-                            self.apply_join(constraint, prefix, narrowing_constraints)
+                        PendingNarrowing::Join(..) => state.map_narrowing_constraints(|binding| {
+                            self.apply_join(
+                                constraint,
+                                binding.narrowing_constraint(),
+                                narrowing_constraints,
+                            )
                         }),
                     }
                 }
@@ -3209,11 +3213,22 @@ impl<'db> UseDefMapBuilder<'db> {
             return;
         }
 
+        let atom = self.narrowing_atom_for_places(predicate, places);
+        self.constrain_live_bindings(places, |_| atom);
+    }
+
+    /// Creates a narrowing atom and registers each place as a possible target of the
+    /// predicate. For each registered place, the predicate can narrow any binding whose
+    /// reachability depends on it. The caller chooses which bindings to constrain directly
+    /// with the returned atom.
+    fn narrowing_atom_for_places(
+        &mut self,
+        predicate: ScopedPredicateId,
+        places: &PossiblyNarrowedPlaces,
+    ) -> ScopedNarrowingConstraint {
         self.predicate_narrowing_targets
             .extend(places.iter().map(|place| (predicate, *place)));
-
-        let atom = self.narrowing_constraints.add_atom(predicate);
-        self.record_narrowing_constraint_node_for_places(atom, places);
+        self.narrowing_constraints.add_atom(predicate)
     }
 
     /// Records a narrowing constraint on the current live bindings that were read by the
@@ -3299,51 +3314,70 @@ impl<'db> UseDefMapBuilder<'db> {
         }
 
         let negated = self.narrowing_constraints.add_negated_atom(predicate);
-        self.record_narrowing_constraint_node_for_places(negated, places);
+        self.constrain_live_bindings(places, |_| negated);
     }
 
-    /// Records a narrowing constraint node for the specified places.
-    fn record_narrowing_constraint_node_for_places(
+    /// Narrows each binding on normal exit from a `while` loop that can also exit via
+    /// `break`. For bindings that predate the body, negating the first test lets its
+    /// two outcomes cancel when a `break` rejoins the zero-iteration path. Narrowing
+    /// constraints are applied in predicate ID order, so bindings created in the body
+    /// need a fresh ID for the failed test to take effect after the body's checks.
+    pub(super) fn record_while_exit_narrowing(
         &mut self,
-        constraint: ScopedNarrowingConstraint,
+        predicate: PredicateOrLiteral<'db>,
+        predicate_id: ScopedPredicateId,
+        first_body_definition: ScopedDefinitionId,
         places: &PossiblyNarrowedPlaces,
+    ) {
+        let has_new_bindings = places
+            .iter()
+            .any(|&place| self.has_binding_since(place, first_body_definition));
+        if !has_new_bindings {
+            self.record_negated_narrowing_constraint_for_places(predicate_id, places);
+            return;
+        }
+
+        let first = self.narrowing_constraints.add_negated_atom(predicate_id);
+        // Allocate a separate predicate for narrowing the new bindings. The exit's
+        // reachability predicate applies to every binding of a place, so reusing its
+        // ID would also narrow the original binding.
+        let later_id = self.add_predicate(predicate.negated());
+        let later = self.narrowing_atom_for_places(later_id, places);
+        self.constrain_live_bindings(places, |id| {
+            if id < first_body_definition {
+                first
+            } else {
+                later
+            }
+        });
+    }
+
+    /// Conjoins each live binding's narrowing constraint with the one selected by its definition ID.
+    fn constrain_live_bindings(
+        &mut self,
+        places: &PossiblyNarrowedPlaces,
+        constraint_for: impl Fn(ScopedDefinitionId) -> ScopedNarrowingConstraint,
     ) {
         let pending = self.pending_reachability.current;
         #[expect(
             clippy::iter_over_hash_type,
-            reason = "the same constraint is recorded independently for each place"
+            reason = "constraints are recorded independently for each place"
         )]
-        for place in places {
-            match place {
-                ScopedPlaceId::Symbol(symbol_id) => {
-                    if let Some(state) = self.symbol_states.get_mut(*symbol_id) {
-                        let state = self.pending_reachability.materialize(
-                            state,
-                            pending,
-                            &mut self.narrowing_constraints,
-                            &mut self.reachability_constraints,
-                        );
-                        state.record_narrowing_constraint(
-                            &mut self.narrowing_constraints,
-                            constraint,
-                        );
-                    }
-                }
-                ScopedPlaceId::Member(member_id) => {
-                    if let Some(state) = self.member_states.get_mut(*member_id) {
-                        let state = self.pending_reachability.materialize(
-                            state,
-                            pending,
-                            &mut self.narrowing_constraints,
-                            &mut self.reachability_constraints,
-                        );
-                        state.record_narrowing_constraint(
-                            &mut self.narrowing_constraints,
-                            constraint,
-                        );
-                    }
-                }
-            }
+        for &place in places {
+            let state =
+                pending_place_state_mut(place, &mut self.symbol_states, &mut self.member_states);
+            let state = self.pending_reachability.materialize(
+                state,
+                pending,
+                &mut self.narrowing_constraints,
+                &mut self.reachability_constraints,
+            );
+            state.map_narrowing_constraints(|binding| {
+                self.narrowing_constraints.add_and_constraint(
+                    binding.narrowing_constraint(),
+                    constraint_for(binding.binding()),
+                )
+            });
         }
     }
 
@@ -3928,6 +3962,18 @@ impl<'db> UseDefMapBuilder<'db> {
             ScopedPlaceId::Member(member) => &self.member_states[member],
         };
         pending.state.bindings().iter().map(LiveBinding::binding)
+    }
+
+    /// Returns whether any live binding of `place` was created at or after `first_definition`.
+    pub(super) fn has_binding_since(
+        &self,
+        place: ScopedPlaceId,
+        first_definition: ScopedDefinitionId,
+    ) -> bool {
+        // Live bindings are sorted by definition ID.
+        self.current_binding_ids(place)
+            .last()
+            .is_some_and(|id| id >= first_definition)
     }
 
     /// Get the current live bindings for a place.

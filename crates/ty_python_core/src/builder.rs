@@ -1922,13 +1922,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         (loop_header_id, bound_place_ids, loop_min_definition_id)
     }
 
-    /// Returns whether to evaluate the first `while` test separately. We do this when the loop
-    /// rebinds a name read by the test and we can evaluate every operand using the bindings at
-    /// loop entry.
-    fn needs_while_entry_predicate(
+    /// Returns whether the `while` test reads a name selected by `is_loop_binding` and
+    /// has a form we support evaluating at loop entry.
+    fn while_test_reads_loop_binding(
         &self,
         test: &ast::Expr,
-        bound_places: &FxHashSet<ScopedPlaceId>,
+        is_loop_binding: impl Fn(ScopedPlaceId) -> bool,
     ) -> bool {
         let mut condition = test;
         while let ast::Expr::UnaryOp(unary) = condition
@@ -1951,7 +1950,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     reads_loop_binding |= self
                         .current_place_table()
                         .symbol_id(&name.id)
-                        .is_some_and(|id| bound_places.contains(&ScopedPlaceId::from(id)));
+                        .is_some_and(|id| is_loop_binding(ScopedPlaceId::from(id)));
                 }
                 ast::Expr::UnaryOp(unary)
                     if matches!(unary.op, ast::UnaryOp::USub | ast::UnaryOp::UAdd)
@@ -4917,7 +4916,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         node: PredicateNode::Expression(expression),
                         ..
                     }) = predicate
-                    && self.needs_while_entry_predicate(test, places)
+                    && self.while_test_reads_loop_binding(test, |place| places.contains(&place))
                 {
                     let entry = WhileConditionOnEntry::new(self.db, expression, *header);
                     let predicate = Predicate {
@@ -4931,6 +4930,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let initial_test = self
                     .record_reachability_constraint_id(entry_predicate_id.unwrap_or(predicate_id));
 
+                let first_body_definition = self.current_use_def_map().next_definition_id();
                 self.visit_body(body);
                 let this_loop = self.pop_loop(outer_loop);
 
@@ -4953,11 +4953,21 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     test,
                 ));
 
-                // Give the failed test a fresh predicate ID for both reachability and narrowing.
-                // Reusing the ID from the body would make the two outcomes contradictory, even
-                // though in `while x == y: y += 1` the same binding of `x` can reach both tests.
+                // A later test needs a fresh predicate ID for reachability. Reusing the ID
+                // from the body would make the two outcomes contradictory, even though in
+                // `while x == y: y += 1` the same binding of `x` can reach both tests.
                 let exit_predicate = self.add_negated_predicate(predicate);
+                let places = self.compute_possibly_narrowed_places(&predicate);
 
+                // A failed first test and a failed later test need separate narrowing
+                // only if the later test can read a new binding. The pre-walk counts
+                // assignments even on paths that end in `break`, so check which bindings
+                // are still live after merging the `continue` paths.
+                let narrow_separately = entry_predicate_id.is_some()
+                    && self.while_test_reads_loop_binding(test, |place| {
+                        self.current_use_def_map()
+                            .has_binding_since(place, first_body_definition)
+                    });
                 if entry_predicate_id.is_some() || self.current_scope().is_global() {
                     // Keep the zero-iteration path conditional on the first test so we can
                     // discard it when the body is guaranteed to execute.
@@ -4966,10 +4976,21 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // Importers assume the module finished initializing. Knowing that the loop
                     // exited doesn't tell them whether a name assigned in the body was ever bound.
                     self.record_reachability_constraint_id(exit_predicate);
+                    if narrow_separately {
+                        // If the first test is guaranteed to succeed, even an unchanged
+                        // binding can reach the normal exit only through a later test.
+                        self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
+                    }
                     let after_body = self.flow_restore(pre_loop);
 
-                    // On this path the failed test was the first test.
+                    // On the zero-iteration path the first test failed.
                     self.record_negated_reachability_constraint(initial_test);
+                    if narrow_separately {
+                        // Negate the predicate that narrowed the body so the two outcomes
+                        // cancel if the body immediately breaks.
+                        self.current_use_def_map_mut()
+                            .record_negated_narrowing_constraint_for_places(predicate_id, &places);
+                    }
                     let no_iteration = self.flow_restore(after_body);
                     self.flow_merge(no_iteration);
                 } else {
@@ -4978,8 +4999,23 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.record_reachability_constraint_id(exit_predicate);
                 }
 
-                let places = self.compute_possibly_narrowed_places(&predicate);
-                self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
+                if !narrow_separately {
+                    // Merge both normal exits before narrowing. Otherwise a successful
+                    // test can still narrow an unchanged binding in `else` or past the loop.
+                    if this_loop.break_states.is_empty() {
+                        self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
+                    } else {
+                        // Reuse the body's predicate ID for bindings that predate the body.
+                        // When we merge in a `break`, the positive and negative constraints
+                        // on the same ID can cancel.
+                        self.current_use_def_map_mut().record_while_exit_narrowing(
+                            predicate,
+                            predicate_id,
+                            first_body_definition,
+                            &places,
+                        );
+                    }
+                }
 
                 self.visit_body(orelse);
 
