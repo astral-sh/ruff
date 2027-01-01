@@ -1,5 +1,3 @@
-"""Token constants."""
-
 import sys
 from typing import Final
 
@@ -162,6 +160,9 @@ if sys.version_info >= (3, 14):
     TSTRING_START: Final[int]
     TSTRING_MIDDLE: Final[int]
     TSTRING_END: Final[int]
+
+if sys.version_info >= (3, 16):
+    COALESCE: Final[int]
 
 def ISTERMINAL(x: int) -> bool: ...
 def ISNONTERMINAL(x: int) -> bool: ...
