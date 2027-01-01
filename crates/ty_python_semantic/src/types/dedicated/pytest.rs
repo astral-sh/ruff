@@ -12,6 +12,15 @@ use crate::{Db, ProgramEnvironment};
 mod collection;
 mod fixtures;
 
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "parts of the shared model are reserved for the type-inference consumer"
+    )
+)]
+pub(crate) mod parametrization;
+
 pub use collection::{PytestTest, pytest_tests_in_file};
 pub(crate) use fixtures::fixture_parameter_type;
 pub use fixtures::{
