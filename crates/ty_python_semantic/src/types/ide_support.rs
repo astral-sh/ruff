@@ -9,10 +9,11 @@ use crate::types::call::{Binding, Bindings, CallArguments, CallError, MatchedArg
 use crate::types::class::{DynamicClassAnchor, DynamicEnumAnchor, DynamicNamedTupleAnchor};
 use crate::types::constraints::ConstraintSetBuilder;
 use crate::types::infer::infer_definition_types;
-use crate::types::signatures::{ParametersKind, Signature};
+use crate::types::signatures::{ParametersKind, Signature, function_signature_expression_type};
 use crate::types::{
     CallDunderError, ClassBase, ClassLiteral, KnownClass, KnownFunction, KnownUnion,
-    PropertyAccessorRole, Type, TypeContext, TypeVarBoundOrConstraints, binding_type,
+    PropertyAccessorRole, SpecialFormType, Type, TypeContext, TypeVarBoundOrConstraints,
+    binding_type,
 };
 use crate::{Db, HasDefinition, HasOptionalDefinition, HasType, ProgramEnvironment, SemanticModel};
 use itertools::Either;
@@ -1046,6 +1047,85 @@ pub struct CallSignatureParameter<'db> {
 
     /// True if the parameter can absorb arbitrarily many keyword arguments.
     pub is_keyword_variadic: bool,
+}
+
+impl<'db> CallSignatureParameter<'db> {
+    /// Returns the text of the last `Doc("…")` with a non-blank string literal in the
+    /// source parameter's outer `Annotated` metadata.
+    #[allow(dead_code, reason = "The first caller in ty_ide lands in #32136")]
+    pub fn annotated_doc(&self, db: &'db dyn Db) -> Option<String> {
+        let definition = self.definition?;
+        let DefinitionKind::Parameter(parameter) = definition.kind(db) else {
+            return None;
+        };
+
+        let module = parsed_module(db, definition.python_file(db)).load(db);
+        let subscript = parameter.annotation(&module)?.as_subscript_expr()?;
+        let (_, metadata) = subscript.slice.as_tuple_expr()?.elts.split_first()?;
+
+        // Skip semantic lookup unless at least one metadata item looks like `Doc("…")`.
+        let mut candidates = metadata.iter().rev().filter_map(doc_candidate).peekable();
+        candidates.peek()?;
+
+        // Resolve the names in the parameter's annotation to check whether
+        // it uses `Annotated` with `Doc` metadata; both can be aliased. For example:
+        //
+        // ```python
+        // # api.py
+        // from typing import Annotated as A
+        // from typing_extensions import Doc as D
+        //
+        // def f(timeout: A[int, D("Seconds to wait.")]): ...
+        //
+        // # main.py
+        // from api import f
+        // f(5)
+        // ```
+        //
+        // Signature help at `f(5)` should show "Seconds to wait." for `timeout`.
+        // The parameter's type is just `int`, so we need the original annotation
+        // to recover this documentation. Passing `f` as `owner` lets
+        // `function_signature_expression_type` retrieve the types inferred for
+        // `A` and `D` in `f`'s signature.
+        let file = definition.program_file(db);
+        let function = definition.scope(db).node(db).as_function()?;
+        let owner = semantic_index(db, file).expect_single_definition(db, function);
+        if function_signature_expression_type(db, owner, &subscript.value)
+            != Type::SpecialForm(SpecialFormType::Annotated)
+        {
+            return None;
+        }
+
+        for (func, text) in candidates {
+            let callee = function_signature_expression_type(db, owner, func);
+            if matches!(
+                callee.as_class_literal().and_then(|class| class.known(db)),
+                Some(KnownClass::AnnotatedDoc | KnownClass::ExtensionsDoc)
+            ) {
+                return Some(text.to_owned());
+            }
+        }
+
+        None
+    }
+}
+
+/// Matches a call whose only argument is a non-blank positional string literal.
+///
+/// For example, `D("Seconds to wait.")` yields the expression `D` and the text
+/// `"Seconds to wait."`. The caller of this function checks whether `D` refers to `Doc`.
+fn doc_candidate(metadata: &ast::Expr) -> Option<(&ast::Expr, &str)> {
+    let call = metadata.as_call_expr()?;
+    let [ast::Expr::StringLiteral(text)] = call.arguments.args.as_ref() else {
+        return None;
+    };
+
+    let text = text.value.to_str();
+    if !call.arguments.keywords.is_empty() || text.trim().is_empty() {
+        return None;
+    }
+
+    Some((&call.func, text))
 }
 
 impl<'db> CallSignatureDetails<'db> {
@@ -2268,6 +2348,7 @@ pub fn constructor_signature(model: &SemanticModel, call_expr: &ast::ExprCall) -
 mod tests {
     use super::{
         CallArgumentForm, ImportAliasResolution, call_argument_forms, definitions_for_name,
+        resolved_call_signature,
     };
     use crate::SemanticModel;
     use crate::db::tests::TestDbBuilder;
@@ -2276,7 +2357,98 @@ mod tests {
     use ruff_db::parsed::parsed_module;
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_ast as ast;
+    use ruff_python_trivia::textwrap::dedent;
     use ty_python_core::ProgramFile;
+
+    #[test]
+    fn annotated_doc_uses_the_last_non_blank_doc() -> anyhow::Result<()> {
+        let docs = imported_parameter_docs(
+            r#"
+            from typing import Annotated
+            from typing_extensions import Doc
+
+            def f(x: Annotated[int, Doc("old"), Doc("new " "text"), Doc(" ")]): ...
+            "#,
+            "f(1)",
+        )?;
+
+        assert_eq!(docs, [Some("new text".to_string())]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn annotated_doc_resolves_import_aliases_in_generic_functions() -> anyhow::Result<()> {
+        let docs = imported_parameter_docs(
+            r#"
+            from typing import Annotated as A
+            from typing_extensions import Doc as D
+
+            def f[T](x: A[T, D("A value")]): ...
+            "#,
+            "f(1)",
+        )?;
+
+        assert_eq!(docs, [Some("A value".to_string())]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn annotated_doc_ignores_unrelated_classes_named_doc() -> anyhow::Result<()> {
+        let docs = imported_parameter_docs(
+            r#"
+            from typing import Annotated
+            from typing_extensions import Doc as D
+
+            class Doc:
+                def __init__(self, text: str): ...
+
+            def f(
+                x: Annotated[int, D("first"), Doc("other")],
+                y: Annotated[int, Doc("unrelated")],
+            ): ...
+            "#,
+            "f(1, 2)",
+        )?;
+
+        assert_eq!(docs, [Some("first".to_string()), None]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn annotated_doc_requires_annotated_to_be_outermost() -> anyhow::Result<()> {
+        let docs = imported_parameter_docs(
+            r#"
+            from typing import Annotated
+            from typing_extensions import Doc
+
+            def f(x: list[Annotated[int, Doc("element")]]): ...
+            "#,
+            "f([1])",
+        )?;
+
+        assert_eq!(docs, [None]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn annotated_doc_ignores_doc_calls_outside_annotated() -> anyhow::Result<()> {
+        let docs = imported_parameter_docs(
+            r#"
+            from typing_extensions import Doc
+
+            def f(x: tuple[str, Doc("not Annotated")]): ...
+            "#,
+            "f(('a', 3))",
+        )?;
+
+        assert_eq!(docs, [None]);
+
+        Ok(())
+    }
 
     #[test]
     fn builtin_definition_lookup_does_not_infer_scope() -> anyhow::Result<()> {
@@ -2588,5 +2760,37 @@ cast(*args)
         );
 
         Ok(())
+    }
+
+    fn imported_parameter_docs(api: &str, call: &str) -> anyhow::Result<Vec<Option<String>>> {
+        let caller = format!(
+            "
+            from api import f
+            {call}
+            "
+        );
+        let db = TestDbBuilder::new()
+            .with_file("/src/api.py", &dedent(api))
+            .with_file("/src/main.py", &dedent(&caller))
+            .build()?;
+
+        let file = system_path_to_file(&db, "/src/main.py")?;
+        let file = ProgramFile::new(&db, file, db.program_environment().program(&db));
+        let parsed = parsed_module(&db, file.python_file(&db)).load(&db);
+        let call = parsed
+            .suite()
+            .last()
+            .and_then(|stmt| stmt.as_expr_stmt()?.value.as_call_expr())
+            .context("expected a call to f")?;
+
+        let model = SemanticModel::new(&db, file);
+        let signature =
+            resolved_call_signature(&model, call).context("expected a signature for f")?;
+
+        Ok(signature
+            .parameters
+            .iter()
+            .map(|parameter| parameter.annotated_doc(&db))
+            .collect())
     }
 }
