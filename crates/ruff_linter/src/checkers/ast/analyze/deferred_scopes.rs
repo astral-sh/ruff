@@ -14,6 +14,7 @@ pub(crate) fn deferred_scopes(checker: &Checker) {
         Rule::AsyncioDanglingTask,
         Rule::BadStaticmethodParameter,
         Rule::BuiltinAttributeShadowing,
+        Rule::ConditionalGlobalOrNonlocal,
         Rule::FunctionCallInDataclassFieldDefault,
         Rule::GlobalVariableNotAssigned,
         Rule::ImportPrivateName,
@@ -247,6 +248,10 @@ pub(crate) fn deferred_scopes(checker: &Checker) {
         }
 
         if scope.kind.is_function() {
+            if checker.is_rule_enabled(Rule::ConditionalGlobalOrNonlocal) {
+                ruff::rules::conditional_global_or_nonlocal(checker, scope);
+            }
+
             if checker.is_rule_enabled(Rule::MethodWithoutParameters) {
                 pylint::rules::method_without_parameters(checker, scope);
             }
