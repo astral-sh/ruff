@@ -921,7 +921,7 @@ impl FormatCommand {
 impl GitFormatCommand {
     /// Partition the CLI into command-line arguments and configuration
     /// overrides.
-    pub fn partition(
+    pub(crate) fn partition(
         self,
         global_options: GlobalConfigArgs,
     ) -> anyhow::Result<(GitFormatArguments, ConfigArguments)> {
@@ -1221,9 +1221,9 @@ pub struct FormatArguments {
 
 #[derive(Debug)]
 pub struct GitFormatArguments {
-    pub revision: String,
-    pub check: bool,
-    pub diff: bool,
+    pub(crate) revision: String,
+    pub(crate) check: bool,
+    pub(crate) diff: bool,
 }
 
 /// A text range specified by line and column numbers.
