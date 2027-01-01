@@ -331,9 +331,13 @@ impl Index {
             anyhow::bail!("Tried to close unavailable document `{key}`");
         };
 
-        let Some(_) = self.documents.remove(&uri) else {
+        let Some(controller) = self.documents.remove(&uri) else {
             anyhow::bail!("tried to close document that didn't exist at {uri}")
         };
+        if let DocumentController::Notebook(_) = controller {
+            self.notebook_cells
+                .retain(|_, notebook_uri| notebook_uri != &uri);
+        }
         Ok(())
     }
 

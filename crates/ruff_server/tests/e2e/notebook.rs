@@ -3,16 +3,18 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use insta::assert_json_snapshot;
 use lsp_types::{
-    DidChangeNotebookDocumentNotification, DidOpenNotebookDocumentNotification,
-    NotebookDocumentCellContentChanges, TextDocumentContentChangePartial, TextDocumentIdentifier,
+    DidChangeNotebookDocumentNotification, DidCloseNotebookDocumentNotification,
+    DidOpenNotebookDocumentNotification, NotebookDocumentCellContentChanges,
+    TextDocumentContentChangePartial, TextDocumentIdentifier,
 };
 use lsp_types::{
-    DidChangeNotebookDocumentParams, DidOpenNotebookDocumentParams, LspObject, NotebookDocument,
-    NotebookDocumentCellChanges, NotebookDocumentChangeEvent, Position, Range,
-    TextDocumentContentChangeEvent, TextDocumentItem, VersionedNotebookDocumentIdentifier,
-    VersionedTextDocumentIdentifier,
+    DidChangeNotebookDocumentParams, DidCloseNotebookDocumentParams, DidOpenNotebookDocumentParams,
+    LspObject, NotebookDocument, NotebookDocumentCellChanges, NotebookDocumentChangeEvent,
+    NotebookDocumentIdentifier, Position, Range, TextDocumentContentChangeEvent, TextDocumentItem,
+    VersionedNotebookDocumentIdentifier, VersionedTextDocumentIdentifier,
 };
 use ruff_notebook::SourceValue;
+use test_case::test_case;
 
 use crate::TestServerBuilder;
 
@@ -22,6 +24,89 @@ struct NotebookChange {
     version: i32,
     metadata: Option<LspObject>,
     updated_cells: NotebookDocumentCellChanges,
+}
+
+#[test_case(true; "pull_diagnostics_enabled")]
+#[test_case(false; "pull_diagnostics_disabled")]
+fn close_notebook_clears_cell_diagnostics(pull_diagnostics: bool) -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(".")?
+        .with_file("pyproject.toml", "[tool.ruff.lint]\nselect = [\"F401\"]\n")?
+        .enable_pull_diagnostics(pull_diagnostics)
+        .build();
+
+    let notebook_path = server.file_path("test.ipynb");
+    let notebook_uri = server.file_uri("test.ipynb");
+    let cell_uris = [
+        make_cell_uri(&notebook_path, 0),
+        make_cell_uri(&notebook_path, 1),
+        make_cell_uri(&notebook_path, 2),
+    ];
+    let cells = cell_uris
+        .iter()
+        .cloned()
+        .map(|uri| lsp_types::NotebookCell {
+            kind: lsp_types::NotebookCellKind::Code,
+            document: uri,
+            metadata: None,
+            execution_summary: None,
+        })
+        .collect();
+    let cell_text_documents = cell_uris
+        .iter()
+        .cloned()
+        .zip(["import os\n", "import sys\n", "x = 1\n"])
+        .map(|(uri, source)| {
+            TextDocumentItem::new(uri, lsp_types::LanguageKind::Python, 0, source.to_string())
+        })
+        .collect();
+
+    server.send_notification::<DidOpenNotebookDocumentNotification>(
+        DidOpenNotebookDocumentParams {
+            notebook_document: NotebookDocument {
+                uri: notebook_uri.clone(),
+                notebook_type: "jupyter-notebook".to_string(),
+                version: 0,
+                metadata: None,
+                cells,
+            },
+            cell_text_documents,
+        },
+    );
+
+    let open_diagnostics = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert_eq!(open_diagnostics[&cell_uris[0]].len(), 1);
+    assert_eq!(
+        open_diagnostics[&cell_uris[0]][0].code,
+        Some(lsp_types::Code::String("F401".to_string()))
+    );
+    assert_eq!(open_diagnostics[&cell_uris[1]].len(), 1);
+    assert_eq!(
+        open_diagnostics[&cell_uris[1]][0].code,
+        Some(lsp_types::Code::String("F401".to_string()))
+    );
+    assert!(open_diagnostics[&cell_uris[2]].is_empty());
+
+    server.send_notification::<DidCloseNotebookDocumentNotification>(
+        DidCloseNotebookDocumentParams {
+            notebook_document: NotebookDocumentIdentifier { uri: notebook_uri },
+            cell_text_documents: cell_uris
+                .iter()
+                .cloned()
+                .map(|uri| TextDocumentIdentifier { uri })
+                .collect(),
+        },
+    );
+
+    let cleared_diagnostics = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    for cell_uri in &cell_uris {
+        assert!(
+            cleared_diagnostics[cell_uri].is_empty(),
+            "expected empty diagnostics for {cell_uri} after closing notebook"
+        );
+    }
+
+    Ok(())
 }
 
 #[test]

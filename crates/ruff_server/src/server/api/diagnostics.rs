@@ -48,15 +48,35 @@ pub(super) fn clear_diagnostics_for_document(
     query: &DocumentQuery,
     client: &Client,
 ) -> crate::server::Result<()> {
-    client
-        .send_notification::<lsp_types::PublishDiagnosticsNotification>(
-            lsp_types::PublishDiagnosticsParams {
-                uri: query.make_key().into_uri(),
-                diagnostics: vec![],
-                version: Some(query.version()),
-            },
-        )
-        .with_failure_code(lsp_server::ErrorCode::InternalError)?;
+    let send_empty_diagnostics = |uri| {
+        client
+            .send_notification::<lsp_types::PublishDiagnosticsNotification>(
+                lsp_types::PublishDiagnosticsParams {
+                    uri,
+                    diagnostics: vec![],
+                    version: Some(query.version()),
+                },
+            )
+            .with_failure_code(lsp_server::ErrorCode::InternalError)
+    };
+
+    match query {
+        DocumentQuery::Notebook {
+            cell_uri: None,
+            notebook,
+            ..
+        } => {
+            for uri in notebook.uris() {
+                send_empty_diagnostics(uri.clone())?;
+            }
+        }
+        DocumentQuery::Text { .. }
+        | DocumentQuery::Notebook {
+            cell_uri: Some(_), ..
+        } => {
+            send_empty_diagnostics(query.make_key().into_uri())?;
+        }
+    }
 
     Ok(())
 }

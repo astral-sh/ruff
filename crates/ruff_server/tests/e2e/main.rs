@@ -1049,7 +1049,6 @@ impl TestServerBuilder {
     }
 
     /// Enable or disable pull diagnostics capability
-    #[expect(dead_code)]
     pub(crate) fn enable_pull_diagnostics(mut self, enabled: bool) -> Self {
         self.client_capabilities
             .text_document
