@@ -30,6 +30,14 @@ use crate::package::PackageRoot;
 /// `__init__.py` file is typically meant to be a regular package, and
 /// the absence of the `__init__.py` file is probably an oversight.
 ///
+/// This rule does not reject every implicit namespace package. A namespace
+/// package can be intentional when it provides a shared namespace for regular
+/// child packages. For example, a namespace directory containing a child
+/// package with its own `__init__.py` is valid and is not reported solely
+/// because the namespace directory itself has no `__init__.py`. The diagnostic
+/// is for Python files that are otherwise part of an incomplete or accidental
+/// package layout.
+///
 /// ## Preview
 ///
 /// In preview, the rule also checks for packages without `__init__.py` files between two regular
