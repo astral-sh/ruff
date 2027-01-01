@@ -273,10 +273,14 @@ There are a few exceptions to these rules:
     `--select`) will override the settings in _every_ resolved configuration file.
 
 Unlike [ESLint](https://eslint.org/docs/latest/use/configure/configuration-files#cascading-configuration-objects),
-Ruff does not merge settings across configuration files; instead, the "closest" configuration file
-is used, and any parent configuration files are ignored. In lieu of this implicit cascade, Ruff
-supports an [`extend`](settings.md#extend) field, which allows you to inherit the settings from another
-config file, like so:
+Ruff does not merge settings from multiple _explicit_ configuration files. Instead, the "closest"
+configuration file is used, and any parent configuration files are ignored. The built-in defaults
+still apply to every run, including when a configuration file is found. For example, Ruff's default
+exclusions such as `.git` and `.venv` remain active unless you override them.
+
+In lieu of merging multiple project configuration files, Ruff supports an [`extend`](settings.md#extend)
+field, which allows you to inherit settings from another config file. Values from the extending file
+replace or extend the inherited values according to each setting's semantics. For example:
 
 === "pyproject.toml"
 
