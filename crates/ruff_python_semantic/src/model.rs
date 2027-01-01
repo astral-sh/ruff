@@ -564,6 +564,36 @@ impl<'a> SemanticModel<'a> {
                 );
                 self.bindings[binding_id].references.push(reference_id);
 
+                if scope.kind.is_class()
+                    && self.in_future_type_definition()
+                    && !self.future_annotations_or_stub()
+                    && !self.in_string_type_definition()
+                    && !self.in_type_checking_block()
+                    && let Some(import_id) = self.early_method_annotation_import(scope, binding_id)
+                {
+                    let flags = if self.in_typing_only_annotation() {
+                        (self.flags - SemanticModelFlags::TYPING_ONLY_ANNOTATION)
+                            | SemanticModelFlags::RUNTIME_AMBIGUOUS_ANNOTATION
+                    } else {
+                        self.flags
+                    };
+                    let reference_id = self.resolved_references.push(
+                        self.scope_id,
+                        self.node_id,
+                        ExprContext::Load,
+                        flags,
+                        name.range,
+                    );
+                    if let Some(submodule_id) = self.resolve_submodule(
+                        name.id.as_str(),
+                        self.bindings[import_id].scope,
+                        import_id,
+                    ) {
+                        self.bindings[submodule_id].references.push(reference_id);
+                    }
+                    self.bindings[import_id].references.push(reference_id);
+                }
+
                 // Mark any submodule aliases as used.
                 if let Some(binding_id) =
                     self.resolve_submodule(name.id.as_str(), scope_id, binding_id)
@@ -1106,6 +1136,47 @@ impl<'a> SemanticModel<'a> {
         }
 
         Some(binding_id)
+    }
+
+    /// Find an import a decorator can see before a method or later class member is bound.
+    fn early_method_annotation_import(
+        &self,
+        scope: &Scope,
+        binding_id: BindingId,
+    ) -> Option<BindingId> {
+        let method = self.current_statement().as_function_def_stmt()?;
+        let method_start = method.name.start();
+        let binding = &self.bindings[binding_id];
+        if method.decorator_list.is_empty()
+            || matches!(binding.kind, BindingKind::Annotation)
+            || (binding.context.is_runtime()
+                && !binding.is_unbound()
+                && binding.range.start() < method_start)
+        {
+            return None;
+        }
+
+        // Keep the normal annotation resolution. A decorator can also evaluate the annotation
+        // while the class body is executing, before these names are bound.
+        let earlier_id = scope.shadowed_bindings(binding_id).find(|&id| {
+            let earlier = &self.bindings[id];
+            earlier.range.start() < method_start
+                && earlier.context.is_runtime()
+                && !matches!(earlier.kind, BindingKind::Annotation)
+        });
+        if let Some(earlier_id) = earlier_id
+            && !self.bindings[earlier_id].is_unbound()
+        {
+            return self.bindings[earlier_id]
+                .as_any_import()
+                .map(|_| earlier_id);
+        }
+
+        let first_binding = scope
+            .shadowed_bindings(earlier_id.unwrap_or(binding_id))
+            .last()?;
+        let outer_id = self.shadowed_binding(first_binding)?;
+        self.bindings[outer_id].as_any_import().map(|_| outer_id)
     }
 
     /// Given a `BindingId`, return the `BindingId` of the submodule import that it aliases.
@@ -2201,7 +2272,9 @@ impl<'a> SemanticModel<'a> {
     /// ```
     const fn in_forward_reference(&self) -> bool {
         self.in_string_type_definition()
-            || (self.in_future_type_definition() && self.in_typing_only_annotation())
+            || (self.in_future_type_definition()
+                && self.in_typing_only_annotation()
+                && self.future_annotations_or_stub())
     }
 
     /// Return `true` if the model is visiting the value expression
