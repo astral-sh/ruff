@@ -399,6 +399,50 @@ impl Suppressions {
         false
     }
 
+    /// Whether `suppression` can suppress [`Rule::UnmatchedSuppressionComment`].
+    ///
+    /// Unmatched `disable` comments cannot suppress [`Rule::UnmatchedSuppressionComment`], but
+    /// `ignore`, `file-ignore`, and matching `disable`/`enable` pairs can. The rule code or,
+    /// in preview mode, the rule name must match `RUF104`.
+    fn is_unmatched_suppression_candidate(&self, suppression: &Suppression) -> bool {
+        // Unmatched `disable` comments cannot suppress `UnmatchedSuppressionComment`.
+        if matches!(
+            suppression.comments,
+            SuppressionComments::Single(SuppressionComment {
+                action: SuppressionAction::Disable,
+                ..
+            })
+        ) {
+            return false;
+        }
+
+        let suppression_code =
+            get_redirect_target(suppression.code.as_str()).unwrap_or(suppression.code.as_str());
+
+        let code_matches = Rule::UnmatchedSuppressionComment
+            .noqa_code()
+            .is_some_and(|code| code == suppression_code);
+        let name_matches = is_human_readable_names_enabled(self.preview)
+            && Rule::UnmatchedSuppressionComment.name() == suppression_code;
+
+        code_matches || name_matches
+    }
+
+    /// Check whether [`Rule::UnmatchedSuppressionComment`] is suppressed at `range`.
+    ///
+    /// `candidates` are the suppressions for which
+    /// [`Self::is_unmatched_suppression_candidate`] returned true, in source order. The first
+    /// candidate that applies to `range` is marked as used.
+    fn check_unmatched_suppressed(candidates: &[&Suppression], range: TextRange) -> bool {
+        for suppression in candidates {
+            if suppression.applies_to_diagnostic(range, None) {
+                suppression.used.set(true);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Check for rule codes and redirected names in valid suppression comments.
     pub(crate) fn check_rule_codes(&self, context: &LintContext, locator: &Locator) {
         let check_names = context.is_rule_enabled(Rule::RuleCodesInSuppressionComments);
@@ -536,6 +580,41 @@ impl Suppressions {
 
         let mut grouped_diagnostic: Option<(TextRange, SuppressionDiagnostic)> = None;
         let mut unmatched_ranges = FxHashSet::default();
+        let mut suppressed_unmatched_ranges = FxHashSet::default();
+
+        // Check if any unmatched suppression comments are suppressed by a valid suppression
+        // comment (e.g., `file-ignore`, `disable`/`enable` pair, or `ignore`).
+        // We do this before checking for unused suppressions so that any suppression that
+        // suppresses RUF104 is marked as used and not reported as RUF100.
+        if context.is_rule_enabled(Rule::UnmatchedSuppressionComment) {
+            // Index the suppressions that can suppress `RUF104` once, before scanning ranges.
+            // Files with many unmatched `disable` comments but no such suppression then skip
+            // the per-range scan entirely instead of rescanning every valid suppression for
+            // each range; files with candidates only scan the candidates, in source order.
+            let ruf104_candidates: Vec<&Suppression> = self
+                .valid
+                .iter()
+                .filter(|suppression| self.is_unmatched_suppression_candidate(suppression))
+                .collect();
+
+            if !ruf104_candidates.is_empty() {
+                for suppression in &self.valid {
+                    if suppression.used.get()
+                        && let SuppressionComments::Single(SuppressionComment {
+                            action: SuppressionAction::Disable,
+                            range,
+                            ..
+                        }) = &suppression.comments
+                    {
+                        if !suppressed_unmatched_ranges.contains(range)
+                            && Self::check_unmatched_suppressed(&ruf104_candidates, *range)
+                        {
+                            suppressed_unmatched_ranges.insert(*range);
+                        }
+                    }
+                }
+            }
+        }
 
         for suppression in &self.valid {
             let first_comment = suppression.comments.first();
@@ -592,7 +671,7 @@ impl Suppressions {
             }) = &suppression.comments
             {
                 // UnmatchedSuppressionComment
-                if unmatched_ranges.insert(range) {
+                if !suppressed_unmatched_ranges.contains(range) && unmatched_ranges.insert(range) {
                     context.report_diagnostic_if_enabled(UnmatchedSuppressionComment {}, *range);
                 }
             }

@@ -1054,3 +1054,153 @@ select = ["D100"]
 #!/usr/bin/env python
 # ruff:ignore[D100]
 ```
+
+## Suppressing `RUF104` (`unmatched-suppression-comment`)
+
+```toml
+[lint]
+preview = true
+select = ["E741", "F841", "RUF100", "RUF104"]
+```
+
+### `ruff:ignore`
+
+`RUF104` can be suppressed with an `ignore` comment by code or name:
+
+```py
+def f():
+    # ruff: disable[F841]  # ruff: ignore[RUF104]
+    foo = 0
+
+def g():
+    # ruff: disable[F841]  # ruff: ignore[unmatched-suppression-comment]
+    foo = 0
+
+def h():
+    # ruff: ignore[RUF104]
+    # ruff: disable[F841]
+    foo = 0
+```
+
+### `ruff:file-ignore`
+
+`RUF104` can be suppressed with `file-ignore`:
+
+```py
+# ruff: file-ignore[RUF104]
+def f():
+    # ruff: disable[F841]
+    foo = 0
+```
+
+### `ruff:file-ignore` with rule name
+
+`RUF104` can be suppressed with `file-ignore` by rule name:
+
+```py
+# ruff: file-ignore[unmatched-suppression-comment]
+def f():
+    # ruff: disable[F841]
+    foo = 0
+```
+
+### `ruff:disable` / `ruff:enable` pair
+
+`RUF104` can be suppressed within a `disable`/`enable` pair by code or name:
+
+```py
+# ruff: disable[RUF104]
+def f():
+    # ruff: disable[F841]
+    foo = 0
+# ruff: enable[RUF104]
+
+# ruff: disable[unmatched-suppression-comment]
+def g():
+    # ruff: disable[F841]
+    foo = 0
+# ruff: enable[unmatched-suppression-comment]
+```
+
+### Unmatched `ruff:disable` cannot suppress itself
+
+An unmatched `disable[RUF104]` cannot suppress itself or other unmatched comments:
+
+```py
+def f():
+    # error: [unused-suppression-comment]
+    # ruff: disable[RUF104]
+    # error: [unmatched-suppression-comment]
+    # ruff: disable[F841]
+    foo = 0
+```
+
+### Unmatched `ruff:disable` listing `RUF104` among other codes
+
+Listing `RUF104` alongside other codes in the same unmatched `disable` comment still cannot suppress `RUF104`, and the `RUF104` code itself is unused:
+
+```py
+def f():
+    # error: [unused-suppression-comment]
+    # error: [unmatched-suppression-comment]
+    # ruff: disable[F841, RUF104]
+    foo = 0
+```
+
+### Duplicate `ruff:ignore[RUF104]` codes
+
+Only the first `RUF104` code suppresses the diagnostic, so the duplicated code is reported as unused:
+
+```py
+def f():
+    # error: [unused-suppression-comment]
+    # ruff: disable[F841]  # ruff: ignore[RUF104, RUF104]
+    foo = 0
+```
+
+### Unused suppression for `RUF104`
+
+Unused suppressions for `RUF104` are still reported as `RUF100`:
+
+```py
+# error: [unused-suppression-comment]
+# ruff: ignore[RUF104]
+```
+
+```py
+# error: [unused-suppression-comment]
+# ruff: file-ignore[RUF104]
+```
+
+## `unmatched-suppression-comment` in a file with a parse error
+
+The missing colon prevents AST-based rules from running, so unused-suppression checks are skipped for the file. The unmatched `disable[E501]` is still used by the token-based line-length diagnostic, so it is reported as unmatched unless a valid suppression covers it. No suppression in the file is reported as unused.
+
+```toml
+[lint]
+select = ["E501", "RUF100", "RUF104"]
+```
+
+### Unmatched `disable[E501]` is still reported
+
+```py
+# error: [unmatched-suppression-comment]
+# ruff: disable[E501]
+x = "the quick brown fox jumps over the lazy dog and then runs far away into the deep dark forest"
+
+# error: [invalid-syntax]
+def broken()
+    pass
+```
+
+### `file-ignore[RUF104]` still suppresses it
+
+```py
+# ruff: file-ignore[RUF104]
+# ruff: disable[E501]
+x = "the quick brown fox jumps over the lazy dog and then runs far away into the deep dark forest"
+
+# error: [invalid-syntax]
+def broken()
+    pass
+```
