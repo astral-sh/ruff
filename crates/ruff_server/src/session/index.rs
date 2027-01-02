@@ -331,9 +331,16 @@ impl Index {
             anyhow::bail!("Tried to close unavailable document `{key}`");
         };
 
-        let Some(_) = self.documents.remove(&uri) else {
+        let Some(document) = self.documents.remove(&uri) else {
             anyhow::bail!("tried to close document that didn't exist at {uri}")
         };
+        if document.as_notebook().is_some() {
+            // Remove every cell mapping for the closed notebook (including cells removed in
+            // earlier `didChange` updates that never received a `textDocument/didClose`) so
+            // `key_from_uri` no longer treats those URIs as cells of a closed notebook.
+            self.notebook_cells
+                .retain(|_, notebook_uri| notebook_uri != &uri);
+        }
         Ok(())
     }
 
@@ -721,4 +728,95 @@ pub(crate) enum SingleDocumentError {
     Notebook(Uri),
     #[error("Cell with URI {0} does not exist in the internal notebook document")]
     CellDoesNotExist(Uri),
+}
+
+#[cfg(test)]
+mod tests {
+    use lsp_types::{
+        LanguageKind, NotebookCell, NotebookCellArrayChange, NotebookCellKind,
+        NotebookDocumentCellChangeStructure, NotebookDocumentCellChanges, TextDocumentItem, Uri,
+    };
+    use serde_json::Map;
+
+    use super::Index;
+    use crate::PositionEncoding;
+    use crate::edit::{DocumentKey, NotebookDocument};
+
+    fn make_notebook(cell_uris: &[&Uri]) -> NotebookDocument {
+        let cells = cell_uris
+            .iter()
+            .map(|uri| NotebookCell {
+                kind: NotebookCellKind::Code,
+                document: (*uri).clone(),
+                metadata: None,
+                execution_summary: None,
+            })
+            .collect();
+        let cell_documents = cell_uris
+            .iter()
+            .map(|uri| {
+                TextDocumentItem::new(
+                    (*uri).clone(),
+                    LanguageKind::Python,
+                    0,
+                    "x = 1\n".to_string(),
+                )
+            })
+            .collect();
+        NotebookDocument::new(0, cells, Map::default(), cell_documents).unwrap()
+    }
+
+    #[test]
+    fn closing_notebook_removes_all_its_cell_mappings() {
+        let mut index = Index::default();
+
+        let notebook_a: Uri = "file:///a.ipynb".parse().unwrap();
+        let cell_a0: Uri = "cell:///a.ipynb#0".parse().unwrap();
+        let cell_a1: Uri = "cell:///a.ipynb#1".parse().unwrap();
+
+        let notebook_b: Uri = "file:///b.ipynb".parse().unwrap();
+        let cell_b0: Uri = "cell:///b.ipynb#0".parse().unwrap();
+
+        index.open_notebook_document(notebook_a.clone(), make_notebook(&[&cell_a0, &cell_a1]));
+        index.open_notebook_document(notebook_b, make_notebook(&[&cell_b0]));
+
+        // Delete `cell_a1` structurally without a follow-up `textDocument/didClose`.
+        let key_a = DocumentKey::Notebook(notebook_a);
+        index
+            .update_notebook_document(
+                &key_a,
+                Some(NotebookDocumentCellChanges {
+                    structure: Some(NotebookDocumentCellChangeStructure {
+                        array: NotebookCellArrayChange {
+                            start: 1,
+                            delete_count: 1,
+                            cells: None,
+                        },
+                        did_open: None,
+                        did_close: None,
+                    }),
+                    data: None,
+                    text_content: None,
+                }),
+                None,
+                1,
+                PositionEncoding::default(),
+            )
+            .unwrap();
+
+        index.close_document(&key_a).unwrap();
+
+        assert!(matches!(
+            index.key_from_uri(cell_a0.clone()),
+            DocumentKey::Text(uri) if uri == cell_a0
+        ));
+        assert!(matches!(
+            index.key_from_uri(cell_a1.clone()),
+            DocumentKey::Text(uri) if uri == cell_a1
+        ));
+        assert!(matches!(
+            index.key_from_uri(cell_b0.clone()),
+            DocumentKey::NotebookCell(uri) if uri == cell_b0
+        ));
+    }
 }
