@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use itertools::Itertools;
-use log::{debug, error};
+use log::error;
 use rayon::iter::ParallelIterator;
 use rayon::iter::{IntoParallelIterator, ParallelBridge};
 use rustc_hash::FxHashMap;
@@ -74,7 +74,7 @@ pub(crate) struct FileCacheKey {
     file_last_modified: SystemTime,
     /// Permissions of the file before the (cached) check.
     file_permissions_mode: u32,
-    /// Files with nested configurations can share a package cache with a different preview mode.
+    /// Runs with different script cache modes can share a package cache.
     script_mode: ScriptCacheMode,
 }
 
@@ -435,81 +435,64 @@ fn init(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) trait PackageCaches {
-    fn get(&self, package_root: &Path) -> Option<&Cache>;
-
-    fn persist(self) -> Result<()>;
-}
-
-impl<T> PackageCaches for Option<T>
-where
-    T: PackageCaches,
-{
-    fn get(&self, package_root: &Path) -> Option<&Cache> {
-        match self {
-            None => None,
-            Some(caches) => caches.get(package_root),
-        }
-    }
-
-    fn persist(self) -> Result<()> {
-        match self {
-            None => Ok(()),
-            Some(caches) => caches.persist(),
-        }
-    }
-}
-
-pub(crate) struct PackageCacheMap<'a>(FxHashMap<&'a Path, Cache>);
+#[derive(Default)]
+pub(crate) struct PackageCacheMap<'a>(FxHashMap<(&'a Path, &'a Path), Cache>);
 
 impl<'a> PackageCacheMap<'a> {
     pub(crate) fn init(
         package_roots: &FxHashMap<&'a Path, Option<PackageRoot<'a>>>,
-        resolver: &Resolver,
+        resolver: &'a Resolver,
     ) -> Self {
-        fn init_cache(path: &Path) {
+        for settings in resolver.settings() {
+            let path = &settings.cache_dir;
             if let Err(e) = init(path) {
                 error!("Failed to initialize cache at {}: {e:?}", path.display());
             }
         }
 
-        for settings in resolver.settings() {
-            init_cache(&settings.cache_dir);
-        }
-
         Self(
             package_roots
                 .iter()
-                .map(|(package, package_root)| {
-                    package_root.map(PackageRoot::path).unwrap_or(package)
+                .map(|(&directory, &package_root)| {
+                    let settings = resolver.resolve(directory);
+                    let key = Self::cache_roots(directory, package_root, settings);
+                    (key, settings)
                 })
-                .unique()
+                .unique_by(|&(key, _)| key)
                 .par_bridge()
-                .map(|cache_root| {
-                    let settings = resolver.resolve(cache_root);
-                    let cache = Cache::open(cache_root.to_path_buf(), settings);
-                    (cache_root, cache)
+                .map(|(key, settings)| {
+                    let (cache_root, _) = key;
+                    (key, Cache::open(cache_root.to_path_buf(), settings))
                 })
                 .collect(),
         )
     }
-}
 
-impl PackageCaches for PackageCacheMap<'_> {
-    fn get(&self, package_root: &Path) -> Option<&Cache> {
-        let cache = self.0.get(package_root);
-
-        if cache.is_none() {
-            debug!("No cache found for {}", package_root.display());
-        }
-
-        cache
+    pub(crate) fn package_and_cache(
+        &self,
+        path: &'a Path,
+        settings: &'a Settings,
+        package_roots: &FxHashMap<&Path, Option<PackageRoot<'a>>>,
+    ) -> (Option<PackageRoot<'a>>, Option<&Cache>) {
+        let directory = path.parent().unwrap_or(path);
+        let package = package_roots.get(directory).copied().flatten();
+        let key = Self::cache_roots(directory, package, settings);
+        (package, self.0.get(&key))
     }
 
-    fn persist(self) -> Result<()> {
+    pub(crate) fn persist(self) -> Result<()> {
         self.0
             .into_par_iter()
             .try_for_each(|(_, cache)| cache.persist())
+    }
+
+    fn cache_roots(
+        directory: &'a Path,
+        package_root: Option<PackageRoot<'a>>,
+        settings: &'a Settings,
+    ) -> (&'a Path, &'a Path) {
+        let cache_root = package_root.map_or(directory, PackageRoot::path);
+        (cache_root, &settings.file_resolver.project_root)
     }
 }
 
@@ -564,14 +547,15 @@ mod tests {
     use ruff_python_ast::PySourceType;
     use ruff_python_ast::PythonVersion;
     use ruff_workspace::configuration::{Configuration, RuleSelection};
-    use ruff_workspace::resolver::Project;
+    use ruff_workspace::resolver::{Project, project_files_in_path};
 
     use crate::args::ConfigArguments;
 
     use crate::cache::{self, ChangeData, FileCache, FileCacheData, FileCacheKey};
-    use crate::cache::{Cache, RelativePathBuf, ScriptCacheMode};
+    use crate::cache::{Cache, PackageCacheMap, RelativePathBuf, ScriptCacheMode};
     use crate::commands::format::{FormatCommandError, FormatMode, FormatResult, format_path};
     use crate::diagnostics::{Diagnostics, lint_path};
+    use crate::resolve;
 
     fn test_project(root: &Path, cache_dir: PathBuf, rule: &str) -> Project {
         let mut configuration = Configuration {
@@ -859,6 +843,42 @@ mod tests {
         );
 
         cache.persist().unwrap();
+    }
+
+    #[test]
+    fn nested_project_reuses_format_cache() {
+        let test = TestCache::new("nested_project_reuses_format_cache");
+        test.write_source_file("__init__.py", b"");
+        test.write_source_file("ruff.toml", b"");
+        fs::create_dir(test.package_root.join("sub")).unwrap();
+        test.write_source_file("sub/ruff.toml", b"format.quote-style = 'single'");
+        let path = test.write_source_file("sub/__init__.py", b"value = 'example'\n");
+
+        let overrides = ConfigArguments::default();
+        let root_project = resolve::resolve(&overrides, Some(&test.package_root)).unwrap();
+        let (_, resolver) =
+            project_files_in_path(std::slice::from_ref(&path), &root_project, &overrides).unwrap();
+        let package_roots = resolver.package_roots(&[&path]);
+        let project = resolver.resolve_with_path(&path);
+
+        for expected_changes in [1, 0] {
+            let caches = PackageCacheMap::init(&package_roots, &resolver);
+            let (_, cache) = caches.package_and_cache(&path, &project.settings, &package_roots);
+            let cache = cache.expect("Missing cache for nested project");
+            let result = format_path(
+                &path,
+                project,
+                &overrides,
+                SourceType::from(&path),
+                FormatMode::Write,
+                None,
+                Some(cache),
+            )
+            .unwrap();
+            assert!(result.is_unchanged());
+            assert_eq!(cache.changes.lock().unwrap().len(), expected_changes);
+            caches.persist().unwrap();
+        }
     }
 
     fn advance_mtime(path: &Path) -> io::Result<()> {

@@ -1056,6 +1056,26 @@ if __name__ == '__main__':
 }
 
 #[test]
+fn nested_package_format_cache_respects_config_changes() -> Result<()> {
+    let test = CliTest::with_files([
+        ("ruff.toml", ""),
+        ("pkg/__init__.py", ""),
+        ("pkg/sub/__init__.py", "value = \"example\"\n"),
+    ])?;
+
+    for (config, expected) in [
+        ("format.quote-style = 'double'", "value = \"example\"\n"),
+        ("format.quote-style = 'single'", "value = 'example'\n"),
+    ] {
+        test.write_file("pkg/sub/ruff.toml", config)?;
+        let output = test.command().args(["format", "."]).output()?;
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(test.read_file("pkg/sub/__init__.py")?, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn format_option_inheritance() -> Result<()> {
     let test = CliTest::with_files([
         (
