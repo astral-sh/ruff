@@ -3870,7 +3870,12 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         }
     }
 
-    fn evaluate_expr_in(&self, lhs_ty: Type<'db>, rhs_ty: Type<'db>) -> Option<Type<'db>> {
+    fn evaluate_expr_in(
+        &self,
+        lhs_ty: Type<'db>,
+        rhs_ty: Type<'db>,
+        soundness_policy: ComparisonSoundnessPolicy,
+    ) -> Option<Type<'db>> {
         let db = self.db;
         let rhs_ty = rhs_ty.resolve_type_alias(db);
 
@@ -3888,7 +3893,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         {
             let mut builder = UnionBuilder::new(db, &self.env);
             for element in union.elements(db) {
-                builder = builder.add(self.evaluate_expr_in(lhs_ty, *element)?);
+                builder = builder.add(self.evaluate_expr_in(lhs_ty, *element, soundness_policy)?);
             }
             let narrowed = builder.build();
             return (narrowed != lhs_ty).then_some(narrowed);
@@ -3908,11 +3913,16 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             lhs_ty,
             iterable.homogeneous_element_type(db, &self.env),
             true,
-            self.comparison_soundness_policy(),
+            soundness_policy,
         )
     }
 
-    fn evaluate_expr_not_in(&self, lhs_ty: Type<'db>, rhs_ty: Type<'db>) -> Option<Type<'db>> {
+    fn evaluate_expr_not_in(
+        &self,
+        lhs_ty: Type<'db>,
+        rhs_ty: Type<'db>,
+        soundness_policy: ComparisonSoundnessPolicy,
+    ) -> Option<Type<'db>> {
         let db = self.db;
         if let Some(haystack) = rhs_ty.resolve_type_alias(db).as_string_literal() {
             return narrow_string_membership(db, &self.env, lhs_ty, haystack.value(db), false);
@@ -3926,12 +3936,9 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         // `not in` negates equality with every element; it does not use `__ne__`. Only add an
         // exclusion when every value represented by a slot is known to compare equal.
         for element_ty in fixed_length.all_elements().iter().copied() {
-            if let Some(constraint) = equality_exclusion_constraint(
-                db,
-                &self.env,
-                element_ty,
-                self.comparison_soundness_policy(),
-            ) {
+            if let Some(constraint) =
+                equality_exclusion_constraint(db, &self.env, element_ty, soundness_policy)
+            {
                 builder = builder.add_positive(constraint);
                 constrained = true;
             }
@@ -4082,8 +4089,8 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 }
                 Some(builder.build())
             }
-            ast::CmpOp::In => self.evaluate_expr_in(lhs_ty, rhs_ty),
-            ast::CmpOp::NotIn => self.evaluate_expr_not_in(lhs_ty, rhs_ty),
+            ast::CmpOp::In => self.evaluate_expr_in(lhs_ty, rhs_ty, soundness_policy),
+            ast::CmpOp::NotIn => self.evaluate_expr_not_in(lhs_ty, rhs_ty, soundness_policy),
             _ => None,
         }
     }
