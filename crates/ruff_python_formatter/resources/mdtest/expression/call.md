@@ -384,10 +384,15 @@ func(
 )
 ```
 
-When the inner comment occupies its own line, the generator's element and `for` clause also get
-separate lines.
+When the comment occupies its own line, stable puts the element and `for` clause on
+separate lines. Preview keeps them together below the comment.
 
 ```py
+func(
+    # comment
+    x for x in y
+)
+
 func(
     (
         # inner comment
@@ -397,6 +402,13 @@ func(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
+func(
+    # comment
+    x
+    for x in y
+)
+
 func(
     (
         # inner comment

@@ -3,9 +3,10 @@ use ruff_python_ast::token::parentheses_iterator;
 use ruff_python_ast::{Comprehension, Expr};
 use ruff_text_size::Ranged;
 
-use crate::comments::{leading_comments, trailing_comments};
+use crate::comments::{leading_comments, leading_node_comments, trailing_comments};
 use crate::expression::expr_tuple::TupleParentheses;
 use crate::prelude::*;
+use crate::preview::is_keep_commented_expressions_together_enabled;
 
 #[derive(Default)]
 pub struct FormatComprehension;
@@ -155,4 +156,25 @@ impl Format<PyFormatContext<'_>> for ExprTupleWithoutParentheses<'_> {
             other => other.format().fmt(f),
         }
     }
+}
+
+/// Groups the comprehension body separately from any comments before its first expression.
+/// For a dictionary unpacking, the body starts with `**` and has no leading expression.
+pub(crate) fn group_comprehension<'ast, T>(
+    first: Option<&Expr>,
+    content: &T,
+) -> impl Format<PyFormatContext<'ast>>
+where
+    T: Format<PyFormatContext<'ast>>,
+{
+    format_with(move |f: &mut PyFormatter| {
+        if let Some(first) = first
+            && is_keep_commented_expressions_together_enabled(f.context())
+            && f.context().comments().has_leading(first)
+            && !f.context().is_expression_parenthesized(first.into())
+        {
+            leading_node_comments(first).fmt(f)?;
+        }
+        group(content).fmt(f)
+    })
 }

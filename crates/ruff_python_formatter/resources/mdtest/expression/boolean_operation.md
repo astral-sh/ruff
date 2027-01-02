@@ -297,6 +297,17 @@ if (
     pass
 ```
 
+```py {data-mdtest="snapshot"}
+# --- preview
+field = opts.get_field(name)
+if (
+    field.is_relation and
+    # Generic foreign keys OR reverse relations
+    ((field.many_to_one and not field.related_model) or field.one_to_many)
+):
+    pass
+```
+
 The comment explains the second check. We keep it below `and` and above the parenthesized `or`
 expression.
 
@@ -305,6 +316,22 @@ if True:
     return (
         filtered.exists()
         and
+        # It may happen that the object is deleted from the DB right after
+        # this check, causing the subsequent UPDATE to return zero matching
+        # rows. The same result can occur in some rare cases when the
+        # database returns zero despite the UPDATE being executed
+        # successfully (a row is matched and updated). In order to
+        # distinguish these two cases, the object's existence in the
+        # database is again checked for if the UPDATE query returns 0.
+        (filtered._update(values) > 0 or filtered.exists())
+    )
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+if True:
+    return (
+        filtered.exists() and
         # It may happen that the object is deleted from the DB right after
         # this check, causing the subsequent UPDATE to return zero matching
         # rows. The same result can occur in some rare cases when the
