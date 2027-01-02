@@ -12,11 +12,11 @@ use lsp_types::{
     RegistrationParams, TextDocumentContentChangeEvent, Unregistration, UnregistrationParams, Uri,
     WorkDoneProgressBegin,
 };
+use lsp_types::{DidChangeConfigurationNotification, ExitNotification, Notification};
 use lsp_types::{
     DocumentDiagnosticRequest, RegistrationRequest, Request, ShutdownRequest,
     UnregistrationRequest, WorkspaceDiagnosticRequest,
 };
-use lsp_types::{ExitNotification, Notification};
 use ruff_db::Db;
 use ruff_db::files::{File, system_path_to_file, vendored_path_to_file};
 use ruff_db::system::{System, SystemPath, SystemPathBuf, SystemVirtualPath};
@@ -554,20 +554,7 @@ impl Session {
         let db = self.project_db_mut(path);
         let result = db.apply_changes(changes);
         if let Some(project_path) = result.project_sync_path() {
-            db.uv_environments()
-                .request_project_sync(db, project_path, &|db, project| {
-                    Some(Box::new(LazyWorkDoneProgress::new(
-                        client,
-                        None,
-                        WorkDoneProgressBegin {
-                            title: format!("Refreshing {} metadata", project.name(db)),
-                            cancellable: Some(false),
-                            message: None,
-                            percentage: None,
-                        },
-                        capabilities,
-                    )))
-                });
+            Self::request_project_sync(db, project_path, client, capabilities);
         }
         if workspace_diagnostics {
             let scripts = result.scripts_to_synchronize(db);
@@ -575,6 +562,31 @@ impl Session {
         }
         self.update_file_watcher(client);
         result
+    }
+
+    /// Requests fresh uv workspace metadata for rediscovering the project from `path`.
+    ///
+    /// The client shows progress while uv runs.
+    fn request_project_sync(
+        db: &ProjectDatabase,
+        path: &SystemPath,
+        client: &Client,
+        capabilities: ResolvedClientCapabilities,
+    ) {
+        db.uv_environments()
+            .request_project_sync(db, path, &|db, project| {
+                Some(Box::new(LazyWorkDoneProgress::new(
+                    client,
+                    None,
+                    WorkDoneProgressBegin {
+                        title: format!("Refreshing {} metadata", project.name(db)),
+                        cancellable: Some(false),
+                        message: None,
+                        percentage: None,
+                    },
+                    capabilities,
+                )))
+            });
     }
 
     /// Returns a mutable iterator over all project databases.
@@ -669,7 +681,7 @@ impl Session {
             if !options.unknown.is_empty() {
                 warn_about_unknown_options(client, Some(&uri), &options.unknown);
             }
-            self.initialize_workspace_folder(client, &uri, options.workspace);
+            self.initialize_workspace_folder(client, &uri, options);
         }
 
         let diagnostic_mode = self.global_settings.diagnostic_mode();
@@ -714,50 +726,23 @@ impl Session {
     ///
     /// The client provided is used to show error messages and publish
     /// diagnostics related to configuration.
-    fn initialize_workspace_folder(
-        &mut self,
-        client: &Client,
-        uri: &Uri,
-        options: WorkspaceOptions,
-    ) {
-        let options = self
+    fn initialize_workspace_folder(&mut self, client: &Client, uri: &Uri, options: ClientOptions) {
+        let workspace_options = self
             .initialization_options
             .options
             .workspace
             .clone()
-            .combine(options);
+            .combine(options.workspace.clone());
 
-        tracing::debug!("Initializing workspace `{uri}`: {options:#?}");
+        tracing::debug!("Initializing workspace `{uri}`: {workspace_options:#?}");
 
-        let Ok(root) = uri.to_file_path() else {
-            tracing::debug!("Ignoring workspace with non-path root: {uri}");
+        let Some(root) = workspace_folder_root(uri) else {
             return;
         };
+        let workspace_directory = workspace_directory(&*self.native_system, &root);
 
-        // Realistically I don't think this can fail because we got the path from a Uri
-        let root = match SystemPathBuf::from_path_buf(root) {
-            Ok(root) => root,
-            Err(root) => {
-                tracing::debug!(
-                    "Ignoring workspace with non-UTF8 root: {root}",
-                    root = root.display()
-                );
-                return;
-            }
-        };
-
-        // Zed sends a single file as a workspace folder. Preserve that path as the
-        // workspace's identity, but resolve configuration and imports from its parent directory.
-        // https://github.com/zed-industries/zed/issues/40627
-        let workspace_directory = if self.native_system.is_file(&root)
-            && let Some(parent) = root.parent()
-        {
-            parent
-        } else {
-            root.as_path()
-        };
-
-        let settings = options.into_settings(workspace_directory, client, &*self.native_system);
+        let settings =
+            workspace_options.into_settings(workspace_directory, client, &*self.native_system);
         let Some(workspace) = self.workspaces.workspaces.get_mut(&root) else {
             tracing::debug!("Ignoring workspace `{uri}` since it was not registered");
             return;
@@ -769,7 +754,7 @@ impl Session {
             );
             return;
         }
-        workspace.initialize(settings);
+        workspace.initialize(settings, options);
 
         // For now, create one project database per workspace. Future support for nested projects
         // may instead manage the project collection inside ProjectDatabase.
@@ -779,69 +764,22 @@ impl Session {
             self.initialization_options.workspace_trust,
         );
 
-        let configuration_file = workspace.settings.configuration_file();
+        let (mut metadata, metadata_result) = resolve_project_metadata(
+            &self.initialization_options,
+            workspace_directory,
+            &workspace.settings,
+            &system,
+        );
 
-        let metadata = if let Some(configuration_file) = configuration_file {
-            ProjectMetadata::from_config_file(
-                configuration_file.clone(),
-                workspace_directory,
-                &system,
-            )
-        } else {
-            ProjectMetadata::discover(workspace_directory, &system)
-        };
-
-        let (mut metadata, discovery_result) =
-            match metadata.context("Failed to discover project configuration") {
-                Ok(metadata) => (metadata, Ok(())),
-                Err(err) => {
-                    let Ok(metadata) = ProjectMetadata::from_options(
-                        Options::default(),
-                        workspace_directory.to_path_buf(),
-                        None,
-                        &UseDefaultStrategy,
-                    );
-                    (metadata, Err(err))
-                }
-            };
-
-        if let Some(fallback_options) = workspace.settings.fallback_options() {
-            metadata.set_fallback_options(fallback_options.clone());
-        }
-
-        // Untrusted workspaces disable uv. In trusted workspaces, `TY_UV` takes precedence
-        // over editor and project configuration. The editor's `project-manager` settings take
-        // precedence over the legacy `experimental.useUv` option.
-        let uv_override = self.initialization_options.uv_override(&system);
-        let legacy_uv = self.initialization_options.experimental_use_uv();
-        let editor_options = workspace
-            .settings
-            .override_options()
-            .cloned()
-            .unwrap_or_default();
-        let overrides = Options::from_uv_mode(uv_override)
-            .combine(editor_options)
-            .combine(Options::from_uv_mode(legacy_uv));
-        if overrides != Options::default() {
-            metadata.set_override_options(overrides);
-        }
-
-        // Load user configuration even if project discovery failed.
-        let project = discovery_result
-            .and(
+        let project = metadata_result.and_then(|()| {
+            if metadata.project_uses_uv() {
+                let workspace = UvWorkspace::discover(workspace_directory, &system);
                 metadata
-                    .apply_configuration_files(&system)
-                    .context("Failed to apply configuration files"),
-            )
-            .and_then(|()| {
-                if metadata.project_uses_uv() {
-                    let workspace = UvWorkspace::discover(workspace_directory, &system);
-                    metadata
-                        .apply_uv_workspace(&system, workspace)
-                        .context("Failed to discover uv workspace")?;
-                }
-                ProjectDatabase::fallible(metadata.clone(), system.clone())
-            });
+                    .apply_uv_workspace(&system, workspace)
+                    .context("Failed to discover uv workspace")?;
+            }
+            ProjectDatabase::fallible(metadata.clone(), system.clone())
+        });
 
         let db = project.unwrap_or_else(|err| {
             tracing::error!(
@@ -868,6 +806,233 @@ impl Session {
         );
 
         publish_settings_diagnostics(self, client, root);
+    }
+
+    /// Applies the options that the client sent for initialized workspace folders after their
+    /// configuration changed.
+    ///
+    /// This is meant to be called when the response to the `workspace/configuration` request
+    /// that follows a `workspace/didChangeConfiguration` notification is received.
+    ///
+    /// Unlike [`Session::initialize_workspace_folders`], this keeps each workspace's project
+    /// database, so cached results that the new options don't invalidate stay valid. Workspace
+    /// folders whose options are unchanged are left as they are, and the client isn't asked to
+    /// refresh anything when no options changed. Workspace folders that were removed or that
+    /// aren't initialized yet are skipped.
+    pub(crate) fn update_workspace_folders(
+        &mut self,
+        client: &Client,
+        workspace_folders: Vec<(Uri, ClientOptions)>,
+    ) {
+        let previous_global_settings = Arc::clone(&self.global_settings);
+
+        // Use the most recent global options, the same as `initialize_workspace_folders`. Resolve
+        // them first because updating a workspace folder can publish settings diagnostics.
+        if let Some((_, options)) = workspace_folders.last() {
+            let global_settings = self
+                .initialization_options
+                .options
+                .global
+                .clone()
+                .combine(options.global.clone())
+                .into_settings();
+
+            // The server doesn't publish diagnostics while they're off, so clear the diagnostics
+            // that it pushed before. This needs to happen while diagnostics are still on.
+            if global_settings.diagnostic_mode().is_off()
+                && !previous_global_settings.diagnostic_mode().is_off()
+            {
+                self.clear_pushed_diagnostics(client);
+            }
+
+            self.global_settings = Arc::new(global_settings);
+        }
+
+        let mut updated_roots = Vec::new();
+        for (uri, options) in workspace_folders {
+            if let Some(root) = self.update_workspace_folder(client, &uri, options) {
+                updated_roots.push(root);
+            }
+        }
+
+        if updated_roots.is_empty() && *previous_global_settings == *self.global_settings {
+            tracing::debug!("Ignoring workspace configuration because it is unchanged");
+            return;
+        }
+
+        let diagnostic_mode = self.global_settings.diagnostic_mode();
+        if diagnostic_mode != previous_global_settings.diagnostic_mode() {
+            if let Some(check_mode) = diagnostic_mode.to_check_mode() {
+                for project in self.projects.values_mut() {
+                    let db = &mut project.db;
+                    db.set_check_mode(check_mode);
+                    // Closed scripts need their environments before workspace diagnostics check them.
+                    if diagnostic_mode.is_workspace() {
+                        let scripts = db.project().scripts_to_synchronize(db);
+                        Self::synchronize_closed_scripts(
+                            db,
+                            &scripts,
+                            client,
+                            self.resolved_client_capabilities,
+                            &self.script_progress,
+                        );
+                    }
+                }
+            }
+
+            // Whether the server pushes settings diagnostics depends on the diagnostic mode.
+            updated_roots = self.projects.keys().cloned().collect();
+
+            self.register_capabilities(client);
+        }
+
+        for root in updated_roots {
+            publish_settings_diagnostics(self, client, root);
+        }
+
+        self.bump_revision();
+        self.resume_suspended_workspace_diagnostic_request(client);
+
+        let capabilities = self.client_capabilities();
+        if capabilities.supports_workspace_diagnostic_refresh() {
+            client.send_request::<lsp_types::DiagnosticRefreshRequest>(self, (), |_, ()| {});
+        } else {
+            publish_all_document_diagnostics(self, client);
+        }
+
+        if capabilities.supports_semantic_tokens_refresh() {
+            client.send_request::<lsp_types::SemanticTokensRefreshRequest>(self, (), |_, ()| {});
+        }
+
+        if capabilities.supports_inlay_hint_refresh() {
+            client.send_request::<lsp_types::InlayHintRefreshRequest>(self, (), |_, ()| {});
+        }
+
+        self.update_file_watcher(client);
+    }
+
+    /// Applies new options to an initialized workspace folder and reconfigures its project.
+    ///
+    /// The project is resolved the same way as when the workspace folder was initialized, except
+    /// that uv runs in the background. Until it finishes, the project keeps its current uv
+    /// workspace metadata.
+    ///
+    /// Returns the workspace folder's root if its options changed. The caller is responsible
+    /// for publishing the settings diagnostics of the workspace folder's project.
+    fn update_workspace_folder(
+        &mut self,
+        client: &Client,
+        uri: &Uri,
+        options: ClientOptions,
+    ) -> Option<SystemPathBuf> {
+        let root = workspace_folder_root(uri)?;
+        let workspace_directory = workspace_directory(&*self.native_system, &root).to_path_buf();
+
+        let Some(workspace) = self.workspaces.workspaces.get_mut(&root) else {
+            tracing::debug!("Ignoring configuration for workspace `{uri}` since it was removed");
+            return None;
+        };
+        // A workspace folder that was removed and added again while the request was pending
+        // gets its options from the request that initializes it.
+        if !workspace.is_initialized() {
+            tracing::debug!(
+                "Ignoring configuration for workspace `{uri}` since it is not initialized yet"
+            );
+            return None;
+        }
+
+        if !options.unknown.is_empty() && options.unknown != workspace.options.unknown {
+            warn_about_unknown_options(client, Some(uri), &options.unknown);
+        }
+
+        if options.workspace == workspace.options.workspace {
+            workspace.options = options;
+            return None;
+        }
+
+        let workspace_options = self
+            .initialization_options
+            .options
+            .workspace
+            .clone()
+            .combine(options.workspace.clone());
+
+        tracing::debug!("Updating workspace `{uri}`: {workspace_options:#?}");
+
+        let settings = Arc::new(workspace_options.into_settings(
+            &workspace_directory,
+            client,
+            &*self.native_system,
+        ));
+        workspace.settings = Arc::clone(&settings);
+        workspace.options = options;
+
+        let Some(project) = self.projects.get_mut(&root) else {
+            return Some(root);
+        };
+        let db = &mut project.db;
+
+        let (metadata, metadata_result) = resolve_project_metadata(
+            &self.initialization_options,
+            &workspace_directory,
+            &settings,
+            db.system(),
+        );
+        if let Err(err) = metadata_result {
+            tracing::error!(
+                "Failed to load project for workspace `{uri}`: {err:#}. \
+                 Continuing with valid settings"
+            );
+            client.show_error_message(format!(
+                "Failed to load project for workspace {uri}. {}",
+                self.client_name.log_guidance(),
+            ));
+        }
+
+        let uses_uv = metadata.project_uses_uv();
+        if let ProjectReloadResult::Changed { .. } = db.project().reconfigure(db, metadata) {
+            if uses_uv {
+                Self::request_project_sync(
+                    db,
+                    &workspace_directory,
+                    client,
+                    self.resolved_client_capabilities,
+                );
+            }
+
+            // The new options can enable uv for scripts.
+            if self.global_settings.diagnostic_mode().is_workspace() {
+                let scripts = db.project().scripts_to_synchronize(db);
+                Self::synchronize_closed_scripts(
+                    db,
+                    &scripts,
+                    client,
+                    self.resolved_client_capabilities,
+                    &self.script_progress,
+                );
+            }
+        }
+
+        Some(root)
+    }
+
+    /// Clears the diagnostics that the server pushed to the client, for open documents and
+    /// for settings files.
+    fn clear_pushed_diagnostics(&mut self, client: &Client) {
+        let settings_files: Vec<Uri> = self
+            .projects
+            .values_mut()
+            .flat_map(|project| {
+                std::mem::take(&mut project.untracked_files_with_pushed_diagnostics)
+            })
+            .collect();
+        for uri in &settings_files {
+            self.clear_diagnostics(client, uri);
+        }
+
+        for document in self.text_document_handles() {
+            self.clear_diagnostics_if_needed(&document, client);
+        }
     }
 
     /// Adds an uninitialized workspace to this session.
@@ -940,7 +1105,66 @@ impl Session {
             return;
         }
 
-        let items: Vec<lsp_types::ConfigurationItem> = uninit_workspace_uris
+        self.request_workspace_folder_configurations(
+            client,
+            uninit_workspace_uris,
+            Action::InitializeWorkspaces,
+        );
+    }
+
+    /// Requests configuration for each initialized workspace folder in
+    /// this session, to update the workspace folders after the client
+    /// signaled that their configuration changed.
+    ///
+    /// The workspace folders are updated once the configuration
+    /// response is received (asynchronously). Uninitialized workspace
+    /// folders are skipped because the request that initializes them
+    /// already returns their current configuration.
+    ///
+    /// This is a no-op if the client doesn't support requesting
+    /// workspace configuration.
+    pub(crate) fn request_workspace_folder_configuration_update(&mut self, client: &Client) {
+        if !self
+            .client_capabilities()
+            .supports_workspace_configuration()
+        {
+            tracing::debug!(
+                "Ignoring configuration change because the client does not support \
+                 workspace configuration requests"
+            );
+            return;
+        }
+
+        let workspace_uris: Vec<Uri> = self
+            .workspaces()
+            .into_iter()
+            .filter(|(_, workspace)| workspace.is_initialized())
+            .map(|(_, workspace)| workspace.uri().clone())
+            .collect();
+
+        if workspace_uris.is_empty() {
+            return;
+        }
+
+        self.request_workspace_folder_configurations(
+            client,
+            workspace_uris,
+            Action::UpdateWorkspaceConfigurations,
+        );
+    }
+
+    /// Requests the `ty` configuration section for each workspace folder in `uris`.
+    ///
+    /// Once the client responds, queues the action that `action` creates from each
+    /// workspace folder's options. Workspace folders whose options are missing or
+    /// invalid use the default options.
+    fn request_workspace_folder_configurations(
+        &self,
+        client: &Client,
+        uris: Vec<Uri>,
+        action: fn(Vec<(Uri, ClientOptions)>) -> Action,
+    ) {
+        let items: Vec<lsp_types::ConfigurationItem> = uris
             .iter()
             .map(|uri| lsp_types::ConfigurationItem {
                 scope_uri: Some(uri.clone()),
@@ -953,19 +1177,19 @@ impl Session {
             self,
             lsp_types::ConfigurationParams { items },
             move |client, result: Vec<serde_json::Value>| {
-                tracing::debug!("Received workspace configurations, initializing workspaces");
+                tracing::debug!("Received workspace configurations");
 
                 // This shouldn't fail because, as per the spec, the client needs to provide a
                 // `null` value even if it cannot provide a configuration for a workspace.
                 assert_eq!(
                     result.len(),
-                    uninit_workspace_uris.len(),
+                    uris.len(),
                     "Mismatch in number of workspace URIs ({}) and configuration results ({})",
-                    uninit_workspace_uris.len(),
+                    uris.len(),
                     result.len()
                 );
 
-                let workspaces_with_options: Vec<_> = uninit_workspace_uris
+                let workspaces_with_options: Vec<_> = uris
                     .into_iter()
                     .zip(result)
                     .map(|(uri, value)| {
@@ -987,7 +1211,7 @@ impl Session {
                     })
                     .collect();
 
-                client.queue_action(Action::InitializeWorkspaces(workspaces_with_options));
+                client.queue_action(action(workspaces_with_options));
             },
         );
     }
@@ -1115,11 +1339,37 @@ impl Session {
     ///
     /// This capability is used to enable / disable rename functionality as per the
     /// `ty.experimental.rename` global setting.
+    ///
+    /// ## Configuration change capability
+    ///
+    /// This capability asks the client to send a `workspace/didChangeConfiguration`
+    /// notification when the `ty` settings change. It doesn't depend on any settings.
     fn register_capabilities(&mut self, client: &Client) {
         static DIAGNOSTIC_REGISTRATION_ID: &str = "ty/textDocument/diagnostic";
+        static DID_CHANGE_CONFIGURATION_REGISTRATION_ID: &str =
+            "ty/workspace/didChangeConfiguration";
 
         let mut registrations = vec![];
         let mut unregistrations = vec![];
+
+        // Register only once because VS Code sends a notification after each registration.
+        // The server ignores notifications unless it can request the changed configuration.
+        if self
+            .resolved_client_capabilities
+            .supports_did_change_configuration_dynamic_registration()
+            && self
+                .resolved_client_capabilities
+                .supports_workspace_configuration()
+            && !self
+                .registrations
+                .contains(DidChangeConfigurationNotification::METHOD.as_str())
+        {
+            registrations.push(Registration {
+                id: DID_CHANGE_CONFIGURATION_REGISTRATION_ID.into(),
+                method: DidChangeConfigurationNotification::METHOD.into(),
+                register_options: Some(serde_json::json!({ "section": "ty" })),
+            });
+        }
 
         if self
             .resolved_client_capabilities
@@ -1779,6 +2029,7 @@ impl Workspaces {
             system_path,
             Workspace {
                 uri,
+                options: ClientOptions::default(),
                 settings: Arc::new(WorkspaceSettings::default()),
                 initialized: false,
             },
@@ -1830,6 +2081,12 @@ impl<'a> IntoIterator for &'a Workspaces {
 pub(crate) struct Workspace {
     /// The workspace root URI as sent by the client during initialization.
     uri: Uri,
+    /// The options that the client sent for this workspace, before they're
+    /// combined with the initialization options.
+    ///
+    /// After a configuration change, the server compares the options that the
+    /// client sends with these to skip workspaces whose options are unchanged.
+    options: ClientOptions,
     /// The settings for this workspace.
     ///
     /// The settings here have already been "combined" with the initialization
@@ -1862,8 +2119,9 @@ impl Workspace {
         self.initialized
     }
 
-    fn initialize(&mut self, settings: WorkspaceSettings) {
+    fn initialize(&mut self, settings: WorkspaceSettings, options: ClientOptions) {
         self.settings = Arc::new(settings);
+        self.options = options;
         self.initialized = true;
     }
 }
@@ -2286,6 +2544,99 @@ impl OpenDocumentHandle {
             tracing::warn!("Salsa virtual file does not exists for {}", virtual_path);
         }
     }
+}
+
+/// Returns the path of the workspace folder at `uri`, or [`None`] if `uri`
+/// isn't a file URI with a UTF-8 path.
+fn workspace_folder_root(uri: &Uri) -> Option<SystemPathBuf> {
+    let Ok(root) = uri.to_file_path() else {
+        tracing::debug!("Ignoring workspace with non-path root: {uri}");
+        return None;
+    };
+
+    // Realistically I don't think this can fail because we got the path from a Uri
+    match SystemPathBuf::from_path_buf(root) {
+        Ok(root) => Some(root),
+        Err(root) => {
+            tracing::debug!(
+                "Ignoring workspace with non-UTF8 root: {root}",
+                root = root.display()
+            );
+            None
+        }
+    }
+}
+
+/// Returns the directory from which to resolve the configuration and imports of the
+/// workspace folder at `root`.
+fn workspace_directory<'a>(system: &dyn System, root: &'a SystemPath) -> &'a SystemPath {
+    // Zed sends a single file as a workspace folder. Preserve that path as the
+    // workspace's identity, but resolve configuration and imports from its parent directory.
+    // https://github.com/zed-industries/zed/issues/40627
+    if system.is_file(root)
+        && let Some(parent) = root.parent()
+    {
+        parent
+    } else {
+        root
+    }
+}
+
+/// Resolves the metadata of a workspace folder's project from its settings, without running uv.
+///
+/// If the project configuration can't be loaded, returns the error together with metadata
+/// that uses the default project options. The editor settings apply in either case.
+fn resolve_project_metadata(
+    initialization_options: &InitializationOptions,
+    workspace_directory: &SystemPath,
+    settings: &WorkspaceSettings,
+    system: &dyn System,
+) -> (ProjectMetadata, anyhow::Result<()>) {
+    let metadata = if let Some(configuration_file) = settings.configuration_file() {
+        ProjectMetadata::from_config_file(configuration_file.clone(), workspace_directory, system)
+    } else {
+        ProjectMetadata::discover(workspace_directory, system)
+    };
+
+    let (mut metadata, discovery_result) =
+        match metadata.context("Failed to discover project configuration") {
+            Ok(metadata) => (metadata, Ok(())),
+            Err(err) => {
+                let Ok(metadata) = ProjectMetadata::from_options(
+                    Options::default(),
+                    workspace_directory.to_path_buf(),
+                    None,
+                    &UseDefaultStrategy,
+                );
+                (metadata, Err(err))
+            }
+        };
+
+    if let Some(fallback_options) = settings.fallback_options() {
+        metadata.set_fallback_options(fallback_options.clone());
+    }
+
+    // Untrusted workspaces disable uv. In trusted workspaces, `TY_UV` takes precedence
+    // over editor and project configuration. The editor's `project-manager` settings take
+    // precedence over the legacy `experimental.useUv` option.
+    let uv_override = initialization_options.uv_override(system);
+    let legacy_uv = initialization_options.experimental_use_uv();
+    let editor_options = settings.override_options().cloned().unwrap_or_default();
+    let overrides = Options::from_uv_mode(uv_override)
+        .combine(editor_options)
+        .combine(Options::from_uv_mode(legacy_uv));
+    if overrides != Options::default() {
+        metadata.set_override_options(overrides);
+    }
+
+    // Load user configuration even if project discovery failed.
+    let result = discovery_result.and(
+        metadata
+            .apply_configuration_files(system)
+            .context("Failed to apply configuration files"),
+    );
+
+    (metadata, result)
 }
 
 /// Warns about unknown options received by the server.

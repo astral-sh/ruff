@@ -215,6 +215,9 @@ pub(super) fn notification(notif: server::Notification) -> Task {
         notifications::DidChangeWorkspaceFoldersHandler::METHOD => {
             sync_notification_task::<notifications::DidChangeWorkspaceFoldersHandler>(notif)
         }
+        notifications::DidChangeConfigurationHandler::METHOD => {
+            sync_notification_task::<notifications::DidChangeConfigurationHandler>(notif)
+        }
         lsp_types::CancelNotification::METHOD => {
             sync_notification_task::<notifications::CancelNotificationHandler>(notif)
         }

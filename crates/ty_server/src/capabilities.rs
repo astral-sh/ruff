@@ -39,6 +39,7 @@ bitflags::bitflags! {
         const IMPLEMENTATION_LINK_SUPPORT = 1 << 21;
         const TRIGGER_SIGNATURE_HELP_COMMAND = 1 << 22;
         const SEMANTIC_TOKENS_REFRESH = 1 << 23;
+        const DID_CHANGE_CONFIGURATION_DYNAMIC_REGISTRATION = 1 << 24;
     }
 }
 
@@ -98,6 +99,12 @@ impl ResolvedClientCapabilities {
     /// Returns `true` if the client supports workspace configuration.
     pub(crate) const fn supports_workspace_configuration(self) -> bool {
         self.contains(Self::WORKSPACE_CONFIGURATION)
+    }
+
+    /// Returns `true` if the client supports dynamic registration for configuration change
+    /// notifications.
+    pub(crate) const fn supports_did_change_configuration_dynamic_registration(self) -> bool {
+        self.contains(Self::DID_CHANGE_CONFIGURATION_DYNAMIC_REGISTRATION)
     }
 
     /// Returns `true` if the client supports inlay hint refresh.
@@ -231,6 +238,18 @@ impl ResolvedClientCapabilities {
             .unwrap_or_default()
         {
             flags |= Self::WORKSPACE_CONFIGURATION;
+        }
+
+        if workspace
+            .and_then(|workspace| {
+                workspace
+                    .did_change_configuration
+                    .as_ref()?
+                    .dynamic_registration
+            })
+            .unwrap_or_default()
+        {
+            flags |= Self::DID_CHANGE_CONFIGURATION_DYNAMIC_REGISTRATION;
         }
 
         if workspace

@@ -1,5 +1,6 @@
 mod cancel;
 mod did_change;
+mod did_change_configuration;
 mod did_change_notebook;
 mod did_change_watched_files;
 mod did_change_workspace_folders;
@@ -11,6 +12,7 @@ mod did_save;
 
 pub(super) use cancel::CancelNotificationHandler;
 pub(super) use did_change::DidChangeTextDocumentHandler;
+pub(super) use did_change_configuration::DidChangeConfigurationHandler;
 pub(super) use did_change_notebook::DidChangeNotebookHandler;
 pub(super) use did_change_watched_files::DidChangeWatchedFiles;
 pub(super) use did_change_workspace_folders::DidChangeWorkspaceFoldersHandler;

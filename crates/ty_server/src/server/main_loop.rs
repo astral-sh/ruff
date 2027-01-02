@@ -169,6 +169,11 @@ impl Server {
                         // paths into account.
                         // self.try_register_file_watcher(&client);
                     }
+
+                    Action::UpdateWorkspaceConfigurations(workspaces_with_options) => {
+                        self.session
+                            .update_workspace_folders(&client, workspaces_with_options);
+                    }
                 },
                 Event::PollUvEnvironments { project_root } => {
                     self.session.poll_uv_sync(&client, &project_root);
@@ -296,6 +301,10 @@ pub(crate) enum Action {
     /// Initialize the workspace after the server received
     /// the options from the client.
     InitializeWorkspaces(Vec<(Uri, ClientOptions)>),
+
+    /// Apply the options that the client sent for initialized
+    /// workspaces after their configuration changed.
+    UpdateWorkspaceConfigurations(Vec<(Uri, ClientOptions)>),
 }
 
 #[derive(Debug)]

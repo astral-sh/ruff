@@ -67,7 +67,8 @@ use lsp_types::{
     ClientCapabilities, CompletionItem, CompletionParams, CompletionRequest, CompletionResponse,
     CompletionTriggerKind, ConfigurationParams, ConfigurationRequest, DefinitionParams,
     DefinitionRequest, DefinitionResponse, DiagnosticClientCapabilities,
-    DidChangeTextDocumentNotification, DidChangeTextDocumentParams,
+    DidChangeConfigurationClientCapabilities, DidChangeConfigurationNotification,
+    DidChangeConfigurationParams, DidChangeTextDocumentNotification, DidChangeTextDocumentParams,
     DidChangeWatchedFilesClientCapabilities, DidChangeWatchedFilesNotification,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
     DidChangeWorkspaceFoldersNotification, DidChangeWorkspaceFoldersParams,
@@ -844,6 +845,34 @@ impl TestServer {
         self.send(Message::Response(response));
     }
 
+    /// Replaces the options that the client returns for the workspace folder at `path`
+    /// when the server sends a `workspace/configuration` request.
+    pub(crate) fn set_workspace_configuration(
+        &mut self,
+        path: &SystemPath,
+        options: ClientOptions,
+    ) -> Result<()> {
+        let path = self.test_context.root().join(path);
+        let uri = Uri::from_file_path(path.as_std_path())
+            .map_err(|()| anyhow!("Failed to convert workspace path to URI: {path}"))?;
+        self.workspace_configurations.insert(uri, options);
+        Ok(())
+    }
+
+    /// Sends a `workspace/didChangeConfiguration` notification without any settings, the same
+    /// as VS Code, and handles the `workspace/configuration` request that the server sends
+    /// in response.
+    #[track_caller]
+    pub(crate) fn did_change_configuration(&mut self) {
+        self.send_notification::<DidChangeConfigurationNotification>(
+            DidChangeConfigurationParams {
+                settings: Value::Null,
+            },
+        );
+        let (request_id, params) = self.await_request::<ConfigurationRequest>();
+        self.handle_workspace_configuration_request(request_id, &params);
+    }
+
     /// Get the initialization result
     pub(crate) fn initialization_result(&self) -> Option<&InitializeResult> {
         self.initialize_response.as_ref()
@@ -1503,6 +1532,20 @@ impl TestServerBuilder {
             .diagnostic
             .get_or_insert_default()
             .dynamic_registration = Some(enabled);
+        self
+    }
+
+    /// Enable or disable dynamic registration of the configuration change notification
+    pub(crate) fn enable_did_change_configuration_dynamic_registration(
+        mut self,
+        enabled: bool,
+    ) -> Self {
+        self.client_capabilities
+            .workspace
+            .get_or_insert_default()
+            .did_change_configuration = Some(DidChangeConfigurationClientCapabilities {
+            dynamic_registration: Some(enabled),
+        });
         self
     }
 
