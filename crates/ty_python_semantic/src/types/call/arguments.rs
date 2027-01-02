@@ -842,6 +842,24 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         self.items.iter()
     }
 
+    /// Names all the values of a fully known keyword unpack so they can be checked separately.
+    pub(super) fn with_explicit_keywords(&self) -> Vec<CallArgument<'_, 'db>> {
+        let mut items = Vec::with_capacity(self.items.len());
+        for argument in &self.items {
+            if let CallArgument::Keywords(keyword @ KeywordArgument::Known { keywords, .. }) =
+                argument
+                && keyword.is_complete()
+            {
+                items.extend(keywords.keys.iter().map(|(name, key)| {
+                    CallArgument::new(Argument::Keyword(name.as_str()), Some(key.value_ty))
+                }));
+            } else {
+                items.push(argument.clone());
+            }
+        }
+        items
+    }
+
     /// Create a new [`CallArguments`] starting from the specified index.
     fn start_from(&self, index: usize) -> Self {
         Self {
@@ -1189,6 +1207,20 @@ pub(super) enum Expansion<'a, 'db> {
     /// Contains the expanded argument lists, where each list contains the same arguments, but with
     /// one or more of the argument types expanded.
     Expanded(Vec<CallArguments<'a, 'db>>),
+}
+
+impl<'a, 'db> FromIterator<CallArgument<'a, 'db>> for CallArguments<'a, 'db> {
+    fn from_iter<T: IntoIterator<Item = CallArgument<'a, 'db>>>(iter: T) -> Self {
+        Self {
+            items: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<'a, 'db> Extend<CallArgument<'a, 'db>> for CallArguments<'a, 'db> {
+    fn extend<T: IntoIterator<Item = CallArgument<'a, 'db>>>(&mut self, iter: T) {
+        self.items.extend(iter);
+    }
 }
 
 impl<'a, 'db> FromIterator<(Argument<'a>, Option<Type<'db>>)> for CallArguments<'a, 'db> {
