@@ -66,7 +66,7 @@ impl FormatMode {
         Self::from_flags(cli.check, cli.diff)
     }
 
-    pub(crate) fn from_flags(check: bool, diff: bool) -> Self {
+    fn from_flags(check: bool, diff: bool) -> Self {
         if diff {
             FormatMode::Diff
         } else if check {
@@ -302,7 +302,7 @@ pub(crate) fn format(
     )
 }
 
-pub(crate) fn finish_format(
+fn finish_format(
     results: &[FormatPathResult],
     mut errors: Vec<FormatCommandError>,
     mode: FormatMode,
