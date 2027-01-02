@@ -173,6 +173,47 @@ class FakeEnum12(enum.Enum):  # ok
 
 ```
 
+## Distinct objects
+
+Each call to the built-in `object()` creates a distinct value.
+
+```py
+import builtins
+from builtins import object as new
+from enum import Enum
+
+class Sentinel(Enum):
+    A = object()
+    B = object()
+    C = builtins.object()
+    D = builtins.object()
+    E = new()
+    F = new()
+```
+
+Reusing the same object or converting distinct objects to `True` produces duplicate values.
+
+```py
+shared = object()
+
+class Duplicate(Enum):
+    A = shared
+    B = shared  # error: [non-unique-enums]
+    C = bool(object())
+    D = bool(object())  # error: [non-unique-enums]
+```
+
+## Shadowed `object`
+
+```py
+from enum import Enum
+
+class Shadowed(Enum):
+    object = int
+    A = object()
+    B = object()  # error: [non-unique-enums]
+```
+
 ## Stub files
 
 Ellipses and casts of ellipses stand for unknown values in a stub, so they are not

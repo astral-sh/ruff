@@ -77,6 +77,17 @@ pub(crate) fn non_unique_enums(checker: &Checker, parent: &Stmt, body: &[Stmt]) 
             continue;
         };
 
+        // We're outside the class scope, so `match_builtin_expr` can miss
+        // a class-local binding that shadows `object`.
+        if let Expr::Call(call) = value.as_ref()
+            && call.arguments.is_empty()
+            && semantic
+                .resolve_qualified_name(&call.func)
+                .is_some_and(|name| matches!(name.segments(), ["" | "builtins", "object"]))
+        {
+            continue;
+        }
+
         if is_call_to_enum_auto(semantic, value) {
             continue;
         } else if let Expr::Tuple(ast::ExprTuple { elts, .. }) = value.as_ref() {
