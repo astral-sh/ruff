@@ -497,4 +497,65 @@ mod tests {
         );
         assert_diagnostics!(snapshot, diagnostics);
     }
+
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: \"int # comment\" | None = 1\n",
+        "x: (int # comment\n) | None = 1\n";
+        "tc010_trailing_comment"
+    )]
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: (\"int # comment\") | None = 1\n",
+        "x: (int # comment\n) | None = 1\n";
+        "tc010_parenthesized_trailing_comment"
+    )]
+    #[test_case(
+        Rule::RuntimeStringUnion,
+        "x: \"\"\"int |\nstr # comment\"\"\" | None = 1\n",
+        "x: (int |\nstr # comment\n) | None = 1\n";
+        "tc010_multiline_trailing_comment"
+    )]
+    #[test_case(
+        Rule::QuotedTypeAlias,
+        "from typing import Literal\ntype X = \"Literal['#foo']\" | None\n",
+        "from typing import Literal\ntype X = Literal['#foo'] | None\n";
+        "tc008_hash_inside_nested_string"
+    )]
+    #[test_case(
+        Rule::QuotedTypeAlias,
+        "type X = \"int # comment\" | None\n",
+        "type X = (int # comment\n) | None\n";
+        "tc008_trailing_comment"
+    )]
+    fn unquote_comment_preserves_trailing_code(rule: Rule, source: &str, expected: &str) {
+        use ruff_diagnostics::Applicability;
+        use ruff_python_parser::parse_module;
+        use ruff_text_size::Ranged;
+
+        let settings = settings::LinterSettings::for_rule(rule)
+            .with_target_version(PythonVersion::PY313)
+            .with_preview_mode();
+        let diagnostics = test_snippet(source, &settings);
+        assert_eq!(diagnostics.len(), 1);
+
+        let fix = diagnostics[0].fix().expect("Expected autofix");
+        assert_eq!(fix.applicability(), Applicability::Safe);
+
+        let edits = fix.edits();
+        assert_eq!(edits.len(), 1);
+        let edit = &edits[0];
+
+        let mut fixed =
+            String::with_capacity(source.len() + edit.content().unwrap_or_default().len());
+        fixed.push_str(&source[..usize::from(edit.start())]);
+        fixed.push_str(edit.content().unwrap_or_default());
+        fixed.push_str(&source[usize::from(edit.end())..]);
+
+        assert_eq!(fixed, expected);
+        assert!(
+            parse_module(&fixed).is_ok(),
+            "Fixed code must be valid Python:\n{fixed}"
+        );
+    }
 }

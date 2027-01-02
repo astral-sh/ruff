@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 use ruff_python_ast::helpers::{map_callable, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::str::Quote;
-use ruff_python_ast::token::parenthesized_range;
+use ruff_python_ast::token::{TokenKind, parenthesized_range};
 use ruff_python_ast::visitor::transformer::{Transformer, walk_expr};
 use ruff_python_ast::{
     self as ast, Decorator, Expr, ExprContext, Operator, PythonVersion, StringLiteralFlags,
@@ -416,14 +416,30 @@ pub(crate) fn quote_type_expression(
 
 /// Safely remove quotes from a type expression.
 ///
-/// This function handles edge cases like multiline strings correctly
-/// by checking for and potentially adding missing parentheses.
+/// This function handles edge cases like multiline strings and trailing comments
+/// correctly by checking for and potentially adding missing parentheses.
 pub(crate) fn unquote_annotation_string(
     expr: &Expr,
     annotation_expr: &ast::ExprStringLiteral,
     checker: &Checker,
 ) -> Edit {
-    let fix_string = annotation_expr.value.to_string();
+    let mut fix_string = annotation_expr.value.to_string();
+
+    let has_trailing_comment = checker
+        .tokens()
+        .iter()
+        .rev()
+        .find(|token| {
+            !matches!(
+                token.kind(),
+                TokenKind::EndOfFile | TokenKind::Newline | TokenKind::NonLogicalNewline
+            )
+        })
+        .is_some_and(|token| token.kind() == TokenKind::Comment);
+
+    if has_trailing_comment && !fix_string.ends_with(['\n', '\r']) {
+        fix_string.push_str(checker.stylist().line_ending().as_str());
+    }
 
     let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
         && parenthesized_range(
