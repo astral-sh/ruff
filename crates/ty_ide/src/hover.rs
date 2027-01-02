@@ -2732,6 +2732,35 @@ mod tests {
     }
 
     #[test]
+    fn hover_name_in_invalid_keyword_argument() {
+        let test = hover_test(
+            r#"
+            def call(value: int): ...
+
+            x, y = 2, 3
+            call(<CURSOR>x + y = 1)
+            "#,
+        );
+
+        assert_snapshot!(test.hover(), @"
+        Literal[2]
+        ---------------------------------------------
+        ```python
+        Literal[2]
+        ```
+        ---------------------------------------------
+        info[hover]: Hovered content is
+         --> main.py:5:6
+          |
+        5 | call(x + y = 1)
+          |      ^
+          |      |
+          |      source
+          |      Cursor offset
+        ");
+    }
+
+    #[test]
     fn hover_shows_injected_pytest_fixture_type() {
         let test = pytest_cursor_test_builder()
             .source(

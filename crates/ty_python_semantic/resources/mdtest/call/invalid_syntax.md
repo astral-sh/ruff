@@ -1,4 +1,4 @@
-# Invalid signatures
+# Invalid signatures and calls
 
 ## Multiple arguments with the same name
 
@@ -83,4 +83,39 @@ reveal_type(f(y="foo"))  # revealed: int
 # error: [invalid-argument-type] "Argument to function `f` is incorrect: Expected `int`, found `Literal["foo"]`"
 # error: [missing-argument] "No argument provided for required parameter `y` of function `f`"
 reveal_type(f("foo"))  # revealed: int
+```
+
+## Invalid keyword argument name
+
+We bind `x + y` to `value` as a positional argument and recover `= 1` as a keyword argument with a
+missing name.
+
+```py
+from typing import Literal
+
+def call(value: Literal[5]): ...
+
+x, y = 2, 3
+# snapshot: invalid-syntax
+# snapshot: unknown-argument
+call(x + y = 1)
+```
+
+```snapshot
+error[invalid-syntax]: Keyword argument name must be an identifier
+ --> src/mdtest_snippet.py:8:6
+  |
+8 | call(x + y = 1)
+  |      ^^^^^
+
+error[unknown-argument]: Argument `` does not match any known parameter of function `call`
+ --> src/mdtest_snippet.py:8:12
+  |
+8 | call(x + y = 1)
+  |            ^^^
+info: Function signature here
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | def call(value: Literal[5]): ...
+  |     ^^^^^^^^^^^^^^^^^^^^^^^
 ```
