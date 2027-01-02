@@ -507,6 +507,35 @@ def complete(value: tuple[bool, bool]) -> None:
             pass
 ```
 
+Named tuples are checked in the same way.
+
+```py
+from typing import NamedTuple
+
+class Flags(NamedTuple):
+    a: bool
+    b: bool
+
+def named_tuple_single_case(value: Flags) -> None:
+    match value:  # ok
+        case a, b:
+            pass
+
+def named_tuple_complete(value: Flags) -> None:
+    match value:  # ok
+        case True, _:
+            pass
+        case False, _:
+            pass
+
+def named_tuple_incomplete(value: Flags) -> None:
+    match value:  # error: [non-exhaustive-match]
+        case True, _:
+            pass
+        case False, True:
+            pass
+```
+
 The subject can also be a tuple constructed directly in the `match` statement.
 
 ```py
