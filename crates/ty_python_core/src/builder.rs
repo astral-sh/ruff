@@ -1963,6 +1963,39 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         reads_loop_binding
     }
 
+    /// Records normal exit from a `while` loop that can repeat. The current state contains
+    /// the paths that reach another test, including `continue`. We merge these with `pre_loop`
+    /// before narrowing because a binding that also reaches the exit without entering the
+    /// loop needn't satisfy the checks in the body.
+    ///
+    /// Pass the first test's reachability constraint as `entry` when we need to distinguish
+    /// skipping the loop from exiting after one or more iterations.
+    fn record_while_exit(
+        &mut self,
+        pre_loop: FlowSnapshot,
+        predicate: PredicateOrLiteral<'db>,
+        targets: &PossiblyNarrowedPlaces,
+        entry: Option<ScopedReachabilityConstraintId>,
+    ) {
+        // A later test can fail even though the first succeeded. Narrowing follows predicate
+        // ID order, so give the failed test a fresh ID after any checks in the body.
+        let exit_predicate = self.add_negated_predicate(predicate);
+        if let Some(initial_test) = entry {
+            // Keep the zero-iteration path conditional on the first test so we can
+            // discard it when the body is guaranteed to execute.
+            self.record_reachability_constraint_id(exit_predicate);
+            let after_body = self.flow_restore(pre_loop);
+            self.record_negated_reachability_constraint(initial_test);
+            let no_iteration = self.flow_restore(after_body);
+            self.flow_merge(no_iteration);
+        } else {
+            // Merge before testing for loop exit to keep local reachability graphs small.
+            self.flow_merge(pre_loop);
+            self.record_reachability_constraint_id(exit_predicate);
+        }
+        self.record_narrowing_constraint_id_for_places(exit_predicate, targets);
+    }
+
     /// Build a `LoopHeader` that tracks all the variables bound in a loop, which will be visible
     /// to uses in the same loop via "loop header definitions". We call this after merging control
     /// flow from all the loop-back edges, most importantly at the end of the loop body, and also
@@ -4908,7 +4941,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if let Some(truthy) = condition_flow_snapshot.into_truthy() {
                     self.flow_restore(truthy);
                 }
-                let (predicate, predicate_id) = self.record_expression_narrowing_constraint(test);
+                let predicate = self.build_predicate(test, ExpressionContext::Condition, None);
+                let targets = self.compute_possibly_narrowed_places(&predicate);
+                let predicate_id = self.add_predicate(predicate);
+                self.record_narrowing_constraint_id_for_places(predicate_id, &targets);
 
                 // Reachability of the body depends on the first test. Narrowing inside it
                 // must still account for values from every iteration.
@@ -4953,33 +4989,38 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     test,
                 ));
 
-                // Give the failed test a fresh predicate ID for both reachability and narrowing.
-                // Reusing the ID from the body would make the two outcomes contradictory, even
-                // though in `while x == y: y += 1` the same binding of `x` can reach both tests.
-                let exit_predicate = self.add_negated_predicate(predicate);
+                let can_repeat = self.current_use_def_map().reachability
+                    != ScopedReachabilityConstraintId::ALWAYS_FALSE;
+                let skipped_loop = if can_repeat {
+                    // The merged exit loses track of which test failed. A `break` can
+                    // carry the first test's positive constraint past the loop, so we
+                    // also need the path where that same test failed.
+                    let skipped_loop = (!this_loop.break_states.is_empty() && !targets.is_empty())
+                        .then(|| pre_loop.clone());
 
-                if entry_predicate_id.is_some() || self.current_scope().is_global() {
-                    // Keep the zero-iteration path conditional on the first test so we can
-                    // discard it when the body is guaranteed to execute.
-                    //
-                    // Module scope needs this distinction even with the ordinary predicate.
+                    // At module scope we need to distinguish the first test from later tests
+                    // even when we can use the same expression to evaluate them.
                     // Importers assume the module finished initializing. Knowing that the loop
                     // exited doesn't tell them whether a name assigned in the body was ever bound.
-                    self.record_reachability_constraint_id(exit_predicate);
-                    let after_body = self.flow_restore(pre_loop);
-
-                    // On this path the failed test was the first test.
-                    self.record_negated_reachability_constraint(initial_test);
-                    let no_iteration = self.flow_restore(after_body);
-                    self.flow_merge(no_iteration);
+                    let entry = (entry_predicate_id.is_some() || self.current_scope().is_global())
+                        .then_some(initial_test);
+                    self.record_while_exit(pre_loop, predicate, &targets, entry);
+                    skipped_loop
                 } else {
-                    // Merge before testing for loop exit to keep local reachability graphs small.
-                    self.flow_merge(pre_loop);
-                    self.record_reachability_constraint_id(exit_predicate);
-                }
+                    // Neither fallthrough nor a `continue` reaches another test.
+                    Some(pre_loop)
+                };
 
-                let places = self.compute_possibly_narrowed_places(&predicate);
-                self.record_narrowing_constraint_id_for_places(exit_predicate, &places);
+                if let Some(skipped_loop) = skipped_loop {
+                    // Negate the same predicate that narrowed the body. When a `break`
+                    // rejoins this path after `else`, the two outcomes of the test can
+                    // cancel for any binding that reaches both paths.
+                    let normal_exit = self.flow_restore(skipped_loop);
+                    self.record_negated_reachability_constraint(initial_test);
+                    self.current_use_def_map_mut()
+                        .record_negated_narrowing_constraint_for_places(predicate_id, &targets);
+                    self.flow_merge(normal_exit);
+                }
 
                 self.visit_body(orelse);
 
