@@ -240,7 +240,7 @@ be inferred.
 Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
 inference.
 
-**Default value**: `"never"`
+**Default value**: `"always"`
 
 **Type**: `"never" | "always"`
 
@@ -954,7 +954,7 @@ be inferred.
 Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
 inference.
 
-**Default value**: `"never"`
+**Default value**: `"always"`
 
 **Type**: `"never" | "always"`
 
