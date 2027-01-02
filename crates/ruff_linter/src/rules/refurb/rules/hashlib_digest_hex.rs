@@ -1,5 +1,6 @@
 use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::token::{TokenKind, parenthesized_range};
 use ruff_python_ast::{Expr, ExprAttribute, ExprCall};
 use ruff_python_semantic::Modules;
 use ruff_text_size::{Ranged, TextRange};
@@ -32,6 +33,9 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 ///
 /// ## Fix safety
 /// This rule's fix is marked as safe, unless the expression contains comments.
+///
+/// No fix is offered inside a string annotation that contains escape sequences or is implicitly
+/// concatenated, since its source positions can't be recovered.
 ///
 /// ## References
 /// - [Python documentation: `hashlib`](https://docs.python.org/3/library/hashlib.html)
@@ -77,11 +81,16 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         return;
     };
 
-    let Expr::Attribute(ExprAttribute { attr, value, .. }) = func.as_ref() else {
+    let Expr::Attribute(ExprAttribute {
+        attr: digest_attr,
+        value,
+        ..
+    }) = func.as_ref()
+    else {
         return;
     };
 
-    if attr.as_str() != "digest" {
+    if digest_attr.as_str() != "digest" {
         return;
     }
 
@@ -116,17 +125,56 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
         })
     {
         let mut diagnostic = checker.report_diagnostic(HashlibDigestHex, call.range());
-        if arguments.is_empty() {
-            let replacement_range = TextRange::new(value.end(), call.func.end());
+        // In a string annotation with escapes or implicit concatenation, like
+        // `"Annotated[str, sha256(b\"x\").digest().hex()]"`, the parsed nodes don't map back to
+        // the source text, so no fix is offered there.
+        if arguments.is_empty() && !checker.semantic().in_complex_string_type_definition() {
+            // Rename `digest` to `hexdigest`, then delete `.hex` and the `()` of its call
+            // separately, leaving any parentheses around the `.digest()` call or the `.hex`
+            // attribute in place.
+            let Expr::Attribute(hex_attr) = call.func.as_ref() else {
+                return;
+            };
+            let tokens = checker.tokens();
+            let digest_call_end =
+                parenthesized_range(hex_attr.value.as_ref().into(), hex_attr.into(), tokens)
+                    .unwrap_or(hex_attr.value.range())
+                    .end();
+            // `.hex`, inside any parentheses around the attribute.
+            let hex_range = TextRange::new(digest_call_end, hex_attr.end());
+            // Everything after the (possibly parenthesized) `.hex` attribute: the `()` and
+            // anything before it, like a line continuation in `.hex \` followed by `()`.
+            let func_end = parenthesized_range(call.func.as_ref().into(), call.into(), tokens)
+                .unwrap_or(call.func.range())
+                .end();
+            let call_range = TextRange::new(func_end, call.end());
 
-            let applicability = if checker.comment_ranges().intersects(replacement_range) {
+            // Check the tokens rather than the file's comment ranges, so that comments inside a
+            // string annotation are found too.
+            let has_comments = [hex_range, call_range].into_iter().any(|range| {
+                tokens
+                    .in_range(range)
+                    .iter()
+                    .any(|token| token.kind() == TokenKind::Comment)
+            });
+            let applicability = if has_comments {
                 Applicability::Unsafe
             } else {
                 Applicability::Safe
             };
 
-            diagnostic.set_fix(Fix::applicable_edit(
-                Edit::range_replacement(".hexdigest".to_string(), replacement_range),
+            let deletions = if hex_range.end() == call_range.start() {
+                vec![Edit::range_deletion(hex_range.cover(call_range))]
+            } else {
+                vec![
+                    Edit::range_deletion(hex_range),
+                    Edit::range_deletion(call_range),
+                ]
+            };
+
+            diagnostic.set_fix(Fix::applicable_edits(
+                Edit::range_replacement("hexdigest".to_string(), digest_attr.range()),
+                deletions,
                 applicability,
             ));
         }
