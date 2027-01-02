@@ -1,16 +1,19 @@
+use ruff_python_semantic::{BindingKind, Modules};
 use ruff_text_size::Ranged;
 
 use crate::Fix;
 use crate::checkers::ast::Checker;
 use crate::codes::Rule;
 use crate::rules::{
-    flake8_import_conventions, flake8_pyi, flake8_pytest_style, flake8_return,
+    airflow, flake8_import_conventions, flake8_pyi, flake8_pytest_style, flake8_return,
     flake8_type_checking, pyflakes, pylint, pyupgrade, refurb, ruff,
 };
 
 /// Run lint rules over the [`Binding`]s.
 pub(crate) fn bindings(checker: &Checker) {
-    if !checker.any_rule_enabled(&[
+    let check_airflow = checker.is_rule_enabled(Rule::Airflow3Removal)
+        && checker.semantic().seen_module(Modules::AIRFLOW);
+    let check_bindings = checker.any_rule_enabled(&[
         Rule::AssignmentInAssert,
         Rule::InvalidAllFormat,
         Rule::InvalidAllObject,
@@ -27,11 +30,15 @@ pub(crate) fn bindings(checker: &Checker) {
         Rule::PrivateTypeParameter,
         Rule::UnnecessaryAssign,
         Rule::UnnecessaryAssignBeforeYield,
-    ]) {
+    ]);
+    if !check_airflow && !check_bindings {
         return;
     }
 
     for (binding_id, binding) in checker.semantic.bindings.iter_enumerated() {
+        if check_airflow && let BindingKind::FunctionDefinition(scope_id) = binding.kind {
+            airflow::rules::airflow_3_removal_python_callable(checker, binding, scope_id);
+        }
         if checker.is_rule_enabled(Rule::UnnecessaryAssign) {
             if binding.kind.is_function_definition() {
                 flake8_return::rules::unnecessary_assign(
