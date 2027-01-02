@@ -99,6 +99,8 @@ statement is exhaustive. The expansion is used only for reachability; it does no
 inferred type of the subject or pattern captures.
 
 ```py
+from typing import Any
+
 def constructed_bool_tuple(b_1: bool, b_2: bool) -> int:
     match (b_1, b_2):
         case (True, True):
@@ -131,6 +133,33 @@ def guarded_bool_tuple(pair: tuple[bool, bool], flag: bool) -> int:  # error: [i
         case (False, _):
             return 1
         case (_, False):
+            return 2
+
+def bool_tuple_with_dynamic_element(
+    pair: tuple[bool, Any] | None,
+) -> int:
+    match pair:
+        case None:
+            return 0
+        case (True, _):
+            return 1
+        case (False, _):
+            return 2
+
+def bool_tuple_with_dynamic_element_missing_case(
+    pair: tuple[bool, Any],
+) -> int:  # error: [invalid-implicit-return]
+    match pair:
+        case (True, _):
+            return 1
+
+def bool_tuple_with_dynamic_element_no_union(
+    pair: tuple[bool, Any],
+) -> int:
+    match pair:
+        case (True, _):
+            return 1
+        case (False, _):
             return 2
 ```
 

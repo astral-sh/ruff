@@ -1239,8 +1239,8 @@ impl ExactTuplePatternExpansionBudget {
 /// Return the part of an exact fixed-length tuple that can remain after a sequence pattern fails.
 ///
 /// A pattern fails if any aligned element pattern fails. Represent that as a union with one tuple
-/// alternative per element. Large expansions and gradual tuples keep the synthesized-protocol
-/// representation used by the general fallthrough path.
+/// alternative per element. Large expansions keep the synthesized-protocol representation used by
+/// the general fallthrough path.
 fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -1258,11 +1258,14 @@ fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     let Some(tuple) = tuple.as_fixed_length() else {
         return Ok(None);
     };
-    if tuple
-        .all_elements()
-        .iter()
-        .any(|element| any_over_type(db, env, *element, true, |ty| ty.is_dynamic()))
-    {
+    // Expanding gradual elements that contain unresolved type variables or inference
+    // `Unknown` can create a combinatorial set of tuple alternatives. Explicit `Any`
+    // elements are safe to expand because they retain the existing wildcard behavior.
+    if tuple.all_elements().iter().any(|element| {
+        any_over_type(db, env, *element, true, |ty| {
+            ty.is_unknown() || ty.as_typevar().is_some()
+        })
+    }) {
         return Ok(None);
     }
     if tuple.len() != kind.patterns.len() {
