@@ -375,6 +375,37 @@ def f():
         x = "string"  # error: [invalid-assignment] "Object of type `Literal["string"]` is not assignable to `int`"
 ```
 
+## Nonlocal assignments before an explicit return
+
+```py
+def outer():
+    x: int = 1
+
+    def inner():
+        nonlocal x
+        x = "oops"  # error: [invalid-assignment] "is not assignable to `int`"
+
+    inner()
+    return
+```
+
+## Nonlocal assignments in a returned function
+
+The annotation on the branch that returns `reset` supplies the element type of `[]`, even though it
+appears after the definition of `reset`.
+
+```py
+def make_reset(enabled: bool):
+    if enabled:
+        def reset():
+            nonlocal items
+            items = []
+            reveal_type(items)  # revealed: list[int]
+
+        items: list[int] = [1]
+        return reset
+```
+
 ## A complicated mixture of `nonlocal` chaining, empty scopes, class scopes, and the `global` keyword
 
 ```py

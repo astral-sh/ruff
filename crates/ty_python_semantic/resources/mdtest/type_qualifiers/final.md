@@ -409,8 +409,8 @@ value = 2
 
 ### Imported `Final` qualifiers apply across nested scopes
 
-An imported final value in an enclosing scope prevents `nonlocal` assignments, including when the
-imported name already has a separate type annotation.
+An imported `Final` prevents reassignment whether the enclosing function or the returned function
+imports it. In both cases the enclosing annotation determines which types are assignable.
 
 `source.py`:
 
@@ -423,13 +423,19 @@ VALUE: Final[int] = 1
 `main.py`:
 
 ```py
-def enclosing() -> None:
+def enclosing():
+    imported_in_writer: int | str = 0
     local_value: int
     from source import VALUE as local_value
 
     def replace_nonlocal() -> None:
-        nonlocal local_value
-        local_value = 2  # error: [invalid-assignment]
+        nonlocal local_value, imported_in_writer
+        from source import VALUE as imported_in_writer
+
+        local_value = 2  # error: [invalid-assignment] "Reassignment of `Final` symbol"
+        imported_in_writer = "text"  # error: [invalid-assignment] "Reassignment of `Final` symbol"
+
+    return replace_nonlocal
 ```
 
 ### Imported `Final` qualifiers apply inside `global` scopes
@@ -662,7 +668,7 @@ version_value = 2
 ### Imported `Final` qualifiers are replaced by later imports
 
 A subsequent direct import, wildcard import, or module import replaces an earlier imported value. If
-the replacement is not final, later ordinary assignments remain valid.
+the replacement is not final, later assignments remain valid, including through `global`.
 
 `constant.py`:
 
@@ -685,6 +691,10 @@ from constant import VALUE as direct_value
 from mutable import VALUE as direct_value
 
 direct_value = 2
+
+def replace_global() -> None:
+    global direct_value
+    direct_value = 3  # ok
 
 from constant import VALUE
 from mutable import *
