@@ -32,7 +32,7 @@ FBT003 Boolean positional value in function call
    |
 
 FBT003 Boolean positional value in function call
-   --> FBT.py:123:10
+   --> FBT.py:124:10
     |
-123 | settings(True)
+124 | settings(True)
     |          ^^^^

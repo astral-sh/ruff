@@ -90,27 +90,27 @@ FBT001 Boolean-annotated positional parameter in function definition
    |
 
 FBT001 Boolean-annotated positional parameter in function definition
-  --> FBT.py:93:19
+  --> FBT.py:94:19
    |
-92 |     # FBT001: Boolean positional arg in function definition
-93 |     def foo(self, value: bool) -> None:
+93 |     # FBT001: Boolean positional arg in function definition
+94 |     def foo(self, value: bool) -> None:
    |                   ^^^^^
-94 |         pass
+95 |         pass
    |
 help: Consider adding `@typing.override` if changing the function signature would violate the Liskov Substitution Principle
 
 FBT001 Boolean-annotated positional parameter in function definition
-   --> FBT.py:103:10
+   --> FBT.py:104:10
     |
-103 | def func(x: Union[list, Optional[int | str | float | bool]]):
+104 | def func(x: Union[list, Optional[int | str | float | bool]]):
     |          ^
-104 |     pass
+105 |     pass
     |
 
 FBT001 Boolean-annotated positional parameter in function definition
-   --> FBT.py:107:10
+   --> FBT.py:108:10
     |
-107 | def func(x: bool | str):
+108 | def func(x: bool | str):
     |          ^
-108 |     pass
+109 |     pass
     |
