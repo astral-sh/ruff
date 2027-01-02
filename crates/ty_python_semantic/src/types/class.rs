@@ -10,7 +10,7 @@ pub use self::known::KnownClass;
 use self::named_tuple::synthesize_namedtuple_class_member;
 pub(super) use self::named_tuple::{
     DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, FunctionalNamedTupleField, NamedTupleField,
-    NamedTupleSpec,
+    NamedTupleFieldProblem, NamedTupleSpec,
 };
 pub use self::slots::SlotDescriptorType;
 pub use self::static_literal::StaticClassLiteral;
