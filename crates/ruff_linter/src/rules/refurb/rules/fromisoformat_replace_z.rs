@@ -33,8 +33,8 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 ///
 /// datetime.fromisoformat(date.replace("Z", "+00:00"))
 /// datetime.fromisoformat(date[:-1] + "-00")
-/// datetime.fromisoformat(date.strip("Z", "-0000"))
-/// datetime.fromisoformat(date.rstrip("Z", "-00:00"))
+/// datetime.fromisoformat(date.strip("Z") + "-0000")
+/// datetime.fromisoformat(date.rstrip("Z") + "-00:00")
 /// ```
 ///
 /// Use instead:
