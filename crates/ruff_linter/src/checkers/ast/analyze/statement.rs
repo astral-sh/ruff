@@ -1,5 +1,4 @@
 use ruff_python_ast::helpers;
-use ruff_python_ast::types::Node;
 use ruff_python_ast::{self as ast, Expr, Stmt};
 use ruff_text_size::Ranged;
 
@@ -1231,7 +1230,10 @@ pub(crate) fn statement(stmt: &Stmt, checker: &mut Checker) {
                 pylint::rules::too_many_nested_blocks(checker, stmt);
             }
             if checker.is_rule_enabled(Rule::FunctionUsesLoopVariable) {
-                flake8_bugbear::rules::function_uses_loop_variable(checker, &Node::Stmt(stmt));
+                checker
+                    .analyze
+                    .while_loops
+                    .push(checker.semantic.snapshot());
             }
             if checker.is_rule_enabled(Rule::UselessElseOnLoop) {
                 pylint::rules::useless_else_on_loop(checker, stmt, body, orelse);
@@ -1265,6 +1267,7 @@ pub(crate) fn statement(stmt: &Stmt, checker: &mut Checker) {
             }
             if checker.any_rule_enabled(&[
                 Rule::DictIndexMissingItems,
+                Rule::FunctionUsesLoopVariable,
                 Rule::ManualLoopCounter,
                 Rule::IncorrectDictIterator,
                 Rule::LoopIteratorMutation,
@@ -1278,9 +1281,6 @@ pub(crate) fn statement(stmt: &Stmt, checker: &mut Checker) {
             }
             if checker.is_rule_enabled(Rule::LoopVariableOverridesIterator) {
                 flake8_bugbear::rules::loop_variable_overrides_iterator(checker, target, iter);
-            }
-            if checker.is_rule_enabled(Rule::FunctionUsesLoopVariable) {
-                flake8_bugbear::rules::function_uses_loop_variable(checker, &Node::Stmt(stmt));
             }
             if checker.is_rule_enabled(Rule::ReuseOfGroupbyGenerator) {
                 flake8_bugbear::rules::reuse_of_groupby_generator(checker, target, body, iter);

@@ -34,6 +34,7 @@ pub(crate) struct Analyze {
     pub(crate) scopes: Vec<ScopeId>,
     pub(crate) lambdas: Vec<Snapshot>,
     pub(crate) for_loops: Vec<Snapshot>,
+    pub(crate) while_loops: Vec<Snapshot>,
     pub(crate) with_statements: Vec<Snapshot>,
     pub(crate) comprehensions: Vec<Snapshot>,
 }

@@ -391,3 +391,180 @@ for i in range(3):
     print((lambda: i)())
     result = (lambda i=i: i * 2)()
 ```
+
+## Functions called in the same iteration
+
+A function that is only called in the iteration that defines it can't observe values from a later
+iteration.
+
+```py
+def direct_call(size):
+    result = []
+    for i in range(size):
+        square = i**2
+
+        def append_to_result():
+            result.append(square)
+
+        append_to_result()
+    return result
+
+
+def nested_and_recursive_calls(size):
+    for i in range(size):
+
+        def countdown(n):
+            return i + countdown(n - 1) if n else 0
+
+        if i:
+            print(countdown(2))
+
+
+def while_loop():
+    n = 0
+    while n < 3:
+        n += 1
+
+        def current():
+            return n
+
+        print(current())
+```
+
+Any other use of the function could defer the call.
+
+```py
+def returned():
+    for i in range(3):
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        f()
+    return f
+
+
+def stored(functions):
+    for i in range(3):
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        f()
+        functions.append(f)
+
+
+def called_from_lambda(functions):
+    for i in range(3):
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        functions.append(lambda: f())
+
+
+def decorated(register):
+    for i in range(3):
+
+        @register
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        f()
+
+
+def unused():
+    for i in range(3):
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+```
+
+A call outside the statements that follow the definition can use a function from an earlier
+iteration.
+
+```py
+def after_the_loop():
+    for i in range(3):
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        print(f())
+
+    f()
+
+
+def conditionally_defined():
+    for i in range(3):
+        if i == 0:
+
+            def f():
+                return i  # error: [function-uses-loop-variable]
+
+        f()
+
+
+def called_before_redefinition():
+    f = None
+    for i in range(3):
+        if f:
+            f()
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        f()
+
+
+def stored_before_deletion(functions):
+    def f(): ...
+
+    for i in range(3):
+        functions.append(f)
+        del f
+
+        def f():
+            return i  # error: [function-uses-loop-variable]
+
+        f()
+```
+
+Calling the function isn't enough if part of its body runs later.
+
+```py
+def returns_closure(functions):
+    for i in range(3):
+
+        def f():
+            return lambda: i  # error: [function-uses-loop-variable]
+
+        functions.append(f())
+
+
+def generator(iterators):
+    for i in range(3):
+
+        def f():
+            yield i  # error: [function-uses-loop-variable]
+
+        iterators.append(f())
+
+
+def generator_expression(iterators):
+    for i in range(3):
+
+        def f():
+            return (i for _ in range(2))  # error: [function-uses-loop-variable]
+
+        iterators.append(f())
+
+
+async def coroutine(coroutines):
+    for i in range(3):
+
+        async def f():
+            return i  # error: [function-uses-loop-variable]
+
+        coroutines.append(f())
+```
