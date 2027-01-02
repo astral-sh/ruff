@@ -92,6 +92,48 @@ class D:
         reveal_type(__class__)  # revealed: <class 'int'>
 ```
 
+## `nonlocal` declarations
+
+A `nonlocal __class__` declaration in a method refers to the implicit cell.
+
+```py
+class C:
+    def method(self) -> None:
+        nonlocal __class__
+        reveal_type(__class__)  # revealed: <class 'C'>
+```
+
+An assignment through such a declaration changes the cell. A variable of the same name in an
+enclosing function is unaffected.
+
+```py
+def outer() -> int:
+    __class__: int = 1
+
+    class C:
+        def replace(self) -> None:
+            nonlocal __class__
+            __class__ = str
+
+    C().replace()
+    reveal_type(__class__)  # revealed: Literal[1]
+    return __class__
+```
+
+The cell is not available in the class body itself, so a `nonlocal __class__` there still needs a
+binding in an enclosing function.
+
+```py
+class D:
+    nonlocal __class__  # error: [invalid-syntax] "no binding for nonlocal `__class__` found"
+
+def outer() -> None:
+    __class__ = 1
+
+    class E:
+        nonlocal __class__
+```
+
 ## Known limitations
 
 The implicit cell is currently only modeled in direct method bodies and lazy scopes defined directly
@@ -104,6 +146,20 @@ the correct lexical scope boundary.
 class C:
     def method(self) -> None:
         def nested() -> None:
+            # TODO: This should reveal `<class 'C'>` without an error.
+            # error: [unresolved-reference]
+            # revealed: Unknown
+            reveal_type(__class__)
+```
+
+A `nonlocal __class__` declaration in a nested function also refers to the cell, so it is not a
+syntax error, but the cell is not visible there yet:
+
+```py
+class C:
+    def method(self) -> None:
+        def nested() -> None:
+            nonlocal __class__
             # TODO: This should reveal `<class 'C'>` without an error.
             # error: [unresolved-reference]
             # revealed: Unknown
