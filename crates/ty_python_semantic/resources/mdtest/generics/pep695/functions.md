@@ -2216,6 +2216,23 @@ def forward[T](items: list[T]) -> list[T]:
     return reveal_type(keep(items))  # revealed: list[T@forward]
 ```
 
+## Calling a generic function with gradual parameters
+
+A function with `*args: Any, **kwargs: Any` accepts any arguments, so the arguments of a call cannot
+solve `T`. The type context can; without one, `T` falls back to `Unknown`, since it has no default:
+
+```py
+from typing import Any
+
+def f[T](*args: Any, **kwargs: Any) -> list[T]:
+    raise NotImplementedError
+
+reveal_type(f(1))  # revealed: list[Unknown]
+
+x: list[int] | None = f()
+reveal_type(x)  # revealed: list[int]
+```
+
 ## Matching a narrowed type variable against union arms
 
 After narrowing, `list[T]` fixes `T` to `Choices`, even with an extra type-variable arm. Testing for

@@ -10949,11 +10949,17 @@ impl<'db> Binding<'db> {
             return;
         }
 
+        // A gradual `(*args, **kwargs)` signature accepts any arguments, so there is nothing to
+        // check beyond `**kwargs` unpacking. If the signature binds type variables, we still need
+        // inference to solve them from the type context or replace them with their fallbacks.
+        // Otherwise they would leak into the return type, for example when constructing a generic
+        // class that inherits `__init__` from an unknown base class.
         if matches!(parameters.kind(), ParametersKind::Gradual)
             && parameters
                 .as_slice()
                 .iter()
                 .all(|parameter| parameter.is_variadic() || parameter.is_keyword_variadic())
+            && self.signature.generic_context.is_none()
         {
             self.check_keyword_unpack_key_types(db, env, constraints, arguments);
             return;
