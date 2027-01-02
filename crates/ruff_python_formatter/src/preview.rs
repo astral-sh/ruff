@@ -20,3 +20,10 @@ pub(crate) const fn is_hug_parens_with_braces_and_square_brackets_enabled(
 pub(crate) const fn is_fluent_layout_split_first_call_enabled(context: &PyFormatContext) -> bool {
     context.is_preview()
 }
+
+/// Returns true if assignment targets can stay flat while the value is parenthesized.
+pub(crate) const fn is_assignment_value_parenthesizing_preferred(
+    context: &PyFormatContext,
+) -> bool {
+    context.is_preview()
+}

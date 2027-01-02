@@ -4,7 +4,7 @@ use ruff_python_ast::StmtAugAssign;
 use crate::prelude::*;
 use crate::statement::stmt_assign::{
     AnyAssignmentOperator, AnyBeforeOperator, FormatStatementsLastExpression,
-    has_target_own_parentheses,
+    should_split_target_before_value,
 };
 use crate::statement::trailing_semicolon;
 use crate::{AsFormat, FormatNodeRule};
@@ -22,7 +22,7 @@ impl FormatNodeRule<StmtAugAssign> for FormatStmtAugAssign {
             node_index: _,
         } = item;
 
-        if has_target_own_parentheses(target, f.context())
+        if should_split_target_before_value(target, f.context())
             && !f.context().is_expression_parenthesized(target.into())
         {
             FormatStatementsLastExpression::RightToLeft {

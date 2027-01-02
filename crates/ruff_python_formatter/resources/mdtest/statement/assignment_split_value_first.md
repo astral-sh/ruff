@@ -352,6 +352,158 @@ label_thresholds[label_id] = label_quantiles[label_id][
 ]
 ```
 
+In preview, when a single or augmented assignment target accesses an attribute on a subscript, call, or
+parenthesized expression, we parenthesize the right-hand side instead of splitting inside the
+target
+([#13761](https://github.com/astral-sh/ruff/issues/13761)).
+
+```py
+my_object.elemnt[
+    0
+].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+my_object.elemnt[
+    0
+].subelement += SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+my_object.elemnt(
+    0
+).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+(
+    my_object.elemnt[0]
+).subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+my_object.elemnt[
+    0
+].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.elemnt[
+    0
+].subelement += (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.elemnt(
+    0
+).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+(
+    my_object.elemnt[0]
+).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+# --- preview
+my_object.elemnt[0].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.elemnt[0].subelement += (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+my_object.elemnt(0).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+(my_object.elemnt[0]).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+```
+
+Type comments stay on the statement line outside parentheses, `# type: ignore` stays first on its
+line when the value already has a comment, base-ten number receivers remain stable, long targets
+that must split still parenthesize an unsplittable value, and comments inside a target are kept
+when an f-string value cannot be flattened.
+
+```py
+obj.items[0].status = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: int
+
+obj.items[0].status = (SomeEnum.VALUE  # why
+)  # type: ignore[assignment]
+
+10.5.subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddddddddddddddddddd
+
+my_object.element[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb].subelement = SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+
+obj.items[  # comment
+    0
+].status = f"{[
+    1,
+    2,
+]}"
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+obj.items[
+    0
+].status = a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # type: int
+
+obj.items[0].status = (
+    SomeEnum.VALUE  # why
+)  # type: ignore[assignment]
+
+(
+    10.5
+).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddddddddddddddddddd
+)
+
+my_object.element[
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+obj.items[  # comment
+    0
+].status = f"{
+    [
+        1,
+        2,
+    ]
+}"
+
+# --- preview
+obj.items[0].status = (
+    a_long_variable_name_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+)  # type: int
+
+obj.items[0].status = (
+    SomeEnum.VALUE  # why
+)  # type: ignore[assignment]
+
+(
+    10.5
+).subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbddddddddddddddddddddddddd
+)
+
+my_object.element[
+    aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+].subelement = (
+    SomeEnumName.VERY_VERY_VERY_LONG_ENUM_VALUE_DESCeeeeeebbbdddddddddddddddddeeeddddd
+)
+
+obj.items[  # comment
+    0
+].status = f"{
+    [
+        1,
+        2,
+    ]
+}"
+```
+
 ## End-of-line comments
 
 When we add parentheses around the value, we still need to print the comment exactly once.
