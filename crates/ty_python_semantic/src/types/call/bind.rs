@@ -32,7 +32,7 @@ use super::{Argument, CallArguments, CallError, CallErrorKind, InferContext, Sig
 use crate::db::Db;
 use crate::dunder_all::dunder_all_names;
 use crate::lint::LintMetadata;
-use crate::place::{DefinedPlace, Definedness, Place};
+use crate::place::{DefinedPlace, Definedness, LookupError, Place};
 use crate::subscript::PyIndex;
 use crate::types::ProgramEnvironment;
 use crate::types::call::arguments::{
@@ -2922,6 +2922,22 @@ impl<'db> BindingsElement<'db> {
                                         &[specialization],
                                     ),
                                 );
+                            }
+                        }
+
+                        Some(KnownFunction::GetAttr) => {
+                            if let [Some(object), Some(name), default @ ..] =
+                                overload.parameter_types()
+                                && let Some(return_type) = getattr_return_type(
+                                    db,
+                                    env,
+                                    *object,
+                                    *name,
+                                    default.first().copied().flatten(),
+                                    overload.return_type(),
+                                )
+                            {
+                                overload.set_return_type(return_type);
                             }
                         }
 
@@ -11987,6 +12003,38 @@ pub(crate) enum InvalidDataclassTarget {
     TypedDict,
     Enum,
     Protocol,
+}
+
+/// Returns the type of a `getattr` call, or `None` to keep typeshed's return type.
+///
+/// `declared_return_type` is included in the result if the attribute is possibly missing.
+fn getattr_return_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    object: Type<'db>,
+    name: Type<'db>,
+    default: Option<Type<'db>>,
+    declared_return_type: Type<'db>,
+) -> Option<Type<'db>> {
+    // A union of literals would lose the connection between each name and its attribute, which
+    // leads to false positives in `for name in ("min", "max"): getattr(obj, name)()`.
+    let name = name.resolve_string_literal(db)?.value(db);
+
+    let (attribute, fallback) = match object.member(db, env, name).into_lookup_result(db, env) {
+        // We consider many attributes to be always defined even though they may be missing at
+        // runtime, so the default is always a possible result.
+        Ok(member) => (member.inner_type(), default.unwrap_or(Type::Never)),
+        Err(LookupError::PossiblyUndefined(member)) => (member.inner_type(), declared_return_type),
+        Err(LookupError::Undefined(_)) => return None,
+    };
+
+    // `hasattr(obj, "attr")` narrows an undeclared attribute to `object`. Keep `Any` so that the
+    // result remains usable.
+    if attribute.is_object() {
+        return None;
+    }
+
+    Some(UnionType::from_two_elements(db, env, attribute, fallback))
 }
 
 /// Returns the invalid dataclass target for a class literal, if any.
