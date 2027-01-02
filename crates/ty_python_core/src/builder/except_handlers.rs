@@ -47,8 +47,15 @@ impl ExceptionContextStackManager {
         self.push_context(ExceptionContextKind::Except { catch_all });
     }
 
-    /// Removes the handlers before visiting any of the `except` suites.
-    pub(super) fn end_try_suite(&mut self) -> ExceptionCheckpoints {
+    /// Records the bindings visible when an `except*` suite raises. Later handlers can see
+    /// those bindings, but can only match exceptions left in the original group.
+    pub(super) fn push_except_star_handler(&mut self) {
+        self.push_context(ExceptionContextKind::Except { catch_all: false });
+    }
+
+    /// Pops the innermost handler context and returns the exception checkpoints collected
+    /// while visiting its `try` or `except*` suite.
+    pub(super) fn pop_handlers(&mut self) -> ExceptionCheckpoints {
         let context = self.pop_context();
         debug_assert_matches!(context.kind, ExceptionContextKind::Except { .. });
         context.checkpoints

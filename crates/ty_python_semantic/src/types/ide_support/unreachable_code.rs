@@ -296,6 +296,61 @@ mod tests {
     }
 
     #[test]
+    fn reports_shadowed_exception_handler() -> anyhow::Result<()> {
+        // Check that only the body of the shadowed handler is dimmed, as a single range.
+        let source = r#"
+            def parse(value):
+                try:
+                    return int(value)
+                except Exception:
+                    return 0
+                except TypeError as exc:
+                    message = "Expected an integer"
+                    raise ValueError(message) from exc
+                except BaseException:
+                    raise
+            "#;
+
+        assert_snapshot!(UnreachableTest::new().render(source)?, @r#"
+        info[unreachable-code]: Code is unreachable
+         --> src/main.py:8:9
+          |
+        8 | /         message = "Expected an integer"
+        9 | |         raise ValueError(message) from exc
+          | |__________________________________________^
+        "#);
+        Ok(())
+    }
+
+    #[test]
+    fn reports_shadowed_except_star_handler() -> anyhow::Result<()> {
+        // A partially covered `except*` handler stays visible and can shadow a later handler.
+        let source = r#"
+            def handle(group: ExceptionGroup):
+                try:
+                    raise group
+                except* ValueError:
+                    print("value error")
+                except* (ValueError, LookupError):
+                    print("lookup error")
+                except* (ValueError, KeyError) as errors:
+                    print("unreachable", errors)
+            "#;
+
+        let mut test = UnreachableTest::new();
+        test.with_python_version(PythonVersion::PY311);
+
+        assert_snapshot!(test.render(source)?, @r#"
+        info[unreachable-code]: Code is unreachable
+          --> src/main.py:10:9
+           |
+        10 |         print("unreachable", errors)
+           |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        "#);
+        Ok(())
+    }
+
+    #[test]
     fn reports_statement_after_assert_false() -> anyhow::Result<()> {
         let source = r#"
             def f():

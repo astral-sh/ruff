@@ -1570,6 +1570,133 @@ except ValueError:
 reveal_type(x)  # revealed: str | Literal[2, 3]
 ```
 
+Python runs the first matching handler. Every `TypeError` is an `Exception`, so the second handler
+cannot run.
+
+```py
+def foo(): ...
+
+try:
+    foo()
+    y = 1
+except Exception:
+    y = 2
+except TypeError:
+    y = 3
+    # No error because we infer that this statement is unreachable.
+    1 + "two"
+
+reveal_type(y)  # revealed: Literal[1, 2]
+```
+
+Earlier handlers can cover a tuple of exceptions between them. The first handler catches
+`MissingKey` through `LookupError`, and the second catches `FileNotFoundError` through `OSError`.
+
+```py
+class MissingKey(KeyError): ...
+
+try:
+    help()
+    result = 0
+except (ValueError, LookupError):
+    result = 1
+except (KeyError, OSError) as exc:
+    reveal_type(exc)  # revealed: OSError & ~ValueError & ~LookupError
+    result = 2
+except (MissingKey, FileNotFoundError) as exc:
+    reveal_type(exc)  # revealed: Never
+    result = 3
+    # No error because we infer that this statement is unreachable.
+    len(42)
+
+reveal_type(result)  # revealed: Literal[0, 1, 2]
+```
+
+The parameter `cls` has type `type[Exception]`, so it could be a class that doesn't catch
+`TypeError`. The alias `X` is exactly `TypeError`, so the second handler catches any `TypeError`
+that the first one misses.
+
+```py
+def catch(cls: type[Exception]) -> None:
+    X = TypeError
+    reveal_type(X)  # revealed: <class 'TypeError'>
+
+    try:
+        help()
+        value = 1
+    except cls:
+        value = 2
+        len(42)  # error: [invalid-argument-type]
+    except X:
+        value = 3
+        len(42)  # error: [invalid-argument-type]
+    except TypeError:
+        value = 4
+        # No error because we infer that this statement is unreachable.
+        len(42)
+
+    reveal_type(value)  # revealed: Literal[1, 2, 3]
+```
+
+A later handler is unreachable if earlier handlers cover every class or tuple of classes that the
+variable in its `except` clause could refer to.
+
+```py
+def catch_either(errors: type[ValueError] | tuple[type[TypeError], ...]) -> None:
+    try:
+        help()
+    except Exception:
+        pass
+    except errors:
+        # No error because we infer that this statement is unreachable.
+        len(42)
+```
+
+## Catching `BaseException`
+
+`except Exception` misses some exceptions, including `KeyboardInterrupt`, so `except BaseException`
+is still reachable. It catches everything left, so neither `except KeyboardInterrupt` nor a bare
+`except` can run.
+
+```py
+try:
+    help()
+    status = 0
+except Exception:
+    status = 1
+    len(42)  # error: [invalid-argument-type]
+except BaseException:
+    status = 2
+    len(42)  # error: [invalid-argument-type]
+except KeyboardInterrupt:
+    status = 3
+    # No error because we infer that this statement is unreachable.
+    len(42)
+except:
+    status = 4
+    # No error because we infer that this statement is unreachable.
+    len(42)
+
+reveal_type(status)  # revealed: Literal[0, 1, 2]
+```
+
+## Assignments in `except` clauses
+
+Python evaluates the exception expression even when the handler doesn't match. Evaluating the tuple
+assigns `TypeError` to `cls`, but the first handler tests the second element, `ValueError`. The next
+handler sees the new value of `cls`, so it can catch `TypeError`.
+
+```py
+def rebind_in_header() -> None:
+    cls = ValueError
+    try:
+        raise TypeError
+    except ((cls := TypeError), ValueError)[1]:
+        pass
+    except cls as exc:
+        reveal_type(exc)  # revealed: TypeError & ~ValueError
+```
+
 ## Exception handlers with `else` branches (but no `finally`)
 
 If we reach the `reveal_type` call at the end of this scope, either the `try` and `else` suites were

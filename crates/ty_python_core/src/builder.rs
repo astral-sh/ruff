@@ -50,10 +50,11 @@ use crate::place::{
 use crate::platform::PythonPlatform;
 use crate::predicate::{
     CallableAndCallExpr, ClassPatternKeywordPredicateKind, ClassPatternPredicateKind,
-    MappingPatternEntryPredicateKind, MappingPatternPredicateKind, PatternPredicate,
-    PatternPredicateKind, Predicate, PredicateNode, PredicateOrLiteral, ScopedPredicateId,
-    SequencePatternPredicateKind, StarImportContext, StarImportPlaceholderPredicate, StatementCall,
-    SubjectElementPatternPredicate, WhileConditionOnEntry,
+    ExceptionHandlerPredicate, ExceptionHandlers, MappingPatternEntryPredicateKind,
+    MappingPatternPredicateKind, PatternPredicate, PatternPredicateKind, Predicate, PredicateNode,
+    PredicateOrLiteral, ScopedPredicateId, SequencePatternPredicateKind, StarImportContext,
+    StarImportPlaceholderPredicate, StatementCall, SubjectElementPatternPredicate,
+    WhileConditionOnEntry,
 };
 use crate::re_exports::exported_names;
 use crate::reachability_constraints::{
@@ -67,9 +68,9 @@ use crate::statement::StatementInner;
 use crate::symbol::{ScopedSymbolId, Symbol};
 use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
-    BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
-    LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
+    BindingKind, EnclosingSnapshotKey, ExceptionCheckpoints, FlowSnapshot, FutureDefinitions,
+    ImportedQualifierAction, LiveBinding, LiveBindingStatus, PreviousDefinitions,
+    ScopedDefinitionId, ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -81,6 +82,10 @@ use super::place::PlaceExprRef;
 
 mod except_handlers;
 mod loop_bindings_visitor;
+
+/// Each pending jump and the predicate that distinguishes it from other paths. There is at
+/// most one entry per kind of jump. A jump needs no predicate if it's the only path so far.
+type PendingJumps = SmallVec<[(Jump, Option<ScopedPredicateId>); 4]>;
 
 #[derive(Clone, Debug, Default)]
 struct Loop {
@@ -2498,6 +2503,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     | PredicateNode::SubjectElementPattern(_)
                     | PredicateNode::IsNonTerminalCall(_)
                     | PredicateNode::ContextManagerSuppresses { .. }
+                    | PredicateNode::ExceptionHandler(_)
                     | PredicateNode::IsNonEmptyIterable(_)
                     | PredicateNode::FlowAlternative(_)
                     | PredicateNode::StarImportPlaceholder(_) => {
@@ -2573,8 +2579,20 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// expressions inside cleanup. For example, in `finally: y = x`, the type of `y` still
     /// includes every possible value of `x` on entry, even on the normal exit.
     fn visit_finally(&mut self, cleanup: impl FnOnce(&mut Self)) {
-        let mut exits = SmallVec::<[_; 4]>::new();
-        for (jump, entries) in self.exception_context_stack_manager.pop_finally() {
+        let jumps = self.exception_context_stack_manager.pop_finally();
+        let exits = self.merge_pending_jumps(jumps);
+        cleanup(self);
+        self.resume_pending_jumps(exits);
+    }
+
+    /// Merges paths that must run more code before their jumps can take effect.
+    /// Returns the predicates needed to separate those paths again after visiting that code.
+    fn merge_pending_jumps(
+        &mut self,
+        jumps: impl IntoIterator<Item = (Jump, ExceptionCheckpoints)>,
+    ) -> PendingJumps {
+        let mut exits = PendingJumps::new();
+        for (jump, entries) in jumps {
             let Some(previous) = self
                 .current_use_def_map_mut()
                 .merge_exception_checkpoints(entries)
@@ -2582,9 +2600,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 continue;
             };
 
-            // A fresh predicate distinguishes this jump from all entries merged so far.
-            // For example, in `try: x = f()`, only the exceptional path sees the old
-            // value of x, and that path cannot reach the statement following cleanup.
+            // The jump is now the current path. If another path was reachable, use a fresh
+            // predicate to distinguish the jump (true) from all earlier paths (false).
             let predicate = if previous.is_always_unreachable() {
                 None
             } else {
@@ -2599,10 +2616,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             exits.push((jump, predicate));
         }
 
-        cleanup(self);
+        exits
+    }
 
-        // Undo the joins in reverse order. A jump from within the cleanup itself has
-        // already been routed to its destination and replaces any pending jump.
+    /// Resumes each jump and leaves only the paths that can continue normally.
+    fn resume_pending_jumps(&mut self, exits: PendingJumps) {
+        // Undo the joins in reverse order. Removing the most recent jump restores all
+        // the paths that were present when we merged it.
         for (jump, predicate) in exits.into_iter().rev() {
             if self.current_use_def_map().reachability
                 == ScopedReachabilityConstraintId::ALWAYS_FALSE
@@ -2625,9 +2645,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 Jump::Break | Jump::Continue => true,
             };
 
-            // The predicate is ambiguous inside `finally`, but each exit fixes its value.
-            // This recovers the narrowing for each path even when the same binding
-            // reached `finally` with different types.
+            // The predicate is ambiguous while visiting a `finally` suite or subsequent
+            // `except*` handlers, but each exit fixes its value. This recovers the narrowing
+            // for each path even when the same binding reached the suite with different types.
             if observed {
                 let exit = self.flow_snapshot();
                 self.current_use_def_map_mut().restrict(predicate, true);
@@ -5359,7 +5379,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 let mut post_except_states = vec![];
                 if !handlers.is_empty() {
-                    let try_block_snapshots = self.exception_context_stack_manager.end_try_suite();
+                    let try_block_snapshots = self.exception_context_stack_manager.pop_handlers();
                     // Keep the normal exit for the `else` suite. If nothing could raise,
                     // start the handlers on an unreachable copy of that exit.
                     let post_try_block_state = self
@@ -5371,18 +5391,23 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             normal_exit
                         });
 
-                    let pre_except_state = (handlers.len() > 1).then(|| self.flow_snapshot());
+                    let handler_expressions = (handlers.len() > 1).then(|| {
+                        let exceptions = handlers
+                            .iter()
+                            .map(|handler| {
+                                handler
+                                    .type_
+                                    .as_deref()
+                                    .map(|expr| self.add_standalone_expression(expr))
+                            })
+                            .collect();
+                        ExceptionHandlers::new(self.db, self.current_scope_id(), exceptions)
+                    });
 
-                    for (i, except_handler) in handlers.iter().enumerate() {
-                        if i > 0
-                            && let Some(state) = &pre_except_state
-                        {
-                            // Save the previous handler's exit before starting this one.
-                            post_except_states.push(self.flow_restore(state.clone()));
-                        }
-
+                    let mut star_exits = Vec::new();
+                    for (index, except_handler) in (0_u32..).zip(handlers) {
                         let ast::ExceptHandler {
-                            is_star: _,
+                            is_star,
                             name: symbol_name,
                             type_: handled_exceptions,
                             body: handler_body,
@@ -5394,6 +5419,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             self.visit_expr(handled_exceptions);
                         }
 
+                        // Evaluating the exception expression can bind names even when the
+                        // handler doesn't match. The next handler sees those bindings.
+                        let unmatched =
+                            (index as usize + 1 < handlers.len()).then(|| self.flow_snapshot());
+                        let predicate = handler_expressions
+                            .filter(|_| index > 0)
+                            .map(|handlers| ExceptionHandlerPredicate { handlers, index });
+                        if let Some(predicate) = predicate {
+                            self.record_reachability_constraint(PredicateOrLiteral::Predicate(
+                                Predicate {
+                                    node: PredicateNode::ExceptionHandler(predicate),
+                                    is_positive: true,
+                                },
+                            ));
+                        }
+
                         // If `handled_exceptions` above was `None`, it's something like `except as e:`,
                         // which is invalid syntax. However, it's still pretty obvious here that the user
                         // *wanted* `e` to be bound, so we should still create a definition here nonetheless.
@@ -5402,12 +5443,20 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                             self.add_definition(
                                 symbol.into(),
-                                DefinitionNodeRef::ExceptHandler(except_handler),
+                                DefinitionNodeRef::ExceptHandler {
+                                    handler: except_handler,
+                                    predicate,
+                                },
                             );
                             Some(symbol)
                         } else {
                             None
                         };
+
+                        if *is_star && unmatched.is_some() {
+                            self.exception_context_stack_manager
+                                .push_except_star_handler();
+                        }
 
                         // Python clears the caught exception as if by an implicit
                         // `finally: del e`. If no other path can observe the deletion,
@@ -5427,6 +5476,29 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                                 self.delete_binding(symbol.into());
                             }
                         }
+
+                        if let Some(unmatched) = unmatched {
+                            if *is_star {
+                                // Save the exit where this handler consumed the rest of the group.
+                                // The next handler can run after a partial match or no match, so
+                                // it sees assignments from this suite as well as earlier bindings.
+                                let handled = self.flow_snapshot();
+                                self.flow_merge(unmatched);
+                                let raises = self.exception_context_stack_manager.pop_handlers();
+                                let pending = self.merge_pending_jumps([(Jump::Raise, raises)]);
+                                star_exits.push((handled, pending));
+                            } else {
+                                post_except_states.push(self.flow_restore(unmatched));
+                            }
+                        }
+                    }
+
+                    // An exception raised in an `except*` suite propagates after the remaining
+                    // handlers finish. Work backwards because each saved exit skips the later
+                    // handlers but can still carry a pending exception from an earlier one.
+                    for (handled, pending) in star_exits.into_iter().rev() {
+                        self.resume_pending_jumps(pending);
+                        self.flow_merge(handled);
                     }
 
                     // If we get to the `else` block, we know that 0 of the `except` blocks can have been executed,
