@@ -42,6 +42,11 @@ impl Member {
         &self.expression
     }
 
+    /// Returns the name at the start of this attribute or subscript chain.
+    pub fn root_name(&self) -> &str {
+        self.expression.symbol_name()
+    }
+
     /// Is the place given a value in its containing scope?
     pub(crate) const fn is_bound(&self) -> bool {
         self.flags.contains(MemberFlags::IS_BOUND)

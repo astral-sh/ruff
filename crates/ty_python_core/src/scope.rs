@@ -268,7 +268,7 @@ impl ScopeKind {
         matches!(self, ScopeKind::Class)
     }
 
-    pub const fn is_module(self) -> bool {
+    pub(crate) const fn is_module(self) -> bool {
         matches!(self, ScopeKind::Module)
     }
 

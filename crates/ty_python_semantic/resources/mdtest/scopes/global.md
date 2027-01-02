@@ -432,6 +432,29 @@ def f(x: int, y: int):
         reveal_type(x)  # revealed: None | str
 ```
 
+The same lookup rule applies when reading an item. The class reads the global dictionary, whose
+contents may have changed since it was created. The function's local dictionary has no effect on
+this read.
+
+```py
+flags = {"ok": False}
+
+def shadowed():
+    flags = {"ok": True}
+
+    class C:
+        reveal_type(flags["ok"])  # revealed: bool
+        flags = {"ok": True}
+
+# If the function updates the global dictionary, the class sees that update.
+def shared():
+    flags["ok"] = True
+
+    class C:
+        reveal_type(flags["ok"])  # revealed: Literal[True]
+        flags = {"ok": True}
+```
+
 ## A class body cannot see the class name being defined
 
 The class name is bound only after the class body is evaluated, so a class body should not resolve
