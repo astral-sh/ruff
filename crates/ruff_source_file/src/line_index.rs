@@ -24,7 +24,8 @@ pub struct LineIndex {
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 struct LineIndexInner {
     line_starts: Vec<TextSize>,
-    kind: IndexKind,
+    /// A range covering all non-ASCII bytes, or an empty range at offset zero for ASCII files.
+    non_ascii: TextRange,
 }
 
 impl LineIndex {
@@ -56,19 +57,33 @@ impl LineIndex {
             has_non_ascii |= !byte.is_ascii();
         }
 
-        let kind = if has_non_ascii {
-            IndexKind::Utf8
+        let non_ascii = if has_non_ascii {
+            // Scan from both ends in blocks. We only need conservative bounds, not the
+            // exact offsets. Since the file contains a non-ASCII byte, both scans stop
+            // before counting a partial block.
+            const BLOCK_SIZE: usize = 128;
+            let prefix = bytes
+                .chunks(BLOCK_SIZE)
+                .take_while(|block| block.is_ascii())
+                .count();
+            let suffix = bytes
+                .rchunks(BLOCK_SIZE)
+                .take_while(|block| block.is_ascii())
+                .count();
+            TextRange::new(
+                TextSize::try_from(prefix * BLOCK_SIZE).unwrap(),
+                TextSize::try_from(bytes.len() - suffix * BLOCK_SIZE).unwrap(),
+            )
         } else {
-            IndexKind::Ascii
+            TextRange::empty(TextSize::ZERO)
         };
 
         Self {
-            inner: Arc::new(LineIndexInner { line_starts, kind }),
+            inner: Arc::new(LineIndexInner {
+                line_starts,
+                non_ascii,
+            }),
         }
-    }
-
-    fn kind(&self) -> IndexKind {
-        self.inner.kind
     }
 
     /// Returns the line and column number for an UTF-8 byte offset.
@@ -195,12 +210,13 @@ impl LineIndex {
         text: &str,
         encoding: PositionEncoding,
     ) -> usize {
-        if self.is_ascii() {
-            return (range.end() - range.start()).to_usize();
+        let non_ascii = self.inner.non_ascii;
+        if range.start() >= non_ascii.end() || range.end() <= non_ascii.start() {
+            return range.len().to_usize();
         }
 
         match encoding {
-            PositionEncoding::Utf8 => (range.end() - range.start()).to_usize(),
+            PositionEncoding::Utf8 => range.len().to_usize(),
             PositionEncoding::Utf16 => {
                 let up_to_character = &text[range];
                 up_to_character.encode_utf16().count()
@@ -219,7 +235,7 @@ impl LineIndex {
 
     /// Returns `true` if the text only consists of ASCII characters
     fn is_ascii(&self) -> bool {
-        self.kind().is_ascii()
+        self.inner.non_ascii.is_empty()
     }
 
     /// Returns the row number for a given offset.
@@ -593,22 +609,6 @@ impl<T: Deref<Target = str>> SourceLocations<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-enum IndexKind {
-    /// Optimized index for an ASCII only document
-    Ascii,
-
-    /// Index for UTF8 documents
-    Utf8,
-}
-
-impl IndexKind {
-    const fn is_ascii(self) -> bool {
-        matches!(self, IndexKind::Ascii)
-    }
-}
-
 /// Type-safe wrapper for a value whose logical range starts at `1`, for
 /// instance the line or column numbers in a file
 ///
@@ -746,7 +746,7 @@ mod tests {
     use ruff_text_size::TextSize;
 
     use crate::line_index::LineIndex;
-    use crate::{LineColumn, OneIndexed};
+    use crate::{LineColumn, OneIndexed, PositionEncoding, SourceLocations};
 
     #[test]
     fn ascii_index() {
@@ -898,6 +898,20 @@ mod tests {
             cr_index.line_end_exclusive(OneIndexed::from_zero_indexed(1), cr_contents),
             TextSize::from(3)
         );
+    }
+
+    #[test]
+    fn utf16_columns_around_non_ascii_text() {
+        // The emoji straddles a block boundary in both scan directions.
+        let padding = "a".repeat(255);
+        let text = format!("{padding}🦀{padding}");
+        let index = LineIndex::from_source_text(&text);
+        let locations = SourceLocations::new(text.as_str(), index, PositionEncoding::Utf16);
+
+        for (offset, column) in [(128, 128), (255, 255), (259, 257), (386, 384), (514, 512)] {
+            let location = locations.at(TextSize::new(offset));
+            assert_eq!(location.character_offset.to_zero_indexed(), column);
+        }
     }
 
     #[test]
