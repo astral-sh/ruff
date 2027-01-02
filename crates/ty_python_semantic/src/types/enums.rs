@@ -15,10 +15,10 @@ use crate::{
     },
     reachability::{DeclarationsIteratorExtension, is_range_reachable, is_reachable},
     types::{
-        ApplyTypeMappingVisitor, ClassBase, ClassLiteral, DynamicType, EnumLiteralType,
-        IntersectionElements, IntersectionType, KnownClass, LiteralValueTypeKind,
-        MemberLookupPolicy, StaticClassLiteral, Type, TypeContext, TypeMapping, UnionType,
-        binding_type, definition_expression_type,
+        ApplyTypeMappingVisitor, BytesLiteralType, ClassBase, ClassLiteral, DynamicType,
+        EnumLiteralType, IntersectionElements, IntersectionType, KnownClass, LiteralValueTypeKind,
+        MemberLookupPolicy, StaticClassLiteral, StringLiteralType, Type, TypeContext, TypeMapping,
+        UnionType, binding_type, definition_expression_type,
         function::FunctionType,
         infer::infer_expression_types,
         set_theoretic::{
@@ -81,6 +81,7 @@ impl KnownEnumDataTypeMixin {
         env: &ProgramEnvironment<'db>,
         value: Type<'db>,
     ) -> Type<'db> {
+        let value = value.resolve_type_alias(db);
         if let Type::Union(union) = value {
             return union.map(db, env, |element| self.normalize_value(db, env, *element));
         }
@@ -96,6 +97,20 @@ impl KnownEnumDataTypeMixin {
             }
             (Self::Str, Some(LiteralValueTypeKind::Bool(value))) => {
                 Type::string_literal(db, if value { "True" } else { "False" })
+            }
+            (Self::Str, None) => {
+                match value
+                    .as_nominal_instance()
+                    .and_then(|instance| instance.known_class(db))
+                {
+                    Some(KnownClass::NoneType) => Type::string_literal(db, "None"),
+                    Some(KnownClass::EllipsisType) => Type::string_literal(db, "Ellipsis"),
+                    Some(KnownClass::NotImplementedType) => {
+                        Type::string_literal(db, "NotImplemented")
+                    }
+                    Some(KnownClass::NoDefaultType) => Type::string_literal(db, "typing.NoDefault"),
+                    _ => KnownClass::Str.to_instance(db, env),
+                }
             }
             (Self::Int, _) => KnownClass::Int.to_instance(db, env),
             (Self::Str, _) => KnownClass::Str.to_instance(db, env),
@@ -1039,31 +1054,53 @@ pub(crate) fn enum_ignored_names<'db>(db: &'db dyn Db, scope_id: ScopeId<'db>) -
     }
 }
 
-/// If `value_ty` has a supported literal value, record it as canonical or as an alias of an existing
-/// value. Returns `None` when the value is not precise enough for alias detection. Literal metadata
-/// does not affect enum aliasing at runtime, so the map is keyed by [`LiteralValueTypeKind`] rather
-/// than [`Type`].
+/// A canonical runtime value key used to detect enum member aliases.
+///
+/// At runtime, `EnumType` looks up member values by Python `==` equality, so `True` and `1` (as
+/// well as `False` and `0`) share a single canonical member, and built-in singleton values such as
+/// `None` alias earlier members with the same singleton value. Literal metadata does not affect
+/// aliasing at runtime.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum EnumAliasKey<'db> {
+    Int(i64),
+    String(StringLiteralType<'db>),
+    Bytes(BytesLiteralType<'db>),
+    Singleton(KnownClass),
+}
+
+impl<'db> EnumAliasKey<'db> {
+    fn from_type(db: &'db dyn Db, value_ty: Type<'db>) -> Option<Self> {
+        let value_ty = value_ty.resolve_type_alias(db);
+        match value_ty.as_literal_value_kind() {
+            Some(LiteralValueTypeKind::Int(value)) => Some(Self::Int(value.as_i64())),
+            Some(LiteralValueTypeKind::Bool(value)) => Some(Self::Int(i64::from(value))),
+            Some(LiteralValueTypeKind::String(value)) => Some(Self::String(value)),
+            Some(LiteralValueTypeKind::Bytes(value)) => Some(Self::Bytes(value)),
+            Some(LiteralValueTypeKind::Enum(_) | LiteralValueTypeKind::LiteralString) => None,
+            None => value_ty
+                .as_nominal_instance()
+                .and_then(|instance| instance.known_class(db))
+                .filter(|class| class.is_singleton())
+                .map(Self::Singleton),
+        }
+    }
+}
+
+/// If `value_ty` has a supported literal or singleton value, record it as canonical or as an alias
+/// of an existing value. Returns `None` when the value is not precise enough for alias detection.
 fn try_register_alias<'db>(
+    db: &'db dyn Db,
     value_ty: Type<'db>,
     name: &Name,
-    enum_values: &mut FxHashMap<LiteralValueTypeKind<'db>, Name>,
+    enum_values: &mut FxHashMap<EnumAliasKey<'db>, Name>,
     aliases: &mut FxHashMap<Name, Name>,
 ) -> Option<bool> {
-    let value = value_ty.as_literal_value_kind()?;
-    if !matches!(
-        value,
-        LiteralValueTypeKind::Bool(_)
-            | LiteralValueTypeKind::Int(_)
-            | LiteralValueTypeKind::String(_)
-            | LiteralValueTypeKind::Bytes(_)
-    ) {
-        return None;
-    }
-    if let Some(canonical) = enum_values.get(&value) {
+    let key = EnumAliasKey::from_type(db, value_ty)?;
+    if let Some(canonical) = enum_values.get(&key) {
         aliases.insert(name.clone(), canonical.clone());
         return Some(true);
     }
-    enum_values.insert(value, name.clone());
+    enum_values.insert(key, name.clone());
     Some(false)
 }
 
@@ -1479,15 +1516,15 @@ pub(crate) fn enum_metadata<'db>(
             let mut aliases = FxHashMap::default();
             let mut aliases_are_known = true;
             let has_custom_generator = enum_lit.nonmember(db, "_generate_next_value_").is_some();
-            let mut enum_values: FxHashMap<LiteralValueTypeKind<'db>, Name> = FxHashMap::default();
+            let mut enum_values: FxHashMap<EnumAliasKey<'db>, Name> = FxHashMap::default();
             for (name, ty) in spec.members(db) {
                 match value_construction
                     .alias_detection_value(db, &env, *ty, false)
                     .and_then(|alias_value_ty| {
-                        try_register_alias(alias_value_ty, name, &mut enum_values, &mut aliases)
+                        try_register_alias(db, alias_value_ty, name, &mut enum_values, &mut aliases)
                             // Identical raw literals remain aliases even when normalization widens.
                             .or_else(|| {
-                                try_register_alias(*ty, name, &mut enum_values, &mut aliases)
+                                try_register_alias(db, *ty, name, &mut enum_values, &mut aliases)
                             })
                     }) {
                     Some(true) => continue,
@@ -1532,7 +1569,7 @@ pub(crate) fn enum_metadata<'db>(
 
     let table = place_table(db, scope_id);
 
-    let mut enum_values: FxHashMap<LiteralValueTypeKind<'db>, Name> = FxHashMap::default();
+    let mut enum_values: FxHashMap<EnumAliasKey<'db>, Name> = FxHashMap::default();
     let mut uncertain_members = FxHashSet::default();
     let mut auto_history = EnumAutoHistory::Empty;
     // Later references can reuse any generated value, including a tuple. Only standalone
@@ -1781,8 +1818,8 @@ pub(crate) fn enum_metadata<'db>(
                 || !uncertain_members.is_empty()
             {
                 if let Some(canonical) = alias_value
-                    .and_then(Type::as_literal_value_kind)
-                    .and_then(|value| enum_values.get(&value))
+                    .and_then(|alias_value_ty| EnumAliasKey::from_type(db, alias_value_ty))
+                    .and_then(|key| enum_values.get(&key))
                 {
                     aliases.insert(name.clone(), canonical.clone());
                     return None;
@@ -1792,7 +1829,7 @@ pub(crate) fn enum_metadata<'db>(
                 return Some((name.clone(), value_ty));
             }
             match alias_value.and_then(|alias_value_ty| {
-                try_register_alias(alias_value_ty, name, &mut enum_values, &mut aliases)
+                try_register_alias(db, alias_value_ty, name, &mut enum_values, &mut aliases)
             }) {
                 Some(true) => return None,
                 Some(false) => {}

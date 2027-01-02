@@ -22,6 +22,28 @@ reveal_type(Answer.NO is not Answer.NO)  # revealed: Literal[False]
 reveal_type(Answer.NO is not Answer.YES)  # revealed: Literal[True]
 ```
 
+Members that alias each other through `int`/`bool` equality or shared singleton values such as
+`None` compare identical:
+
+```py
+from enum import Enum
+
+class State(Enum):
+    ACTIVE = 1
+    YES = True
+    UNKNOWN = None
+    MISSING = None
+    ALSO_MISSING = UNKNOWN
+
+reveal_type(State.YES is State.ACTIVE)  # revealed: Literal[True]
+reveal_type(State.YES == State.ACTIVE)  # revealed: Literal[True]
+reveal_type(State.MISSING is State.UNKNOWN)  # revealed: Literal[True]
+reveal_type(State.MISSING == State.UNKNOWN)  # revealed: Literal[True]
+reveal_type(State.ALSO_MISSING is State.UNKNOWN)  # revealed: Literal[True]
+reveal_type(State.YES is State.UNKNOWN)  # revealed: Literal[False]
+reveal_type(State.YES == State.UNKNOWN)  # revealed: Literal[False]
+```
+
 Equality result inference uses the same runtime semantics as equality narrowing. This allows us to
 recognize when two enum domains cannot contain equal values, even if neither operand is a singleton:
 
