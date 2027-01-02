@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use crate::FxIndexSet;
 use crate::place::implicit_builtins_symbol_scope;
 use crate::reachability::is_range_reachable;
+use crate::types::bound_super::BoundSuperType;
 use crate::types::call::bind::CheckTypesMode;
 use crate::types::call::{Binding, Bindings, CallArguments, CallError, MatchedArgument};
 use crate::types::class::{DynamicClassAnchor, DynamicEnumAnchor, DynamicNamedTupleAnchor};
@@ -258,14 +259,24 @@ impl<'a> ImplementationsFinder<'a> {
     }
 
     /// Creates a member-family finder for roots that resolve the member through their MRO.
+    ///
+    /// `resolved_definitions` are already-resolved members, such as one found through `super()`,
+    /// that don't need a subclass search.
     fn for_member_roots(
         db: &'a dyn Db,
         roots: Vec<ClassLiteral<'a>>,
+        resolved_definitions: Vec<ResolvedDefinition<'a>>,
         member_name: &'a str,
         accessor_role: Option<PropertyAccessorRole>,
     ) -> Option<Self> {
         let mut initial_definitions = Vec::new();
         let mut family_roots = FxHashSet::default();
+
+        for definition in resolved_definitions {
+            if !initial_definitions.contains(&definition) {
+                initial_definitions.push(definition);
+            }
+        }
 
         for root in roots {
             // Avoid scanning every known subclass when the member doesn't resolve on this root.
@@ -284,7 +295,7 @@ impl<'a> ImplementationsFinder<'a> {
             family_roots.insert(root);
         }
 
-        if family_roots.is_empty() {
+        if family_roots.is_empty() && initial_definitions.is_empty() {
             return None;
         }
 
@@ -340,6 +351,14 @@ impl<'a> ImplementationsFinder<'a> {
         self.initial_definitions
     }
 
+    /// Returns whether project files need to be scanned for subclasses that override the member.
+    ///
+    /// A `super()` receiver names one exact member, so a finder built only from `super()` has no
+    /// roots and nothing to scan for.
+    pub fn searches_subclasses(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
     /// Creates an `ImplementationsFinder` for an attribute expression `x.y`.
     ///
     /// ```py
@@ -356,6 +375,10 @@ impl<'a> ImplementationsFinder<'a> {
     /// Both `def`-style methods and attribute definitions are returned, whether the attribute is
     /// declared in the class body (`sound: str = ...`, `sound = ...`, or a bare `sound: str`) or
     /// assigned to `self` in a method body (`self.sound = ...`).
+    ///
+    /// For a `super()` receiver, only the class-body definition selected by the MRO lookup after the
+    /// pivot class is included. Subclasses aren't searched, because overriding the member in a
+    /// subclass doesn't change what `super()` returns.
     pub fn for_attribute(
         model: &SemanticModel<'a>,
         attribute: &'a ast::ExprAttribute,
@@ -365,7 +388,15 @@ impl<'a> ImplementationsFinder<'a> {
         let env = model.program_environment();
         let mut roots = Vec::new();
         let mut seen = FxHashSet::default();
-        collect_implementation_root_classes(db, &env, lhs_ty, &mut seen, &mut roots);
+        let mut bound_supers = Vec::new();
+        collect_implementation_root_classes(
+            db,
+            &env,
+            lhs_ty,
+            &mut seen,
+            &mut roots,
+            &mut bound_supers,
+        );
 
         let accessor_role = match attribute.ctx {
             ast::ExprContext::Load => Some(PropertyAccessorRole::Getter),
@@ -374,7 +405,28 @@ impl<'a> ImplementationsFinder<'a> {
             ast::ExprContext::Invalid => None,
         };
 
-        ImplementationsFinder::for_member_roots(db, roots, attribute.attr.as_str(), accessor_role)
+        let mut super_definitions = Vec::new();
+        let member_name = attribute.attr.as_str();
+
+        // `super()` only forwards attribute reads: `super().x = 1` and `del super().x` raise
+        // `AttributeError` at runtime, so there is nothing to navigate to.
+        if attribute.ctx.is_load() {
+            for bound_super in bound_supers {
+                if let Some(definitions) =
+                    super_member_definitions(db, &env, bound_super, member_name, accessor_role)
+                {
+                    super_definitions.extend(definitions);
+                }
+            }
+        }
+
+        ImplementationsFinder::for_member_roots(
+            db,
+            roots,
+            super_definitions,
+            member_name,
+            accessor_role,
+        )
     }
 
     /// Creates an `ImplementationsFinder` for a method declaration.
@@ -416,6 +468,7 @@ impl<'a> ImplementationsFinder<'a> {
         ImplementationsFinder::for_member_roots(
             db,
             vec![root],
+            Vec::new(),
             function.name.as_str(),
             accessor_role,
         )
@@ -618,6 +671,39 @@ fn mro_member_definitions<'db>(
         })
 }
 
+/// Finds the member definitions selected by `super(pivot, owner).member_name`.
+///
+/// Like [`mro_member_definitions`], this stops at the first class that defines the member, but it
+/// starts after the pivot class and only considers class-body definitions. `super()` doesn't read
+/// the instance's `__dict__`, so it can't return an attribute assigned through `self`:
+///
+/// ```py
+/// class Base:
+///     value = 1
+///
+/// class Middle(Base):
+///     def __init__(self):
+///         self.value = 2
+///
+/// class Child(Middle):
+///     def go(self):
+///         super().value  # `Base.value`
+/// ```
+fn super_member_definitions<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    bound_super: BoundSuperType<'db>,
+    member_name: &str,
+    accessor_role: Option<PropertyAccessorRole>,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    bound_super
+        .mro_after_pivot(db, env)?
+        .filter_map(ClassBase::into_class)
+        .find_map(|class| {
+            class_body_member_definitions(db, class.class_literal(db), member_name, accessor_role)
+        })
+}
+
 /// Returns member definitions for `member_name` that are declared directly in `class`.
 ///
 /// ```py
@@ -652,36 +738,55 @@ fn own_member_definitions<'db>(
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
 ) -> Option<Vec<ResolvedDefinition<'db>>> {
-    let class = class.as_static()?;
-    let class_scope = class.body_scope(db);
+    class_body_member_definitions(db, class, member_name, accessor_role)
+        .or_else(|| instance_attribute_definitions(db, class, member_name))
+}
 
-    let class_place_table = ty_python_core::place_table(db, class_scope);
-    if let Some(place_id) = class_place_table.symbol_id(member_name) {
-        let use_def = use_def_map(db, class_scope);
-        let definitions = reachable_implementation_definitions(
-            db,
-            use_def
-                .reachable_symbol_declarations(place_id)
-                .filter_map(|declaration| declaration.declaration.definition())
-                .chain(
-                    use_def
-                        .reachable_symbol_bindings(place_id)
-                        .filter_map(|binding| binding.binding.definition()),
-                ),
-        );
-        if !definitions.is_empty() {
-            return Some(
-                definitions
-                    .into_iter()
-                    .filter(|definition| {
-                        property_accessor_role_matches(db, *definition, accessor_role)
-                    })
-                    .filter_map(|definition| member_implementation_definition(db, definition))
-                    .collect(),
-            );
-        }
+/// Returns definitions of `member_name` in the body of `class`.
+///
+/// Returns `None` if the class body has no reachable user-visible definitions for `member_name`.
+/// Returns `Some` with an empty vector if it does, but none of them produce a navigable
+/// implementation matching `accessor_role`.
+fn class_body_member_definitions<'db>(
+    db: &'db dyn Db,
+    class: ClassLiteral<'db>,
+    member_name: &str,
+    accessor_role: Option<PropertyAccessorRole>,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    let class_scope = class.as_static()?.body_scope(db);
+    let place_id = ty_python_core::place_table(db, class_scope).symbol_id(member_name)?;
+    let use_def = use_def_map(db, class_scope);
+    let definitions = reachable_implementation_definitions(
+        db,
+        use_def
+            .reachable_symbol_declarations(place_id)
+            .filter_map(|declaration| declaration.declaration.definition())
+            .chain(
+                use_def
+                    .reachable_symbol_bindings(place_id)
+                    .filter_map(|binding| binding.binding.definition()),
+            ),
+    );
+    if definitions.is_empty() {
+        return None;
     }
+    Some(
+        definitions
+            .into_iter()
+            .filter(|definition| property_accessor_role_matches(db, *definition, accessor_role))
+            .filter_map(|definition| member_implementation_definition(db, definition))
+            .collect(),
+    )
+}
 
+/// Returns definitions of the instance attribute `member_name` assigned in the method bodies of
+/// `class` (`self.member = ...`), or `None` if there are no reachable user-visible ones.
+fn instance_attribute_definitions<'db>(
+    db: &'db dyn Db,
+    class: ClassLiteral<'db>,
+    member_name: &str,
+) -> Option<Vec<ResolvedDefinition<'db>>> {
+    let class_scope = class.as_static()?.body_scope(db);
     let file = class_scope.program_file(db);
     let index = semantic_index(db, file);
     let mut instance_definitions = Vec::new();
@@ -781,26 +886,34 @@ fn collect_implementation_root_classes<'db>(
     ty: Type<'db>,
     seen: &mut FxHashSet<ClassLiteral<'db>>,
     roots: &mut Vec<ClassLiteral<'db>>,
+    bound_supers: &mut Vec<BoundSuperType<'db>>,
 ) {
     match ty.resolve_type_alias(db) {
         Type::Union(union) => {
             // `pet: Dog | Cat` can dispatch through either `Dog` or `Cat`.
             for element in union.elements(db) {
-                collect_implementation_root_classes(db, env, *element, seen, roots);
+                collect_implementation_root_classes(db, env, *element, seen, roots, bound_supers);
             }
         }
         Type::Intersection(intersection) => {
             // Finite intersections can stand for alternatives like `Dog` or `Cat`.
             if let Some(alternatives) = intersection.finite_alternatives(db, env) {
                 for alternative in alternatives {
-                    collect_implementation_root_classes(db, env, alternative, seen, roots);
+                    collect_implementation_root_classes(
+                        db,
+                        env,
+                        alternative,
+                        seen,
+                        roots,
+                        bound_supers,
+                    );
                 }
             }
         }
         Type::TypeVar(typevar) => match typevar.typevar(db).bound_or_constraints(db, env) {
             // `T: Animal` can dispatch through the `Animal` bound.
             Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
-                collect_implementation_root_classes(db, env, bound, seen, roots);
+                collect_implementation_root_classes(db, env, bound, seen, roots, bound_supers);
             }
             // `T: (Dog, Cat)` can dispatch through either constraint.
             Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
@@ -810,10 +923,14 @@ fn collect_implementation_root_classes<'db>(
                     constraints.as_type(db, env),
                     seen,
                     roots,
+                    bound_supers,
                 );
             }
             None => {}
         },
+        // `super().run()` names one exact member, so it doesn't become a root for a subclass
+        // search. `for_attribute` resolves its definitions directly.
+        Type::BoundSuper(bound_super) => bound_supers.push(bound_super),
         Type::SubclassOf(subclass_of) if subclass_of.is_type_var() => {
             // Both `type[T]` and the implicit `cls` parameter of a classmethod are represented as
             // `SubclassOf(TypeVar)`. Normalize them through the existing TypeVar handling above.
@@ -823,6 +940,7 @@ fn collect_implementation_root_classes<'db>(
                 subclass_of.to_instance(db, env),
                 seen,
                 roots,
+                bound_supers,
             );
         }
         ty => {
