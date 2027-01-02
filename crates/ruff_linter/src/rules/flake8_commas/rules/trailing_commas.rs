@@ -425,10 +425,13 @@ fn update_context(
     let new_context = match token.ty {
         TokenType::OpeningBracket => match (prev.ty, prev_prev.ty) {
             (TokenType::Named, TokenType::Def) => Context::new(ContextType::FunctionParameters),
-            (TokenType::Named | TokenType::ClosingBracket, _) => {
-                Context::new(ContextType::CallArguments)
-            }
-            _ => Context::new(ContextType::Tuple),
+            // Comments are filtered out and consecutive non-logical newlines are collapsed.
+            (TokenType::NonLogicalNewline, before) | (before, _) => match before {
+                TokenType::Named | TokenType::ClosingBracket => {
+                    Context::new(ContextType::CallArguments)
+                }
+                _ => Context::new(ContextType::Tuple),
+            },
         },
         TokenType::OpeningSquareBracket => match (prev.ty, prev_prev.ty) {
             (TokenType::Named, TokenType::Def | TokenType::Class | TokenType::Type) => {
