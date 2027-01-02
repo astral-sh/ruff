@@ -36,7 +36,6 @@ use std::cmp::Ordering;
 
 use ruff_index::Idx;
 
-use crate::ast_ids::ScopedUseId;
 use crate::interned_nodes::{BinaryConstraintCache, ConstraintId, DecisionDiagram, InternedNodes};
 use crate::predicate::ScopedPredicateId;
 use crate::rank::RankBitBox;
@@ -465,7 +464,6 @@ impl DecisionDiagram for NarrowingConstraintsBuilder {
 pub enum ConstraintKey {
     NarrowingConstraint(ScopedNarrowingConstraint),
     NestedScope(FileScopeId),
-    UseId(ScopedUseId),
     Snapshot(BindingsSnapshotId),
 }
 

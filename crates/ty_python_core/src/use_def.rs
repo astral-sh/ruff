@@ -1358,11 +1358,12 @@ impl<'db> UseDefMap<'db> {
     }
 
     pub fn bindings_at_use(&self, use_id: ScopedUseId) -> BindingWithConstraintsIterator<'_, 'db> {
-        let bindings_id = self.extra().bindings_by_use.get(use_id.index());
-        self.bindings_iterator(
-            &self.interned_bindings[bindings_id],
-            BoundnessAnalysis::BasedOnUnboundVisibility,
-        )
+        self.bindings_at_snapshot(self.snapshot_at_use(use_id))
+    }
+
+    /// Returns the ID of the snapshot containing the bindings and constraints recorded at this use.
+    pub fn snapshot_at_use(&self, use_id: ScopedUseId) -> BindingsSnapshotId {
+        BindingsSnapshotId(Some(self.extra().bindings_by_use.get(use_id.index())))
     }
 
     /// Return the state before the enclosing `if` chain for a use in its final `elif` condition.
@@ -1379,16 +1380,17 @@ impl<'db> UseDefMap<'db> {
     /// Returns a snapshot of the bindings that reach `use_id` on the first evaluation of the
     /// `while` condition for `header`. Both IDs must belong to this scope.
     ///
-    /// If this loop's header reaches the use, we return a snapshot even when the name is
-    /// initially unbound. Otherwise, we return `None` because the bindings at the use already
-    /// describe the first read.
+    /// If this loop's header reaches the use, we take the snapshot before that header, even
+    /// when the place is initially unbound. Otherwise, the bindings at the use already describe
+    /// the first read.
     pub fn loop_entry_for_use(
         &self,
         db: &'db dyn Db,
         use_id: ScopedUseId,
         header: LoopHeaderId,
-    ) -> Option<BindingsSnapshotId> {
-        self.bindings_at_use(use_id).find_map(|binding| {
+    ) -> BindingsSnapshotId {
+        let snapshot = self.snapshot_at_use(use_id);
+        for binding in self.bindings_at_snapshot(snapshot) {
             if binding.kind == BindingKind::LoopHeader
                 && let Some(definition) = binding.binding.definition()
                 && let DefinitionKind::LoopHeader(kind) = definition.kind(db)
@@ -1396,11 +1398,10 @@ impl<'db> UseDefMap<'db> {
             {
                 // The first test of an inner loop can still see assignments from earlier
                 // iterations of an enclosing loop, so only look past this loop's header.
-                Some(self.snapshot_before_definition(definition))
-            } else {
-                None
+                return self.snapshot_before_definition(definition);
             }
-        })
+        }
+        snapshot
     }
 
     pub fn bindings_at_snapshot(
@@ -1457,9 +1458,6 @@ impl<'db> UseDefMap<'db> {
                     )
                 };
                 ApplicableConstraints::ConstrainedBindings(bindings)
-            }
-            ConstraintKey::UseId(use_id) => {
-                ApplicableConstraints::ConstrainedBindings(self.bindings_at_use(use_id))
             }
             ConstraintKey::Snapshot(snapshot) => {
                 ApplicableConstraints::ConstrainedBindings(self.bindings_at_snapshot(snapshot))
