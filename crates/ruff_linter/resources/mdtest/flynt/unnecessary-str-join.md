@@ -279,3 +279,173 @@ nok12 = ''.join([foo, "'", '"'])  # ok
 ```py
 nok13 = "".join([foo, "'", '"'])  # ok
 ```
+
+## Raw string literals (#21082)
+
+When the first literal is raw, the fix preserves the raw prefix (switching quote style if needed)
+whenever the joined value can be represented as a raw literal without syntax errors or value
+changes, and falls back to an escaped non-raw string literal otherwise.
+
+```py
+# snapshot: unnecessary-str-join
+raw_quote = "".join((r"", '"'))
+# snapshot: unnecessary-str-join
+raw_both_quotes = "".join((r"", '"', "'"))
+# snapshot: unnecessary-str-join
+raw_trailing_backslash = "".join((r"", "\\"))
+# snapshot: unnecessary-str-join
+raw_three_backslashes = "".join((r"", "\\\\\\"))
+# snapshot: unnecessary-str-join
+raw_even_backslashes = "".join((r"", "\\\\"))
+# snapshot: unnecessary-str-join
+raw_escaped_r = "".join((r"", "\\r"))
+# snapshot: unnecessary-str-join
+raw_carriage_return = "".join((r"", "\r"))
+# snapshot: unnecessary-str-join
+raw_null_byte = "".join((r"", "\0"))
+# snapshot: unnecessary-str-join
+raw_triple_trailing_quote = "".join((r"""prefix""", '"'))
+# snapshot: unnecessary-str-join
+raw_injection = "".join((r"", r'".__class__.__name__, 0xA, sep="~'))
+```
+
+```snapshot
+error[FLY002]: Consider `r'"'` instead of string join
+ --> src/mdtest_snippet.py:2:13
+  |
+2 | raw_quote = "".join((r"", '"'))
+  |             ^^^^^^^^^^^^^^^^^^^
+help: Replace with `r'"'`
+  |
+1 | # snapshot: unnecessary-str-join
+  - raw_quote = "".join((r"", '"'))
+2 + raw_quote = r'"'
+3 | # snapshot: unnecessary-str-join
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `"\"'"` instead of string join
+ --> src/mdtest_snippet.py:4:19
+  |
+4 | raw_both_quotes = "".join((r"", '"', "'"))
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"\"'"`
+  |
+3 | # snapshot: unnecessary-str-join
+  - raw_both_quotes = "".join((r"", '"', "'"))
+4 + raw_both_quotes = "\"'"
+5 | # snapshot: unnecessary-str-join
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `"\\"` instead of string join
+ --> src/mdtest_snippet.py:6:26
+  |
+6 | raw_trailing_backslash = "".join((r"", "\\"))
+  |                          ^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"\\"`
+  |
+5 | # snapshot: unnecessary-str-join
+  - raw_trailing_backslash = "".join((r"", "\\"))
+6 + raw_trailing_backslash = "\\"
+7 | # snapshot: unnecessary-str-join
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `"\\\\\\"` instead of string join
+ --> src/mdtest_snippet.py:8:25
+  |
+8 | raw_three_backslashes = "".join((r"", "\\\\\\"))
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"\\\\\\"`
+  |
+7 | # snapshot: unnecessary-str-join
+  - raw_three_backslashes = "".join((r"", "\\\\\\"))
+8 + raw_three_backslashes = "\\\\\\"
+9 | # snapshot: unnecessary-str-join
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `r"\\"` instead of string join
+  --> src/mdtest_snippet.py:10:24
+   |
+10 | raw_even_backslashes = "".join((r"", "\\\\"))
+   |                        ^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `r"\\"`
+   |
+9  | # snapshot: unnecessary-str-join
+   - raw_even_backslashes = "".join((r"", "\\\\"))
+10 + raw_even_backslashes = r"\\"
+11 | # snapshot: unnecessary-str-join
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `r"\r"` instead of string join
+  --> src/mdtest_snippet.py:12:17
+   |
+12 | raw_escaped_r = "".join((r"", "\\r"))
+   |                 ^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `r"\r"`
+   |
+11 | # snapshot: unnecessary-str-join
+   - raw_escaped_r = "".join((r"", "\\r"))
+12 + raw_escaped_r = r"\r"
+13 | # snapshot: unnecessary-str-join
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `"\r"` instead of string join
+  --> src/mdtest_snippet.py:14:23
+   |
+14 | raw_carriage_return = "".join((r"", "\r"))
+   |                       ^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"\r"`
+   |
+13 | # snapshot: unnecessary-str-join
+   - raw_carriage_return = "".join((r"", "\r"))
+14 + raw_carriage_return = "\r"
+15 | # snapshot: unnecessary-str-join
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `"\x00"` instead of string join
+  --> src/mdtest_snippet.py:16:17
+   |
+16 | raw_null_byte = "".join((r"", "\0"))
+   |                 ^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"\x00"`
+   |
+15 | # snapshot: unnecessary-str-join
+   - raw_null_byte = "".join((r"", "\0"))
+16 + raw_null_byte = "\x00"
+17 | # snapshot: unnecessary-str-join
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `r'''prefix"'''` instead of string join
+  --> src/mdtest_snippet.py:18:29
+   |
+18 | raw_triple_trailing_quote = "".join((r"""prefix""", '"'))
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `r'''prefix"'''`
+   |
+17 | # snapshot: unnecessary-str-join
+   - raw_triple_trailing_quote = "".join((r"""prefix""", '"'))
+18 + raw_triple_trailing_quote = r'''prefix"'''
+19 | # snapshot: unnecessary-str-join
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[FLY002]: Consider `r'".__class__.__name__, 0xA, sep="~'` instead of string join
+  --> src/mdtest_snippet.py:20:17
+   |
+20 | raw_injection = "".join((r"", r'".__class__.__name__, 0xA, sep="~'))
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `r'".__class__.__name__, 0xA, sep="~'`
+   |
+19 | # snapshot: unnecessary-str-join
+   - raw_injection = "".join((r"", r'".__class__.__name__, 0xA, sep="~'))
+20 + raw_injection = r'".__class__.__name__, 0xA, sep="~'
+   |
+note: This is an unsafe fix and may change runtime behavior
+```

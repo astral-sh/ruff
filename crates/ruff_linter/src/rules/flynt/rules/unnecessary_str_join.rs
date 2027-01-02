@@ -2,7 +2,11 @@ use ast::FStringFlags;
 use itertools::Itertools;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, Arguments, Expr, StringFlags, str::Quote};
+use ruff_python_ast::{
+    self as ast, Arguments, Expr, StringFlags,
+    str::{Quote, TripleQuotes},
+    str_prefix::StringLiteralPrefix,
+};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::checkers::ast::Checker;
@@ -70,6 +74,54 @@ fn is_static_length(elts: &[Expr]) -> bool {
     elts.iter().all(|e| !e.is_starred_expr())
 }
 
+fn has_odd_trailing_backslashes(s: &str) -> bool {
+    s.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+}
+
+/// Returns `true` if `content` can be emitted verbatim inside a raw string literal with `flags`
+/// without introducing a syntax error or changing the evaluated string value.
+fn is_valid_raw_string_content(content: &str, flags: ast::StringLiteralFlags) -> bool {
+    debug_assert!(flags.prefix().is_raw());
+
+    if has_odd_trailing_backslashes(content) {
+        return false;
+    }
+
+    let quote_char = flags.quote_style().as_char();
+    if flags.is_triple_quoted() {
+        // In a triple-quoted raw string:
+        // - Any unescaped occurrence of `quote_str` (preceded by an even number of backslashes)
+        //   closes the literal prematurely.
+        // - An occurrence of `quote_str` preceded by an odd number of backslashes escapes the
+        //   first quote, leaving two unescaped quotes (safe unless followed by another quote,
+        //   which is itself caught as an unescaped `quote_str` at the next byte).
+        // - Trailing quote characters (`"` or `""`) immediately before the closing `"""` merge
+        //   with the closing delimiter (`r"""a""""` is a syntax error).
+        if content.ends_with(quote_char) {
+            return false;
+        }
+        let quote_str = flags.quote_str();
+        for (idx, _) in content.match_indices(quote_str) {
+            if !has_odd_trailing_backslashes(&content[..idx]) {
+                return false;
+            }
+        }
+        true
+    } else {
+        // In a single-quoted raw string:
+        // - An unescaped `quote_char` closes the literal prematurely.
+        // - A `quote_char` preceded by an odd number of backslashes is valid Python syntax
+        //   (`r"\""`), which includes the backslash in the string value; both `\` and `"` came
+        //   from `content`, so `r"\""` evaluates to `\"` — identical to `content`!
+        for (idx, _) in content.match_indices(quote_char) {
+            if !has_odd_trailing_backslashes(&content[..idx]) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 /// Build an f-string consisting of `joinees` joined by `joiner` with `flags`.
 fn build_fstring(joiner: &str, joinees: &[Expr], flags: FStringFlags) -> Option<Expr> {
     // If all elements are string constants, join them into a single string.
@@ -92,17 +144,36 @@ fn build_fstring(joiner: &str, joinees: &[Expr], flags: FStringFlags) -> Option<
 
         let mut flags = flags?;
 
-        // If the result is a raw string and contains a newline, use triple quotes.
-        if flags.prefix().is_raw() && content.contains(['\n', '\r']) {
-            flags = flags.with_triple_quotes(ruff_python_ast::str::TripleQuotes::Yes);
+        if flags.prefix().is_raw() {
+            // Raw string literals cannot contain null bytes, and literal carriage returns are
+            // normalized to line feeds by the Python parser. Fall back to a non-raw string so
+            // `CodeGenerator` escapes them instead.
+            if content.contains(['\r', '\0']) {
+                flags = flags
+                    .with_prefix(StringLiteralPrefix::Empty)
+                    .with_triple_quotes(TripleQuotes::No);
+            } else {
+                let needs_multiline_triple_quotes = content.contains('\n');
+                if needs_multiline_triple_quotes {
+                    flags = flags.with_triple_quotes(TripleQuotes::Yes);
+                }
 
-            // Prefer a delimiter that doesn't occur in the content; if both occur, bail.
-            if content.contains(flags.quote_str()) {
-                flags = flags.with_quote_style(flags.quote_style().opposite());
-                if content.contains(flags.quote_str()) {
-                    // Both "'''" and "\"\"\"" are present in content; avoid emitting
-                    // an invalid raw triple-quoted literal (or escaping). Bail on the fix.
-                    return None;
+                // A raw string cannot contain an unescaped closing delimiter, and any backslash
+                // immediately preceding the delimiter (or at the end of the content, producing
+                // an odd run of trailing backslashes) escapes the quote character instead of
+                // closing the literal. Try the opposite quote style first; otherwise bail when
+                // forced into multiline triple quotes, or fall back to an escaped non-raw string.
+                if !is_valid_raw_string_content(&content, flags) {
+                    let opposite = flags.with_quote_style(flags.quote_style().opposite());
+                    if is_valid_raw_string_content(&content, opposite) {
+                        flags = opposite;
+                    } else if needs_multiline_triple_quotes {
+                        return None;
+                    } else {
+                        flags = flags
+                            .with_prefix(StringLiteralPrefix::Empty)
+                            .with_triple_quotes(TripleQuotes::No);
+                    }
                 }
             }
         }
