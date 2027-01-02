@@ -9,16 +9,16 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use itertools::Itertools;
-use log::{debug, error};
+use log::debug;
 use rayon::iter::ParallelIterator;
 use rayon::iter::{IntoParallelIterator, ParallelBridge};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tempfile::NamedTempFile;
 
 use ruff_cache::{CacheKey, CacheKeyHasher};
 use ruff_linter::package::PackageRoot;
 use ruff_linter::settings::types::PreviewMode;
-use ruff_linter::{VERSION, warn_user};
+use ruff_linter::{VERSION, warn_user, warn_user_once_by_message};
 use ruff_macros::CacheKey;
 use ruff_python_ast::SourceType;
 use ruff_workspace::Settings;
@@ -147,7 +147,7 @@ impl Cache {
                 return Cache::empty(path, package_root);
             }
             Err(err) => {
-                warn_user!("Failed to open cache file `{}`: {err}", path.display());
+                warn_cache_error(&settings.cache_dir, &err);
                 return Cache::empty(path, package_root);
             }
         };
@@ -204,39 +204,27 @@ impl Cache {
             return Ok(());
         }
 
-        // Write the cache to a temporary file first and then rename it for an "atomic" write.
-        // Protects against data loss if the process is killed during the write and races between different ruff
-        // processes, resulting in a corrupted cache file. https://github.com/astral-sh/ruff/issues/8147#issuecomment-1943345964
-        let mut temp_file = tempfile_in(self.path.parent().expect("Write path must have a parent"))
-            .context("Failed to create temporary file")?;
-
         // Serialize to in-memory buffer because hyperfine benchmark showed that it's faster than
         // using a `BufWriter` and our cache files are small enough that streaming isn't necessary.
         let serialized = rkyv::to_bytes::<rkyv::rancor::Error>(&self.package)
             .context("Failed to serialize cache data")?;
-        temp_file
-            .write_all(&serialized)
-            .context("Failed to write serialized cache to temporary file.")?;
 
-        if let Err(err) = temp_file.persist(&self.path) {
-            // On Windows, writing to the cache file can fail if the file is still open (e.g., if
-            // the user is running Ruff from multiple processes over the same directory).
-            if cfg!(windows) && err.error.kind() == io::ErrorKind::PermissionDenied {
-                warn_user!(
-                    "Failed to write cache file `{}`: {}",
-                    self.path.display(),
-                    err.error
-                );
-            } else {
-                return Err(err).with_context(|| {
-                    format!(
-                        "Failed to rename temporary cache file to {}",
-                        self.path.display()
-                    )
-                });
-            }
+        let version_dir = self.path.parent().expect("Missing version directory");
+        if let Err(err) = self.write_atomic(version_dir, &serialized) {
+            let cache_dir = version_dir.parent().expect("Missing cache directory");
+            warn_cache_error(cache_dir, &err);
         }
 
+        Ok(())
+    }
+
+    fn write_atomic(&self, directory: &Path, serialized: &[u8]) -> io::Result<()> {
+        // Write the cache to a temporary file first and then rename it for an "atomic" write.
+        // Protects against data loss if the process is killed during the write and races between different ruff
+        // processes, resulting in a corrupted cache file. https://github.com/astral-sh/ruff/issues/8147#issuecomment-1943345964
+        let mut file = tempfile_in(directory)?;
+        file.write_all(serialized)?;
+        file.persist(&self.path)?;
         Ok(())
     }
 
@@ -413,11 +401,26 @@ fn cache_key(package_root: &Path, settings: &Settings) -> u64 {
     hasher.finish()
 }
 
+fn warn_cache_error(path: &Path, err: &io::Error) {
+    warn_user_once_by_message!(
+        "Failed to access cache at `{}`: {}",
+        path.components().as_path().display(),
+        err.kind()
+    );
+}
+
 /// Initialize the cache at the specified `Path`.
 fn init(path: &Path) -> Result<()> {
     // Create the cache directories.
     fs::create_dir_all(path.join(VERSION))?;
 
+    if let Err(err) = init_cache_metadata(path) {
+        warn_cache_error(path, &err);
+    }
+    Ok(())
+}
+
+fn init_cache_metadata(path: &Path) -> io::Result<()> {
     // Add the CACHEDIR.TAG.
     cachedir::ensure_tag(path)?;
 
@@ -427,12 +430,10 @@ fn init(path: &Path) -> Result<()> {
         .create_new(true)
         .open(path.join(".gitignore"))
     {
-        Ok(mut file) => file.write_all(b"# Automatically created by ruff.\n*\n")?,
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(err) => return Err(err.into()),
+        Ok(mut file) => file.write_all(b"# Automatically created by ruff.\n*\n"),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(err) => Err(err),
     }
-
-    Ok(())
 }
 
 pub(crate) trait PackageCaches {
@@ -467,14 +468,14 @@ impl<'a> PackageCacheMap<'a> {
         package_roots: &FxHashMap<&'a Path, Option<PackageRoot<'a>>>,
         resolver: &Resolver,
     ) -> Self {
-        fn init_cache(path: &Path) {
-            if let Err(e) = init(path) {
-                error!("Failed to initialize cache at {}: {e:?}", path.display());
-            }
-        }
-
+        let mut failed_dirs = FxHashSet::default();
         for settings in resolver.settings() {
-            init_cache(&settings.cache_dir);
+            let path = &settings.cache_dir;
+            if let Err(err) = init(path)
+                && failed_dirs.insert(path)
+            {
+                warn_user!("Failed to initialize cache at `{}`: {err}", path.display());
+            }
         }
 
         Self(
@@ -485,10 +486,12 @@ impl<'a> PackageCacheMap<'a> {
                 })
                 .unique()
                 .par_bridge()
-                .map(|cache_root| {
+                .filter_map(|cache_root| {
                     let settings = resolver.resolve(cache_root);
-                    let cache = Cache::open(cache_root.to_path_buf(), settings);
-                    (cache_root, cache)
+                    if failed_dirs.contains(&settings.cache_dir) {
+                        return None;
+                    }
+                    Some((cache_root, Cache::open(cache_root.to_path_buf(), settings)))
                 })
                 .collect(),
         )

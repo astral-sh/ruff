@@ -8,6 +8,8 @@
 use anyhow::{Context as _, Result};
 use insta::internals::SettingsBindDropGuard;
 use insta_cmd::get_cargo_bin;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -237,4 +239,82 @@ impl CliTest {
         command.args(["format", "--no-cache"]);
         command
     }
+}
+
+#[cfg(unix)]
+#[test_case::test_case(&["check", "--cache-dir", ".ruff_cache/"], "F401")]
+#[test_case::test_case(&["format", "--check"], "messy.py")]
+fn unwritable_cache_dir(args: &[&str], diagnostic: &str) -> Result<()> {
+    let access_warning = "warning: Failed to access cache";
+    for (subdir, mode, warning) in [
+        ("", 0o555, "warning: Failed to initialize cache"),
+        (ruff_linter::VERSION, 0o555, access_warning),
+        (ruff_linter::VERSION, 0o000, access_warning),
+    ] {
+        let test = CliTest::with_files([
+            ("unused.py", "import os\n"),
+            ("messy.py", "x=1\n"),
+            ("pkg/clean.py", "x = 1\n"),
+        ])?;
+        let cache_dir = ruff_cache::cache_dir(test.root()).join(subdir);
+        fs::create_dir_all(&cache_dir)?;
+        fs::set_permissions(&cache_dir, fs::Permissions::from_mode(mode))?;
+
+        let output = test.command().args(args).arg("--isolated").output()?;
+        fs::set_permissions(cache_dir, fs::Permissions::from_mode(0o700))?;
+
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            str::from_utf8(&output.stdout)?.contains(diagnostic),
+            "{output:?}"
+        );
+        let stderr = str::from_utf8(&output.stderr)?;
+        assert!(stderr.contains(warning), "{stderr}");
+        assert_eq!(stderr.matches("warning: Failed to").count(), 1, "{stderr}");
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn unwritable_cache_metadata() -> Result<()> {
+    let test = CliTest::with_file("clean.py", "x = 1\n")?;
+    let cache_dir = ruff_cache::cache_dir(test.root());
+    let version_dir = cache_dir.join(ruff_linter::VERSION);
+    fs::create_dir_all(&version_dir)?;
+    fs::set_permissions(&cache_dir, fs::Permissions::from_mode(0o555))?;
+
+    let output = test.command().args(["check", "--isolated"]).output()?;
+    fs::set_permissions(cache_dir, fs::Permissions::from_mode(0o700))?;
+
+    assert!(output.status.success(), "{output:?}");
+    let stderr = str::from_utf8(&output.stderr)?;
+    assert!(
+        stderr.contains("warning: Failed to access cache"),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_dir(version_dir)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn unwritable_nested_cache_dir() -> Result<()> {
+    let test = CliTest::with_files([
+        ("ruff.toml", ""),
+        ("clean.py", "x = 1\n"),
+        ("nested/ruff.toml", ""),
+        ("nested/clean.py", "x = 1\n"),
+        ("nested/.ruff_cache", ""),
+    ])?;
+
+    let output = test.command().arg("check").output()?;
+    assert!(output.status.success(), "{output:?}");
+    let stderr = str::from_utf8(&output.stderr)?;
+    assert!(
+        stderr.contains("warning: Failed to initialize cache"),
+        "{stderr}"
+    );
+    let version_dir = ruff_cache::cache_dir(test.root()).join(ruff_linter::VERSION);
+    assert_eq!(fs::read_dir(version_dir)?.count(), 1);
+    Ok(())
 }
