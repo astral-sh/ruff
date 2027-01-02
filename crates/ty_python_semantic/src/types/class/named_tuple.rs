@@ -12,13 +12,14 @@ use crate::{
         BindingContext, BoundTypeVarInstance, ClassBase, ClassLiteral, ClassType, GenericContext,
         KnownClass, KnownInstanceType, MemberLookupPolicy, Parameter, Parameters,
         PropertyInstanceType, SelfTypeVarOrigin, Signature, SubclassOfType, Type, TypeContext,
-        TypeMapping,
+        TypeMapping, UnionType,
         class::{DynamicClassHeaderAnchor, DynamicClassScopeOffset, dynamic_class_header_range},
         definition_expression_type,
         infer::InferenceFlags,
         member::Member,
         mro::Mro,
-        tuple::{FixedLengthTuple, TupleSpec, TupleType},
+        object_type_form,
+        tuple::{FixedLengthTuple, TupleLength, TupleSpec, TupleSpecBuilder, TupleType},
     },
 };
 use ty_python_core::{definition::Definition, scope::ScopeId};
@@ -140,6 +141,60 @@ pub struct NamedTupleField<'db> {
     pub(crate) default: Option<Type<'db>>,
     /// The field's first declaration for a class based named tuple.
     pub(crate) definition: Option<Definition<'db>>,
+}
+
+/// A field or a variable-length sequence of fields in a functional named tuple.
+#[derive(Debug, get_size2::GetSize, Clone, PartialEq, Eq, Hash, salsa::SalsaValue)]
+pub enum FunctionalNamedTupleField<'db> {
+    Named(NamedTupleField<'db>),
+    /// One position whose name is unknown.
+    Unnamed(Type<'db>),
+    /// Zero or more positions with the given element type.
+    Variadic(Type<'db>),
+}
+
+impl<'db> FunctionalNamedTupleField<'db> {
+    pub(in crate::types) fn required(name: Option<&str>, ty: Type<'db>) -> Self {
+        match name {
+            Some(name) => Self::Named(NamedTupleField {
+                name: Name::new(name),
+                ty,
+                default: None,
+                definition: None,
+            }),
+            None => Self::Unnamed(ty),
+        }
+    }
+
+    fn as_named(&self) -> Option<&NamedTupleField<'db>> {
+        match self {
+            Self::Named(field) => Some(field),
+            Self::Unnamed(_) | Self::Variadic(_) => None,
+        }
+    }
+
+    pub(in crate::types) fn ty(&self) -> Type<'db> {
+        match self {
+            Self::Named(field) => field.ty,
+            Self::Unnamed(ty) | Self::Variadic(ty) => *ty,
+        }
+    }
+}
+
+fn field_tuple<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    fields: &[FunctionalNamedTupleField<'db>],
+) -> TupleType<'db> {
+    let mut tuple = TupleSpecBuilder::with_capacity(fields.len());
+    for field in fields {
+        if let FunctionalNamedTupleField::Variadic(ty) = field {
+            tuple = tuple.concat(db, env, &TupleSpec::homogeneous(*ty));
+        } else {
+            tuple.push(field.ty());
+        }
+    }
+    TupleType::new(db, env.program(db), tuple.build())
 }
 
 /// A namedtuple created via the functional form `namedtuple(name, fields)` or
@@ -283,23 +338,18 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> ClassType<'db> {
-        // If fields are unknown, return `tuple[Unknown, ...]` to avoid false positives
-        // like index-out-of-bounds errors.
-        if !self.has_known_fields(db) {
-            return TupleType::homogeneous(db, env, Type::unknown()).to_class_type(db);
-        }
-
-        let field_types = self.fields(db).iter().map(|field| field.ty);
-        TupleType::heterogeneous(db, env, field_types).to_class_type(db)
+        field_tuple(db, env, self.spec(db).fields(db)).to_class_type(db)
     }
 
     /// Look up an instance member defined directly on this class (not inherited).
     ///
-    /// `NamedTuple` fields are exposed via synthesized descriptors on the class rather than
-    /// instance attributes. If fields are unknown (dynamic), return `Any` for any attribute.
-    pub(super) fn own_instance_member(self, db: &'db dyn Db, _name: &str) -> Member<'db> {
-        if !self.has_known_fields(db) {
-            return Member::definitely_declared(Type::any());
+    /// Return an unbound member for a known field so lookup can use its synthesized class
+    /// descriptor. For an unrecognized name, use the fallback if the name could belong to a field.
+    pub(super) fn own_instance_member(self, db: &'db dyn Db, name: &str) -> Member<'db> {
+        if let Some(ty) = self.spec(db).attribute_fallback(db)
+            && self.field(db, name).is_none()
+        {
+            return Member::definitely_declared(ty);
         }
 
         Member::unbound()
@@ -342,10 +392,10 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
             .class_literal(db)
             .class_member(db, env, name, policy);
 
-        // If fields are unknown (dynamic) and the attribute wasn't found,
-        // return `Any` instead of failing.
-        if !self.has_known_fields(db) && result.place.is_undefined() {
-            return Place::bound(Type::any()).into();
+        if result.place.is_undefined()
+            && let Some(ty) = self.spec(db).attribute_fallback(db)
+        {
+            return Place::bound(ty).into();
         }
 
         result
@@ -363,10 +413,8 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         }
 
         // Check if it's a field name (returns a property descriptor).
-        for field in self.fields(db) {
-            if field.name == name {
-                return Member::definitely_declared(create_field_property(db, field.ty));
-            }
+        if let Some(field) = self.field(db, name) {
+            return Member::definitely_declared(create_field_property(db, field.ty));
         }
 
         Member::default()
@@ -418,7 +466,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
             env,
             name,
             ClassType::NonGeneric(self.into()),
-            self.fields(db).iter().cloned(),
+            self.spec(db).named_fields(db).cloned(),
             None,
         );
         // For fallback members from NamedTupleFallback, apply type mapping to handle
@@ -447,7 +495,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
     fn spec(self, db: &'db dyn Db) -> NamedTupleSpec<'db> {
         #[salsa::tracked(
             returns(copy),
-            cycle_initial=|db, _, _, _| NamedTupleSpec::unknown(db),
+            cycle_initial=|db, _, _, _| NamedTupleSpec::unknown(db, Type::unknown()),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn deferred_spec<'db>(
@@ -467,8 +515,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
                 .expect("Expected `NamedTuple` definition r.h.s. to be a call expression");
             match definition_expression_type(db, definition, &node.arguments.args[1]) {
                 Type::KnownInstance(KnownInstanceType::NamedTupleSpec(spec)) => spec,
-                ty => NamedTupleSpec::from_fields_type(db, definition.scope(db), ty)
-                    .unwrap_or_else(|_| NamedTupleSpec::unknown(db)),
+                ty => NamedTupleSpec::from_fields_type(db, definition.scope(db), ty).0,
             }
         }
 
@@ -479,17 +526,15 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         }
     }
 
-    fn fields(self, db: &'db dyn Db) -> &'db [NamedTupleField<'db>] {
-        self.spec(db).fields(db)
-    }
-
     /// Returns the field declared directly on this dynamic named tuple, if any.
-    pub(crate) fn field(self, db: &'db dyn Db, name: &Name) -> Option<&'db NamedTupleField<'db>> {
-        self.fields(db).iter().find(|field| field.name == *name)
+    pub(crate) fn field(self, db: &'db dyn Db, name: &str) -> Option<&'db NamedTupleField<'db>> {
+        self.spec(db)
+            .named_fields(db)
+            .find(|field| field.name == name)
     }
 
     pub(super) fn has_known_fields(self, db: &'db dyn Db) -> bool {
-        self.spec(db).has_known_fields(db)
+        self.spec(db).attribute_fallback(db).is_none()
     }
 }
 
@@ -577,75 +622,267 @@ impl<'db> DynamicNamedTupleAnchor<'db> {
     }
 }
 
+/// A problem encountered while recovering fields from a functional `NamedTuple`.
+#[derive(Debug)]
+pub(in crate::types) enum NamedTupleFieldProblem {
+    /// A field definition has an incompatible type or shape, possibly in just one union member.
+    Invalid(Cow<'static, str>),
+    /// The field definitions could be valid, but ty cannot determine them statically.
+    Indeterminate(Cow<'static, str>),
+}
+
+impl NamedTupleFieldProblem {
+    fn new(reason: impl Into<Cow<'static, str>>, compatible: bool) -> Self {
+        if compatible {
+            Self::Indeterminate(reason.into())
+        } else {
+            Self::Invalid(reason.into())
+        }
+    }
+
+    fn is_indeterminate(&self) -> bool {
+        matches!(self, Self::Indeterminate(_))
+    }
+
+    pub(in crate::types) fn reason(self) -> Cow<'static, str> {
+        match self {
+            Self::Invalid(reason) | Self::Indeterminate(reason) => reason,
+        }
+    }
+
+    fn record(self, problem: &mut Option<Self>) {
+        if problem
+            .as_ref()
+            .is_none_or(|previous| previous.is_indeterminate() && !self.is_indeterminate())
+        {
+            *problem = Some(self);
+        }
+    }
+}
+
 /// A specification describing the fields of a dynamic `namedtuple`
 /// or `NamedTuple` class.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct NamedTupleSpec<'db> {
     #[returns(deref)]
-    pub(crate) fields: Box<[NamedTupleField<'db>]>,
-
+    pub(crate) fields: Box<[FunctionalNamedTupleField<'db>]>,
+    /// Type of an unrecognized attribute that might be a field. `None` if all names are known.
     #[returns(copy)]
-    pub(crate) has_known_fields: bool,
+    attribute_fallback: Option<Type<'db>>,
 }
 
 impl<'db> NamedTupleSpec<'db> {
-    /// Recover the field declarations from the value type of an indirect `fields` argument.
+    pub(in crate::types) fn named_fields(
+        self,
+        db: &'db dyn Db,
+    ) -> impl Iterator<Item = &'db NamedTupleField<'db>> {
+        self.fields(db)
+            .iter()
+            .filter_map(FunctionalNamedTupleField::as_named)
+    }
+
+    /// Infer the fields from the type of the `fields` argument. Return all recovered fields
+    /// and the first `Invalid` problem, or the first `Indeterminate` problem if none are invalid.
     pub(in crate::types) fn from_fields_type(
         db: &'db dyn Db,
         scope: ScopeId<'db>,
         ty: Type<'db>,
-    ) -> Result<Self, Cow<'static, str>> {
+    ) -> (Self, Option<NamedTupleFieldProblem>) {
         let env = ProgramEnvironment::from_scope(scope);
-        let tuple = ty.resolve_type_alias(db).tuple_instance_spec(db, &env);
-        let Some(TupleSpec::Fixed(pairs)) = tuple.as_deref() else {
-            return Err(Cow::Borrowed(
-                "`fields` must be a list literal or a fixed-length tuple",
-            ));
-        };
-
-        let mut fields = Vec::with_capacity(pairs.all_elements().len());
-        for pair in pairs.all_elements() {
-            let pair = pair.resolve_type_alias(db).tuple_instance_spec(db, &env);
-            let elements = pair.as_deref().and_then(TupleSpec::as_fixed_length);
-            let Some([name, value]) = elements.map(FixedLengthTuple::all_elements) else {
-                return Err(Cow::Borrowed(
-                    "Expected a `(name, type)` pair for each field",
+        let mut problem = None;
+        let pairs = ty
+            .resolve_type_alias(db)
+            .tuple_instance_spec(db, &env)
+            .unwrap_or_else(|| {
+                problem = Some(NamedTupleFieldProblem::Indeterminate(
+                    Self::EXPECTED_FIELDS.into(),
                 ));
-            };
-            let name = name
-                .resolve_string_literal(db)
-                .ok_or("Expected a string literal for each field name")?
-                .value(db);
-
-            let ty = value
-                .default_specialize(db, &env)
-                .in_type_expression(db, scope, None, InferenceFlags::empty())
-                .map_err(|_| {
-                    format!(
-                        "Cannot determine the type of field `{name}` from `{}`",
-                        value.display(db, &env)
-                    )
-                })?;
-
-            fields.push(NamedTupleField {
-                name: Name::new(name),
-                ty,
-                default: None,
-                definition: None,
+                Self::iter_fields(db, &env, ty, &mut problem)
             });
+        let mut fields = Vec::new();
+        Self::extend_fields(db, scope, &pairs, &mut fields, &mut problem);
+        (Self::from_fields(db, fields.into_boxed_slice()), problem)
+    }
+
+    const EXPECTED_FIELDS: &str = "`fields` must be a list literal or a fixed-length tuple";
+    const EXPECTED_PAIR: &str = "Expected a `(name, type)` pair for each field";
+
+    fn iter_fields(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        problem: &mut Option<NamedTupleFieldProblem>,
+    ) -> Cow<'db, TupleSpec<'db>> {
+        if ty.expand_top_level_aliases(db, env).is_union()
+            && !Self::all_iterable_shapes_match(db, env, ty, |items| {
+                items
+                    .iter_element_types(db)
+                    .all(|pair| Self::can_supply_field_pair(db, env, pair))
+            })
+        {
+            NamedTupleFieldProblem::Invalid(Self::EXPECTED_PAIR.into()).record(problem);
         }
-
-        Ok(Self::known(db, fields.into_boxed_slice()))
+        ty.try_iterate(db, env).unwrap_or_else(|err| {
+            NamedTupleFieldProblem::Invalid(Self::EXPECTED_FIELDS.into()).record(problem);
+            Cow::Owned(TupleSpec::homogeneous(err.fallback_element_type(db, env)))
+        })
     }
 
-    /// Create a [`NamedTupleSpec`] with the given fields.
-    pub(crate) fn known(db: &'db dyn Db, fields: Box<[NamedTupleField<'db>]>) -> Self {
-        Self::new(db, fields, true)
+    /// Append fields from a sequence of `(name, annotation)` pairs. For a variable-length
+    /// sequence, retain its fixed prefix and suffix for lookup by name and index.
+    fn extend_fields(
+        db: &'db dyn Db,
+        scope: ScopeId<'db>,
+        pairs: &TupleSpec<'db>,
+        fields: &mut Vec<FunctionalNamedTupleField<'db>>,
+        problem: &mut Option<NamedTupleFieldProblem>,
+    ) {
+        if matches!(pairs, TupleSpec::Variable(_)) {
+            NamedTupleFieldProblem::Indeterminate("Cannot determine the number of fields".into())
+                .record(problem);
+        }
+        let mut field = |pair| Self::field_from_type(db, scope, pair, problem);
+        match pairs {
+            TupleSpec::Fixed(pairs) => fields.extend(pairs.iter_all_elements().map(field)),
+            TupleSpec::Variable(pairs) => {
+                fields.extend(pairs.iter_prefix_elements().map(&mut field));
+                let variable = field(pairs.variable().element_type(db));
+                fields.push(FunctionalNamedTupleField::Variadic(variable.ty()));
+                fields.extend(pairs.iter_suffix_elements().map(field));
+            }
+        }
     }
 
-    /// Create a [`NamedTupleSpec`] that indicates a namedtuple class has unknown fields.
-    pub(crate) fn unknown(db: &'db dyn Db) -> Self {
-        Self::new(db, Box::default(), false)
+    /// Recover the name and declared type of a computed field pair independently.
+    fn field_from_type(
+        db: &'db dyn Db,
+        scope: ScopeId<'db>,
+        pair: Type<'db>,
+        problem: &mut Option<NamedTupleFieldProblem>,
+    ) -> FunctionalNamedTupleField<'db> {
+        let env = ProgramEnvironment::from_scope(scope);
+        let items = pair
+            .resolve_type_alias(db)
+            .tuple_instance_spec(db, &env)
+            .unwrap_or_else(|| {
+                NamedTupleFieldProblem::Indeterminate(Self::EXPECTED_PAIR.into()).record(problem);
+                pair.iterate(db, &env)
+            });
+        let Some([name_type, value]) = items.as_fixed_length().map(FixedLengthTuple::all_elements)
+        else {
+            NamedTupleFieldProblem::new(
+                Self::EXPECTED_PAIR,
+                Self::can_supply_field_pair(db, &env, pair),
+            )
+            .record(problem);
+            return FunctionalNamedTupleField::Unnamed(Type::unknown());
+        };
+        let name = name_type.resolve_string_literal(db).map(|s| s.value(db));
+        if name.is_none() {
+            NamedTupleFieldProblem::new(
+                "Expected a string literal for each field name",
+                name_type.is_assignable_to(db, &env, KnownClass::Str.to_instance(db, &env)),
+            )
+            .record(problem);
+        }
+        let ty = value
+            .default_specialize(db, &env)
+            .in_type_expression(db, scope, None, InferenceFlags::empty())
+            .unwrap_or_else(|_| {
+                let compatible = value.is_assignable_to(db, &env, Self::annotation_type(db, &env));
+                if let Some(name) = name {
+                    NamedTupleFieldProblem::new(
+                        format!(
+                            "Cannot determine the type of field `{name}` from `{}`",
+                            value.display(db, &env)
+                        ),
+                        compatible,
+                    )
+                    .record(problem);
+                } else if !compatible {
+                    NamedTupleFieldProblem::Invalid(Self::EXPECTED_PAIR.into()).record(problem);
+                }
+                Type::unknown()
+            });
+        FunctionalNamedTupleField::required(name, ty)
+    }
+
+    fn annotation_type(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+        // A string could be a forward reference, and `None` stands for `NoneType`.
+        UnionType::from_elements(
+            db,
+            env,
+            [
+                object_type_form(db),
+                KnownClass::Str.to_instance(db, env),
+                Type::none(db, env),
+            ],
+        )
+    }
+
+    /// Check whether the type of `field` in `NamedTuple("Url", [field])` is compatible with
+    /// a `(name, annotation)` pair.
+    fn can_supply_field_pair(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+    ) -> bool {
+        let str_ty = KnownClass::Str.to_instance(db, env);
+        let annotation_ty = Self::annotation_type(db, env);
+
+        Self::all_iterable_shapes_match(db, env, ty, |items| {
+            if let Some(fixed) = items.as_fixed_length() {
+                let [name, annotation] = fixed.all_elements() else {
+                    return false;
+                };
+                return name.is_assignable_to(db, env, str_ty)
+                    && annotation.is_assignable_to(db, env, annotation_ty);
+            }
+
+            // A `list[str | type]` can contain `["host", str]`. Check whether the iterable
+            // can have exactly two items and whether each item's type at that length overlaps
+            // the expected type for its position.
+            items
+                .resize(db, env, TupleLength::Fixed(2))
+                .is_ok_and(|pair| {
+                    pair.iter_element_types(db)
+                        .zip([str_ty, annotation_ty])
+                        .all(|(actual, expected)| !actual.is_disjoint_from(db, env, expected))
+                })
+        })
+    }
+
+    /// Check that every alternative of `ty` is iterable and its yielded items satisfy `check`.
+    /// Calling `try_iterate` on `tuple[str, type] | tuple[str]` produces a single variable-length
+    /// tuple spec that admits two items, hiding the one-item alternative.
+    fn all_iterable_shapes_match(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        check: impl Fn(&TupleSpec<'db>) -> bool,
+    ) -> bool {
+        let matches = |ty: Type<'db>| ty.try_iterate(db, env).is_ok_and(|items| check(&items));
+        match ty.expand_top_level_aliases(db, env) {
+            Type::Union(union) => union.elements(db).iter().copied().all(matches),
+            ty => matches(ty),
+        }
+    }
+
+    pub(in crate::types) fn from_fields(
+        db: &'db dyn Db,
+        fields: Box<[FunctionalNamedTupleField<'db>]>,
+    ) -> Self {
+        let fallback = fields
+            .iter()
+            .any(|field| field.as_named().is_none())
+            .then(Type::unknown);
+        Self::new(db, fields, fallback)
+    }
+
+    /// Create a spec for a named tuple whose fields are entirely unknown.
+    pub(crate) fn unknown(db: &'db dyn Db, attribute_fallback: Type<'db>) -> Self {
+        let fields = Box::from([FunctionalNamedTupleField::Variadic(Type::unknown())]);
+        Self::new(db, fields, Some(attribute_fallback))
     }
 
     pub(crate) fn recursive_type_normalized_impl(
@@ -655,34 +892,39 @@ impl<'db> NamedTupleSpec<'db> {
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
+        let normalize = |ty: Type<'db>| {
+            let normalized = ty.recursive_type_normalized_impl(db, env, div, true);
+            if nested {
+                normalized
+            } else {
+                Some(normalized.unwrap_or(div))
+            }
+        };
         let fields = self
             .fields(db)
             .iter()
-            .map(|f| {
-                let ty = f.ty.recursive_type_normalized_impl(db, env, div, true);
-                let ty = if nested { ty? } else { ty.unwrap_or(div) };
-                let default = match f.default {
-                    Some(default) => {
-                        let default = default.recursive_type_normalized_impl(db, env, div, true);
-                        Some(if nested {
-                            default?
-                        } else {
-                            default.unwrap_or(div)
+            .map(|field| {
+                let ty = normalize(field.ty())?;
+                Some(match field {
+                    FunctionalNamedTupleField::Named(field) => {
+                        let default = match field.default {
+                            Some(default) => Some(normalize(default)?),
+                            None => None,
+                        };
+                        FunctionalNamedTupleField::Named(NamedTupleField {
+                            ty,
+                            default,
+                            ..field.clone()
                         })
                     }
-                    None => None,
-                };
-
-                Some(NamedTupleField {
-                    name: f.name.clone(),
-                    ty,
-                    default,
-                    definition: f.definition,
+                    FunctionalNamedTupleField::Unnamed(_) => FunctionalNamedTupleField::Unnamed(ty),
+                    FunctionalNamedTupleField::Variadic(_) => {
+                        FunctionalNamedTupleField::Variadic(ty)
+                    }
                 })
             })
             .collect::<Option<Box<_>>>()?;
-
-        Some(Self::new(db, fields, self.has_known_fields(db)))
+        Some(Self::new(db, fields, self.attribute_fallback(db)))
     }
 }
 
