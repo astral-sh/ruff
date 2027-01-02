@@ -144,7 +144,7 @@ pub enum IncludeResult {
 }
 
 impl IncludeResult {
-    pub fn is_included(self) -> bool {
+    pub(crate) fn is_included(self) -> bool {
         matches!(self, Self::Included { .. })
     }
 
