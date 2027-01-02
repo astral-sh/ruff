@@ -40,7 +40,8 @@ use ruff_python_formatter::{
 use ruff_source_file::{LineIndex, LineRanges, OneIndexed, SourceFile, SourceFileBuilder};
 use ruff_text_size::{TextLen, TextRange, TextSize};
 use ruff_workspace::resolver::{
-    Project, ResolvedFile, RootProject, match_exclusion, project_files_in_path,
+    Project, ResolvedFile, RootProject, match_exclusion, project_changed_files_in_path,
+    project_files_in_path,
 };
 use ruff_workspace::script::{ScriptSettingsError, script};
 use ruff_workspace::{FormatterSettings, Settings};
@@ -135,31 +136,37 @@ pub(crate) fn format(
         bail!("The `--changed` option cannot be used with file paths.");
     }
 
-    let changed_ranges = if let Some(revision) = cli.changed.as_deref() {
+    let (repository_root, changed_ranges) = if let Some(revision) = cli.changed.as_deref() {
         let git_executable = cli
             .git_executable
             .as_deref()
             .unwrap_or_else(|| Path::new("git"));
         let root = git_toplevel(git_executable)?;
-        Some(changed_line_ranges(&root, git_executable, revision)?)
+        let ranges = changed_line_ranges(&root, git_executable, revision)?;
+        (Some(root), Some(ranges))
     } else {
-        None
+        (None, None)
     };
 
     if changed_ranges.as_ref().is_some_and(FxHashMap::is_empty) {
         return Ok(ExitStatus::Success);
     }
 
-    let files = match &changed_ranges {
-        Some(ranges) => ranges.keys().cloned().collect(),
-        None => resolve_default_files(cli.files, false),
-    };
-    let (paths, resolver) = project_files_in_path(&files, root_project, config_arguments)?;
+    let (paths, resolver) =
+        if let (Some(root), Some(ranges)) = (repository_root.as_deref(), changed_ranges.as_ref()) {
+            let files: Vec<PathBuf> = ranges.keys().cloned().collect();
+            project_changed_files_in_path(root, &files, root_project, config_arguments)?
+        } else {
+            let files = resolve_default_files(cli.files, false);
+            project_files_in_path(&files, root_project, config_arguments)?
+        };
 
     let output_format = root_project.project.settings.output_format;
 
     if paths.is_empty() {
-        warn_user_once!("No Python files found under the given path(s)");
+        if changed_ranges.is_none() {
+            warn_user_once!("No Python files found under the given path(s)");
+        }
         return Ok(ExitStatus::Success);
     }
 
