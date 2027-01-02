@@ -155,7 +155,12 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
         } else {
             // Respect a script's `requires-python` option
             metadata.apply_requires_python(file, &mut script_options, &mut diagnostics);
-            script_options.combine_with(project_metadata.options().clone());
+            let mut project_options = project_metadata.options().clone();
+            if let Some(environment) = &mut project_options.environment {
+                // The project already warns about its own `requires-python`.
+                environment.requires_python_lower_bound = None;
+            }
+            script_options.combine_with(project_options);
             if let Some(environment) = &mut script_options.environment {
                 // Each script is a standalone program with its own first-party roots.
                 environment.root = None;
