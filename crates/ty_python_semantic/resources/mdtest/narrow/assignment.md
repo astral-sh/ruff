@@ -63,6 +63,10 @@ class _:
     reveal_type(a.y)  # revealed: None | Unknown
     reveal_type(a.z)  # revealed: None | Unknown
 
+    a.x = 1
+    a = A()
+    reveal_type(a.x)  # revealed: int | None
+
 def cond() -> bool:
     return True
 
@@ -422,6 +426,30 @@ not_subscriptable = 1
 not_subscriptable[0] = 0
 # error: [not-subscriptable]
 reveal_type(not_subscriptable[0])  # revealed: Unknown
+```
+
+### Rebinding a container in a class body
+
+When a class rebinds a container name, narrowing from subscript assignments and dictionary literals
+doesn't carry over to the replacement. In this example, `Inner` skips the namespace of `C`, so it
+still sees the module-level dictionary.
+
+```py
+options = {"ready": False}
+
+class C:
+    flags = [False]
+    flags[0] = True
+    flags = [False]
+    reveal_type(flags[0])  # revealed: bool
+
+    options = {"ready": True}
+
+    class Inner:
+        reveal_type(options["ready"])  # revealed: Literal[False]
+
+    options = dict(ready=False)
+    reveal_type(options["ready"])  # revealed: bool
 ```
 
 ### No narrowing for custom classes with arbitrary `__getitem__` / `__setitem__`

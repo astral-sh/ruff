@@ -372,6 +372,10 @@ impl PlaceTableBuilder {
         self.member.member(id)
     }
 
+    pub(super) fn member_root(&self, id: ScopedMemberId) -> Option<ScopedSymbolId> {
+        self.symbol_id(self.member(id).root_name())
+    }
+
     pub(super) fn symbol_id(&self, name: &str) -> Option<ScopedSymbolId> {
         self.symbols.symbol_id(name)
     }
@@ -398,14 +402,6 @@ impl PlaceTableBuilder {
         self.associated_members
             .get(&place)
             .map_or(&[], SmallVec::as_slice)
-    }
-
-    /// Iterate over the known parents of a place, from its immediate parent to the root name.
-    pub(super) fn parents(&self, place: ScopedPlaceId) -> impl FusedIterator<Item = ScopedPlaceId> {
-        self.place(place).parent_place_ids(
-            |name| self.symbols.symbol_id(name),
-            |expr| self.member.member_id(expr),
-        )
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = PlaceExprRef<'_>> {

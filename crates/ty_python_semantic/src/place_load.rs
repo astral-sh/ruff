@@ -681,11 +681,15 @@ impl<'db, 'ast> PlaceLoadResolutionProcedure<'db, 'ast> {
             // If this member's root name falls back to globals here but resolves to a
             // different binding in the enclosing scope, that scope's member bindings and
             // constraints may describe a different object. Stop the search so expression
-            // inference looks up the member on the global object's type.
+            // inference looks up the member on the global object's type. When we skip
+            // an enclosing class namespace and the root is local to that class, the
+            // member snapshot already describes the global object.
             if let Some(PlaceExprRef::Member(member)) = enclosing_place
                 && let Some(root) = self.context.local_symbol(member.root_name())
                 && self.context.global_fallback(root).is_some()
                 && let Some(enclosing_root) = enclosing_place_table.symbol_id(member.root_name())
+                && (is_lexically_visible
+                    || !enclosing_place_table.symbol(enclosing_root).is_local())
                 && !self
                     .context
                     .index

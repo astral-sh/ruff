@@ -67,9 +67,9 @@ use crate::statement::StatementInner;
 use crate::symbol::{ScopedSymbolId, Symbol};
 use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
-    BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
-    LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
+    BindingKind, ClassBindingChange, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions,
+    ImportedQualifierAction, LiveBinding, LiveBindingStatus, PreviousDefinitions,
+    ScopedDefinitionId, ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -593,8 +593,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let Some(enclosing_place_id) = enclosing_place_table.place_id(nested_place) else {
                     continue;
                 };
-                let enclosing_place = enclosing_place_table.place(enclosing_place_id);
-
                 // Snapshot the state of this place that are visible at this point in this
                 // enclosing scope.
                 let key = EnclosingSnapshotKey {
@@ -605,7 +603,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 };
                 let eager_snapshot = self.use_def_maps[ancestor.id].snapshot_enclosing_state(
                     enclosing_place_id,
-                    enclosing_place,
+                    enclosing_place_table,
                     ancestor.is_lexically_visible,
                 );
                 self.eager_snapshots.push((key, eager_snapshot));
@@ -774,7 +772,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 };
                 let lazy_snapshot = self.use_def_maps[enclosing_scope_id].snapshot_enclosing_state(
                     enclosed_symbol_id.into(),
-                    enclosing_place.into(),
+                    enclosing_place_table,
                     !enclosing_scope_kind.is_class(),
                 );
                 self.lazy_snapshots
@@ -1627,21 +1625,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     fn delete_associated_bindings(&mut self, place: ScopedPlaceId) {
         let scope = self.current_scope();
-        // Don't delete associated bindings if the scope is a class scope & place is a name (it's never visible to nested scopes)
-        if self.scopes[scope].kind() == ScopeKind::Class && place.is_symbol() {
-            return;
-        }
-        for associated_place in self.place_tables[scope]
-            .associated_place_ids(place)
-            .iter()
-            .copied()
-        {
-            self.use_def_maps[scope].delete_binding(associated_place.into());
+        let places = &self.place_tables[scope];
+        for &member in places.associated_place_ids(place) {
+            self.use_def_maps[scope].delete_binding(member.into(), places);
         }
     }
 
     fn delete_binding(&mut self, place: ScopedPlaceId) {
-        self.current_use_def_map_mut().delete_binding(place);
+        let scope = self.current_scope();
+        self.use_def_maps[scope].delete_binding(place, &self.place_tables[scope]);
     }
 
     /// Records an already-created definition in the current scope.
@@ -1762,6 +1754,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         if !is_loop_header {
             self.mark_place_bound(place);
             self.invalidate_narrowing_aliases_for(place);
+            let scope = self.current_scope();
+            self.use_def_maps[scope].prepare_class_binding(
+                place,
+                &self.place_tables[scope],
+                ClassBindingChange::Assignment,
+            );
         }
 
         let definition_id = self.current_use_def_map().next_definition_id();
@@ -1900,23 +1898,28 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         // Rebinding `x` also invalidates `x.attr` and `x[index]`. These places need their own
         // headers so that the invalidation reaches uses before the assignment on later
         // iterations. Register all explicit targets first to include their associated places.
-        let associated_places: Vec<_> = bound_places
-            .iter()
-            .flat_map(|place| self.current_place_table().associated_place_ids(*place))
-            .copied()
-            .map(ScopedPlaceId::from)
-            .collect();
+        let mut header_places = bound_places;
+        let scope = self.current_scope();
+        for index in 0..header_places.len() {
+            let members = self.place_tables[scope].associated_place_ids(header_places[index]);
+            header_places.extend(members.iter().copied().map(ScopedPlaceId::from));
+        }
+
         let mut bound_place_ids: FxHashSet<ScopedPlaceId> = FxHashSet::default();
-        for place_id in bound_places.into_iter().chain(associated_places) {
-            if bound_place_ids.insert(place_id) {
-                let loop_header_ref = LoopHeaderDefinitionNodeRef {
-                    loop_stmt,
-                    place: place_id,
-                    loop_header_id,
-                };
-                // Note that `DefinitionKind::LoopHeader` doesn't shadow prior bindings.
-                self.add_definition(place_id, loop_header_ref);
-            }
+        header_places.retain(|place| bound_place_ids.insert(*place));
+        for place_id in header_places {
+            self.use_def_maps[scope].prepare_class_binding(
+                place_id,
+                &self.place_tables[scope],
+                ClassBindingChange::LoopHeader(&bound_place_ids),
+            );
+            let loop_header_ref = LoopHeaderDefinitionNodeRef {
+                loop_stmt,
+                place: place_id,
+                loop_header_id,
+            };
+            // Note that `DefinitionKind::LoopHeader` doesn't shadow prior bindings.
+            self.add_definition(place_id, loop_header_ref);
         }
         let loop_min_definition_id = self.current_use_def_map_mut().next_definition_id();
         (loop_header_id, bound_place_ids, loop_min_definition_id)
@@ -3095,15 +3098,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// the pattern matched but the guard failed.
     ///
     /// When present, `subject` pairs the subject's place with the bindings known to refer
-    /// to the value Python saved at the start of the match. We use
-    /// `first_definition_after_subject` to detect rebindings of its parents in any case
-    /// up to and including this guard.
+    /// to the value Python saved at the start of the match.
     fn visit_match_guard(
         &mut self,
         guard: &'ast ast::Expr,
         pattern: PatternPredicate<'db>,
         subject: Option<(ScopedPlaceId, &[ScopedDefinitionId])>,
-        first_definition_after_subject: ScopedDefinitionId,
     ) -> FlowSnapshot {
         self.visit_condition(guard);
         let condition_flow_snapshot = self.flow_snapshot_for_condition(guard);
@@ -3128,21 +3128,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
         // Record the failed guard for later cases only if it can narrow the saved subject
         // and no pattern or guard has rebound its place to a different value.
-        //
-        // Check the parents too. In a class body we retain member bindings for nested
-        // scopes, so rebinding `x` can change what `x.y.z` refers to without changing
-        // either member's binding ID.
-        let use_def = self.current_use_def_map();
         if let Some((place, bindings)) = subject
             && targets.contains(&place)
-            && use_def
+            && self
+                .current_use_def_map()
                 .current_binding_ids(place)
                 .all(|binding| bindings.contains(&binding))
-            && self
-                .current_place_table()
-                .parents(place)
-                .flat_map(|parent| use_def.current_binding_ids(parent))
-                .all(|binding| binding < first_definition_after_subject)
         {
             self.match_guard_subjects
                 .push((ExpressionNodeKey::from(guard), place));
@@ -5186,8 +5177,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 // A match subject is evaluated once. Retain the bindings read by each place so
                 // that case predicates constrain those values rather than later rebindings.
-                let first_definition_after_subject =
-                    self.current_use_def_map().next_definition_id();
                 let subject_places = match_subject_place_expressions(subject)
                     .into_iter()
                     .filter_map(|expression| {
@@ -5295,12 +5284,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             .iter()
                             .find(|(place, _)| Some(*place) == subject_place)
                             .map(|(place, bindings)| (*place, bindings.as_slice()));
-                        self.visit_match_guard(
-                            guard,
-                            match_pattern_predicate,
-                            subject,
-                            first_definition_after_subject,
-                        )
+                        self.visit_match_guard(guard, match_pattern_predicate, subject)
                     });
 
                     self.visit_body(&case.body);
