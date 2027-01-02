@@ -763,6 +763,74 @@ impl<'db> TypeAliasType<'db> {
         )
     }
 
+    pub(super) const MAX_RECURSIVE_STEPS: usize = 8;
+
+    /// Return a bounded specialization for recursive references and the original arguments.
+    /// Keep fixed arguments and short permutations so that, for example, swapping `object` and
+    /// `U` still simplifies their union to `object`. Generalizing the other arguments independently
+    /// can overestimate dependencies, but avoids exploring unboundedly many specializations.
+    pub(super) fn generalize_recursive_arguments(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<(Specialization<'db>, Specialization<'db>)> {
+        let arguments = self.specialization_or_default(db)?;
+        let recursive = self.recursive_specializations(db);
+        if recursive.is_empty() {
+            return None;
+        }
+        let context = arguments.generic_context(db);
+        let env = ProgramEnvironment::from_definition(self.definition(db));
+        let common_argument = |parameter| {
+            let mut values = recursive
+                .iter()
+                .map(|reference| reference.and_then(|reference| reference.get(db, parameter)));
+            let first = values.next()??;
+            values.all(|value| value == Some(first)).then_some(first)
+        };
+
+        // Keep a permutation only when all recursive edges forward the same parameters.
+        // Disjoint cycles can have an enormous joint period. Each distinct specialization
+        // adds a nested query, so only retain parameters that return together in a few steps.
+        let joint_period = |parameter, period| {
+            let mut source = parameter;
+            for steps in 1..=Self::MAX_RECURSIVE_STEPS {
+                source = common_argument(source)?.as_typevar()?;
+                if source == parameter && steps.is_multiple_of(period) {
+                    return Some(steps);
+                }
+            }
+            None
+        };
+        let mut period = 1;
+        let types: Box<[_]> = context
+            .variables(db)
+            .zip(arguments.types(db))
+            .map(|(parameter, &argument)| {
+                if let Some(next_period) = joint_period(parameter, period) {
+                    period = next_period;
+                    return argument;
+                }
+                // Mixing forwarding and resets across edges can produce every subset of
+                // reset arguments. Keep a reset only when every edge uses the same closed type.
+                if common_argument(parameter) == Some(argument)
+                    && !visitor::any_over_type_including_alias_arguments(
+                        db,
+                        &env,
+                        argument,
+                        Type::is_type_var,
+                    )
+                {
+                    argument
+                } else {
+                    Type::TypeVar(parameter)
+                }
+            })
+            .collect();
+        let stable =
+            Specialization::new(db, context, types, arguments.materialization_kind(db), None);
+        (stable != arguments).then_some((stable, arguments))
+    }
+
     /// Apply a mapping, retaining the alias's identity when its mapped body is unchanged.
     pub(super) fn apply_type_mapping_impl<'a>(
         self,
