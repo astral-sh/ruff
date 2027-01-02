@@ -347,9 +347,9 @@ error[static-assert-error]: Static assertion error: argument of type `int` has a
 
 ## Type predicates
 
-The `ty_extensions` module also provides predicates to test various properties of types. These are
-implemented as functions that return `Literal[True]` or `Literal[False]` depending on the result of
-the test.
+The predicates in `ty_extensions._internal` that compare two types return a
+[`ConstraintSet`](type_properties/constraints.md). When neither type contains type variables, the
+constraint set is either always or never satisfied, so we can use it directly in `static_assert`.
 
 ### Equivalence
 
@@ -401,6 +401,54 @@ from typing import Any
 static_assert(is_assignable_to(int, Any))
 static_assert(is_assignable_to(Any, str))
 static_assert(not is_assignable_to(int, str))
+```
+
+### Pure redundancy
+
+`is_pure_redundant_with` checks a less strict form of subtyping. As with subtyping, the order of the
+arguments matters. For example, `bool` is redundant with `int` because it adds no new values to
+`int`, but the reverse doesn't hold.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import ConstraintSet, is_pure_redundant_with
+
+static_assert(is_pure_redundant_with(bool, int) == ConstraintSet.always())
+static_assert(is_pure_redundant_with(int, bool) == ConstraintSet.never())
+```
+
+A gradual type like `Any` is redundant with itself even though it isn't a subtype of itself. That's
+why we can simplify `Any | Any` to `Any`. But even though `int` is assignable to `Any`, we can't
+drop `int` from `int | Any`. If `Any` materializes to `str`, the union still includes `int`.
+
+```py
+from typing import Any
+from ty_extensions._internal import is_subtype_of
+
+static_assert(not is_subtype_of(Any, Any))
+static_assert(is_pure_redundant_with(Any, Any))
+static_assert(not is_pure_redundant_with(int, Any))
+```
+
+ty checks for type equivalence by testing pure redundancy in both directions. For example,
+`TypeOf[True]` (the inferred type of `True`) and an explicit `Literal[True]` are equivalent even
+though only the former can be promoted to `bool`.
+
+```py
+from typing import Literal
+from ty_extensions._internal import TypeOf
+
+static_assert(is_pure_redundant_with(Literal[True], TypeOf[True]))
+static_assert(is_pure_redundant_with(TypeOf[True], Literal[True]))
+```
+
+When simplifying their union, however, we keep the explicit `Literal[True]` annotation. This
+prevents us from promoting the element type to `bool` when we infer the type of a list.
+
+```py
+def _(inferred: TypeOf[True], combined: TypeOf[True] | Literal[True]) -> None:
+    reveal_type([inferred])  # revealed: list[bool]
+    reveal_type([combined])  # revealed: list[Literal[True]]
 ```
 
 ### Disjointness
