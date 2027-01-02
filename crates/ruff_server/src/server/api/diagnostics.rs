@@ -44,19 +44,49 @@ pub(super) fn publish_diagnostics_for_document(
     Ok(())
 }
 
+/// Clears published diagnostics for a document.
+///
+/// For a full notebook query, this publishes an empty diagnostic list for every cell URI in the
+/// notebook because notebook diagnostics are published per cell rather than on the notebook URI.
+/// Notebook cell clears omit `version` because [`DocumentQuery::Notebook`] only tracks the
+/// notebook version, not individual cell text document versions.
 pub(super) fn clear_diagnostics_for_document(
     query: &DocumentQuery,
+    client: &Client,
+) -> crate::server::Result<()> {
+    match query {
+        DocumentQuery::Text {
+            file_uri, document, ..
+        } => clear_diagnostics_for_uri(file_uri.clone(), Some(document.version()), client),
+        DocumentQuery::Notebook {
+            cell_uri: Some(cell_uri),
+            ..
+        } => clear_diagnostics_for_uri(cell_uri.clone(), None, client),
+        DocumentQuery::Notebook {
+            cell_uri: None,
+            notebook,
+            ..
+        } => {
+            for uri in notebook.uris() {
+                clear_diagnostics_for_uri(uri.clone(), None, client)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn clear_diagnostics_for_uri(
+    uri: lsp_types::Uri,
+    version: Option<i32>,
     client: &Client,
 ) -> crate::server::Result<()> {
     client
         .send_notification::<lsp_types::PublishDiagnosticsNotification>(
             lsp_types::PublishDiagnosticsParams {
-                uri: query.make_key().into_uri(),
+                uri,
                 diagnostics: vec![],
-                version: Some(query.version()),
+                version,
             },
         )
-        .with_failure_code(lsp_server::ErrorCode::InternalError)?;
-
-    Ok(())
+        .with_failure_code(lsp_server::ErrorCode::InternalError)
 }
