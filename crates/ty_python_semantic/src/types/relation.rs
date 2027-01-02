@@ -661,15 +661,10 @@ impl<'db> Type<'db> {
     ) -> bool {
         // For assignability, a later bound like `T ≤ object` can prove that an earlier
         // gradual bound like `T ≤ Any` holds. Collect both before looking for a counterexample.
-        let constraints = ConstraintSetBuilder::new();
-        self.when_constraint_set_assignable_to(
-            db,
-            env,
-            target,
-            constraints.unlimited(),
-            TypeVarSet::All,
-        )
-        .is_always_satisfied_in_isolation(db, env)
+        // Validating a generic receiver's bound can require this same relation again. Use the
+        // cached query so its existing cycle handling also covers construction-time solving.
+        self.when_constraint_set_assignable_to_owned(db, env, target, TypeVarSet::All)
+            .query(|_constraints, when| when.is_always_satisfied_in_isolation(db, env))
     }
 
     /// Return true if this type is a subtype of `target` for every specialization of the type
@@ -2399,7 +2394,8 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
         work: impl FnOnce() -> Result<ConstraintSet<'db, 'c>, E>,
     ) -> Result<ConstraintSet<'db, 'c>, E> {
         let collect_context = self.is_context_collection_enabled();
-        self.visitors.pairs.try_visit_fallible(
+        let mut reused = false;
+        let result = self.visitors.pairs.try_visit_fallible(
             db,
             (
                 source,
@@ -2417,10 +2413,19 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
             // recompute unsatisfiable comparisons while preserving the active recursion
             // guards. Satisfiable constraints remain reusable, including those that
             // constrain type variables.
-            |result| !collect_context || !result.is_never_satisfied(db, self.env, self.inferable),
+            |result| {
+                reused =
+                    !collect_context || !result.is_never_satisfied(db, self.env, self.inferable);
+                reused
+            },
             work,
             |item| Ok(self.recursive_type_pair_fallback(db, item.0, item.1)),
-        )
+        )?;
+        if reused {
+            Ok(result.freshen_quantified_typevars(db, self.constraints.budget))
+        } else {
+            Ok(result)
+        }
     }
 
     fn recursive_type_pair_fallback(

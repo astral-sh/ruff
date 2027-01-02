@@ -671,6 +671,42 @@ def narrowed(value: Source[S]) -> None:
         reveal_type(require_text(value))  # revealed: str
 ```
 
+## Independent protocol arguments with a generic method
+
+Each argument can specialize the same generic method independently when it satisfies a protocol.
+
+```py
+from typing import Generic, Protocol, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+S = TypeVar("S")
+T = TypeVar("T")
+U = TypeVar("U")
+
+class Produces(Protocol[T_co]):
+    def get(self) -> T_co: ...
+
+class Array(Generic[T_co]):
+    def get(self: "Array[S]") -> S:
+        def check(xs: Array[int], ys: Array[S]) -> None:
+            # Checking xs.get introduces a separate binding of S from the one in ys.
+            # revealed: tuple[int, S@get]
+            reveal_type(pair(xs, ys))
+            # revealed: tuple[S@get, int]
+            reveal_type(pair(ys, xs))
+
+        raise NotImplementedError
+
+def pair(x: Produces[T], y: Produces[U]) -> tuple[T, U]:
+    return x.get(), y.get()
+
+def check(xs: Array[int], ys: Array[str], zs: Array[S]) -> None:
+    # revealed: tuple[int, str]
+    reveal_type(pair(xs, ys))
+    # revealed: tuple[S@check, str]
+    reveal_type(pair(zs, ys))
+```
+
 ## Inferring a constrained typevar
 
 ```py
@@ -3597,9 +3633,8 @@ def head(xs: list[T]) -> T:
     return xs[0]
 
 reveal_type(invoke(identity, 1))  # revealed: Literal[1]
-
-# TODO: this should be `Unknown | int`
-reveal_type(invoke(head, [1, 2, 3]))  # revealed: Unknown
+# revealed: int
+reveal_type(invoke(head, [1, 2, 3]))
 ```
 
 ## Generic decorators on methods returning `Self`
@@ -3622,8 +3657,7 @@ class Chart:
     def mark_point(self) -> Self:
         return self
 
-# TODO: Infer `Chart` (https://github.com/astral-sh/ty/issues/3186).
-reveal_type(Chart().mark_point())  # revealed: Unknown
+reveal_type(Chart().mark_point())  # revealed: Chart
 ```
 
 ## Opaque decorators don't affect typevar binding
@@ -7129,9 +7163,8 @@ def nonnegative(x: IntT) -> IntT:
 
 # log accepts any object, but nonnegative requires an integer. Choosing int
 # for both T and R also accommodates the default.
-# TODO(#29027): Accept this call and infer (int, /) -> int.
-checked = decorate(log, nonnegative, 0)  # error: [invalid-argument-type]
-# revealed: (object, /) -> object
+checked = decorate(log, nonnegative, 0)
+# revealed: (int, /) -> int
 reveal_type(checked)
 checked(1)
 ```
@@ -7146,10 +7179,9 @@ def twice(x: V) -> V:
 
 # Only integers and strings satisfy the constraints on the input to twice.
 doubled = decorate(log, twice, 0)
-# revealed: (object, /) -> object
+# revealed: (int | str, /) -> int | str
 reveal_type(doubled)
-# TODO(#29027): Reject this call. Neither choice for V allows None.
-doubled(None)
+doubled(None)  # error: [invalid-argument-type]
 ```
 
 Restricting the callback's return type can also limit which inputs the wrapper accepts.

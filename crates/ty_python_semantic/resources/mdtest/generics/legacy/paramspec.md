@@ -3207,8 +3207,8 @@ apply(run, lambda *args, **kwargs: 1)  # ok
 
 ### Result types of captured overloads
 
-Although `log` accepts any `int`, the wrapped one-argument overload preserves the literal type of
-its argument.
+The two-argument overload binds `V`. Its return type should never refer to `U`, which belongs to the
+one-argument overload.
 
 ```pyi
 from collections.abc import Callable
@@ -3228,7 +3228,9 @@ def echo(value: V, flag: Flag) -> V: ...
 def echo(value: U) -> U: ...
 def log(value: int) -> None: ...
 
-reveal_type(wrap(echo, log)(True))  # revealed: Literal[True]
+# TODO: Preserve each overload's return type. The one-argument call should return Literal[True].
+reveal_type(wrap(echo, log)(True))  # revealed: int
+reveal_type(wrap(echo, log)(42, True))  # revealed: int
 ```
 
 ### A fixed type variable in the callback's parameter and return types

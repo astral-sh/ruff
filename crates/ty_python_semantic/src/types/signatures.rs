@@ -39,7 +39,9 @@ use crate::types::relation::{
 };
 use crate::types::tuple::{Tuple, TupleType, VariableSegment};
 use crate::types::typed_dict::unpacked_typed_dict_from_kwargs_annotation;
-use crate::types::typevar::{TypeVarFreshening, TypeVarInstance, TypeVarSet, freshening_delta};
+use crate::types::typevar::{
+    TypeVarFreshening, TypeVarInstance, TypeVarNonce, TypeVarSet, freshen_above, freshening_delta,
+};
 use crate::types::{
     ApplyTypeMappingVisitor, BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance,
     CallableType, ClassLiteral, ErrorContext, ErrorContextTree, FindLegacyTypeVarsVisitor,
@@ -495,6 +497,13 @@ impl<'db> CallableSignature<'db> {
         for signature in &self.overloads {
             signature.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
         }
+    }
+
+    pub(super) fn without_receiver_for_variance(&self, db: &'db dyn Db) -> Self {
+        Self::from_overloads(self.iter().map(|signature| {
+            let (_, parameters) = signature.parameters.split_receiver(db);
+            signature.clone().with_parameters(parameters)
+        }))
     }
 
     /// Binds the receiver using its runtime type while using `typing_self_type` to replace
@@ -1029,7 +1038,7 @@ impl<'db> Signature<'db> {
         self
     }
 
-    fn is_paramspec_value(&self) -> bool {
+    pub(super) fn is_paramspec_value(&self) -> bool {
         self.extras
             .as_ref()
             .is_some_and(|extras| extras.is_paramspec_value)
@@ -1597,44 +1606,16 @@ impl<'db> Signature<'db> {
         receiver_type: Option<Type<'db>>,
         typing_self_type: Option<Type<'db>>,
     ) -> Self {
-        // A fixed unpacked tuple has a known first positional argument, even though it is
-        // declared with `*args`. Expand it before consuming the receiver.
-        let binding_parameters = if self.parameters.get(0).is_some_and(|parameter| {
-            parameter.is_variadic()
-                && parameter.has_starred_annotation()
-                && parameter
-                    .annotated_type()
-                    .exact_tuple_instance_spec(db)
-                    .is_some_and(|tuple| matches!(tuple.as_ref(), Tuple::Fixed(_)))
-        }) {
-            self.parameters.expand_starred_variadic_annotations(db)
-        } else {
-            self.parameters.clone()
-        };
-        let first_parameter = binding_parameters.get(0);
-        let removed_receiver = first_parameter.is_some_and(Parameter::is_positional);
-        let explicit_receiver = binding_parameters
-            .explicit_positional_receiver_annotation()
-            .or_else(|| {
-                let parameter = first_parameter?;
-                (parameter.is_variadic()
-                    && !parameter.has_starred_annotation()
-                    && !parameter.inferred_annotation)
-                    .then_some(parameter.annotated_type())
-            });
+        let (receiver_parameter, mut parameters) = self.parameters.split_receiver(db);
         // If no parameter can receive the implicit positional argument, keep the signature
         // for bound-method diagnostics but make it incompatible with callable contracts.
-        let impossible_receiver = binding_parameters.is_standard()
-            && !removed_receiver
-            && !first_parameter.is_some_and(Parameter::is_variadic);
-
-        // TODO: Binding a receiver through a variable-length unpacked tuple needs to account for
-        // its possible positional prefixes and suffixes.
-        let mut parameters = if removed_receiver {
-            binding_parameters.without_first()
-        } else {
-            binding_parameters.clone()
-        };
+        let impossible_receiver = receiver_parameter.is_none() && parameters.is_standard();
+        let explicit_receiver = receiver_parameter
+            .filter(|parameter| {
+                !parameter.inferred_annotation
+                    && (parameter.is_positional() || !parameter.has_starred_annotation())
+            })
+            .map(|parameter| parameter.annotated_type());
         let mut return_ty = self.return_ty;
         let binding_context = self.definition.map(BindingContext::Definition);
         let self_mapping = |self_type| {
@@ -2764,13 +2745,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source_hint: Option<usize>,
         goal: G,
     ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
-        let has_bare_paramspec = || {
-            [source_overloads, target_overloads]
-                .into_iter()
-                .any(|signatures| {
-                    CallableSignature::signatures_is_single_paramspec(signatures).is_some()
-                })
-        };
         // For a single pair, ordinary signature comparison specializes a callback's own
         // ParamSpec. A ParamSpec in the caller's scope can capture the opposite signature.
         // Across overloads, a bare ParamSpec matches the entire set of parameter lists.
@@ -2782,7 +2756,11 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         .as_paramspec_with_prefix()
                         .is_some_and(|(_, paramspec)| paramspec.is_inferable(db, self.inferable))
                 }),
-                _ => has_bare_paramspec(),
+                _ => [source_overloads, target_overloads]
+                    .into_iter()
+                    .any(|signatures| {
+                        CallableSignature::signatures_is_single_paramspec(signatures).is_some()
+                    }),
             };
         if match_paramspecs && self.inferable != TypeVarSet::All {
             let mut inferable = self.inferable;
@@ -2808,19 +2786,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     match_paramspecs,
                     CollectConstraints,
                 );
-            if has_bare_paramspec() {
-                // A bare P can capture the whole generic signature, including its binders.
-                return Ok(when.reduce_uncaptured_typevars(
-                    db,
-                    self.env,
-                    self.inferable,
-                    inferable,
-                    self.constraints.budget,
-                ));
-            }
-            // Matching `[T](x: T, y: T) -> T` against `Callable[Concatenate[int, P], R]`
-            // gives `int <= T <= R`. Project out the local T to preserve `int <= R` for the
-            // enclosing call. The parameter list captured by P still binds T for `y`.
+            // Matching `[T](x: T, /) -> T` against `Callable[P, R]` gives
+            // ∃T. (P = (T, /) ∧ T ≤ R). The capture and the return constraint
+            // must refer to the same specialization of T.
             // TODO(#30566): If the enclosing call forwards arguments through `P`, defer
             // projection until those arguments have also constrained `T`.
             let locals = inferable.difference(db, self.inferable);
@@ -2957,6 +2925,21 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
             // Each target overload must match at least one source signature.
             (_, _) => {
+                // Create separate freshened copies of any typevars introduced by the source
+                // signature, so that each target overload can infer an independent specialization
+                // of them.
+                let overloads = source_overloads.iter().chain(target_overloads);
+                let max_freshness = overloads
+                    .clone()
+                    .filter_map(|signature| signature.generic_context)
+                    .filter_map(|context| {
+                        let types = overloads
+                            .clone()
+                            .flat_map(|sig| sig.types_for_freshening(db));
+                        freshen_above(db, types, context, None)
+                    })
+                    .max();
+                self.constraints.builder.reserve_freshness(max_freshness);
                 let same_length = source_overloads.len() == target_overloads.len();
                 return goal.when_all(
                     db,
@@ -3069,17 +3052,36 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let env = self.env;
         let signature_context =
             |signature: &Signature<'db>| signature.local_generic_context(self.typevar_evaluation);
+        let freshen = |signature: &Signature<'db>,
+                       generic_context: GenericContext<'db>,
+                       after: TypeVarNonce| {
+            // Shift the least-fresh local past the reserved range, without adding that entire
+            // range to identities that have already been freshened.
+            let delta = generic_context
+                .variables(db)
+                .map(|typevar| typevar.freshness(db))
+                .min()
+                .map_or(0, |freshness| {
+                    after.increment().value().saturating_sub(freshness.value())
+                });
+            signature.freshen_bound_typevars(db, env, delta)
+        };
         // If either signature is generic, freshen that signature's typevars before considering
         // them inferable for this relation. The relation only needs to find one specialization of
         // each generic callable that causes the check to succeed, but those callable-local
         // specializations must not collide with any same-source typevars in the other signature.
+        let max_freshness = self.constraints.builder.reserved_freshness();
         let freshened_source;
-        let source = if signature_context(source) != signature_context(target)
+        let source = if (max_freshness.is_some()
+            || signature_context(source) != signature_context(target))
             && let Some(generic_context) = signature_context(source)
-            && let Some(delta) =
-                freshening_delta(db, target.types_for_freshening(db), generic_context)
-        {
-            freshened_source = source.freshen_bound_typevars(db, env, delta);
+            && let Some(freshness) = freshen_above(
+                db,
+                target.types_for_freshening(db),
+                generic_context,
+                max_freshness,
+            ) {
+            freshened_source = freshen(source, generic_context, freshness);
             &freshened_source
         } else {
             source
@@ -3087,10 +3089,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
         let freshened_target;
         let target = if let Some(generic_context) = signature_context(target)
-            && let Some(delta) =
-                freshening_delta(db, source.types_for_freshening(db), generic_context)
-        {
-            freshened_target = target.freshen_bound_typevars(db, env, delta);
+            && let Some(freshness) = freshen_above(
+                db,
+                source.types_for_freshening(db),
+                generic_context,
+                max_freshness,
+            ) {
+            freshened_target = freshen(target, generic_context, freshness);
             &freshened_target
         } else {
             target
@@ -3103,6 +3108,11 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let source_inferable = signature_typevars(source);
         let target_inferable = signature_typevars(target);
         let signature_inferable = source_inferable.merge(db, target_inferable);
+        // Reserve these identities before checking receivers, parameters, or return types, any
+        // of which can recursively compare more signatures using this builder.
+        for var in signature_inferable.iter(db) {
+            self.constraints.builder.reserve_typevar(db, var);
+        }
 
         let inferable = self.inferable.merge(db, signature_inferable);
 
@@ -5367,12 +5377,36 @@ impl<'db> Parameters<'db> {
         Self::new(parameters, kind)
     }
 
-    /// Return a copy of this parameter list without its first parameter.
-    ///
-    /// Removing the only prefix parameter from a `Concatenate` form leaves the tail as a plain
-    /// gradual or `ParamSpec` parameter list.
-    fn without_first(&self) -> Self {
-        self.with_transformed_parameters(self.iter().skip(1).cloned())
+    /// Returns the parameter that accepts an implicit positional argument and the parameters
+    /// available to the caller. A variadic parameter can serve both purposes.
+    fn split_receiver(&self, db: &'db dyn Db) -> (Option<Parameter<'db>>, Self) {
+        // A fixed unpacked tuple has a known first positional argument, even though it is
+        // declared with `*args`. Expand it before consuming the receiver.
+        let parameters = if self.get(0).is_some_and(|parameter| {
+            parameter.is_variadic()
+                && parameter.has_starred_annotation()
+                && parameter
+                    .annotated_type()
+                    .exact_tuple_instance_spec(db)
+                    .is_some_and(|tuple| matches!(tuple.as_ref(), Tuple::Fixed(_)))
+        }) {
+            self.expand_starred_variadic_annotations(db)
+        } else {
+            self.clone()
+        };
+        match parameters.get(0) {
+            Some(first) if first.is_positional() => {
+                // Removing the last prefix parameter of a `Concatenate` leaves its gradual or
+                // `ParamSpec` tail as the remaining parameter list.
+                let remaining =
+                    parameters.with_transformed_parameters(parameters.iter().skip(1).cloned());
+                (Some(first.clone()), remaining)
+            }
+            // TODO: Binding a receiver through a variable-length unpacked tuple needs to account
+            // for its possible positional prefixes and suffixes.
+            Some(first) if first.is_variadic() => (Some(first.clone()), parameters),
+            _ => (None, parameters),
+        }
     }
 
     /// Returns whether the parameter list contains a gradual variadic pair.
