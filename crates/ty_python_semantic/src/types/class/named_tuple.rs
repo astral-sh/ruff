@@ -9,16 +9,18 @@ use crate::{
     Db,
     place::{Place, PlaceAndQualifiers},
     types::{
-        BindingContext, BoundTypeVarInstance, ClassBase, ClassLiteral, ClassType, GenericContext,
-        KnownClass, KnownInstanceType, MemberLookupPolicy, Parameter, Parameters,
+        BindingContext, BoundTypeVarInstance, CallableType, ClassBase, ClassLiteral, ClassType,
+        GenericContext, KnownClass, KnownInstanceType, MemberLookupPolicy, Parameter, Parameters,
         PropertyInstanceType, SelfTypeVarOrigin, Signature, SubclassOfType, Type, TypeContext,
-        TypeMapping, UnionType,
+        TypeMapping, UnionBuilder, UnionType,
+        callable::CallableTypeKind,
         class::{DynamicClassHeaderAnchor, DynamicClassScopeOffset, dynamic_class_header_range},
         definition_expression_type,
         infer::InferenceFlags,
         member::Member,
         mro::Mro,
         object_type_form,
+        signatures::CallableSignature,
         tuple::{FixedLengthTuple, TupleLength, TupleSpec, TupleSpecBuilder, TupleType},
     },
 };
@@ -39,39 +41,23 @@ pub(super) fn synthesize_namedtuple_class_member<'db>(
     fields: impl Iterator<Item = NamedTupleField<'db>>,
     inherited_generic_context: Option<GenericContext<'db>>,
 ) -> Option<Type<'db>> {
-    let instance_ty = Type::instance(db, env, class);
-    let origin = SelfTypeVarOrigin::Class(class.class_literal(db));
     match name {
-        "__new__" => {
-            // __new__(cls, field1, field2, ...) -> Self
-            let self_typevar = BoundTypeVarInstance::synthetic_self(
-                db,
-                origin,
-                instance_ty,
-                BindingContext::Synthetic(env.program(db)),
-            );
-            let self_ty = Type::TypeVar(self_typevar);
-
-            // CPython generates namedtuple `__new__` as `(_cls, field1, ...)` so field names like
-            // `cls` remain usable as keyword arguments at call sites.
-            let first_parameter = Parameter::positional_or_keyword(Name::new_static("_cls"))
-                .with_annotated_type(SubclassOfType::from(db, env, self_typevar));
-
-            let parameters = std::iter::once(first_parameter).chain(fields.map(|field| {
-                Parameter::positional_or_keyword(field.name)
-                    .with_annotated_type(field.ty)
-                    .with_optional_default_type(field.default)
-                    .with_definition(field.definition)
-            }));
-
-            let signature = Signature::new_generic(
-                inherited_generic_context,
-                Parameters::standard(parameters),
-                self_ty,
-            )
-            .with_inferable_self(db, env, self_typevar);
-            Some(Type::function_like_callable(db, signature))
-        }
+        // __new__(cls, field1, field2, ...) -> Self
+        "__new__" => Some(synthesize_namedtuple_constructor(
+            db,
+            env,
+            class,
+            inherited_generic_context,
+            |receiver| {
+                let parameters = std::iter::once(receiver).chain(fields.map(|field| {
+                    Parameter::positional_or_keyword(field.name)
+                        .with_annotated_type(field.ty)
+                        .with_optional_default_type(field.default)
+                        .with_definition(field.definition)
+                }));
+                [Parameters::standard(parameters)]
+            },
+        )),
         "__match_args__" => {
             if env.python_version(db) < PythonVersion::PY310 {
                 return None;
@@ -98,8 +84,8 @@ pub(super) fn synthesize_namedtuple_class_member<'db>(
             // _replace(self, /, *, field1=..., field2=...) -> Self
             let self_typevar = BoundTypeVarInstance::synthetic_self(
                 db,
-                origin,
-                instance_ty,
+                SelfTypeVarOrigin::Class(class.class_literal(db)),
+                Type::instance(db, env, class),
                 BindingContext::Synthetic(env.program(db)),
             );
             let self_ty = Type::TypeVar(self_typevar);
@@ -173,6 +159,10 @@ impl<'db> FunctionalNamedTupleField<'db> {
         }
     }
 
+    const fn is_variadic(&self) -> bool {
+        matches!(self, Self::Variadic(_))
+    }
+
     pub(in crate::types) fn ty(&self) -> Type<'db> {
         match self {
             Self::Named(field) => field.ty,
@@ -195,6 +185,152 @@ fn field_tuple<'db>(
         }
     }
     TupleType::new(db, env.program(db), tuple.build())
+}
+
+/// Synthesize `__new__` with the same inferable `Self` in every overload.
+fn synthesize_namedtuple_constructor<'db, P>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: ClassType<'db>,
+    inherited_generic_context: Option<GenericContext<'db>>,
+    parameters: impl FnOnce(Parameter<'db>) -> P,
+) -> Type<'db>
+where
+    P: IntoIterator<Item = Parameters<'db>>,
+{
+    let self_typevar = BoundTypeVarInstance::synthetic_self(
+        db,
+        SelfTypeVarOrigin::Class(class.class_literal(db)),
+        Type::instance(db, env, class),
+        BindingContext::Synthetic(env.program(db)),
+    );
+
+    // CPython generates namedtuple `__new__` as `(_cls, field1, ...)` so field names like
+    // `cls` remain usable as keyword arguments at call sites.
+    let receiver = Parameter::positional_or_keyword(Name::new_static("_cls"))
+        .with_annotated_type(SubclassOfType::from(db, env, self_typevar));
+    let signatures = parameters(receiver).into_iter().map(|parameters| {
+        Signature::new_generic(
+            inherited_generic_context,
+            parameters,
+            Type::TypeVar(self_typevar),
+        )
+        .with_inferable_self(db, env, self_typevar)
+    });
+    Type::Callable(CallableType::new(
+        db,
+        CallableSignature::from_overloads(signatures),
+        CallableTypeKind::FunctionLike,
+    ))
+}
+
+/// Synthesize overloads for the ways a caller can divide the fields between positional and
+/// keyword arguments. For example, with `[*fields, ("last", bytes)]`, either the positional
+/// arguments end in a `bytes`, or the caller must supply `last` as a keyword.
+fn partial_constructor_parameters<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    receiver: &Parameter<'db>,
+    fields: &[FunctionalNamedTupleField<'db>],
+) -> Vec<Parameters<'db>> {
+    const MAX_PRECISE_SPLITS: usize = 32;
+
+    let first_variadic = fields
+        .iter()
+        .position(FunctionalNamedTupleField::is_variadic)
+        .unwrap_or(fields.len());
+    let parameters = |fixed: &[_], variadic: &[_], keywords: &[_]| {
+        parameters_for_split(db, env, receiver.clone(), fixed, variadic, keywords)
+    };
+    let mut overloads = Vec::new();
+    for split in (0..=fields.len()).rev() {
+        let (positional, keywords) = fields.split_at(split);
+        // Moving a named field into the fixed prefix still lets the caller pass it by keyword.
+        if split < first_variadic
+            && let Some(FunctionalNamedTupleField::Named(_)) = keywords.first()
+        {
+            continue;
+        }
+        // The split after a variadic segment allows any number of its fields positionally,
+        // including zero. The split before it only adds an overload if the preceding segment
+        // is also variadic and can contribute its own type to both `*args` and `**kwargs`.
+        if let Some(FunctionalNamedTupleField::Variadic(_)) = keywords.first()
+            && !positional
+                .last()
+                .is_some_and(FunctionalNamedTupleField::is_variadic)
+        {
+            continue;
+        }
+        // Each overload can contain a parameter per field. To avoid quadratic growth, combine
+        // the remaining splits into one overload. It requires the named fields after the split
+        // as keywords and accepts arbitrary positional and keyword arguments for earlier fields.
+        if overloads.len() == MAX_PRECISE_SPLITS && !positional.is_empty() {
+            let prefix = [FunctionalNamedTupleField::Variadic(Type::unknown())];
+            overloads.push(parameters(&[], &prefix, keywords));
+            break;
+        }
+        let (fixed, variadic) = positional.split_at(first_variadic.min(split));
+        overloads.push(parameters(fixed, variadic, keywords));
+    }
+    overloads
+}
+
+/// Build one constructor overload. The positional fields consist of a fixed prefix followed
+/// by `variadic`, which starts at the first variable-length segment and runs up to the split.
+fn parameters_for_split<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    receiver: Parameter<'db>,
+    fixed: &[FunctionalNamedTupleField<'db>],
+    variadic: &[FunctionalNamedTupleField<'db>],
+    keywords: &[FunctionalNamedTupleField<'db>],
+) -> Parameters<'db> {
+    let mut parameters = vec![receiver];
+    // To pass an unnamed field positionally, the caller must also pass every earlier
+    // field positionally. The following named fields can be passed either way.
+    let last_unnamed = fixed.iter().rposition(|f| f.as_named().is_none());
+    for (index, field) in fixed.iter().enumerate() {
+        let name = field.as_named().map(|f| f.name.clone());
+        let parameter = match name {
+            Some(name) if last_unnamed.is_none_or(|last| index > last) => {
+                Parameter::positional_or_keyword(name)
+            }
+            name => Parameter::positional_only(name),
+        };
+        parameters.push(parameter.with_annotated_type(field.ty()));
+    }
+    if let [FunctionalNamedTupleField::Variadic(ty)] = variadic {
+        parameters.push(Parameter::variadic(Name::new_static("args")).with_annotated_type(*ty));
+    } else if !variadic.is_empty() {
+        // A starred annotation describes the arguments together. For example,
+        // `*args: *tuple[*tuple[Unknown, ...], bytes]` requires a final `bytes`.
+        parameters.push(
+            Parameter::variadic(Name::new_static("args"))
+                .with_annotated_type(Type::tuple(field_tuple(db, env, variadic)))
+                .with_starred_annotation(),
+        );
+    }
+
+    // The split after a variadic segment also covers splits within it, so its fields
+    // can be supplied through both `*args` and `**kwargs`.
+    let mut keyword_types = UnionBuilder::new(db, env);
+    if let Some(FunctionalNamedTupleField::Variadic(ty)) = variadic.last() {
+        keyword_types.add_in_place(*ty);
+    }
+    for field in keywords {
+        if let Some(field) = field.as_named() {
+            parameters
+                .push(Parameter::keyword_only(field.name.clone()).with_annotated_type(field.ty));
+        } else {
+            // We cannot require a particular keyword for an indeterminate name.
+            keyword_types.add_in_place(field.ty());
+        }
+    }
+    if let Some(ty) = keyword_types.try_build() {
+        parameters
+            .push(Parameter::keyword_variadic(Name::new_static("kwargs")).with_annotated_type(ty));
+    }
+    Parameters::standard(parameters)
 }
 
 /// A namedtuple created via the functional form `namedtuple(name, fields)` or
@@ -427,15 +563,40 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> Option<Type<'db>> {
-        let instance_ty = self.to_instance(db, env);
+        let class = ClassType::NonGeneric(self.into());
+        let spec = self.spec(db);
+        let replace_self = |ty: Type<'db>| {
+            ty.apply_type_mapping(
+                db,
+                env,
+                &TypeMapping::ReplaceSelf {
+                    new_origin: SelfTypeVarOrigin::Class(self.into()),
+                    new_upper_bound: self.to_instance(db, env),
+                },
+                TypeContext::default(),
+            )
+        };
 
         // When fields are unknown, handle constructor and field-specific methods specially.
-        if !self.has_known_fields(db) {
+        if spec.attribute_fallback(db).is_some() {
+            let fields = spec.fields(db);
             match name {
-                // For constructors, return a gradual signature that accepts any arguments.
-                "__new__" | "__init__" => {
-                    let signature = Signature::new(Parameters::gradual_form(), instance_ty);
+                "__new__" | "__init__"
+                    if let [FunctionalNamedTupleField::Variadic(ty)] = fields
+                        && ty.is_unknown() =>
+                {
+                    let signature =
+                        Signature::new(Parameters::gradual_form(), self.to_instance(db, env));
                     return Some(Type::function_like_callable(db, signature));
+                }
+                "__new__" => {
+                    return Some(synthesize_namedtuple_constructor(
+                        db,
+                        env,
+                        class,
+                        None,
+                        |receiver| partial_constructor_parameters(db, env, &receiver, fields),
+                    ));
                 }
                 // For other field-specific methods, fall through to NamedTupleFallback.
                 "__match_args__" | "_fields" | "_replace" | "__replace__" => {
@@ -445,17 +606,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
                         .as_static()?
                         .own_class_member(db, env, None, None, name)
                         .ignore_possibly_undefined()
-                        .map(|ty| {
-                            ty.apply_type_mapping(
-                                db,
-                                env,
-                                &TypeMapping::ReplaceSelf {
-                                    new_origin: SelfTypeVarOrigin::Class(self.into()),
-                                    new_upper_bound: instance_ty,
-                                },
-                                TypeContext::default(),
-                            )
-                        });
+                        .map(replace_self);
                 }
                 _ => {}
             }
@@ -465,8 +616,8 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
             db,
             env,
             name,
-            ClassType::NonGeneric(self.into()),
-            self.spec(db).named_fields(db).cloned(),
+            class,
+            spec.named_fields(db).cloned(),
             None,
         );
         // For fallback members from NamedTupleFallback, apply type mapping to handle
@@ -478,17 +629,7 @@ impl<'db> DynamicNamedTupleLiteral<'db> {
         ) {
             result
         } else {
-            result.map(|ty| {
-                ty.apply_type_mapping(
-                    db,
-                    env,
-                    &TypeMapping::ReplaceSelf {
-                        new_origin: SelfTypeVarOrigin::Class(self.into()),
-                        new_upper_bound: instance_ty,
-                    },
-                    TypeContext::default(),
-                )
-            })
+            result.map(replace_self)
         }
     }
 
