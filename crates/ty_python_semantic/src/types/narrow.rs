@@ -4306,55 +4306,6 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             }
         }
 
-        // Narrow tagged unions of `TypedDict`s with `Literal` keys, for example:
-        //
-        //     class Foo(TypedDict):
-        //         tag: Literal["foo"]
-        //     class Bar(TypedDict):
-        //         tag: Literal["bar"]
-        //     def _(union: Foo | Bar):
-        //         if union["tag"] == "foo":
-        //             reveal_type(union)  # Foo
-        //
-        // Importantly, `my_typeddict_union["tag"]` isn't the place we're going to constrain.
-        // Instead, we're going to constrain `my_typeddict_union` itself.
-        if let Some((left, operator @ (ast::CmpOp::Eq | ast::CmpOp::NotEq), right)) =
-            expr_compare.as_single()
-        {
-            let mut narrow_subscript = |subscript: &ast::ExprSubscript, other_type: Type<'db>| {
-                let value_type = inference.expression_type(&*subscript.value);
-                let slice_type = inference.expression_type(&*subscript.slice);
-
-                if let Some((place, constraint)) = self.narrow_typeddict_subscript(
-                    value_type,
-                    &subscript.value,
-                    slice_type,
-                    other_type,
-                    *operator,
-                    is_positive,
-                ) {
-                    insert_narrowing_constraint(&mut constraints, place, constraint);
-                } else if let Some((place, constraint)) = self.narrow_tuple_subscript(
-                    value_type,
-                    &subscript.value,
-                    slice_type,
-                    other_type,
-                    *operator,
-                    is_positive,
-                ) {
-                    insert_narrowing_constraint(&mut constraints, place, constraint);
-                }
-            };
-
-            if let ast::Expr::Subscript(subscript) = left.expression_value() {
-                narrow_subscript(subscript, inference.expression_type(right));
-            }
-
-            if let ast::Expr::Subscript(subscript) = right.expression_value() {
-                narrow_subscript(subscript, inference.expression_type(left));
-            }
-        }
-
         // Narrow types when a key membership test proves that a key is present, and narrow unions
         // and intersections of `TypedDict` when a key membership test proves that a required key is
         // absent:
@@ -4500,29 +4451,6 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 })
         };
 
-        if let Some((
-            left,
-            operator @ (ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::Is | ast::CmpOp::IsNot),
-            right,
-        )) = expr_compare.as_single()
-        {
-            for (expr, other) in [(left, right), (right, left)] {
-                if let ast::Expr::Attribute(attribute) = expr
-                    && let Some((place, constraint)) = self.narrow_nominal_attribute(
-                        inference.expression_type(&*attribute.value),
-                        &attribute.value,
-                        attribute.attr.id(),
-                        inference.expression_type(other),
-                        *operator,
-                        is_positive,
-                    )
-                    && !rebound_after(&attribute.value)
-                {
-                    insert_narrowing_constraint(&mut constraints, place, constraint);
-                }
-            }
-        }
-
         for (index, (left, op, right)) in expr_compare.iter().enumerate() {
             let lhs_ty = last_rhs_ty.unwrap_or_else(|| expression_type(left, &self.env));
             let rhs_ty = expression_type(right, &self.env);
@@ -4532,6 +4460,61 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             } else {
                 rhs_ty
             };
+
+            // A comparison of a tag can constrain its containing object. For example,
+            // `node["kind"] in ("menu", "flow")` can exclude a leaf from the type of `node`.
+            if expr_compare.ops.len() == 1 {
+                let mut narrow_tag = |expr: &ast::Expr, other_type: Type<'db>| {
+                    if let ast::Expr::Attribute(attribute) = expr
+                        && !rebound_after(&attribute.value)
+                        && let Some((place, constraint)) = self.narrow_nominal_attribute(
+                            inference.expression_type(&*attribute.value),
+                            &attribute.value,
+                            attribute.attr.id(),
+                            other_type,
+                            *op,
+                            is_positive,
+                        )
+                    {
+                        insert_narrowing_constraint(&mut constraints, place, constraint);
+                    }
+                    if !matches!(op, ast::CmpOp::Is | ast::CmpOp::IsNot)
+                        && let ast::Expr::Subscript(subscript) = expr.expression_value()
+                        && !rebound_after(&subscript.value)
+                    {
+                        let value_type = inference.expression_type(&*subscript.value);
+                        let slice_type = inference.expression_type(&*subscript.slice);
+
+                        if let Some((place, constraint)) = self.narrow_typeddict_subscript(
+                            value_type,
+                            &subscript.value,
+                            slice_type,
+                            other_type,
+                            *op,
+                            is_positive,
+                        ) {
+                            insert_narrowing_constraint(&mut constraints, place, constraint);
+                        } else if let Some((place, constraint)) = self.narrow_tuple_subscript(
+                            value_type,
+                            &subscript.value,
+                            slice_type,
+                            other_type,
+                            *op,
+                            is_positive,
+                        ) {
+                            insert_narrowing_constraint(&mut constraints, place, constraint);
+                        }
+                    }
+                };
+                match op {
+                    ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::Is | ast::CmpOp::IsNot => {
+                        narrow_tag(left, rhs_ty);
+                        narrow_tag(right, lhs_ty);
+                    }
+                    ast::CmpOp::In | ast::CmpOp::NotIn => narrow_tag(left, lhs_narrowing_rhs_ty),
+                    _ => {}
+                }
+            }
 
             // A comparison of `type(x)` or `x.__class__` can constrain `x` on either side.
             for (expr, other) in [(left, rhs_ty), (right, lhs_ty)] {
@@ -5546,7 +5529,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 .place
                 .ignore_possibly_undefined()
                 .is_none_or(|attribute_type| match operator {
-                    ast::CmpOp::Eq | ast::CmpOp::NotEq => self
+                    ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::In | ast::CmpOp::NotIn => self
                         .evaluate_expr_compare_op(
                             attribute_type,
                             rhs_type,

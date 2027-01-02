@@ -629,22 +629,24 @@ impl<'db, 'a> PossiblyNarrowedPlacesBuilder<'db, 'a> {
             self.add_narrowing_target(operand, &mut places);
         }
 
-        let can_narrow_tagged_union_base = matches!(
-            &*expr_compare.ops,
-            [ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::Is | ast::CmpOp::IsNot]
-        );
-
-        // Tagged-union checks can also narrow the base of a subscript or attribute on either side.
-        for expr in &expr_compare.operands {
-            if can_narrow_tagged_union_base
-                && let ast::Expr::Subscript(subscript) = expr.expression_value()
+        // Membership tests only compare the left operand's tag with the container's elements.
+        let tag_operands = match expr_compare.as_single() {
+            Some((
+                _,
+                ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::Is | ast::CmpOp::IsNot,
+                _,
+            )) => &*expr_compare.operands,
+            Some((left, ast::CmpOp::In | ast::CmpOp::NotIn, _)) => std::slice::from_ref(left),
+            _ => &[],
+        };
+        for expr in tag_operands {
+            if let ast::Expr::Subscript(subscript) = expr.expression_value()
                 && let Some(place_expr) = PlaceExpr::try_from_expr(&subscript.value)
                 && let Some(place) = self.places.place_id((&place_expr).into())
             {
                 places.insert(place);
             }
-            if can_narrow_tagged_union_base
-                && let ast::Expr::Attribute(attribute) = expr
+            if let ast::Expr::Attribute(attribute) = expr
                 && let Some(place_expr) = PlaceExpr::try_from_expr(&attribute.value)
                 && let Some(place) = self.places.place_id((&place_expr).into())
             {
