@@ -129,7 +129,7 @@ reveal_type(value)  # revealed: tuple[Literal[6, 1, 2, 3, 4, 5], ...]
 reveal_type(mixed)  # revealed: Custom | tuple[Literal[6, 1, 2, 3, 4, 5], ...]
 ```
 
-## Concatenating two large unions
+## Large unions in tuple operations
 
 Each operand has six tuple shapes, so concatenation can produce 36 combinations. Both ordinary and
 augmented assignment use a variable-length approximation when combining these alternatives.
@@ -169,6 +169,15 @@ def concatenate_custom(left: Choice | Custom, right: Choice | Custom) -> None:
     reveal_type(result)  # revealed: bytes | tuple[int | str, ...] | Custom
 ```
 
+The same bound applies when repeating any of the six tuples by one of six possible counts.
+
+```py
+from typing import Literal
+
+def repeat(xs: Choice, n: Literal[1, 2, 3, 4, 5, 6]):
+    reveal_type(xs * n)  # revealed: tuple[int | str, ...]
+```
+
 ## Repeated doubling
 
 Doubling a tuple repeatedly grows its length exponentially without creating a union. Very large
@@ -190,4 +199,131 @@ value = value + value
 value = value + value
 value = value + value
 reveal_type(value)  # revealed: tuple[Literal[1], ...]
+```
+
+## Repetition of fixed-length tuples
+
+Repeating a fixed-length tuple a known number of times preserves the order and types of its
+elements. For an unknown count, the result has variable length.
+
+```py
+from typing import Literal
+
+def repeat(pair: tuple[int, str], n: int, count: Literal[0, 2]):
+    reveal_type(pair * 2)  # revealed: tuple[int, str, int, str]
+    reveal_type(3 * pair)  # revealed: tuple[int, str, int, str, int, str]
+    reveal_type(pair * 0)  # revealed: tuple[()]
+    reveal_type(-1 * pair)  # revealed: tuple[()]
+    reveal_type(pair * count)  # revealed: tuple[()] | tuple[int, str, int, str]
+    reveal_type(pair * n)  # revealed: tuple[int | str, ...]
+
+xs = (0, 9)
+xs *= 2
+reveal_type(xs)  # revealed: tuple[Literal[0], Literal[9], Literal[0], Literal[9]]
+```
+
+We approximate very large results with a variable-length tuple. Nested elements count towards the
+limit too.
+
+```py
+reveal_type((1, 2, 1, 2) * (2**62))  # revealed: tuple[Literal[1, 2], ...]
+reveal_type(len(((1,) * 1000,) * 1000))  # revealed: int
+```
+
+## Repetition of variable-length tuples
+
+Even when the length is unknown, repeating a tuple once preserves its shape and repeating it zero
+times gives the empty tuple.
+
+```py
+def repeat(xs: tuple[int, *tuple[str, ...]]):
+    reveal_type(xs * 1)  # revealed: tuple[int, *tuple[str, ...]]
+    reveal_type(xs * 0)  # revealed: tuple[()]
+```
+
+## Repetition of empty tuples
+
+Repeating an empty tuple preserves `tuple[()]` even when the count is unknown.
+
+```py
+from typing import SupportsIndex
+
+xs = () * 2
+reveal_type(xs)  # revealed: tuple[()]
+xs[0]  # error: [index-out-of-bounds]
+reveal_type(2 * ())  # revealed: tuple[()]
+() * 1.5  # error: [unsupported-operator]
+
+def repeat(empty: tuple[()], count: SupportsIndex):
+    reveal_type(empty * count)  # revealed: tuple[()]
+    reveal_type(count * empty)  # revealed: tuple[()]
+```
+
+## Repeating a bottom segment
+
+Repeating a bottom segment a positive number of times preserves it. A zero or negative count
+produces the empty tuple instead.
+
+```py
+from typing import Any, SupportsIndex
+from typing_extensions import Never
+from ty_extensions import Bottom
+
+def repeat(t: Bottom[tuple[Any, ...]], v: tuple[Never, ...]):
+    reveal_type(t * 1)  # revealed: Bottom[tuple[Any, ...]]
+    reveal_type(t * 2)  # revealed: Bottom[tuple[Any, ...]]
+    one: tuple[int] = 2 * t  # ok
+
+    reveal_type(t * 0)  # revealed: tuple[()]
+    reveal_type(-1 * t)  # revealed: tuple[()]
+
+    reveal_type(v * 2)  # revealed: tuple[Never, ...]
+```
+
+For an unknown count, the union of the two results simplifies to `tuple[()]` because
+`Bottom[tuple[Any, ...]]` is a subtype of every tuple type.
+
+```py
+def unknown_count(t: Bottom[tuple[Any, ...]], n: int, count: SupportsIndex):
+    reveal_type(t * n)  # revealed: tuple[()]
+    reveal_type(n * t)  # revealed: tuple[()]
+    reveal_type(count * t)  # revealed: tuple[()]
+    one: tuple[int] = t * n  # error: [invalid-assignment]
+    t * 1.5  # error: [unsupported-operator]
+```
+
+## Custom multiplication methods
+
+```py
+class Custom(tuple[int]):
+    def __mul__(self, other: object) -> "Custom":
+        return self
+
+    __rmul__ = __mul__
+
+def repeat(xs: Custom):
+    reveal_type(xs * 2)  # revealed: Custom
+    reveal_type(2 * xs)  # revealed: Custom
+```
+
+An empty tuple doesn't guarantee an empty result when the other operand handles multiplication.
+
+```py
+class Count:
+    def __index__(self) -> int:
+        return 2
+
+    def __mul__(self, other: tuple[()]) -> str:
+        return "custom"
+
+reveal_type(Count() * ())  # revealed: str
+```
+
+Even a method bound to an empty tuple need not perform repetition.
+
+```py
+class Reflected:
+    __rmul__ = ().count
+
+reveal_type(() * Reflected())  # revealed: int
 ```

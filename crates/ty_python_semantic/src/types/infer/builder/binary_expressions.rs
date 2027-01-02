@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use crate::{Db, Program, ProgramEnvironment};
 use compact_str::CompactString;
 use ruff_python_ast::{self as ast, AnyNodeRef};
@@ -11,8 +13,9 @@ use crate::types::diagnostic::{
 };
 use crate::types::function::OverloadLiteral;
 use crate::types::set_theoretic::RecursivelyDefined;
-use crate::types::tuple::{TupleSpecBuilder, TupleType};
+use crate::types::tuple::{TupleLength, TupleSpecBuilder, TupleType};
 use crate::types::typevar::TypeVarConstraints;
+use crate::types::visitor::{TypeKind, TypeVisitor, walk_non_atomic_type};
 use crate::types::{
     DynamicType, InternedConstraintSet, KnownClass, KnownInstanceType, LiteralValueTypeKind,
     MemberLookupPolicy, Type, TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionBuilder,
@@ -136,16 +139,63 @@ impl LiteralResultBound {
 }
 
 /// Repeated conditional concatenation can double the number of tuple alternatives at each step.
-const MAX_TUPLE_ADDITION_ALTERNATIVES: usize = 32;
-/// Repeated doubling (`x = x + x`) can grow a single tuple without introducing any union.
-const MAX_TUPLE_ADDITION_ELEMENTS: usize = 4096;
+const MAX_TUPLE_ALTERNATIVES: usize = 32;
+/// Concatenation and repetition can grow a single tuple without introducing any union.
+const MAX_TUPLE_ELEMENTS: usize = 4096;
+
+/// Check whether a fixed-length tuple can be repeated without exceeding the size limit.
+/// Count nested types at every position, even when they are shared. Otherwise, a few
+/// repetitions like `x = (x,) * 100` can force later operations to visit millions of elements.
+fn tuple_repetition_fits<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    elements: &[Type<'db>],
+    count: usize,
+) -> bool {
+    struct Visitor<'a, 'db> {
+        env: &'a ProgramEnvironment<'db>,
+        pending: RefCell<Vec<Type<'db>>>,
+    }
+
+    impl<'db> TypeVisitor<'db> for Visitor<'_, 'db> {
+        fn program_environment(&self) -> &ProgramEnvironment<'db> {
+            self.env
+        }
+
+        fn should_visit_lazy_type_attributes(&self) -> bool {
+            false
+        }
+
+        fn visit_type(&self, _db: &'db dyn Db, ty: Type<'db>) {
+            self.pending.borrow_mut().push(ty);
+        }
+    }
+
+    let budget = MAX_TUPLE_ELEMENTS / count;
+    if elements.len() > budget {
+        return false;
+    }
+    let mut visitor = Visitor {
+        env,
+        pending: RefCell::new(elements.to_vec()),
+    };
+    for _ in 0..budget {
+        let Some(ty) = visitor.pending.get_mut().pop() else {
+            return true;
+        };
+        if let TypeKind::NonAtomic(ty) = TypeKind::from(ty) {
+            walk_non_atomic_type(db, ty, &visitor);
+        }
+    }
+    visitor.pending.get_mut().is_empty()
+}
 
 /// State shared across the alternatives of one binary or augmented operation.
 #[derive(Default)]
 pub(super) struct BinaryInferenceState<'db> {
     emitted_division_by_zero_diagnostic: bool,
     pub(super) deprecated_functions: Vec<OverloadLiteral<'db>>,
-    used_tuple_addition: bool,
+    used_tuple_operation: bool,
 }
 
 impl<'db> BinaryInferenceState<'db> {
@@ -157,7 +207,7 @@ impl<'db> BinaryInferenceState<'db> {
                 .map(|ty| Self::tuple_alternative_count(db, *ty))
                 .sum(),
             // Adding an alias can expose more tuples, so check the expanded result.
-            Type::TypeAlias(_) => MAX_TUPLE_ADDITION_ALTERNATIVES,
+            Type::TypeAlias(_) => MAX_TUPLE_ALTERNATIVES,
             _ => usize::from(ty.exact_tuple_instance_spec(db).is_some()),
         }
     }
@@ -188,8 +238,8 @@ impl<'db> BinaryInferenceState<'db> {
             tuple_alternatives += Self::tuple_alternative_count(db, mapped);
             // This count can include redundant alternatives. Rebuild only when widening
             // might be needed, so unrelated custom-operator results accumulate normally.
-            if self.used_tuple_addition && tuple_alternatives >= MAX_TUPLE_ADDITION_ALTERNATIVES {
-                let limited = self.limit_tuple_addition_result(db, env, result.build());
+            if self.used_tuple_operation && tuple_alternatives >= MAX_TUPLE_ALTERNATIVES {
+                let limited = self.limit_tuple_result(db, env, result.build());
                 tuple_alternatives = Self::tuple_alternative_count(db, limited);
                 result = UnionBuilder::new(db, env).add(limited);
             }
@@ -199,26 +249,27 @@ impl<'db> BinaryInferenceState<'db> {
             .build())
     }
 
-    /// Bound tuple alternatives produced by addition while preserving other operator results.
-    fn limit_tuple_addition_result(
+    /// Bound tuple alternatives produced by concatenation or repetition while preserving other
+    /// operator results.
+    fn limit_tuple_result(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
     ) -> Type<'db> {
-        if !self.used_tuple_addition {
+        if !self.used_tuple_operation {
             return ty;
         }
         let Some(union) = ty.as_union() else {
             return ty;
         };
-        if union.elements(db).len() < MAX_TUPLE_ADDITION_ALTERNATIVES
+        if union.elements(db).len() < MAX_TUPLE_ALTERNATIVES
             || union
                 .elements(db)
                 .iter()
                 .filter(|ty| ty.exact_tuple_instance_spec(db).is_some())
                 .count()
-                < MAX_TUPLE_ADDITION_ALTERNATIVES
+                < MAX_TUPLE_ALTERNATIVES
         {
             return ty;
         }
@@ -559,7 +610,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             &BinaryExpressionVisitor::new(Some(Type::Never)),
             state,
         )?;
-        Some(state.limit_tuple_addition_result(self.db(), self.program_environment(), result))
+        Some(state.limit_tuple_result(self.db(), self.program_environment(), result))
     }
 
     fn infer_binary_expression_type_impl(
@@ -845,7 +896,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 if let Some(left_tuple) = left.exact_tuple_instance_spec(db)
                     && let Some(right_tuple) = right.exact_tuple_instance_spec(db) =>
             {
-                state.used_tuple_addition = true;
+                state.used_tuple_operation = true;
                 // As with tuple slicing and iteration, assume that values typed as `tuple`
                 // have the usual behavior even though they could be subclass instances.
                 // Explicitly known subclasses still use their operator methods below.
@@ -853,7 +904,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .len()
                     .minimum()
                     .saturating_add(right_tuple.len().minimum())
-                    > MAX_TUPLE_ADDITION_ELEMENTS
+                    > MAX_TUPLE_ELEMENTS
                 {
                     let elements = UnionType::from_elements_leave_aliases(
                         db,
@@ -868,6 +919,32 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .concat(db, env, right_tuple.as_ref())
                     .build();
                 Some(Type::tuple(TupleType::new(db, env.program(db), tuple)))
+            }
+
+            (tuple @ Type::NominalInstance(_), count, ast::Operator::Mult)
+            | (count, tuple @ Type::NominalInstance(_), ast::Operator::Mult)
+                if let Some(n) = count.as_int_like_literal()
+                    && let Some(spec) = tuple.exact_tuple_instance_spec(db) =>
+            {
+                state.used_tuple_operation = true;
+                if n <= 0 {
+                    return Some(Type::empty_tuple(db, env));
+                }
+                // Any positive number of adjacent bottom segments is still a bottom segment.
+                if n == 1 || spec.is_bottom() || spec.len() == TupleLength::Fixed(0) {
+                    return Some(tuple);
+                }
+                if let Some(fixed) = spec.as_fixed_length()
+                    && let Ok(n) = usize::try_from(n)
+                    && tuple_repetition_fits(db, env, fixed.elements_slice(), n)
+                {
+                    return Some(Type::heterogeneous_tuple(
+                        db,
+                        env,
+                        fixed.elements_slice().repeat(n),
+                    ));
+                }
+                self.infer_binary_dunder(state, left_ty, op, right_ty)
             }
 
             (Type::Never, _, _) | (_, Type::Never, _) => Some(Type::Never),
