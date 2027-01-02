@@ -9,9 +9,7 @@ use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSlice};
 
 use crate::comments::dangling_open_parenthesis_comments;
-use crate::context::{
-    InterpolatedStringState, NodeLevel, WithInterpolatedStringState, WithNodeLevel,
-};
+use crate::context::{NodeLevel, WithInterpolatedStringState, WithNodeLevel};
 use crate::expression::left_most;
 use crate::prelude::*;
 use crate::string::normalize_string;
@@ -193,22 +191,15 @@ impl Format<PyFormatContext<'_>> for FormatInterpolatedElement<'_> {
                 }));
 
             let item = format_with(|f: &mut PyFormatter| {
-                let state = match f.context().interpolated_string_state() {
-                    InterpolatedStringState::Outside => {
-                        InterpolatedStringState::InsideInterpolatedElement(context)
-                    }
-                    // Formatting an interpolated element does not enter another f/t-string:
-                    // `{width}` in `f"{value:{width}}"` still belongs to the outer f-string.
-                    // Increasing the depth for that element would preserve its expression's
-                    // quotes before Python 3.12 and could reuse the outer quote character,
-                    // producing invalid syntax.
-                    InterpolatedStringState::InsideInterpolatedElement(_) => {
-                        InterpolatedStringState::InsideInterpolatedElement(context)
-                    }
-                    InterpolatedStringState::NestedInterpolatedElement(_) => {
-                        InterpolatedStringState::NestedInterpolatedElement(context)
-                    }
-                };
+                // Formatting an interpolated element does not enter another f/t-string:
+                // `{width}` in `f"{value:{width}}"` still belongs to the outer f-string.
+                // Increasing the depth for that element would preserve its expression's
+                // quotes before Python 3.12 and could reuse the outer quote character,
+                // producing invalid syntax.
+                let state = f
+                    .context()
+                    .interpolated_string_state()
+                    .with_context(context);
                 let f = &mut WithInterpolatedStringState::new(state, f);
 
                 write!(f, [bracket_spacing, expression.format()])?;
