@@ -1326,6 +1326,41 @@ error[invalid-assignment]: Cannot assign to inherited final attribute `x`
   |         ^^^^^^ Only the class that declares a final attribute can initialize it
 ```
 
+A subclass also cannot redeclare an inherited final attribute in one of its methods, with or without
+`Final`:
+
+```py
+from typing import Final
+
+class Base:
+    X: Final[int] = 1
+
+    def __init__(self):
+        self.y: Final[int] = 1
+
+class BareFinal(Base):
+    def __init__(self):
+        super().__init__()
+        self.y: Final = 2  # error: [override-of-final-variable] "Cannot override final variable `y` from superclass `Base`"
+
+class NotFinal(Base):
+    def __init__(self):
+        super().__init__()
+        self.y: int = 2  # error: [override-of-final-variable]
+
+class OtherMethod(Base):
+    def reset(self):
+        self.y: int = 2  # error: [override-of-final-variable]
+
+class ClassVariable(Base):
+    def __init__(self):
+        self.X: int = 2  # error: [override-of-final-variable] "Cannot override final variable `X` from superclass `Base`"
+
+class Grandchild(NotFinal):
+    def __init__(self):
+        self.y: int = 3  # error: [override-of-final-variable] "Cannot override final variable `y` from superclass `Base`"
+```
+
 ### Private (name-mangled) members are not checked
 
 Name-mangled private members use different underlying names per class, so overrides are allowed:
@@ -1345,6 +1380,10 @@ class Derived(Base):
     def __init__(self):
         super().__init__()
         self.__value = 2  # ok
+
+class AnnotatedDerived(Base):
+    def __init__(self):
+        self.__value: int = 2  # ok
 ```
 
 ## Syntax and usage
