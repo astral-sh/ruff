@@ -153,7 +153,9 @@ Never edit snapshot files or inline snapshot bodies manually. Regenerate them by
 
 - Prefer examples whose purpose is understandable without following issue links. For narrow regressions, a brief issue reference can be enough when additional explanation would merely restate the code or obscure the relevant behavior.
 
-- Prefer direct, present-tense descriptions of behavior over abstract requirements: write "We reject this assignment" rather than "We must reject this assignment."
+- When describing ty's general behavior, prefer direct, present-tense statements over abstract requirements. For example, write "We reject incompatible assignments" instead of "We must reject incompatible assignments."
+
+- When introducing specific objects, branches, or outcomes in the code that follows, use a lead-in like "In this example," or "Here," so readers know you're referring to code they haven't seen yet.
 
 - Keep each code example as simple as possible while still demonstrating the key behavior. When adapting real-world code or an issue reproducer, remove incidental types, methods, type parameters, imports, and domain-specific details. Preserve complexity only when necessary to reproduce the regression or distinguish the intended behavior, and reuse nearby fixtures or simple built-in types when doing so keeps the test easy to understand.
 
