@@ -7,10 +7,11 @@ use lsp_types::{
     NotebookDocumentCellContentChanges, TextDocumentContentChangePartial, TextDocumentIdentifier,
 };
 use lsp_types::{
-    DidChangeNotebookDocumentParams, DidOpenNotebookDocumentParams, LspObject, NotebookDocument,
-    NotebookDocumentCellChanges, NotebookDocumentChangeEvent, Position, Range,
-    TextDocumentContentChangeEvent, TextDocumentItem, VersionedNotebookDocumentIdentifier,
-    VersionedTextDocumentIdentifier,
+    DidChangeNotebookDocumentParams, DidOpenNotebookDocumentParams, LspObject, NotebookCell,
+    NotebookCellArrayChange, NotebookCellKind, NotebookDocument,
+    NotebookDocumentCellChangeStructure, NotebookDocumentCellChanges, NotebookDocumentChangeEvent,
+    Position, Range, TextDocumentContentChangeEvent, TextDocumentItem,
+    VersionedNotebookDocumentIdentifier, VersionedTextDocumentIdentifier,
 };
 use ruff_notebook::SourceValue;
 
@@ -195,6 +196,134 @@ select = ["F811"]
         related_information.message,
         "previous definition of `os` here"
     );
+
+    Ok(())
+}
+
+#[test]
+fn clears_diagnostics_when_cell_language_changes() -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(".")?
+        .with_file("pyproject.toml", "[tool.ruff.lint]\nselect = [\"F401\"]\n")?
+        .build();
+
+    let notebook_uri = server.file_uri("test.ipynb");
+    let notebook_path = server.file_path("test.ipynb");
+    let cell_uris = [
+        make_cell_uri(&notebook_path, 0),
+        make_cell_uri(&notebook_path, 1),
+    ];
+    let cells = cell_uris
+        .iter()
+        .cloned()
+        .map(|uri| NotebookCell {
+            kind: NotebookCellKind::Code,
+            document: uri,
+            metadata: None,
+            execution_summary: None,
+        })
+        .collect();
+    let cell_text_documents = cell_uris
+        .iter()
+        .cloned()
+        .zip(["import os\n", "import sys\n"])
+        .map(|(uri, source)| {
+            TextDocumentItem::new(uri, lsp_types::LanguageKind::Python, 0, source.to_string())
+        })
+        .collect();
+
+    server.send_notification::<DidOpenNotebookDocumentNotification>(
+        DidOpenNotebookDocumentParams {
+            notebook_document: NotebookDocument {
+                uri: notebook_uri.clone(),
+                notebook_type: "jupyter-notebook".to_string(),
+                version: 0,
+                metadata: None,
+                cells,
+            },
+            cell_text_documents,
+        },
+    );
+
+    let initial_diagnostics = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert_eq!(initial_diagnostics[&cell_uris[0]].len(), 1);
+    assert_eq!(initial_diagnostics[&cell_uris[1]].len(), 1);
+
+    // Changing a cell's language away from Python sends `notebookDocument/didChange` with
+    // `did_close` without sending a separate `textDocument/didClose`.
+    server.send_notification::<DidChangeNotebookDocumentNotification>(
+        DidChangeNotebookDocumentParams {
+            notebook_document: VersionedNotebookDocumentIdentifier {
+                uri: notebook_uri.clone(),
+                version: 0,
+            },
+            change: NotebookDocumentChangeEvent {
+                metadata: None,
+                cells: Some(NotebookDocumentCellChanges {
+                    structure: Some(NotebookDocumentCellChangeStructure {
+                        array: NotebookCellArrayChange {
+                            start: 0,
+                            delete_count: 1,
+                            cells: None,
+                        },
+                        did_open: None,
+                        did_close: Some(vec![TextDocumentIdentifier {
+                            uri: cell_uris[0].clone(),
+                        }]),
+                    }),
+                    data: None,
+                    text_content: None,
+                }),
+            },
+        },
+    );
+
+    let after_language_change = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert!(
+        after_language_change[&cell_uris[0]].is_empty(),
+        "Expected stale diagnostics to be cleared for closed cell"
+    );
+    assert_eq!(after_language_change[&cell_uris[1]].len(), 1);
+
+    // Switching the cell back to Python re-opens it and restores diagnostics.
+    server.send_notification::<DidChangeNotebookDocumentNotification>(
+        DidChangeNotebookDocumentParams {
+            notebook_document: VersionedNotebookDocumentIdentifier {
+                uri: notebook_uri,
+                version: 1,
+            },
+            change: NotebookDocumentChangeEvent {
+                metadata: None,
+                cells: Some(NotebookDocumentCellChanges {
+                    structure: Some(NotebookDocumentCellChangeStructure {
+                        array: NotebookCellArrayChange {
+                            start: 0,
+                            delete_count: 0,
+                            cells: Some(vec![NotebookCell {
+                                kind: NotebookCellKind::Code,
+                                document: cell_uris[0].clone(),
+                                metadata: None,
+                                execution_summary: None,
+                            }]),
+                        },
+                        did_open: Some(vec![TextDocumentItem::new(
+                            cell_uris[0].clone(),
+                            lsp_types::LanguageKind::Python,
+                            1,
+                            "import os\n".to_string(),
+                        )]),
+                        did_close: None,
+                    }),
+                    data: None,
+                    text_content: None,
+                }),
+            },
+        },
+    );
+
+    let after_reopen = server.collect_publish_diagnostic_notifications(cell_uris.len());
+    assert_eq!(after_reopen[&cell_uris[0]].len(), 1);
+    assert_eq!(after_reopen[&cell_uris[1]].len(), 1);
 
     Ok(())
 }
