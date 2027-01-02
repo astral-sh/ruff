@@ -2524,8 +2524,10 @@ reveal_type(x3)  # revealed: list[int] | list[str]
 x4: list[int] | None = reveal_type(head([[]]))  # revealed: list[int]
 x5: list[int] | Other = reveal_type(head([[]]))  # revealed: list[int]
 
-# TODO: This should also infer `list[int]`.
-x6: list[int] | BytesList = reveal_type(head([[]]))  # revealed: list[int] | BytesList
+x6: list[int] | BytesList = reveal_type(head([[]]))  # revealed: list[int]
+
+def _(value: Any):
+    y: list[int] | BytesList = reveal_type(head([[value]]))  # revealed: list[int]
 ```
 
 If multiple alternatives are inferred for a given type variable during fixpoint iteration, however,
