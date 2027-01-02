@@ -349,6 +349,34 @@ help: Convert to a lazy import (or move into a type-checking block)
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+### Decorator globs
+
+The ambiguous pattern matches `router.get`, so Ruff leaves both `date` and `Artist` where they are.
+It doesn't match `other.get`, so Ruff can defer `UUID`.
+
+```toml
+target-version = "py315"
+lint.select = ["TC003", "TC004"]
+[lint.flake8-type-checking.runtime-evaluated-decorators]
+"routes.router.*" = "ambiguous"
+```
+
+```py
+from datetime import date
+from typing import TYPE_CHECKING
+from uuid import UUID  # error: [typing-only-standard-library-import]
+from routes import other, router
+
+if TYPE_CHECKING:
+    from artists import Artist
+
+@router.get("/where-and-when")
+def feat_artist(day: date) -> Artist: ...
+
+@other.get("/")
+def get_song(song_id: UUID): ...
+```
+
 ## Preview with an explicit type-checking flag
 
 ```toml

@@ -581,6 +581,28 @@ help: Move out of type-checking block
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+### Base class globs
+
+The `*` in `models.*Base` spans dots, so `Song` inherits from a matching base class and needs
+`Decimal` at runtime.
+
+```toml
+target-version = "py315"
+lint.select = ["TC004"]
+lint.flake8-type-checking.runtime-evaluated-base-classes = ["models.*Base"]
+```
+
+```py
+from typing import TYPE_CHECKING
+from models.orm import Base
+
+if TYPE_CHECKING:
+    from decimal import Decimal  # error: [runtime-import-in-type-checking-block]
+
+class Song(Base):
+    duration: Decimal
+```
+
 ## Runtime-evaluated decorators
 
 ```toml
