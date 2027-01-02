@@ -572,6 +572,9 @@ impl Workspace {
                     detail: type_display,
                     module_name: comp.module_name.map(ToString::to_string),
                     insert_text: comp.insert.map(String::from),
+                    range: comp.replace_range.map(|range| {
+                        Range::from_text_range(range, &index, &source, self.position_encoding)
+                    }),
                     additional_text_edits: import_edit.map(|edit| vec![edit]),
                     documentation: comp
                         .documentation
@@ -1355,6 +1358,9 @@ pub struct Completion {
     pub kind: Option<CompletionKind>,
     #[wasm_bindgen(getter_with_clone)]
     pub insert_text: Option<String>,
+    /// The range of source text that accepting this completion replaces, if
+    /// the cursor is inside a name.
+    pub range: Option<Range>,
     #[wasm_bindgen(getter_with_clone)]
     pub additional_text_edits: Option<Vec<TextEdit>>,
     #[wasm_bindgen(getter_with_clone)]

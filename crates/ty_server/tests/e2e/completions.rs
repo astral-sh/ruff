@@ -114,6 +114,62 @@ fn external_file_uses_fallback_workspace_auto_import_setting() {
     }
 }
 
+/// Tests that accepting a completion with the cursor inside a name replaces
+/// the whole name, including for clients that support insert/replace edits.
+#[test]
+fn cursor_inside_name_replaces_whole_name() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = "\
+def complete_parentheses() -> None: ...
+
+complete_parentheses_old
+";
+
+    for insert_replace in [false, true] {
+        let mut server = TestServerBuilder::new()?
+            .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+            .enable_completion_insert_replace(insert_replace)
+            .with_workspace(workspace_root, None)?
+            .with_file(foo, foo_content)?
+            .build()
+            .wait_until_workspaces_are_initialized();
+
+        server.open_text_document(foo, foo_content, 1);
+
+        let completions = server.completion_request(&server.file_uri(foo), Position::new(2, 16));
+
+        // Both client kinds get the same response, so they share one snapshot.
+        insta::allow_duplicates! {
+            insta::assert_json_snapshot!(completions, @r#"
+            [
+              {
+                "label": "complete_parentheses",
+                "kind": 3,
+                "detail": "def complete_parentheses() -> None",
+                "sortText": "0",
+                "textEdit": {
+                  "range": {
+                    "start": {
+                      "line": 2,
+                      "character": 0
+                    },
+                    "end": {
+                      "line": 2,
+                      "character": 24
+                    }
+                  },
+                  "newText": "complete_parentheses"
+                }
+              }
+            ]
+            "#);
+        }
+    }
+
+    Ok(())
+}
+
 #[test]
 fn complete_function_parentheses_disabled_by_default() -> Result<()> {
     let workspace_root = SystemPath::new("src");
@@ -302,8 +358,20 @@ is_typedd
         "label": "typing.is_typeddict",
         "kind": 3,
         "sortText": "0",
-        "insertText": "typing.is_typeddict($0)",
         "insertTextFormat": 2,
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 9
+            }
+          },
+          "newText": "typing.is_typeddict($0)"
+        },
         "command": {
           "title": "Trigger parameter hints",
           "command": "ty.triggerParameterHints"
@@ -313,8 +381,20 @@ is_typedd
         "label": "is_typeddict (import typing_extensions)",
         "kind": 3,
         "sortText": "1",
-        "insertText": "is_typeddict($0)",
         "insertTextFormat": 2,
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 9
+            }
+          },
+          "newText": "is_typeddict($0)"
+        },
         "additionalTextEdits": [
           {
             "range": {

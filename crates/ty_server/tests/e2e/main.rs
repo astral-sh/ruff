@@ -1552,6 +1552,18 @@ impl TestServerBuilder {
         self
     }
 
+    pub(crate) fn enable_completion_insert_replace(mut self, enabled: bool) -> Self {
+        self.client_capabilities
+            .text_document
+            .get_or_insert_default()
+            .completion
+            .get_or_insert_default()
+            .completion_item
+            .get_or_insert_default()
+            .insert_replace_support = Some(enabled);
+        self
+    }
+
     /// Enable dynamic file watching, optionally with relative patterns.
     pub(crate) fn with_watched_file_support(mut self, relative_pattern_support: bool) -> Self {
         self.client_capabilities
