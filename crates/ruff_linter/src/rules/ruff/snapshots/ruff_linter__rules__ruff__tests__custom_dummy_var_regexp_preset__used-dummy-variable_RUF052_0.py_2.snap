@@ -43,6 +43,17 @@ RUF052 Local dummy variable `x` is accessed
 112 |     nonlocal x
     |
 
+RUF052 Local dummy variable `bar` is accessed
+   --> RUF052_0.py:111:7
+    |
+109 | def foo():
+110 |   x = "outer"
+111 |   def bar():
+    |       ^^^
+112 |     nonlocal x
+113 |     _x = "shadows nonlocal" # [RUF052]
+    |
+
 RUF052 Local dummy variable `_x` is accessed
    --> RUF052_0.py:113:5
     |
@@ -107,6 +118,57 @@ RUF052 Local dummy variable `_local` is accessed
 146 |         print(_local)
     |
 help: Prefer using trailing underscores to avoid shadowing a variable
+
+RUF052 Local dummy variable `TypeVar` is accessed
+   --> RUF052_0.py:149:24
+    |
+148 | def special_calls():
+149 |     from typing import TypeVar, ParamSpec, NamedTuple
+    |                        ^^^^^^^
+150 |     from enum import Enum
+151 |     from collections import namedtuple
+    |
+
+RUF052 Local dummy variable `ParamSpec` is accessed
+   --> RUF052_0.py:149:33
+    |
+148 | def special_calls():
+149 |     from typing import TypeVar, ParamSpec, NamedTuple
+    |                                 ^^^^^^^^^
+150 |     from enum import Enum
+151 |     from collections import namedtuple
+    |
+
+RUF052 Local dummy variable `NamedTuple` is accessed
+   --> RUF052_0.py:149:44
+    |
+148 | def special_calls():
+149 |     from typing import TypeVar, ParamSpec, NamedTuple
+    |                                            ^^^^^^^^^^
+150 |     from enum import Enum
+151 |     from collections import namedtuple
+    |
+
+RUF052 Local dummy variable `Enum` is accessed
+   --> RUF052_0.py:150:22
+    |
+148 | def special_calls():
+149 |     from typing import TypeVar, ParamSpec, NamedTuple
+150 |     from enum import Enum
+    |                      ^^^^
+151 |     from collections import namedtuple
+    |
+
+RUF052 Local dummy variable `namedtuple` is accessed
+   --> RUF052_0.py:151:29
+    |
+149 |     from typing import TypeVar, ParamSpec, NamedTuple
+150 |     from enum import Enum
+151 |     from collections import namedtuple
+    |                             ^^^^^^^^^^
+152 |
+153 |     _P = ParamSpec("_P")
+    |
 
 RUF052 Local dummy variable `_P` is accessed
    --> RUF052_0.py:153:5
