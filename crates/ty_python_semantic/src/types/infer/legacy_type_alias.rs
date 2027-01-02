@@ -269,7 +269,7 @@ fn resolve_imported_definition<'db>(
         &ProgramEnvironment::from_definition(definition),
         definition,
         Some(symbol.name().as_str()),
-        ImportAliasResolution::ResolveAliases,
+        ImportAliasResolution::ResolveForTypeExpression,
     );
     let [resolved] = definitions.as_slice() else {
         return None;
