@@ -70,6 +70,12 @@ fn split_imports(
     indexer: &Indexer,
     stylist: &Stylist,
 ) -> Fix {
+    let keyword = if stmt.as_import_stmt().is_some_and(|import| import.is_lazy) {
+        "lazy import"
+    } else {
+        "import"
+    };
+
     if indexer.in_multi_statement_line(stmt, locator.contents()) {
         // Ex) `x = 1; import os, sys` (convert to `x = 1; import os; import sys`)
         let replacement = names
@@ -83,9 +89,9 @@ fn split_imports(
                 } = alias;
 
                 if let Some(asname) = asname {
-                    format!("import {name} as {asname}")
+                    format!("{keyword} {name} as {asname}")
                 } else {
-                    format!("import {name}")
+                    format!("{keyword} {name}")
                 }
             })
             .join("; ");
@@ -108,9 +114,9 @@ fn split_imports(
                 } = alias;
 
                 if let Some(asname) = asname {
-                    format!("{indentation}import {name} as {asname}")
+                    format!("{indentation}{keyword} {name} as {asname}")
                 } else {
-                    format!("{indentation}import {name}")
+                    format!("{indentation}{keyword} {name}")
                 }
             })
             .join(stylist.line_ending().as_str());
