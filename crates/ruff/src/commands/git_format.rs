@@ -28,10 +28,6 @@ pub(crate) fn git_format(
     root_project: &RootProject,
 ) -> Result<ExitStatus> {
     let mode = FormatMode::from_flags(cli.check, cli.diff);
-    if cli.untrusted_workspace {
-        bail!("`ruff git-format` cannot run in an untrusted workspace because it invokes Git");
-    }
-
     let root = git_toplevel(&cli.binary)?;
     let file_ranges = changed_line_ranges(&root, &cli.binary, &cli.revision)?;
 

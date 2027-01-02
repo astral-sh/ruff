@@ -193,14 +193,18 @@ fn fails_if_git_binary_is_missing() -> Result<()> {
 }
 
 #[test]
-fn refuses_in_untrusted_workspace() -> Result<()> {
+fn help_mentions_trusted_workspace() -> Result<()> {
     let test = CliTest::new()?;
-    test.write_file("test.py", "untouched=[1,2]\nchanged = 1\n")?;
 
-    let output = git_format(&test, &["--untrusted-workspace"])?;
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("untrusted workspace"), "{stderr}");
-    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nchanged = 1\n");
+    let output = git_format(&test, &["--help"])?;
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let help = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        help.contains(
+            "Like running `git` directly, it should only be run in workspaces and on code that you trust."
+        ),
+        "{stdout}"
+    );
     Ok(())
 }

@@ -162,6 +162,9 @@ pub enum Command {
     /// Run the Ruff formatter on the given files or directories.
     Format(FormatCommand),
     /// Run the Ruff formatter on the lines changed relative to a Git revision.
+    #[clap(
+        long_about = "Run the Ruff formatter on the lines changed relative to a Git revision.\n\nThis command invokes the Git executable. Like running `git` directly, it should only be run in workspaces and on code that you trust."
+    )]
     GitFormat(GitFormatCommand),
     /// Run the language server.
     Server(ServerCommand),
@@ -631,12 +634,6 @@ pub struct GitFormatCommand {
     /// The Git executable to use.
     #[arg(long, value_name = "PATH", default_value = "git")]
     binary: PathBuf,
-    /// Treat the workspace as untrusted and refuse to run.
-    ///
-    /// This command invokes an external Git executable, so it is disabled in untrusted
-    /// workspaces.
-    #[arg(long)]
-    untrusted_workspace: bool,
 }
 
 #[derive(Copy, Clone, Debug, clap::Parser)]
@@ -939,7 +936,6 @@ impl GitFormatCommand {
             check: self.check,
             diff: self.diff,
             binary: self.binary,
-            untrusted_workspace: self.untrusted_workspace,
         };
 
         let config_args = ConfigArguments::from_cli_arguments(
@@ -1236,7 +1232,6 @@ pub struct GitFormatArguments {
     pub(crate) check: bool,
     pub(crate) diff: bool,
     pub(crate) binary: PathBuf,
-    pub(crate) untrusted_workspace: bool,
 }
 
 /// A text range specified by line and column numbers.
