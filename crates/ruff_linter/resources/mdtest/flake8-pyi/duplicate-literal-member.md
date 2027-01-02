@@ -206,3 +206,70 @@ help: Remove duplicates
 # error: 45 [duplicate-literal-member] "Duplicate literal member `1`"
 Literal[Literal[1], Literal[Literal[Literal[1]]]]  # once
 ```
+
+## Non-literal subscript members and side effects
+
+Non-`Literal` subscript expressions are preserved when deduplicating other members, while
+expressions with potential side effects are not deduplicated.
+
+```py
+from typing import Literal, get_args
+
+values = ["a"]
+# snapshot: duplicate-literal-member
+x: Literal[1, 1, values[0]]
+
+it = iter("ab")
+print(get_args(Literal[next(it)[0], next(it)[0]]))
+print(get_args(Literal[values[0], values[0]]))
+
+pairs = [(1, 2)]
+# snapshot: duplicate-literal-member
+y: Literal[Literal[pairs[0]], 1, 1]
+
+t = (1, 2)
+# snapshot: duplicate-literal-member
+z: Literal[Literal[t], t]
+```
+
+```snapshot
+error[PYI062]: Duplicate literal member `1`
+ --> src/mdtest_snippet.py:5:15
+  |
+5 | x: Literal[1, 1, values[0]]
+  |               ^
+help: Remove duplicates
+  |
+4 | # snapshot: duplicate-literal-member
+  - x: Literal[1, 1, values[0]]
+5 + x: Literal[1, values[0]]
+6 |
+  |
+
+error[PYI062]: Duplicate literal member `1`
+  --> src/mdtest_snippet.py:13:34
+   |
+13 | y: Literal[Literal[pairs[0]], 1, 1]
+   |                                  ^
+help: Remove duplicates
+   |
+12 | # snapshot: duplicate-literal-member
+   - y: Literal[Literal[pairs[0]], 1, 1]
+13 + y: Literal[pairs[0], 1]
+14 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[PYI062]: Duplicate literal member `t`
+  --> src/mdtest_snippet.py:17:24
+   |
+17 | z: Literal[Literal[t], t]
+   |                        ^
+help: Remove duplicates
+   |
+16 | # snapshot: duplicate-literal-member
+   - z: Literal[Literal[t], t]
+17 + z: Literal[t]
+   |
+note: This is an unsafe fix and may change runtime behavior
+```

@@ -208,3 +208,32 @@ def func6(arg1: Literal[True, False, "hello", "world"]): ...
 def good_func1(arg1: bool): ...
 def good_func2(arg1: Literal[True]): ...
 ```
+
+## Non-literal subscript members
+
+Non-`Literal` subscript expressions inside a `Literal` are treated as additional members rather
+than dropped, so `Literal[True, False, values[0]]` is not replaced with `bool`.
+
+```py
+from typing import Literal, TypeAlias
+
+values = ["sentinel"]
+
+# snapshot: redundant-bool-literal
+Flag: TypeAlias = Literal[True, False, values[0]]
+
+# error: 21 [redundant-bool-literal] "`Literal[True, False, ...]` can be replaced with `Literal[...] | bool`"
+Nested: TypeAlias = Literal[Literal[True], False, values[0]]
+
+# error: 22 [redundant-bool-literal] "`Literal[True, False, ...]` can be replaced with `Literal[...] | bool`"
+Generic: TypeAlias = Literal[True, False, dict[str, int]]
+```
+
+```snapshot
+error[RUF038]: `Literal[True, False, ...]` can be replaced with `Literal[...] | bool`
+ --> src/mdtest_snippet.py:6:19
+  |
+6 | Flag: TypeAlias = Literal[True, False, values[0]]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Literal[...] | bool`
+```

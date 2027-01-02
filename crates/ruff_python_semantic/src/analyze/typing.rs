@@ -3,7 +3,7 @@
 use ruff_python_ast::helpers::{any_over_expr, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    self as ast, Expr, ExprCall, ExprName, Operator, ParameterKind, Stmt, StmtAssign,
+    self as ast, Expr, ExprCall, ExprName, Operator, ParameterKind, Stmt, StmtAssign, UnaryOp,
 };
 use ruff_python_stdlib::typing::{
     as_pep_585_generic, is_immutable_generic_type, is_immutable_non_generic_type,
@@ -602,31 +602,91 @@ where
         F: FnMut(&'a Expr, &'a Expr),
     {
         // Ex) `Literal[x, y]`
-        if let Expr::Subscript(ast::ExprSubscript { value, slice, .. }) = expr {
-            if semantic.match_typing_expr(value, "Literal") {
-                match &**slice {
-                    Expr::Tuple(tuple) => {
-                        // Traverse each element of the tuple within the literal recursively to handle cases
-                        // such as `Literal[..., Literal[...]]`
-                        for element in tuple {
-                            inner(func, semantic, element, Some(expr));
-                        }
-                    }
-                    other => {
-                        // Ex) `Literal[Literal[...]]`
-                        inner(func, semantic, other, Some(expr));
+        if let Expr::Subscript(ast::ExprSubscript { value, slice, .. }) = expr
+            && semantic.match_typing_expr(value, "Literal")
+        {
+            match &**slice {
+                Expr::Tuple(tuple) => {
+                    // Traverse each element of the tuple within the literal recursively to handle cases
+                    // such as `Literal[..., Literal[...]]`
+                    for element in tuple {
+                        inner(func, semantic, element, Some(expr));
                     }
                 }
+                other => {
+                    // Ex) `Literal[Literal[...]]`
+                    inner(func, semantic, other, Some(expr));
+                }
             }
-        } else {
-            // Otherwise, call the function on expression, if it's not the top-level expression.
-            if let Some(parent) = parent {
-                func(expr, parent);
-            }
+            return;
+        }
+
+        // Otherwise, call the function on expression, if it's not the top-level expression.
+        if let Some(parent) = parent {
+            func(expr, parent);
         }
     }
 
     inner(func, semantic, expr, None);
+}
+
+/// Tracks whether flattening a `Literal[...]` expression could change runtime tuple-unpacking
+/// behavior in Python's `typing.Literal` (where `Literal[x]` unpacks a tuple `x`, while
+/// `Literal[x, y]` or `Literal[x,]` does not).
+#[derive(Default)]
+pub struct LiteralTupleUnpacking {
+    saw_single_arg_possible_tuple: bool,
+    saw_tuple_arg_possible_tuple: bool,
+}
+
+impl LiteralTupleUnpacking {
+    pub fn record(&mut self, member: &Expr, parent: &Expr) {
+        if is_guaranteed_non_tuple(member) {
+            return;
+        }
+        let source_is_single_arg = parent
+            .as_subscript_expr()
+            .is_some_and(|subscript| !subscript.slice.is_tuple_expr());
+        if source_is_single_arg {
+            self.saw_single_arg_possible_tuple = true;
+        } else {
+            self.saw_tuple_arg_possible_tuple = true;
+        }
+    }
+
+    pub fn may_change_for(&self, flattened_members: &[&Expr]) -> bool {
+        let target_is_single_arg = matches!(flattened_members, [elt] if !elt.is_starred_expr());
+        if target_is_single_arg {
+            self.saw_tuple_arg_possible_tuple
+        } else {
+            self.saw_single_arg_possible_tuple
+        }
+    }
+}
+
+fn is_guaranteed_non_tuple(expr: &Expr) -> bool {
+    match expr {
+        Expr::BooleanLiteral(_)
+        | Expr::BytesLiteral(_)
+        | Expr::Dict(_)
+        | Expr::DictComp(_)
+        | Expr::EllipsisLiteral(_)
+        | Expr::FString(_)
+        | Expr::List(_)
+        | Expr::ListComp(_)
+        | Expr::NoneLiteral(_)
+        | Expr::NumberLiteral(_)
+        | Expr::Set(_)
+        | Expr::SetComp(_)
+        | Expr::StringLiteral(_)
+        | Expr::TString(_) => true,
+        Expr::UnaryOp(ast::ExprUnaryOp {
+            op: UnaryOp::UAdd | UnaryOp::USub,
+            operand,
+            ..
+        }) => operand.is_number_literal_expr(),
+        _ => false,
+    }
 }
 
 /// Abstraction for a type checker, conservatively checks for the intended type(s).

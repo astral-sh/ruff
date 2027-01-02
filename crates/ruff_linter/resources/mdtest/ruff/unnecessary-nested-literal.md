@@ -191,3 +191,85 @@ z: Literal[{1, 3, 5}, "foobar", {1, 3, 5}]
 typing_extensions.Literal[1, 1, 1]
 n: Literal["No", "duplicates", "here", 1, "1"]
 ```
+
+## Non-literal subscript members
+
+Non-`Literal` subscript expressions are preserved when flattening nested literals. Nested
+single-argument literals whose member may evaluate to a tuple at runtime are left intact.
+
+```py
+from typing import Literal, get_args
+
+values = [(1, 2)]
+
+# snapshot: unnecessary-nested-literal
+x: Literal[Literal[1], values[0]]
+
+# snapshot: unnecessary-nested-literal
+y: Literal[Literal[values[0], 2], 3]
+
+# snapshot: unnecessary-nested-literal
+z: Literal[Literal[values[0]]]
+
+xs = (1, 2)
+# snapshot: unnecessary-nested-literal
+w: Literal[Literal[*xs]]
+
+# OK: flattening changes runtime tuple unpacking
+print(get_args(Literal[Literal[values[0]], 3]))
+print(get_args(Literal[Literal[values[0],]]))
+```
+
+```snapshot
+error[RUF041]: Unnecessary nested `Literal`
+ --> src/mdtest_snippet.py:6:4
+  |
+6 | x: Literal[Literal[1], values[0]]
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with flattened `Literal`
+  |
+5 | # snapshot: unnecessary-nested-literal
+  - x: Literal[Literal[1], values[0]]
+6 + x: Literal[1, values[0]]
+7 |
+  |
+
+error[RUF041]: Unnecessary nested `Literal`
+ --> src/mdtest_snippet.py:9:4
+  |
+9 | y: Literal[Literal[values[0], 2], 3]
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with flattened `Literal`
+   |
+8  | # snapshot: unnecessary-nested-literal
+   - y: Literal[Literal[values[0], 2], 3]
+9  + y: Literal[values[0], 2, 3]
+10 |
+   |
+
+error[RUF041]: Unnecessary nested `Literal`
+  --> src/mdtest_snippet.py:12:4
+   |
+12 | z: Literal[Literal[values[0]]]
+   |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with flattened `Literal`
+   |
+11 | # snapshot: unnecessary-nested-literal
+   - z: Literal[Literal[values[0]]]
+12 + z: Literal[values[0]]
+13 |
+   |
+
+error[RUF041]: Unnecessary nested `Literal`
+  --> src/mdtest_snippet.py:16:4
+   |
+16 | w: Literal[Literal[*xs]]
+   |    ^^^^^^^^^^^^^^^^^^^^^
+help: Replace with flattened `Literal`
+   |
+15 | # snapshot: unnecessary-nested-literal
+   - w: Literal[Literal[*xs]]
+16 + w: Literal[*xs]
+17 |
+   |
+```

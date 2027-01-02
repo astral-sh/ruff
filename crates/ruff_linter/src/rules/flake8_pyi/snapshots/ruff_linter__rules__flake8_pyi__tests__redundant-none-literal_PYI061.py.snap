@@ -525,10 +525,47 @@ PYI061 [*] Use `Literal[...] | None` rather than `Literal[None, ...]`
 91 | # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
 92 | options = Literal["foo", "bar", None]
    |                                 ^^^^
+93 |
+94 | # Non-Literal subscript members should be preserved, not dropped.
+   |
 help: Replace with `Literal[...] | None`
    |
 91 | # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
    - options = Literal["foo", "bar", None]
 92 + options = Literal["foo", "bar"] | None
+93 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+PYI061 [*] Use `Literal[...] | None` rather than `Literal[None, ...]`
+  --> PYI061.py:96:15
+   |
+94 | # Non-Literal subscript members should be preserved, not dropped.
+95 | values = ["sentinel"]
+96 | sub1: Literal[None, values[0]]
+   |               ^^^^
+97 | sub2: Literal[None, values[0], "a"]
+   |
+help: Replace with `Literal[...] | None`
+   |
+95 | values = ["sentinel"]
+   - sub1: Literal[None, values[0]]
+96 + sub1: Literal[values[0]] | None
+97 | sub2: Literal[None, values[0], "a"]
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+PYI061 [*] Use `Literal[...] | None` rather than `Literal[None, ...]`
+  --> PYI061.py:97:15
+   |
+95 | values = ["sentinel"]
+96 | sub1: Literal[None, values[0]]
+97 | sub2: Literal[None, values[0], "a"]
+   |               ^^^^
+help: Replace with `Literal[...] | None`
+   |
+96 | sub1: Literal[None, values[0]]
+   - sub2: Literal[None, values[0], "a"]
+97 + sub2: Literal[values[0], "a"] | None
    |
 note: This is an unsafe fix and may change runtime behavior

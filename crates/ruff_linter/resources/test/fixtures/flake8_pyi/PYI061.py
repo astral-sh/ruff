@@ -90,3 +90,8 @@ print((Literal[1, None]).__dict__)  # Should become ((Literal[1] | None)).__dict
 # Regression test for https://github.com/astral-sh/ruff/issues/20729.
 # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
 options = Literal["foo", "bar", None]
+
+# Non-Literal subscript members should be preserved, not dropped.
+values = ["sentinel"]
+sub1: Literal[None, values[0]]
+sub2: Literal[None, values[0], "a"]
