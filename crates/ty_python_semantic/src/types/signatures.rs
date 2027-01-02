@@ -1055,6 +1055,34 @@ impl<'db> Signature<'db> {
         Self::new(parameters, return_ty)
     }
 
+    /// Build an initializer's parameter list without inferring annotations. Constructor
+    /// synthesis replaces the return type, and a gradual target doesn't compare ordinary
+    /// parameters. Binding needs an explicit receiver annotation. An annotated
+    /// variadic can also introduce a `ParamSpec` or unpack a tuple containing the receiver.
+    pub(super) fn initializer_shape(
+        db: &'db dyn Db,
+        definition: Definition<'db>,
+        function: &ast::StmtFunctionDef,
+    ) -> Option<Self> {
+        let parameters = Parameters::from_parameters(
+            db,
+            semantic_index(db, definition.program_file(db)),
+            &function.parameters,
+            false,
+            &|_| (Type::unknown(), TypeExpressionFlags::empty()),
+        );
+        if parameters
+            .explicit_positional_receiver_annotation()
+            .is_some()
+            || parameters
+                .variadic()
+                .is_some_and(|(_, arg)| !arg.inferred_annotation)
+        {
+            return None;
+        }
+        Some(Self::new(parameters, Type::unknown()).with_definition(Some(definition)))
+    }
+
     /// Return a typed signature from a function definition.
     pub(super) fn from_function(
         db: &'db dyn Db,
@@ -2200,6 +2228,11 @@ impl<'db> Signature<'db> {
     ) -> Option<ReceiverConstraints<'db>> {
         self.receiver_constraints()?
             .apply_type_mapping(db, type_mapping, tcx, visitor)
+    }
+
+    /// Returns whether binding imposed a receiver constraint, including an impossible one.
+    pub(super) fn has_receiver_constraints(&self) -> bool {
+        self.receiver_constraints().is_some()
     }
 
     pub(super) fn receiver_constraint_types(&self) -> impl Iterator<Item = Type<'db>> + '_ {
