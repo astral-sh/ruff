@@ -741,6 +741,112 @@ pair(**{"x": 1}, **{"x": 2, "y": "two"})  # error: [parameter-already-assigned]
 pair(**{"z": 3, "x": 1, "y": "two"})  # error: [unknown-argument]
 ```
 
+### Merging `TypedDict`s in an immediate dictionary argument
+
+The merged dictionary has type `dict[str, object]`, but at the call site we know that `interval` is
+a `float` and that `label` is a `str` whether it comes from the defaults or the overrides.
+
+```py
+from typing_extensions import NotRequired, TypedDict
+
+class Options(TypedDict):
+    interval: float
+    label: NotRequired[str]
+
+def start(interval: float, label: str = "") -> None: ...
+def _(defaults: Options, overrides: Options):
+    start(**{**defaults, **overrides})
+    reveal_type({**defaults, **overrides})  # revealed: dict[str, object]
+```
+
+Within one dictionary, the last value wins. Two separate `**` arguments can't supply the same
+keyword.
+
+```py
+def _(options: Options):
+    start(**{"interval": "slow", **options})  # ok
+    start(**{**options, "interval": "slow"})  # error: [invalid-argument-type]
+    start(**{**options}, **{"interval": 1.0})  # error: [parameter-already-assigned]
+```
+
+If one of the sources is an ordinary dictionary, we fall back to the type of the whole dictionary.
+
+```py
+def _(options: Options, extra: dict[str, str]):
+    # error: [invalid-argument-type] "Expected `float`, found `object`"
+    # error: [invalid-argument-type] "Expected `str`, found `object`"
+    start(**{**options, **extra})
+```
+
+### Merging optional keywords
+
+When we merge two sets of options, each keyword still has its declared type regardless of which
+source supplies it.
+
+```py
+from typing_extensions import TypedDict, Unpack
+
+class Options(TypedDict, total=False):
+    interval: float
+    label: str
+
+class Profile:
+    options: Options
+
+    def __init__(self, **kwargs: Unpack[Options]): ...
+    def update(self, **kwargs: Unpack[Options]):
+        return Profile(**{**self.options, **kwargs})
+```
+
+An optional key can overwrite an earlier value or leave it in place. Either way, the dictionary
+below always supplies `interval`, so we leave that parameter free when matching `*args`.
+
+```py
+class Overrides(TypedDict, total=False):
+    interval: float
+
+def start(label: str, interval: float) -> None: ...
+def _(args: list[str], overrides: Overrides):
+    # error: [invalid-argument-type] "Expected `float`, found `Literal["slow"] | float`"
+    start("test", **{"interval": "slow", **overrides})
+    start(*args, **{"interval": 1.0, **overrides})  # ok
+```
+
+### Extra items in an immediate dictionary argument
+
+Extra items can overwrite an earlier value or supply a key that a later `TypedDict` omits. They
+can't supply a key declared by their own `TypedDict`.
+
+```py
+from typing_extensions import TypedDict
+
+class Extras(TypedDict, extra_items=int): ...
+
+class Options(TypedDict, total=False, extra_items=int):
+    label: str
+
+def show(*, label: str = "", **kwargs: int) -> None: ...
+def _(extras: Extras, options: Options):
+    show(**{**options})  # ok
+    show(**{**extras, "label": "ok"})  # ok
+    show(**{"label": "ok", **extras})  # error: [invalid-argument-type]
+    show(**{**extras, **options})  # error: [invalid-argument-type]
+```
+
+An implicitly open `TypedDict` can also contain undeclared keys, with values of type `object`. As
+with direct unpacking, only explicit extra items require the callee to accept `**kwargs`.
+
+```py
+class Open(TypedDict): ...
+
+def takes_label(label: str) -> None: ...
+def _(other: Open, extras: Extras):
+    takes_label(**{**extras, "label": "ok"})  # error: [unknown-argument]
+    takes_label(**{**other, "label": "ok"})  # ok
+    takes_label(**{"label": "ok", **other})  # error: [invalid-argument-type]
+    show(**{**other, "label": "ok"})  # error: [invalid-argument-type]
+```
+
 ### Aliased list arguments
 
 Assigning a list literal to a variable loses the per-position types used for immediate unpacking.
