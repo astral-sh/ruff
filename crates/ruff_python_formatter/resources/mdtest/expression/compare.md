@@ -279,6 +279,135 @@ ct_match = (aaaaaaaaaaaaaaaa) == self.get_content_type[
 ].id
 ```
 
+## Keeping a comparison operator with its left operand
+
+In preview, a single comparison can break inside the right operand even when the left
+operand contains arithmetic or the right operand ends in an empty call.
+
+```py
+check(x + 1 in [1, 2,])
+check(x in data[1, 2,])
+check(x in f(1, 2,).keys())
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+check(
+    x + 1
+    in [
+        1,
+        2,
+    ]
+)
+check(
+    x
+    in data[
+        1,
+        2,
+    ]
+)
+check(
+    x
+    in f(
+        1,
+        2,
+    ).keys()
+)
+
+# --- preview
+check(
+    x + 1 in [
+        1,
+        2,
+    ]
+)
+check(
+    x in data[
+        1,
+        2,
+    ]
+)
+check(
+    x in f(
+        1,
+        2,
+    ).keys()
+)
+```
+
+In preview, `context().status` stays beside `in`. If the call expands, we break before `in`.
+
+```py
+check(context().status in {"new", "open",})
+check(context(user,).status in {"new", "open",})
+```
+
+```py {data-mdtest="snapshot"}
+# --- stable
+check(
+    context().status
+    in {
+        "new",
+        "open",
+    }
+)
+check(
+    context(
+        user,
+    ).status
+    in {
+        "new",
+        "open",
+    }
+)
+
+# --- preview
+check(
+    context().status in {
+        "new",
+        "open",
+    }
+)
+check(
+    context(
+        user,
+    ).status
+    in {
+        "new",
+        "open",
+    }
+)
+```
+
+We break before both operators in a chain, even when adjacent string literals at either
+end of the chain get their own group.
+
+```py
+check(lo < f(1, 2,) < "a" "b")
+check("a" "b" < x + y < f(1, 2,))
+```
+
+```py {data-mdtest="snapshot"}
+check(
+    lo
+    < f(
+        1,
+        2,
+    )
+    < "a"
+    "b"
+)
+check(
+    "a"
+    "b"
+    < x + y
+    < f(
+        1,
+        2,
+    )
+)
+```
+
 ## Comments
 
 Comments after `>` move back to the preceding operand. The comment above `3` leaves the first
