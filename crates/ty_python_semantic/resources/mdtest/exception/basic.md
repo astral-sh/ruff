@@ -13,7 +13,15 @@ except re.error as f:
     reveal_type(f)  # revealed: error
 ```
 
-## Unknown type in except handler does not cause spurious diagnostic
+## Unknown exception class
+
+Even when the exception class is unknown, the caught exception is an instance of `BaseException`. It
+need not be an instance of `Exception`.
+
+```toml
+[rules]
+unsound-assignment = "warn"
+```
 
 ```py
 from nonexistent_module import foo  # error: [import-not-found]
@@ -22,7 +30,9 @@ try:
     help()
 except foo as e:
     reveal_type(foo)  # revealed: Unknown
-    reveal_type(e)  # revealed: Unknown
+    reveal_type(e)  # revealed: BaseException & Unknown
+    caught: BaseException = e  # ok
+    error: Exception = e  # error: [unsound-assignment]
 ```
 
 ## Multiple Exceptions in a Tuple
@@ -143,12 +153,12 @@ def catch_negated_alias(exc: Not[Dynamic]) -> None:
     try:
         raise ValueError
     except exc as single:
-        reveal_type(single)  # revealed: Any
+        reveal_type(single)  # revealed: BaseException & Any
 
     try:
         raise ValueError
     except (exc,) as tuple_element:
-        reveal_type(tuple_element)  # revealed: Any
+        reveal_type(tuple_element)  # revealed: BaseException & Any
 ```
 
 ## Exception-class expressions
@@ -193,9 +203,9 @@ from compat import BASE_EXCEPTION_CLASS  # error: [import-not-found] "Cannot res
 class Error(BASE_EXCEPTION_CLASS): ...
 
 try:
-    pass
+    help()
 except Error as err:
-    pass
+    reveal_type(err)  # revealed: BaseException & Error
 ```
 
 ## Exception with no captured type
@@ -258,7 +268,7 @@ try:
     raise Exception
 # snapshot: invalid-exception-caught
 except 3 as e:
-    reveal_type(e)  # revealed: Unknown
+    reveal_type(e)  # revealed: BaseException & Unknown
 ```
 
 ```snapshot
@@ -275,7 +285,7 @@ try:
     raise Exception
 # snapshot: invalid-exception-caught
 except (ValueError, OSError, "foo", b"bar") as e:
-    reveal_type(e)  # revealed: ValueError | OSError | Unknown
+    reveal_type(e)  # revealed: ValueError | OSError | (BaseException & Unknown)
 ```
 
 ```snapshot
@@ -300,13 +310,13 @@ def foo(
         help()
     # snapshot: invalid-exception-caught
     except x as e:
-        reveal_type(e)  # revealed: Unknown
+        reveal_type(e)  # revealed: BaseException & Unknown
     # snapshot: invalid-exception-caught
     except y as f:
-        reveal_type(f)  # revealed: OSError | RuntimeError | Unknown
+        reveal_type(f)  # revealed: OSError | RuntimeError | (BaseException & Unknown)
     # snapshot: invalid-exception-caught
     except z as g:
-        reveal_type(g)  # revealed: Unknown
+        reveal_type(g)  # revealed: BaseException & Unknown
 ```
 
 ```snapshot
@@ -423,7 +433,7 @@ def _():
     try:
         raise
     except int as e:  # error: [invalid-exception-caught]
-        reveal_type(e)  # revealed: Unknown
+        reveal_type(e)  # revealed: BaseException & Unknown
         raise KeyError from e
 
 def _(e: Exception | type[Exception]):

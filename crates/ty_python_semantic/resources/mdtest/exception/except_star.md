@@ -25,6 +25,26 @@ except* OSError as e:
     reveal_type(e)  # revealed: ExceptionGroup[OSError]
 ```
 
+## `except*` with an unknown exception class
+
+Every exception in the group is a `BaseException`, but some may fall outside `Exception`.
+
+```toml
+[rules]
+unsound-assignment = "warn"
+```
+
+```py
+from nonexistent_module import UnknownError  # error: [import-not-found]
+
+try:
+    help()
+except* UnknownError as group:
+    reveal_type(group)  # revealed: BaseExceptionGroup[BaseException & Unknown]
+    caught: BaseExceptionGroup[BaseException] = group  # ok
+    narrower: BaseExceptionGroup[Exception] = group  # error: [unsound-assignment]
+```
+
 ## `except*` with multiple exceptions
 
 ```py
@@ -63,12 +83,12 @@ except* int:  # error: [invalid-exception-caught]
 try:
     help()
 except* 3 as e:  # error: [invalid-exception-caught]
-    reveal_type(e)  # revealed: BaseExceptionGroup[Unknown]
+    reveal_type(e)  # revealed: BaseExceptionGroup[BaseException & Unknown]
 
 try:
     help()
 except* (AttributeError, 42) as e:  # error: [invalid-exception-caught]
-    reveal_type(e)  # revealed: BaseExceptionGroup[AttributeError | Unknown]
+    reveal_type(e)  # revealed: BaseExceptionGroup[AttributeError | (BaseException & Unknown)]
 ```
 
 ## Mixing `except` and `except*` in one `try` statement

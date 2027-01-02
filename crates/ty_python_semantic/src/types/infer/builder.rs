@@ -2641,10 +2641,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
         let env = self.program_environment();
         let type_base_exception = KnownClass::BaseException.to_subclass_of(db, env);
+        let base_exception = KnownClass::BaseException.to_instance(db, env);
 
         // If it's an `except*` handler, this won't actually be the type of the bound symbol;
         // it will actually be the type of the generic parameters to `BaseExceptionGroup` or `ExceptionGroup`.
-        let symbol_ty = if let Some(tuple_spec) = node_ty.tuple_instance_spec(db, env) {
+        let caught = if let Some(tuple_spec) = node_ty.tuple_instance_spec(db, env) {
             let mut builder = UnionBuilder::new(db, env);
             let mut invalid_elements = vec![];
 
@@ -2699,7 +2700,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         ) {
             // TODO: Handle valid handler expressions that are opaque to the structural helper
             // above, for example a type variable bounded by the full class-or-tuple union.
-            KnownClass::BaseException.to_instance(db, env)
+            base_exception
         } else {
             if let Some(node) = node {
                 report_invalid_exception_caught(&self.context, node, node_ty);
@@ -2707,16 +2708,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Type::unknown()
         };
 
+        // Every matched exception is a `BaseException`, even when the exception class is dynamic.
+        let caught = IntersectionType::from_two_elements(db, env, base_exception, caught);
+
         if is_star {
-            let class =
-                if symbol_ty.is_subtype_of(db, env, KnownClass::Exception.to_instance(db, env)) {
-                    KnownClass::ExceptionGroup
-                } else {
-                    KnownClass::BaseExceptionGroup
-                };
-            class.to_specialized_instance(db, env, &[symbol_ty])
+            let class = if caught.is_subtype_of(db, env, KnownClass::Exception.to_instance(db, env))
+            {
+                KnownClass::ExceptionGroup
+            } else {
+                KnownClass::BaseExceptionGroup
+            };
+            class.to_specialized_instance(db, env, &[caught])
         } else {
-            symbol_ty
+            caught
         }
     }
 
