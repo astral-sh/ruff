@@ -83,16 +83,6 @@ self.message_user(
  }
  
  d3 = {
-@@ -48,7 +47,8 @@
- # the operator and dict opening together when the dict value wraps:
- self.message_user(
-     request,
--    gettext("Add another %(verbose_name)s") % {
-+    gettext("Add another %(verbose_name)s")
-+    % {
-         "verbose_name": capfirst(verbose_name),
-     },
- )
 ```
 
 ## Ruff Output
@@ -147,8 +137,7 @@ tasks = {
 # the operator and dict opening together when the dict value wraps:
 self.message_user(
     request,
-    gettext("Add another %(verbose_name)s")
-    % {
+    gettext("Add another %(verbose_name)s") % {
         "verbose_name": capfirst(verbose_name),
     },
 )

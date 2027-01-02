@@ -18,7 +18,7 @@ use crate::expression::parentheses::{
 };
 use crate::expression::{OperatorPrecedence, has_parentheses};
 use crate::prelude::*;
-use crate::preview::is_hug_comparator_enabled;
+use crate::preview::{is_hug_comparator_enabled, is_keep_dict_keys_with_operators_enabled};
 use crate::string::implicit::FormatImplicitConcatenatedString;
 
 #[derive(Copy, Clone, Debug)]
@@ -659,16 +659,27 @@ impl Format<PyFormatContext<'_>> for FlatBinaryExpressionSlice<'_> {
                     leading_comments(leading).fmt(f)?;
                 }
 
-                // Group `x not in` separately so the right operand can break first.
-                let hug_operator = matches!(
-                    operator_part.symbol,
-                    OperatorSymbol::Comparator { chained: false, .. }
-                ) && is_hug_comparator_enabled(f.context())
-                    && right.0.len() == 1
-                    && has_parentheses(right.first_operand().expression(), f.context()).is_some()
-                    && left.operands().all(|(_, operand)| {
-                        has_parentheses(operand.expression(), f.context()).is_none()
-                    });
+                // Group `x not in` or `message %` separately so the right operand can break first.
+                let hug_operator = match operator_part.symbol {
+                    OperatorSymbol::Comparator { chained: false, .. } => {
+                        is_hug_comparator_enabled(f.context())
+                            && right.0.len() == 1
+                            && has_parentheses(right.first_operand().expression(), f.context())
+                                .is_some()
+                            && left.operands().all(|(_, operand)| {
+                                has_parentheses(operand.expression(), f.context()).is_none()
+                            })
+                    }
+                    OperatorSymbol::Binary(ruff_python_ast::Operator::Mod) => {
+                        self.0.len() == 3
+                            && is_keep_dict_keys_with_operators_enabled(f.context())
+                            && matches!(
+                                right.first_operand().expression(),
+                                Expr::Dict(_) | Expr::DictComp(_)
+                            )
+                    }
+                    _ => false,
+                };
                 if hug_operator {
                     write_in_parentheses_only_group_start_tag(f);
                 }
