@@ -22,7 +22,6 @@ use ruff_workspace::Settings;
 
 use crate::args::{
     AnalyzeCommand, AnalyzeGraphCommand, Args, CheckCommand, Command, FormatCommand,
-    GitFormatCommand,
 };
 use crate::printer::{Flags as PrinterFlags, Printer};
 
@@ -208,7 +207,6 @@ pub fn run_command(
         }
         Command::Check(args) => check(args, global_options),
         Command::Format(args) => format(args, global_options),
-        Command::GitFormat(args) => git_format(args, global_options),
         Command::Server(args) => server(args),
         Command::Analyze(AnalyzeCommand::Graph(args)) => analyze_graph(args, global_options),
     }
@@ -217,17 +215,15 @@ pub fn run_command(
 fn format(args: FormatCommand, global_options: GlobalConfigArgs) -> Result<ExitStatus> {
     let (cli, config_arguments) = args.partition(global_options)?;
     let root_project = resolve::resolve(&config_arguments, cli.stdin_filename.as_deref())?;
-    if is_stdin(&cli.files, cli.stdin_filename.as_deref()) {
+    let stdin = is_stdin(&cli.files, cli.stdin_filename.as_deref());
+    if cli.changed.is_some() && stdin {
+        anyhow::bail!("The `--changed` option cannot be used when reading from standard input.");
+    }
+    if stdin {
         commands::format_stdin::format_stdin(&cli, &config_arguments, &root_project)
     } else {
         commands::format::format(cli, &config_arguments, &root_project)
     }
-}
-
-fn git_format(args: GitFormatCommand, global_options: GlobalConfigArgs) -> Result<ExitStatus> {
-    let (cli, config_arguments) = args.partition(global_options)?;
-    let root_project = resolve::resolve(&config_arguments, None)?;
-    commands::git_format::git_format(&cli, &config_arguments, &root_project)
 }
 
 fn analyze_graph(

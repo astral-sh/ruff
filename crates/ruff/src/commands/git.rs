@@ -1,117 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use log::debug;
-use rayon::iter::Either::{Left, Right};
-use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
+use ruff_linter::fs;
+use ruff_source_file::OneIndexed;
 use rustc_hash::FxHashMap;
 
-use ruff_db::panic::catch_unwind;
-use ruff_linter::fs;
-use ruff_python_ast::SourceType;
-use ruff_source_file::OneIndexed;
-use ruff_workspace::resolver::{RootProject, match_exclusion, project_files_in_path};
+use crate::commands::format::LineRange;
 
-use crate::ExitStatus;
-use crate::args::{ConfigArguments, GitFormatArguments};
-use crate::commands::format::{
-    FormatCommandError, FormatMode, FormatPathResult, FormatRanges, LineRange, finish_format,
-    format_path, warn_incompatible_formatter_settings,
-};
-
-/// Format only the lines changed in the working tree relative to a Git revision.
-pub(crate) fn git_format(
-    cli: &GitFormatArguments,
-    config_arguments: &ConfigArguments,
-    root_project: &RootProject,
-) -> Result<ExitStatus> {
-    let mode = FormatMode::from_flags(cli.check, cli.diff);
-    let root = git_toplevel(&cli.binary)?;
-    let file_ranges = changed_line_ranges(&root, &cli.binary, &cli.revision)?;
-
-    if file_ranges.is_empty() {
-        return Ok(ExitStatus::Success);
-    }
-
-    let files: Vec<PathBuf> = file_ranges.keys().cloned().collect();
-    let (paths, resolver) = project_files_in_path(&files, root_project, config_arguments)?;
-    warn_incompatible_formatter_settings(resolver.settings());
-
-    let output_format = root_project.project.settings.output_format;
-    let start = Instant::now();
-    let (results, errors): (Vec<_>, Vec<_>) = paths
-        .par_iter()
-        .filter_map(|entry| match entry {
-            Ok(resolved_file) => {
-                let path = resolved_file.path();
-                let project = resolver.resolve_with_path(path);
-                let settings = &project.settings;
-
-                let source_type = settings.formatter.extension.get_source_type(path);
-                let SourceType::Python(py_source_type) = source_type else {
-                    return None;
-                };
-                if !py_source_type.is_py_file_or_stub() {
-                    return None;
-                }
-
-                if (settings.file_resolver.force_exclude || !resolved_file.is_root())
-                    && match_exclusion(path, resolved_file.file_name(), &settings.formatter.exclude)
-                {
-                    return None;
-                }
-
-                let ranges = file_ranges.get(&fs::normalize_path(path))?;
-
-                Some(
-                    match catch_unwind(|| {
-                        format_path(
-                            path,
-                            project,
-                            config_arguments,
-                            source_type,
-                            mode,
-                            FormatRanges::Lines(ranges),
-                            None,
-                        )
-                    }) {
-                        Ok(inner) => {
-                            inner.map(|result| FormatPathResult::new(path.to_path_buf(), result))
-                        }
-                        Err(error) => Err(FormatCommandError::Panic(
-                            Some(path.to_path_buf()),
-                            Box::new(error),
-                        )),
-                    },
-                )
-            }
-            Err(err) => Some(Err(FormatCommandError::Ignore(err.clone()))),
-        })
-        .partition_map(|result| match result {
-            Ok(result) => Left(result),
-            Err(error) => Right(error),
-        });
-
-    debug!(
-        "Formatted {} files in {:.2?}",
-        results.len() + errors.len(),
-        start.elapsed()
-    );
-
-    finish_format(
-        &results,
-        errors,
-        mode,
-        output_format,
-        root_project.project.settings.formatter.preview.is_enabled(),
-        config_arguments.log_level,
-        false,
-    )
-}
-
-fn git_toplevel(binary: &Path) -> Result<PathBuf> {
+pub(crate) fn git_toplevel(binary: &Path) -> Result<PathBuf> {
     let mut command = git_command(binary, None);
     command.args(["rev-parse", "--show-toplevel"]);
     let stdout = run_git(&mut command).context("Failed to find the Git repository root")?;
@@ -121,7 +18,7 @@ fn git_toplevel(binary: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
-fn changed_line_ranges(
+pub(crate) fn changed_line_ranges(
     root: &Path,
     binary: &Path,
     revision: &str,

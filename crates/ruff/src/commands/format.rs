@@ -5,7 +5,7 @@ use std::io::{BufWriter, Write, stderr, stdout};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use colored::Colorize;
 use itertools::Itertools;
 use log::{error, warn};
@@ -47,6 +47,7 @@ use ruff_workspace::{FormatterSettings, Settings};
 
 use crate::args::{ConfigArguments, FormatArguments, FormatRange};
 use crate::cache::{Cache, FileCacheKey, PackageCacheMap, PackageCaches, ScriptCacheMode};
+use crate::commands::git::{changed_line_ranges, git_toplevel};
 use crate::{ExitStatus, resolve_default_files};
 
 #[derive(Debug, Copy, Clone, is_macro::Is)]
@@ -129,7 +130,30 @@ pub(crate) fn format(
     root_project: &RootProject,
 ) -> Result<ExitStatus> {
     let mode = FormatMode::from_cli(&cli);
-    let files = resolve_default_files(cli.files, false);
+
+    if cli.changed.is_some() && !cli.files.is_empty() {
+        bail!("The `--changed` option cannot be used with file paths.");
+    }
+
+    let changed_ranges = if let Some(revision) = cli.changed.as_deref() {
+        let git_executable = cli
+            .git_executable
+            .as_deref()
+            .unwrap_or_else(|| Path::new("git"));
+        let root = git_toplevel(git_executable)?;
+        Some(changed_line_ranges(&root, git_executable, revision)?)
+    } else {
+        None
+    };
+
+    if changed_ranges.as_ref().is_some_and(FxHashMap::is_empty) {
+        return Ok(ExitStatus::Success);
+    }
+
+    let files = match &changed_ranges {
+        Some(ranges) => ranges.keys().cloned().collect(),
+        None => resolve_default_files(cli.files, false),
+    };
     let (paths, resolver) = project_files_in_path(&files, root_project, config_arguments)?;
 
     let output_format = root_project.project.settings.output_format;
@@ -157,7 +181,7 @@ pub(crate) fn format(
             .collect::<Vec<_>>(),
     );
 
-    let caches = if cli.no_cache {
+    let caches = if cli.no_cache || changed_ranges.is_some() {
         None
     } else {
         // `--no-cache` doesn't respect code changes, and so is often confusing during
@@ -179,7 +203,14 @@ pub(crate) fn format(
                     let settings = &project.settings;
 
                     let source_type = settings.formatter.extension.get_source_type(path);
-                    if source_type.is_toml() {
+                    if changed_ranges.is_some() {
+                        let SourceType::Python(py_source_type) = source_type else {
+                            return None;
+                        };
+                        if !py_source_type.is_py_file_or_stub() {
+                            return None;
+                        }
+                    } else if source_type.is_toml() {
                         // Ignore TOML files.
                         return None;
                     }
@@ -204,6 +235,14 @@ pub(crate) fn format(
                         .unwrap_or_else(|| path.parent().unwrap_or(path));
                     let cache = caches.get(cache_root);
 
+                    let ranges = match &changed_ranges {
+                        Some(changed) => match changed.get(&fs::normalize_path(path)) {
+                            Some(ranges) => FormatRanges::Lines(ranges),
+                            None => return None,
+                        },
+                        None => FormatRanges::from(cli.range),
+                    };
+
                     Some(
                         match catch_unwind(|| {
                             format_path(
@@ -212,7 +251,7 @@ pub(crate) fn format(
                                 config_arguments,
                                 source_type,
                                 mode,
-                                FormatRanges::from(cli.range),
+                                ranges,
                                 cache,
                             )
                         }) {
@@ -727,12 +766,6 @@ pub(crate) enum FormatResult {
 pub(crate) struct FormatPathResult {
     path: PathBuf,
     result: FormatResult,
-}
-
-impl FormatPathResult {
-    pub(crate) fn new(path: PathBuf, result: FormatResult) -> Self {
-        Self { path, result }
-    }
 }
 
 /// The results of formatting a set of files

@@ -161,11 +161,6 @@ pub enum Command {
     GenerateShellCompletion { shell: clap_complete_command::Shell },
     /// Run the Ruff formatter on the given files or directories.
     Format(FormatCommand),
-    /// Run the Ruff formatter on the lines changed relative to a Git revision.
-    #[clap(
-        long_about = "Run the Ruff formatter on the lines changed relative to a Git revision.\n\nThis command invokes the Git executable. Like running `git` directly, it should only be run in workspaces and on code that you trust."
-    )]
-    GitFormat(GitFormatCommand),
     /// Run the language server.
     Server(ServerCommand),
     /// Run analysis over Python source code.
@@ -528,6 +523,26 @@ pub struct FormatCommand {
     /// difference between the current file and how the formatted file would look like.
     #[arg(long)]
     diff: bool,
+    /// Only format lines changed relative to the given Git revision (defaults to `HEAD`).
+    /// This option invokes the Git executable. Like running `git` directly, it should only be used
+    /// in workspaces and on code that you trust.
+    #[arg(
+        long,
+        value_name = "REV",
+        num_args = 0..=1,
+        default_missing_value = "HEAD",
+        conflicts_with = "range",
+        help_heading = "File selection"
+    )]
+    changed: Option<String>,
+    /// The Git executable to use with `--changed` (defaults to `git`).
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "changed",
+        help_heading = "File selection"
+    )]
+    git_executable: Option<PathBuf>,
 
     /// Disable cache reads.
     #[arg(short, long, env = "RUFF_NO_CACHE", help_heading = "Miscellaneous")]
@@ -616,24 +631,6 @@ pub struct FormatCommand {
     /// The default serialization format is "full".
     #[arg(long, value_enum, env = "RUFF_OUTPUT_FORMAT")]
     output_format: Option<OutputFormat>,
-}
-
-#[derive(Clone, Debug, clap::Parser)]
-pub struct GitFormatCommand {
-    /// The Git revision to compare the working tree against.
-    #[arg(default_value = "HEAD")]
-    revision: String,
-    /// Avoid writing any formatted files back; instead, exit with a non-zero status code if any
-    /// files would have been modified, and zero otherwise.
-    #[arg(long)]
-    check: bool,
-    /// Avoid writing any formatted files back; instead, exit with a non-zero status code and the
-    /// difference between the current file and how the formatted file would look like.
-    #[arg(long)]
-    diff: bool,
-    /// The Git executable to use.
-    #[arg(long, value_name = "PATH", default_value = "git")]
-    binary: PathBuf,
 }
 
 #[derive(Copy, Clone, Debug, clap::Parser)]
@@ -903,6 +900,8 @@ impl FormatCommand {
             stdin_filename: self.stdin_filename,
             range: self.range,
             exit_non_zero_on_format: self.exit_non_zero_on_format,
+            changed: self.changed,
+            git_executable: self.git_executable,
         };
 
         let cli_overrides = ExplicitConfigOverrides {
@@ -921,28 +920,6 @@ impl FormatCommand {
 
         let config_args = ConfigArguments::from_cli_arguments(global_options, cli_overrides)?;
         Ok((format_arguments, config_args))
-    }
-}
-
-impl GitFormatCommand {
-    /// Partition the CLI into command-line arguments and configuration
-    /// overrides.
-    pub(crate) fn partition(
-        self,
-        global_options: GlobalConfigArgs,
-    ) -> anyhow::Result<(GitFormatArguments, ConfigArguments)> {
-        let arguments = GitFormatArguments {
-            revision: self.revision,
-            check: self.check,
-            diff: self.diff,
-            binary: self.binary,
-        };
-
-        let config_args = ConfigArguments::from_cli_arguments(
-            global_options,
-            ExplicitConfigOverrides::default(),
-        )?;
-        Ok((arguments, config_args))
     }
 }
 
@@ -1224,14 +1201,8 @@ pub struct FormatArguments {
     pub stdin_filename: Option<PathBuf>,
     pub range: Option<FormatRange>,
     pub exit_non_zero_on_format: bool,
-}
-
-#[derive(Debug)]
-pub struct GitFormatArguments {
-    pub(crate) revision: String,
-    pub(crate) check: bool,
-    pub(crate) diff: bool,
-    pub(crate) binary: PathBuf,
+    pub changed: Option<String>,
+    pub git_executable: Option<PathBuf>,
 }
 
 /// A text range specified by line and column numbers.
