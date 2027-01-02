@@ -18,7 +18,7 @@
 //!    |                      |    ^                                    |
 //!    |                      |    |                                    v
 //!    |                      |    +-- [[ Actions | unbounded ]] <- [Workers]
-//!    |                      |                                         |
+//!    |                      |    +-- [[ Capacity | 1 ]] <-------------+
 //!    |                      v                                         |
 //!    |               [[ Writer | 0 ]] <--- progress notifications ----+
 //!    |                      |
@@ -54,6 +54,24 @@
 //! If the main loop falls behind, the reader waits and the editor's writes block once
 //! stdin fills. If the editor stops reading, stdout can fill and the writer must finish
 //! its current write before it can accept another response.
+//!
+//! ## Background work after notifications
+//!
+//! A handler can queue a function that builds a worker task from the current
+//! session. Before waiting for the next event, the scheduler runs these functions
+//! in order while `Jobs` has room. If the queue fills, the main loop waits for a
+//! `Capacity` wakeup alongside incoming messages. Each worker signals when it takes
+//! a job, even if the job was cancelled.
+//!
+//! For example, the main loop applies opens and edits in order. For clients that
+//! need push diagnostics on open text files, it keeps a set of URIs that need a
+//! report. Repeated edits coalesce and at most one check runs at a time.
+//!
+//! The worker releases its database handle and returns the report through
+//! `Actions`. The main loop publishes only if the document still needs a report
+//! and the session revision is current. A stale or cancelled check leaves its URI
+//! pending for a fresh snapshot. Closing the file or clearing its diagnostics
+//! removes the URI, even when a result is already on its way back.
 //!
 //! ## Request cancellation
 //!

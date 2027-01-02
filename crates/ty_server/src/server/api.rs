@@ -1,11 +1,13 @@
+use crate::server::Action;
 use crate::server::schedule::Task;
-use crate::session::Session;
+use crate::session::{DocumentSnapshot, Session};
 use anyhow::anyhow;
 use lsp_server as server;
 use lsp_server::{ErrorCode, RequestId};
 use lsp_types::{LspNotificationMethod, Notification};
 use lsp_types::{LspRequestMethod, Request};
 use std::panic::{AssertUnwindSafe, UnwindSafe};
+use ty_project::ProjectDatabase;
 
 mod diagnostics;
 mod notifications;
@@ -19,7 +21,8 @@ use self::traits::{NotificationHandler, RequestHandler};
 use super::{Result, schedule::BackgroundSchedule};
 use crate::session::client::Client;
 pub(crate) use diagnostics::{
-    publish_all_document_diagnostics, publish_diagnostics_if_needed, publish_settings_diagnostics,
+    PendingDiagnostics, PushDiagnostics, publish_all_document_diagnostics, publish_diagnostics,
+    publish_settings_diagnostics,
 };
 use ruff_db::panic::PanicError;
 
@@ -444,56 +447,42 @@ fn sync_notification_task<N: traits::SyncNotificationHandler>(
     }))
 }
 
-#[expect(dead_code)]
-fn background_notification_thread<N>(
-    req: server::Notification,
-    schedule: BackgroundSchedule,
-) -> Result<Task>
-where
-    N: traits::BackgroundDocumentNotificationHandler,
-    <<N as NotificationHandler>::NotificationType as Notification>::Params: UnwindSafe,
-{
-    let (id, params) = cast_notification::<N>(req)?;
-    let build = move |session: &Session| -> Box<dyn FnOnce(&Client) + Send> {
-        let uri = N::document_uri(&params);
-        // Requiring an open document here assumes the notification is invalid for closed documents.
-        // TODO: Revisit this check before routing a notification that can target closed documents through
-        // `background_notification_thread`. Note that `snapshot_document` can already resolve closed files.
-        let Ok(snapshot) = session
-            .open_document_handle(&uri)
-            .and_then(|_| session.snapshot_document(&uri))
-        else {
-            let reason = format!("Document {uri} is not open in the session");
-            tracing::warn!(
-                "Ignoring notification id={id} method={} because {reason}",
-                N::METHOD
-            );
-            return Box::new(|_| {});
-        };
+#[derive(Debug)]
+enum TaskResult<T> {
+    Completed(T),
+    Cancelled,
+    Failed,
+}
 
-        let log_guidance = snapshot.client_name().log_guidance();
-
+/// Runs a notification's read-only work on a snapshot of the updated document.
+/// The main loop must receive a completion even when a database write interrupts the work.
+fn background_document_task<T: 'static>(
+    snapshot: DocumentSnapshot,
+    compute: fn(&ProjectDatabase, &DocumentSnapshot) -> T,
+    finish: impl FnOnce(TaskResult<T>) -> Action + Send + 'static,
+) -> Task {
+    Task::background(BackgroundSchedule::Worker, None, move |session| {
+        let db = session
+            .project_db(snapshot.document().notebook_or_file_path())
+            .clone();
         Box::new(move |client| {
-            let _span = tracing::debug_span!("notification", method = %N::METHOD).entered();
-
-            let result = match ruff_db::panic::catch_unwind(|| {
-                N::run_with_snapshot(snapshot, client, params)
-            }) {
-                Ok(result) => result,
-                Err(panic) => {
-                    tracing::error!("An error occurred while running {id}: {panic}");
-                    client.show_error_message(format!("ty encountered a panic. {log_guidance}"));
-                    return;
+            let result =
+                ruff_db::panic::catch_unwind(|| salsa::attach(&db, || compute(&db, &snapshot)));
+            // A write on the main loop can be waiting for this handle.
+            drop(db);
+            let result = match result {
+                Ok(value) => TaskResult::Completed(value),
+                Err(error) if error.payload.downcast_ref::<salsa::Cancelled>().is_some() => {
+                    TaskResult::Cancelled
+                }
+                Err(error) => {
+                    tracing::error!("Background document task failed: {error}");
+                    TaskResult::Failed
                 }
             };
-
-            if let Err(err) = result {
-                tracing::error!("An error occurred while running {id}: {err}");
-                client.show_error_message(format!("ty encountered a problem. {log_guidance}"));
-            }
+            client.queue_action(finish(result));
         })
-    };
-    Ok(Task::background(schedule, None, build))
+    })
 }
 
 /// Tries to cast a serialized request from the server into

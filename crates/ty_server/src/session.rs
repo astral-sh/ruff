@@ -21,6 +21,7 @@ use ruff_db::Db;
 use ruff_db::files::{File, system_path_to_file, vendored_path_to_file};
 use ruff_db::system::{System, SystemPath, SystemPathBuf, SystemVirtualPath};
 use ruff_python_ast::PySourceType;
+use salsa::Database as _;
 use ty_combine::Combine;
 use ty_project::metadata::Options;
 use ty_project::watch::{ChangeEvent, DeletedKind};
@@ -39,8 +40,8 @@ use crate::capabilities::{ResolvedClientCapabilities, server_diagnostic_options}
 use crate::db::Db as _;
 use crate::document::{DocumentKey, DocumentVersion, LanguageId, NotebookDocument};
 use crate::server::{
-    Action, LazyWorkDoneProgress, ScriptProgress, publish_all_document_diagnostics,
-    publish_diagnostics_if_needed, publish_settings_diagnostics,
+    Action, LazyWorkDoneProgress, PendingDiagnostics, PendingTasks, ScriptProgress,
+    publish_all_document_diagnostics, publish_diagnostics, publish_settings_diagnostics,
 };
 use crate::session::client::Client;
 use crate::session::file_watcher::LspFileWatcher;
@@ -120,6 +121,9 @@ pub(crate) struct Session {
     /// could result in different workspace diagnostics.
     revision: u64,
 
+    pub(crate) pending_tasks: PendingTasks,
+    pub(crate) pending_diagnostics: PendingDiagnostics,
+
     /// A pending workspace diagnostics request because there were no diagnostics
     /// or no changes when when the request ran last time.
     /// We'll re-run the request after every change to `Session` (see `revision`)
@@ -196,6 +200,8 @@ impl Session {
             request_queue: RequestQueue::new(),
             shutdown_requested: false,
             in_test,
+            pending_tasks: PendingTasks::default(),
+            pending_diagnostics: PendingDiagnostics::default(),
             suspended_workspace_diagnostics_request: None,
             revision: 0,
             registrations: HashSet::new(),
@@ -332,7 +338,8 @@ impl Session {
             for file in changes.scripts {
                 if let Some(document) = project.db.document(file) {
                     let document = OpenDocumentHandle::from_document(document);
-                    publish_diagnostics_if_needed(&document, self, client);
+                    self.pending_diagnostics.remove(document.uri());
+                    publish_diagnostics(&document, self, client);
                 }
             }
         }
@@ -397,6 +404,10 @@ impl Session {
             );
             progress.for_script(client, capabilities, display_path)
         });
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Bumps the revision.
@@ -587,6 +598,18 @@ impl Session {
         self.projects.values_mut()
     }
 
+    /// Removes a project and returns the files with outstanding untracked diagnostics.
+    fn remove_project(&mut self, root: &SystemPath) -> Vec<Uri> {
+        let Some(mut project) = self.projects.remove(root) else {
+            return Vec::new();
+        };
+
+        // Once the project is gone, `index_mut` can no longer cancel its snapshots.
+        // Wait for them to release the shared document index before the next edit.
+        project.db.trigger_cancellation();
+        project.untracked_files_with_pushed_diagnostics
+    }
+
     /// Initializes a sequence of workspace folders identified by URI
     /// along with its corresponding options.
     ///
@@ -688,6 +711,15 @@ impl Session {
                         &self.script_progress,
                     );
                 }
+            }
+        }
+
+        if self.workspace_configuration_initialized {
+            // Adding a folder can change the selected project and global settings
+            // for an open file without changing its document version.
+            self.bump_revision();
+            if !diagnostic_mode.is_open_files_only() {
+                PendingDiagnostics::flush(self, client);
             }
         }
 
@@ -856,9 +888,7 @@ impl Session {
         });
 
         // Carry forward diagnostic state if any exists
-        let previous = self.projects.remove(&root);
-        let untracked =
-            previous.map_or_default(|state| state.untracked_files_with_pushed_diagnostics);
+        let untracked = self.remove_project(&root);
         self.projects.insert(
             root.clone(),
             ProjectState {
@@ -1033,12 +1063,12 @@ impl Session {
         //
         // See: https://github.com/astral-sh/ruff/pull/22953#discussion_r2745255350
 
-        // Remove the associated project database.
-        if let Some(project_state) = self.projects.remove(&workspace_path) {
-            // Clear diagnostics for any files that had pushed diagnostics in this project.
-            for file_uri in project_state.untracked_files_with_pushed_diagnostics {
-                self.clear_diagnostics(client, &file_uri);
-            }
+        for file_uri in self.remove_project(&workspace_path) {
+            self.clear_diagnostics(client, &file_uri);
+        }
+        if self.projects.is_empty() {
+            // External and virtual documents also need a project to check them.
+            self.pending_diagnostics.clear();
         }
 
         // Collect all of the documents to clear upfront to
@@ -1067,7 +1097,7 @@ impl Session {
     }
 
     pub(crate) fn clear_diagnostics_if_needed(
-        &self,
+        &mut self,
         document: &OpenDocumentHandle,
         client: &Client,
     ) {
@@ -1075,6 +1105,7 @@ impl Session {
         {
             return;
         }
+        self.pending_diagnostics.remove(document.uri());
         self.clear_diagnostics(client, document.uri());
     }
 
@@ -2318,18 +2349,64 @@ pub(super) fn warn_about_unknown_options(
 mod tests {
     use std::io::ErrorKind;
     use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use anyhow::Context;
+    use crossbeam::channel::unbounded;
     use lsp_types::Uri;
     use ruff_db::files::vendored_path_to_file;
     use ruff_db::system::{Command, CommandExecutor, OsSystem, System as _, SystemPath};
     use ruff_db::vendored::VendoredPath;
+    use salsa::Database as _;
     use ty_project::metadata::Options;
     use ty_project::{ProjectDatabase, ProjectMetadata};
     use ty_python_core::program::UseDefaultStrategy;
 
-    use super::{DocumentRequestTarget, Index};
+    use super::{ClientName, DocumentRequestTarget, Index, InitializationOptions, Session};
+    use crate::PositionEncoding;
+    use crate::capabilities::ResolvedClientCapabilities;
+    use crate::session::client::Client;
     use crate::system::{AnySystemPath, LSPSystem, WorkspaceTrust};
+
+    #[test]
+    fn removing_workspace_cancels_snapshots_before_the_next_edit() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = SystemPath::from_std_path(directory.path()).context("UTF-8 workspace path")?;
+        let uri = Uri::from_file_path(directory.path())
+            .ok()
+            .context("workspace URI")?;
+        let mut session = Session::new(
+            ResolvedClientCapabilities::empty(),
+            PositionEncoding::default(),
+            vec![uri.clone()],
+            InitializationOptions::default(),
+            Arc::new(OsSystem::new(root)),
+            ClientName::Other,
+            true,
+        )?;
+        let (sender, _actions) = unbounded();
+        let (writer, _messages) = unbounded();
+        let client = Client::new(sender, writer);
+        session.request_uninitialized_workspace_folder_configurations(&client);
+
+        // Hold a worker's database handle until the main loop cancels it.
+        let snapshot = session.projects[root].db.clone();
+        let worker = thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while salsa::Cancelled::catch(|| snapshot.unwind_if_revision_cancelled()).is_ok() {
+                assert!(Instant::now() < deadline, "snapshot was not cancelled");
+                thread::sleep(Duration::from_millis(1));
+            }
+        });
+
+        session.remove_workspace_folder(&client, &uri)?;
+        drop(session.index_mut());
+        worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("worker panicked"))?;
+        Ok(())
+    }
 
     #[test]
     fn closed_cached_stub_resolves_to_vendored_file() -> anyhow::Result<()> {
