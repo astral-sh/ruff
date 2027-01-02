@@ -2649,6 +2649,60 @@ class C:
 reveal_type(C.__init__)  # revealed: (self: C, /, field: A & B = ...) -> None
 ```
 
+### `__set__` with a type variable determined by the receiver
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+A descriptor can take the types it accepts and returns from the type it is parametrized with,
+through the annotation of `self`. The generated `__init__` calls `__set__` on the descriptor, so the
+descriptor is bound to `self` and solves the method type variable, as in an explicit attribute
+assignment:
+
+```py
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Generic, TypeVar, overload
+from typing_extensions import Self
+
+In = TypeVar("In")
+Out = TypeVar("Out")
+
+class Field(Generic[In, Out]):
+    @overload
+    def __get__(self, instance: None, owner: type) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type) -> Out: ...
+    def __get__(self, instance: object, owner: type) -> Any:
+        raise NotImplementedError
+
+    def __set__(self, instance: object, value: In) -> None: ...
+
+class DateField(Field[str | date, date]): ...
+
+class ListField[F: Field[Any, Any]]:
+    @overload
+    def __get__(self, instance: None, owner: type) -> Self: ...
+    @overload
+    def __get__[O](self: "ListField[Field[Any, O]]", instance: object, owner: type) -> list[O]: ...
+    def __get__(self, instance: object, owner: type) -> Any:
+        raise NotImplementedError
+
+    def __set__[I](self: "ListField[Field[I, Any]]", instance: object, value: list[I]) -> None: ...
+
+@dataclass
+class C:
+    days: ListField[DateField] = ListField()
+
+reveal_type(C.__init__)  # revealed: (self: C, /, days: list[str | date] = ...) -> None
+reveal_type(C(["2024-01-01", date(2024, 1, 2)]).days)  # revealed: list[date]
+
+# error: [invalid-argument-type]
+C([1.5])
+```
+
 ## `dataclasses.field`
 
 To do
