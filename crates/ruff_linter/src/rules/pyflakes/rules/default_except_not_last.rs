@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::ExceptHandler;
+use ruff_python_ast::NodeList;
 use ruff_python_ast::identifier::except;
 
 use crate::Locator;
@@ -59,11 +59,11 @@ impl Violation for DefaultExceptNotLast {
 /// F707
 pub(crate) fn default_except_not_last(
     checker: &Checker,
-    handlers: &[ExceptHandler],
+    handlers: NodeList<'_, ruff_python_ast::kind::ExceptHandler>,
     locator: &Locator,
 ) {
     for (idx, handler) in handlers.iter().enumerate() {
-        if handler.type_.is_none() && idx < handlers.len() - 1 {
+        if handler.type_().is_none() && idx < handlers.len() - 1 {
             checker.report_diagnostic(DefaultExceptNotLast, except(handler, locator.contents()));
         }
     }

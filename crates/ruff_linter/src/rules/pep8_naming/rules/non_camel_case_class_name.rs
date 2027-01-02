@@ -58,7 +58,7 @@ impl Violation for NonCamelCaseClassName {
 /// N801
 pub(crate) fn non_camel_case_class_name(
     checker: &Checker,
-    class_def: &Stmt,
+    class_def: Stmt<'_>,
     name: &str,
     ignore_names: &IgnoreNames,
 ) {

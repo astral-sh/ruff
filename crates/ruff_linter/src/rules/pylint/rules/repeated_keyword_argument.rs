@@ -1,7 +1,7 @@
 use rustc_hash::{FxBuildHasher, FxHashSet};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{Expr, ExprCall, ExprStringLiteral};
+use ruff_python_ast::{self as ast, ExprKind};
 use ruff_text_size::Ranged;
 
 use crate::Violation;
@@ -38,40 +38,40 @@ impl Violation for RepeatedKeywordArgument {
 }
 
 /// PLE1132
-pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ExprCall) {
-    let ExprCall { arguments, .. } = call;
+pub(crate) fn repeated_keyword_argument(checker: &Checker, call: &ast::ExprCallFields<'_>) {
+    let arguments = call.arguments;
 
     // Only keys in unpacked dictionary literals can trigger this rule.
     let mut unpacked_dicts = arguments
-        .keywords
+        .keywords()
         .iter()
-        .filter(|keyword| keyword.arg.is_none())
-        .filter_map(|keyword| keyword.value.as_dict_expr())
+        .filter(|keyword| keyword.is_variadic())
+        .filter_map(|keyword| keyword.value().as_dict_expr())
         .peekable();
     if unpacked_dicts.peek().is_none() {
         return;
     }
 
     // In `f(**{"x": 1}, x=2)`, the explicit keyword follows the conflicting key.
-    let mut seen = FxHashSet::with_capacity_and_hasher(arguments.keywords.len(), FxBuildHasher);
-
-    for keyword in &*arguments.keywords {
-        if let Some(id) = &keyword.arg {
+    let mut seen = FxHashSet::with_capacity_and_hasher(arguments.keywords().len(), FxBuildHasher);
+    for keyword in arguments.keywords() {
+        if let Some(id) = keyword.arg() {
             seen.insert(id.as_str());
         }
     }
 
     for dict in unpacked_dicts {
         for key in dict.iter_keys().flatten() {
-            if let Expr::StringLiteral(ExprStringLiteral { value, .. }) = key
-                && !seen.insert(value.to_str())
-            {
-                checker.report_diagnostic(
-                    RepeatedKeywordArgument {
-                        duplicate_keyword: value.to_string(),
-                    },
-                    key.range(),
-                );
+            if let ExprKind::StringLiteral(string_literal) = key.classify() {
+                let value = string_literal.value();
+                if !seen.insert(value.to_str()) {
+                    checker.report_diagnostic(
+                        RepeatedKeywordArgument {
+                            duplicate_keyword: value.to_string(),
+                        },
+                        key.range(),
+                    );
+                }
             }
         }
     }

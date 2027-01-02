@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{Expr, Keyword};
+use ruff_python_ast::{ArgOrKeyword, Arguments, Expr};
 use ruff_text_size::Ranged;
 
 use super::unnecessary_comprehension_in_any_or_all::{ComprehensionKind, fix_comprehension};
@@ -69,17 +69,17 @@ impl Violation for UnnecessaryComprehensionInReduction {
 /// `unnecessary-comprehension-in-reduction`
 pub(crate) fn unnecessary_comprehension_in_reduction(
     checker: &Checker,
-    expr: &Expr,
-    func: &Expr,
-    args: &[Expr],
-    keywords: &[Keyword],
+    &expr: &Expr<'_>,
+    func: Expr<'_>,
+    arguments: Arguments<'_>,
 ) {
-    if !keywords.is_empty() {
-        return;
-    }
-    let Some((arg, rest)) = args.split_first() else {
+    let mut items = arguments.iter_source_order();
+    let Some(ArgOrKeyword::Arg(arg)) = items.next() else {
         return;
     };
+    if items.any(|item| matches!(item, ArgOrKeyword::Keyword(_))) {
+        return;
+    }
     let Some(comprehension_kind) = ComprehensionKind::from_expr(arg) else {
         return;
     };
@@ -95,5 +95,5 @@ pub(crate) fn unnecessary_comprehension_in_reduction(
             UnnecessaryComprehensionInReduction { comprehension_kind },
             arg.range(),
         )
-        .try_set_fix(|| fix_comprehension(checker, expr, arg, rest));
+        .try_set_fix(|| fix_comprehension(checker, expr, arg, arguments));
 }

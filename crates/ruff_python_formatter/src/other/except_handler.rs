@@ -1,6 +1,6 @@
 use ruff_formatter::FormatRuleWithOptions;
 use ruff_formatter::write;
-use ruff_python_ast::{ExceptHandler, Expr, PythonVersion};
+use ruff_python_ast::{ExceptHandler, ExprKind, PythonVersion};
 
 use crate::expression::expr_tuple::TupleParentheses;
 use crate::expression::maybe_parenthesize_expression;
@@ -14,7 +14,7 @@ pub struct FormatExceptHandler {
     last_suite_in_statement: bool,
 }
 
-impl FormatRuleWithOptions<ExceptHandler, PyFormatContext<'_>> for FormatExceptHandler {
+impl FormatRuleWithOptions<ExceptHandler<'_>, PyFormatContext<'_>> for FormatExceptHandler {
     type Options = bool;
 
     fn with_options(mut self, options: Self::Options) -> Self {
@@ -23,16 +23,15 @@ impl FormatRuleWithOptions<ExceptHandler, PyFormatContext<'_>> for FormatExceptH
     }
 }
 
-impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
-    fn fmt_fields(&self, item: &ExceptHandler, f: &mut PyFormatter) -> FormatResult<()> {
-        let ExceptHandler {
+impl FormatNodeRule<ruff_python_ast::kind::ExceptHandler> for FormatExceptHandler {
+    fn fmt_fields(&self, item: ExceptHandler<'_>, f: &mut PyFormatter) -> FormatResult<()> {
+        let ruff_python_ast::ExceptHandlerFields {
             is_star,
-            range: _,
-            node_index: _,
             type_,
             name,
             body,
-        } = item;
+            node: _,
+        } = item.fields();
 
         let comments_info = f.context().comments().clone();
         let dangling_comments = comments_info.dangling(item);
@@ -42,9 +41,9 @@ impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
             [clause(
                 ClauseHeader::ExceptHandler(item),
                 &format_with(|f: &mut PyFormatter| {
-                    write!(f, [token(if *is_star { "except*" } else { "except" })])?;
+                    write!(f, [token(if is_star { "except*" } else { "except" })])?;
 
-                    match type_.as_deref() {
+                    match type_.map(ruff_python_ast::Expr::classify) {
                         // For tuples of exception types without an `as` name and on 3.14+, the
                         // parentheses are optional.
                         //
@@ -74,10 +73,13 @@ impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
                         // except BaseException, *exceptions:  # SyntaxError
                         //     ...
                         // ```
-                        Some(Expr::Tuple(tuple))
+                        Some(ExprKind::Tuple(tuple))
                             if f.options().target_version() >= PythonVersion::PY314
                                 && name.is_none()
-                                && !tuple.iter().any(Expr::is_starred_expr) =>
+                                && !tuple
+                                    .elts()
+                                    .iter()
+                                    .any(ruff_python_ast::Expr::is_starred_expr) =>
                         {
                             write!(
                                 f,
@@ -88,6 +90,7 @@ impl FormatNodeRule<ExceptHandler> for FormatExceptHandler {
                             )?;
                         }
                         Some(type_) => {
+                            let type_ = type_.view();
                             write!(
                                 f,
                                 [

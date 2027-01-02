@@ -7,8 +7,10 @@ use bitflags::bitflags;
 use ordermap::OrderSet;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity};
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::Arguments;
-use ruff_python_ast::{self as ast, AnyNodeRef, StmtClassDef, name::Name};
+use ruff_python_ast::name::Name;
+use ruff_python_ast::{
+    self as ast, Arguments, Expr, ExprDict, ExprKind, Identifier, StmtClassDef, SyntaxNode,
+};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
@@ -354,13 +356,12 @@ impl<'db> TypedDictType<'db> {
                     .as_class()
                     .expect("StaticClassLiteral definition should be a class")
                     .node(&module)
-                    .arguments
-                    .as_deref()
+                    .arguments()
                     .expect("Explicit openness requires a class keyword");
 
                 if let Some(extra_items) = arguments.find_keyword("extra_items") {
                     let annotation =
-                        definition_expression_annotation(db, class_definition, &extra_items.value)
+                        definition_expression_annotation(db, class_definition, extra_items.value())
                             .map_type(|ty| class.specialize_type(db, ty));
                     return TypedDictOpenness::extra(
                         db,
@@ -371,7 +372,8 @@ impl<'db> TypedDictType<'db> {
 
                 if let Some(closed) = arguments.find_keyword("closed") {
                     let env = ProgramEnvironment::from_file(static_class.program_file(db));
-                    let closed_ty = definition_expression_type(db, class_definition, &closed.value);
+                    let closed_ty =
+                        definition_expression_type(db, class_definition, closed.value());
                     return if closed_ty.bool(db, &env).is_always_true() {
                         TypedDictOpenness::Closed
                     } else {
@@ -1492,20 +1494,23 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
 
     let deferred_inference = infer_deferred_types(db, definition);
 
-    let total = node.arguments.find_keyword("total").is_none_or(|total_kw| {
-        let total_ty = definition_expression_type(db, definition, &total_kw.value);
-        !total_ty.bool(db, &env).is_always_false()
-    });
+    let total = node
+        .arguments()
+        .find_keyword("total")
+        .is_none_or(|total_kw| {
+            let total_ty = definition_expression_type(db, definition, total_kw.value());
+            !total_ty.bool(db, &env).is_always_false()
+        });
 
     let mut schema = TypedDictSchema::default();
 
-    if let Some(fields_arg) = node.arguments.args.get(1) {
-        let ast::Expr::Dict(dict_expr) = fields_arg else {
+    if let Some(fields_arg) = node.arguments().args().get(1) {
+        let ExprKind::Dict(dict_expr) = fields_arg.classify() else {
             return schema;
         };
 
-        for item in &dict_expr.items {
-            let Some(key) = &item.key else {
+        for item in dict_expr.items() {
+            let Some(key) = item.key else {
                 return TypedDictSchema::default();
             };
 
@@ -1514,8 +1519,8 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
                 return TypedDictSchema::default();
             };
 
-            let field_ty = deferred_inference.expression_type(&item.value);
-            let qualifiers = deferred_inference.qualifiers(&item.value);
+            let field_ty = deferred_inference.expression_type(item.value);
+            let qualifiers = deferred_inference.qualifiers(item.value);
 
             schema.insert(
                 Name::new(key_lit.value(db)),
@@ -1558,19 +1563,19 @@ pub(super) fn deferred_functional_typed_dict_openness<'db>(
         .as_call_expr()
         .expect("Expected `TypedDict` definition r.h.s. to be a call expression");
 
-    if let Some(extra_items) = node.arguments.find_keyword("extra_items") {
+    if let Some(extra_items) = node.arguments().find_keyword("extra_items") {
         let deferred_inference = infer_deferred_types(db, definition);
         return TypedDictOpenness::extra(
             db,
-            deferred_inference.expression_type(&extra_items.value),
+            deferred_inference.expression_type(extra_items.value()),
             deferred_inference
-                .qualifiers(&extra_items.value)
+                .qualifiers(extra_items.value())
                 .contains(TypeQualifiers::READ_ONLY),
         );
     }
 
-    if let Some(closed) = node.arguments.find_keyword("closed") {
-        let closed_ty = definition_expression_type(db, definition, &closed.value);
+    if let Some(closed) = node.arguments().find_keyword("closed") {
+        let closed_ty = definition_expression_type(db, definition, closed.value());
         if closed_ty.bool(db, &env).is_always_true() {
             return TypedDictOpenness::Closed;
         }
@@ -1579,14 +1584,17 @@ pub(super) fn deferred_functional_typed_dict_openness<'db>(
     TypedDictOpenness::ImplicitlyOpen
 }
 
-pub(super) fn typed_dict_params_from_class_def(class_stmt: &StmtClassDef) -> TypedDictParams {
+pub(super) fn typed_dict_params_from_class_def(class_stmt: StmtClassDef<'_>) -> TypedDictParams {
     let mut typed_dict_params = TypedDictParams::default();
 
     for keyword in class_stmt.keywords() {
-        match (keyword.arg.as_deref(), &keyword.value) {
+        match (
+            keyword.arg().map(Identifier::as_str),
+            keyword.value().classify(),
+        ) {
             // The typing spec only allows boolean literals for `total`.
             // https://typing.python.org/en/latest/spec/typeddict.html#totality
-            (Some("total"), ast::Expr::BooleanLiteral(value)) if !value.value => {
+            (Some("total"), ExprKind::BooleanLiteral(value)) if !value.value() => {
                 typed_dict_params.remove(TypedDictParams::TOTAL);
             }
             (Some("closed" | "extra_items"), _) => {
@@ -1634,9 +1642,9 @@ pub(super) struct TypedDictKeyAssignment<'a, 'db, 'ast> {
     pub(super) full_object_ty: Option<&'a SubscriptedType<'db>>,
     pub(super) key: &'a str,
     pub(super) value_ty: Type<'db>,
-    pub(super) typed_dict_node: AnyNodeRef<'ast>,
-    pub(super) key_node: AnyNodeRef<'ast>,
-    pub(super) value_node: AnyNodeRef<'ast>,
+    pub(super) typed_dict_node: SyntaxNode<'ast>,
+    pub(super) key_node: SyntaxNode<'ast>,
+    pub(super) value_node: SyntaxNode<'ast>,
     pub(super) assignment_kind: TypedDictAssignmentKind,
     pub(super) emit_diagnostic: bool,
 }
@@ -1801,7 +1809,7 @@ fn validate_typed_dict_required_keys<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
     provided_keys: &OrderSet<Name>,
-    error_node: AnyNodeRef<'ast>,
+    error_node: SyntaxNode<'ast>,
 ) -> bool {
     let db = context.db();
     let items = typed_dict.items(db);
@@ -2171,18 +2179,17 @@ pub(crate) fn unpacked_typed_dict_from_kwargs_annotation<'db>(
 ///
 /// Mixed positional-and-keyword `TypedDict` construction needs these types before it can
 /// determine which fields to relax when inferring the positional argument.
-pub(super) fn infer_unpacked_keyword_types<'db>(
-    arguments: &Arguments,
-    mut expression_type_fn: impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
-) -> Vec<Option<Type<'db>>> {
+pub(super) fn infer_unpacked_keyword_types<'ast, 'db>(
+    arguments: Arguments<'ast>,
+    mut expression_type_fn: impl FnMut(ast::Expr<'ast>, TypeContext<'db>) -> Type<'db>,
+) -> Vec<(ast::Expr<'ast>, Type<'db>)> {
     arguments
-        .keywords
+        .keywords()
         .iter()
+        .filter(|keyword| keyword.is_variadic())
         .map(|keyword| {
-            keyword
-                .arg
-                .is_none()
-                .then(|| expression_type_fn(&keyword.value, TypeContext::default()))
+            let value = keyword.value();
+            (value, expression_type_fn(value, TypeContext::default()))
         })
         .collect()
 }
@@ -2207,40 +2214,28 @@ pub(super) fn collect_guaranteed_keyword_keys<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
-    arguments: &Arguments,
-    unpacked_keyword_types: &[Option<Type<'db>>],
-    expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    arguments: Arguments<'_>,
+    unpacked_keyword_types: &[(ast::Expr<'_>, Type<'db>)],
+    expression_type_fn: &mut impl FnMut(Expr<'_>, TypeContext<'db>) -> Type<'db>,
 ) -> OrderSet<Name> {
-    debug_assert_eq!(arguments.keywords.len(), unpacked_keyword_types.len());
-
     let mut provided_keys: OrderSet<Name> = arguments
-        .keywords
+        .keywords()
         .iter()
-        .filter_map(|keyword| keyword.arg.as_ref().map(|arg| arg.id.clone()))
+        .filter_map(|keyword| keyword.arg().map(|arg| arg.id().into()))
         .collect();
 
-    for (keyword, unpacked_type) in arguments
-        .keywords
-        .iter()
-        .zip(unpacked_keyword_types.iter().copied())
-    {
-        if keyword.arg.is_some() {
-            continue;
-        }
-
-        let unpacked_type = if keyword.value.is_dict_expr() {
+    for &(value, unpacked_type) in unpacked_keyword_types {
+        let unpacked_type = if value.is_dict_expr() {
             Type::unknown()
-        } else if let Some(unpacked_type) = unpacked_type {
-            unpacked_type
         } else {
-            continue;
+            unpacked_type
         };
 
         collect_guaranteed_keys_from_merged_unpacked_keyword(
             db,
             env,
             typed_dict,
-            &keyword.value,
+            value,
             unpacked_type,
             &mut provided_keys,
             expression_type_fn,
@@ -2255,25 +2250,25 @@ fn collect_guaranteed_keys_from_merged_unpacked_keyword<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     typed_dict: TypedDictType<'db>,
-    expr: &ast::Expr,
+    expr: Expr<'_>,
     unpacked_type: Type<'db>,
     provided_keys: &mut OrderSet<Name>,
-    expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: &mut impl FnMut(Expr<'_>, TypeContext<'db>) -> Type<'db>,
 ) {
-    if let ast::Expr::Dict(dict_expr) = expr {
-        for item in dict_expr.items.iter().rev() {
-            if let Some(key_expr) = &item.key {
+    if let ExprKind::Dict(dict_expr) = expr.classify() {
+        for item in dict_expr.items().iter().rev() {
+            if let Some(key_expr) = item.key {
                 let key_ty = expression_type_fn(key_expr, TypeContext::default());
                 if let Some(key_literal) = key_ty.as_string_literal() {
                     provided_keys.insert(Name::new(key_literal.value(db)));
                 }
             } else {
-                let nested_ty = expression_type_fn(&item.value, TypeContext::default());
+                let nested_ty = expression_type_fn(item.value, TypeContext::default());
                 collect_guaranteed_keys_from_merged_unpacked_keyword(
                     db,
                     env,
                     typed_dict,
-                    &item.value,
+                    item.value,
                     nested_ty,
                     provided_keys,
                     expression_type_fn,
@@ -2362,17 +2357,17 @@ struct TypedDictAssignmentNodes<'ast> {
     /// The outer `TypedDict` constructor or unpacking site.
     ///
     /// Example: this is the `Target(source, b=2)` call when validating a mixed constructor.
-    typed_dict: AnyNodeRef<'ast>,
+    typed_dict: SyntaxNode<'ast>,
     /// The syntax node used to label the key location in diagnostics.
     ///
     /// Example: this is the `b=2` keyword for an explicit key, or the `source` expression when a
     /// positional `TypedDict` supplies the key.
-    key: AnyNodeRef<'ast>,
+    key: SyntaxNode<'ast>,
     /// The syntax node used to label the value location in diagnostics.
     ///
     /// Example: this is the `2` in `Target(source, b=2)`, or the `source` expression when the
     /// positional argument provides both the key and value type information.
-    value: AnyNodeRef<'ast>,
+    value: SyntaxNode<'ast>,
 }
 
 /// Validates a set of extracted `TypedDict`-like keys against a constructor target.
@@ -2509,9 +2504,9 @@ fn validate_extracted_typed_dict_openness<'db, 'ast>(
 fn validate_from_typed_dict_argument<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    arg: &'ast ast::Expr,
+    arg: Expr<'ast>,
     arg_ty: Type<'db>,
-    typed_dict_node: AnyNodeRef<'ast>,
+    typed_dict_node: SyntaxNode<'ast>,
     ignored_keys: &OrderSet<Name>,
 ) -> Option<OrderSet<Name>> {
     let db = context.db();
@@ -2556,8 +2551,8 @@ fn report_duplicate_typed_dict_constructor_key<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
     key: &str,
-    duplicate_node: AnyNodeRef<'ast>,
-    original_node: AnyNodeRef<'ast>,
+    duplicate_node: SyntaxNode<'ast>,
+    original_node: SyntaxNode<'ast>,
 ) {
     let db = context.db();
     let Some(builder) = context.report_lint(&PARAMETER_ALREADY_ASSIGNED, duplicate_node) else {
@@ -2579,9 +2574,9 @@ fn report_duplicate_typed_dict_constructor_key<'db, 'ast>(
 fn record_guaranteed_typed_dict_constructor_key<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    guaranteed_keys: &mut BTreeMap<Name, Option<AnyNodeRef<'ast>>>,
+    guaranteed_keys: &mut BTreeMap<Name, Option<SyntaxNode<'ast>>>,
     key: Name,
-    duplicate_node: AnyNodeRef<'ast>,
+    duplicate_node: SyntaxNode<'ast>,
 ) {
     match guaranteed_keys.entry(key) {
         Entry::Vacant(entry) => {
@@ -2613,22 +2608,22 @@ fn record_guaranteed_typed_dict_constructor_key<'db, 'ast>(
 pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    arguments: &'ast Arguments,
-    error_node: AnyNodeRef<'ast>,
-    expression_type_fn: impl Fn(&ast::Expr) -> Type<'db>,
+    arguments: Arguments<'ast>,
+    error_node: SyntaxNode<'ast>,
+    expression_type_fn: impl Fn(Expr<'_>) -> Type<'db>,
 ) {
     let db = context.db();
     let typed_dict_ty = Type::TypedDict(typed_dict);
     let env = context.program_environment();
 
-    if arguments.args.len() > 1 {
-        if let Some(builder) =
-            context.report_lint(&TOO_MANY_POSITIONAL_ARGUMENTS, &arguments.args[1])
-        {
+    let mut positional = arguments.args().iter();
+    let positional_arg = positional.next();
+    if let Some(extra) = positional.next() {
+        if let Some(builder) = context.report_lint(&TOO_MANY_POSITIONAL_ARGUMENTS, extra) {
             builder.into_diagnostic(format_args!(
                 "Too many positional arguments to TypedDict `{}` constructor: expected 1, got {}",
                 typed_dict_ty.display(db, env),
-                arguments.args.len(),
+                2 + positional.count(),
             ));
         }
         // TODO: Consider validating the first positional argument too, without producing
@@ -2637,10 +2632,11 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
     }
 
     // Check for a single positional argument, and whether it's a dict literal.
-    let has_single_positional_arg = arguments.args.len() == 1;
-    let positional_dict_literal = arguments.args.first().and_then(ast::Expr::as_dict_expr);
+    let positional_dict_literal = positional_arg.and_then(ast::Expr::as_dict_expr);
 
-    if has_single_positional_arg && !arguments.keywords.is_empty() {
+    if let Some(arg) = positional_arg
+        && arguments.len() > 1
+    {
         // Mixed positional-and-keyword construction: guaranteed keyword-provided keys override the
         // positional mapping, so validate the positional argument against the remaining schema.
         let keyword_keys = validate_from_keywords(
@@ -2660,7 +2656,6 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
                 &keyword_keys,
             )
         } else {
-            let arg = &arguments.args[0];
             let arg_ty = expression_type_fn(arg);
 
             // The keywords have already been checked. A copy of the same TypedDict supplies
@@ -2713,12 +2708,11 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
             &OrderSet::new(),
         );
         validate_typed_dict_required_keys(context, typed_dict, &provided_keys, error_node);
-    } else if has_single_positional_arg {
+    } else if let Some(arg) = positional_arg {
         // Single positional argument: check if assignable to the target TypedDict.
         // This handles TypedDict, intersections, unions, and type aliases correctly.
         // Assignability already checks for required keys and type compatibility,
         // so we don't need separate validation.
-        let arg = &arguments.args[0];
         let arg_ty = expression_type_fn(arg);
 
         if !arg_ty.is_assignable_to(db, env, typed_dict_ty) {
@@ -2749,12 +2743,12 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
 fn validate_from_dict_literal<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    dict_expr: &'ast ast::ExprDict,
-    typed_dict_node: AnyNodeRef<'ast>,
-    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
+    dict_expr: ExprDict<'ast>,
+    typed_dict_node: SyntaxNode<'ast>,
+    expression_type_fn: &impl Fn(Expr<'_>) -> Type<'db>,
     ignored_keys: &OrderSet<Name>,
 ) -> OrderSet<Name> {
-    let dict_node: AnyNodeRef<'ast> = dict_expr.into();
+    let dict_node: SyntaxNode<'ast> = dict_expr.into();
     let mut provided_keys = BTreeMap::new();
     let mut shadowed_keys = ignored_keys.clone();
 
@@ -2781,26 +2775,26 @@ fn validate_from_dict_literal<'db, 'ast>(
 fn validate_from_keywords<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    arguments: &'ast Arguments,
-    typed_dict_node: AnyNodeRef<'ast>,
-    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
+    arguments: Arguments<'ast>,
+    typed_dict_node: SyntaxNode<'ast>,
+    expression_type_fn: &impl Fn(Expr<'_>) -> Type<'db>,
 ) -> OrderSet<Name> {
     let mut guaranteed_keys = BTreeMap::new();
 
-    for keyword in &arguments.keywords {
-        let keyword_node: AnyNodeRef<'ast> = keyword.into();
+    for keyword in arguments.keywords() {
+        let keyword_node: SyntaxNode<'ast> = keyword.into();
 
-        if let Some(arg_name) = &keyword.arg {
+        if let Some(arg_name) = keyword.arg() {
             // Explicit keyword argument: e.g., `name="Alice"`
             record_guaranteed_typed_dict_constructor_key(
                 context,
                 typed_dict,
                 &mut guaranteed_keys,
-                arg_name.id.clone(),
+                arg_name.id().into(),
                 keyword_node,
             );
 
-            let value_ty = expression_type_fn(&keyword.value);
+            let value_ty = expression_type_fn(keyword.value());
             TypedDictKeyAssignment {
                 context,
                 typed_dict,
@@ -2809,7 +2803,7 @@ fn validate_from_keywords<'db, 'ast>(
                 value_ty,
                 typed_dict_node,
                 key_node: keyword_node,
-                value_node: (&keyword.value).into(),
+                value_node: (keyword.value()).into(),
                 assignment_kind: TypedDictAssignmentKind::Constructor,
                 emit_diagnostic: true,
             }
@@ -2819,7 +2813,7 @@ fn validate_from_keywords<'db, 'ast>(
             // Unlike positional TypedDict arguments, unpacking passes all keys as explicit
             // keyword arguments, so extra keys should be flagged as errors (consistent with
             // explicitly providing those keys).
-            let unpacked_type = expression_type_fn(&keyword.value);
+            let unpacked_type = expression_type_fn(keyword.value());
             // Keep one unpack local while applying merged-dict overwrite semantics, then compare
             // the resulting keys against neighboring constructor keywords.
             let mut unpacked_guaranteed_keys = BTreeMap::new();
@@ -2827,12 +2821,12 @@ fn validate_from_keywords<'db, 'ast>(
             validate_merged_unpacked_keyword_argument(
                 context,
                 typed_dict,
-                &keyword.value,
+                keyword.value(),
                 unpacked_type,
                 TypedDictAssignmentNodes {
                     typed_dict: typed_dict_node,
                     key: keyword_node,
-                    value: (&keyword.value).into(),
+                    value: (keyword.value()).into(),
                 },
                 &mut unpacked_guaranteed_keys,
                 &mut shadowed_keys,
@@ -2863,30 +2857,30 @@ fn validate_from_keywords<'db, 'ast>(
 fn validate_merged_dict_literal<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    dict_expr: &'ast ast::ExprDict,
+    dict_expr: ExprDict<'ast>,
     nodes: TypedDictAssignmentNodes<'ast>,
-    guaranteed_keys: &mut BTreeMap<Name, Option<AnyNodeRef<'ast>>>,
+    guaranteed_keys: &mut BTreeMap<Name, Option<SyntaxNode<'ast>>>,
     shadowed_keys: &mut OrderSet<Name>,
     unpacked_cache: &mut UnpackedTypedDictCache<'db>,
-    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
+    expression_type_fn: &impl Fn(Expr<'_>) -> Type<'db>,
 ) -> bool {
     let db = context.db();
     let mut valid = true;
     let env = &context.program_environment();
 
-    for item in dict_expr.items.iter().rev() {
-        if let Some(key_expr) = &item.key {
+    for item in dict_expr.items().iter().rev() {
+        if let Some(key_expr) = item.key {
             let key_ty = expression_type_fn(key_expr);
             let Some(key_literal) = key_ty.as_string_literal() else {
                 if key_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env)) {
                     if let Some(expected_ty) = typed_dict
                         .arbitrary_key_initialization_type_excluding(db, env, shadowed_keys)
                     {
-                        let value_ty = expression_type_fn(&item.value);
+                        let value_ty = expression_type_fn(item.value);
                         if !value_ty.is_assignable_to(db, env, expected_ty) {
                             valid = false;
                             if let Some(builder) =
-                                context.report_lint(&INVALID_ARGUMENT_TYPE, &item.value)
+                                context.report_lint(&INVALID_ARGUMENT_TYPE, item.value)
                             {
                                 builder.into_diagnostic(format_args!(
                                     "Value of type `{}` is not assignable to arbitrary key value type `{}` on TypedDict `{}`",
@@ -2926,7 +2920,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
             let is_shadowed = shadowed_keys.contains(&key);
 
             if !is_shadowed {
-                let value_ty = expression_type_fn(&item.value);
+                let value_ty = expression_type_fn(item.value);
                 valid &= TypedDictKeyAssignment {
                     context,
                     typed_dict,
@@ -2935,7 +2929,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
                     value_ty,
                     typed_dict_node: nodes.typed_dict,
                     key_node: key_expr.into(),
-                    value_node: (&item.value).into(),
+                    value_node: item.value.into(),
                     assignment_kind: TypedDictAssignmentKind::Constructor,
                     emit_diagnostic: true,
                 }
@@ -2946,16 +2940,16 @@ fn validate_merged_dict_literal<'db, 'ast>(
             }
             shadowed_keys.insert(key);
         } else {
-            let nested_ty = expression_type_fn(&item.value);
+            let nested_ty = expression_type_fn(item.value);
             valid &= validate_merged_unpacked_keyword_argument(
                 context,
                 typed_dict,
-                &item.value,
+                item.value,
                 nested_ty,
                 TypedDictAssignmentNodes {
                     typed_dict: nodes.typed_dict,
-                    key: (&item.value).into(),
-                    value: (&item.value).into(),
+                    key: item.value.into(),
+                    value: item.value.into(),
                 },
                 guaranteed_keys,
                 shadowed_keys,
@@ -2974,19 +2968,19 @@ fn validate_merged_dict_literal<'db, 'ast>(
 fn validate_merged_unpacked_keyword_argument<'db, 'ast>(
     context: &InferContext<'db, 'ast>,
     typed_dict: TypedDictType<'db>,
-    expr: &'ast ast::Expr,
+    expr: Expr<'ast>,
     unpacked_type: Type<'db>,
     nodes: TypedDictAssignmentNodes<'ast>,
-    guaranteed_keys: &mut BTreeMap<Name, Option<AnyNodeRef<'ast>>>,
+    guaranteed_keys: &mut BTreeMap<Name, Option<SyntaxNode<'ast>>>,
     shadowed_keys: &mut OrderSet<Name>,
     unpacked_cache: &mut UnpackedTypedDictCache<'db>,
-    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
+    expression_type_fn: &impl Fn(Expr<'_>) -> Type<'db>,
 ) -> bool {
     let db = context.db();
     let env = context.program_environment();
     let items = typed_dict.items(db);
 
-    if let ast::Expr::Dict(dict_expr) = expr {
+    if let ExprKind::Dict(dict_expr) = expr.classify() {
         return validate_merged_dict_literal(
             context,
             typed_dict,
@@ -3079,10 +3073,10 @@ fn validate_merged_unpacked_keyword_argument<'db, 'ast>(
 pub(super) fn validate_typed_dict_dict_literal<'db>(
     context: &InferContext<'db, '_>,
     typed_dict: TypedDictType<'db>,
-    dict_expr: &ast::ExprDict,
-    typed_dict_node: AnyNodeRef,
+    dict_expr: ast::ExprDict<'_>,
+    typed_dict_node: SyntaxNode,
     unpacked_cache: &mut UnpackedTypedDictCache<'db>,
-    expression_type_fn: impl Fn(&ast::Expr) -> Type<'db>,
+    expression_type_fn: impl Fn(Expr<'_>) -> Type<'db>,
 ) -> Result<OrderSet<Name>, OrderSet<Name>> {
     let mut provided_keys = BTreeMap::new();
     let mut shadowed_keys = OrderSet::new();

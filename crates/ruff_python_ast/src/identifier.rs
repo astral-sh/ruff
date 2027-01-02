@@ -10,7 +10,8 @@
 //!
 //! This module can be used to identify the [`TextRange`] of the `except` token.
 
-use crate::{self as ast, Alias, ExceptHandler, Parameter, Stmt};
+use crate as ast;
+use crate::{Alias, Parameter, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use ruff_python_trivia::{Cursor, is_python_whitespace};
@@ -20,7 +21,7 @@ pub trait Identifier {
     fn identifier(&self) -> TextRange;
 }
 
-impl Identifier for ast::StmtFunctionDef {
+impl Identifier for StmtFunctionDef<'_> {
     /// Return the [`TextRange`] of the identifier in the given function definition.
     ///
     /// For example, return the range of `f` in:
@@ -29,11 +30,11 @@ impl Identifier for ast::StmtFunctionDef {
     ///     ...
     /// ```
     fn identifier(&self) -> TextRange {
-        self.name.range()
+        self.name().range()
     }
 }
 
-impl Identifier for ast::StmtClassDef {
+impl Identifier for StmtClassDef<'_> {
     /// Return the [`TextRange`] of the identifier in the given class definition.
     ///
     /// For example, return the range of `C` in:
@@ -42,11 +43,11 @@ impl Identifier for ast::StmtClassDef {
     ///     ...
     /// ```
     fn identifier(&self) -> TextRange {
-        self.name.range()
+        self.name().range()
     }
 }
 
-impl Identifier for Stmt {
+impl Identifier for Stmt<'_> {
     /// Return the [`TextRange`] of the identifier in the given statement.
     ///
     /// For example, return the range of `f` in:
@@ -55,15 +56,15 @@ impl Identifier for Stmt {
     ///     ...
     /// ```
     fn identifier(&self) -> TextRange {
-        match self {
-            Stmt::ClassDef(class) => class.identifier(),
-            Stmt::FunctionDef(function) => function.identifier(),
+        match self.classify() {
+            ast::StmtKind::ClassDef(class) => class.identifier(),
+            ast::StmtKind::FunctionDef(function) => function.identifier(),
             _ => self.range(),
         }
     }
 }
 
-impl Identifier for Parameter {
+impl Identifier for Parameter<'_> {
     /// Return the [`TextRange`] for the identifier defining a [`Parameter`].
     ///
     /// For example, return the range of `x` in both signatures below.
@@ -75,11 +76,11 @@ impl Identifier for Parameter {
     ///     ...
     /// ```
     fn identifier(&self) -> TextRange {
-        self.name.range()
+        self.name().range()
     }
 }
 
-impl Identifier for Alias {
+impl Identifier for Alias<'_> {
     /// Return the [`TextRange`] for the identifier defining an [`Alias`].
     ///
     /// For example, return the range of `x` in:
@@ -87,23 +88,22 @@ impl Identifier for Alias {
     /// from foo import bar as x
     /// ```
     fn identifier(&self) -> TextRange {
-        self.asname
-            .as_ref()
-            .map_or_else(|| self.name.range(), Ranged::range)
+        self.asname()
+            .map_or_else(|| self.name().range(), |node| node.range())
     }
 }
 
-/// Return the [`TextRange`] of the `except` token in an [`ExceptHandler`].
-pub fn except(handler: &ExceptHandler, source: &str) -> TextRange {
+/// Return the [`TextRange`] of the `except` token in an [`ExceptHandler`](crate::ExceptHandler).
+pub fn except(handler: impl Ranged, source: &str) -> TextRange {
     IdentifierTokenizer::new(source, handler.range())
         .next()
         .expect("Failed to find `except` token in `ExceptHandler`")
 }
 
 /// Return the [`TextRange`] of the `else` token in a `For` or `While` statement.
-pub fn else_(stmt: &Stmt, source: &str) -> Option<TextRange> {
-    let (Stmt::For(ast::StmtFor { body, orelse, .. })
-    | Stmt::While(ast::StmtWhile { body, orelse, .. })) = stmt
+pub fn else_(stmt: crate::Stmt<'_>, source: &str) -> Option<TextRange> {
+    let (ast::StmtFields::For(ast::StmtForFields { body, orelse, .. })
+    | ast::StmtFields::While(ast::StmtWhileFields { body, orelse, .. })) = stmt.fields()
     else {
         return None;
     };

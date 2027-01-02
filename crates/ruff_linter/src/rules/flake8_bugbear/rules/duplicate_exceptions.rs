@@ -2,13 +2,14 @@ use itertools::Itertools;
 use ruff_diagnostics::Applicability;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::UnqualifiedName;
-use ruff_python_ast::{self as ast, ExceptHandler, Expr, ExprContext};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_python_ast::{Builder, Expr, ExprKind, NodeList};
+use ruff_text_size::Ranged;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::fix::edits::pad;
+use crate::fix::syntax;
 use crate::registry::Rule;
 use crate::{AlwaysFixableViolation, Violation};
 use crate::{Edit, Fix};
@@ -114,26 +115,15 @@ impl AlwaysFixableViolation for DuplicateHandlerException {
     }
 }
 
-fn type_pattern(elts: Vec<&Expr>) -> Expr {
-    ast::ExprTuple {
-        elts: elts.into_iter().cloned().collect(),
-        ctx: ExprContext::Load,
-        range: TextRange::default(),
-        node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-        parenthesized: true,
-    }
-    .into()
-}
-
 /// B014
 fn duplicate_handler_exceptions<'a>(
     checker: &Checker,
-    expr: &'a Expr,
-    elts: &'a [Expr],
-) -> FxHashMap<UnqualifiedName<'a>, &'a Expr> {
-    let mut seen: FxHashMap<UnqualifiedName, &Expr> = FxHashMap::default();
+    expr: Expr<'a>,
+    elts: NodeList<'a, ruff_python_ast::kind::Expr>,
+) -> FxHashMap<UnqualifiedName<'a>, Expr<'a>> {
+    let mut seen: FxHashMap<UnqualifiedName, Expr<'_>> = FxHashMap::default();
     let mut duplicates: FxHashSet<UnqualifiedName> = FxHashSet::default();
-    let mut unique_elts: Vec<&Expr> = Vec::default();
+    let mut unique_elts: Vec<Expr<'_>> = Vec::default();
     for type_ in elts {
         if let Some(name) = UnqualifiedName::from_expr(type_) {
             if seen.contains_key(&name) {
@@ -173,14 +163,17 @@ fn duplicate_handler_exceptions<'a>(
                     // parentheses, insert whitespace as needed.
                     if let [elt] = unique_elts.as_slice() {
                         pad(
-                            checker.generator().expr(elt),
+                            checker.generator().expr(*elt),
                             expr.range(),
                             checker.locator(),
                         )
                     } else {
                         // Multiple exceptions must always be parenthesized. This is done
                         // manually as the generator never parenthesizes lone tuples.
-                        format!("({})", checker.generator().expr(&type_pattern(unique_elts)))
+                        let mut builder = Builder::default();
+                        let elts = builder.copy_nodes(unique_elts);
+                        let tuple = syntax::tuple(&mut builder, elts);
+                        format!("({})", checker.generator().expr(builder.get(tuple)))
                     },
                     expr.range(),
                 ),
@@ -193,15 +186,18 @@ fn duplicate_handler_exceptions<'a>(
 }
 
 /// B025
-pub(crate) fn duplicate_exceptions(checker: &Checker, handlers: &[ExceptHandler]) {
+pub(crate) fn duplicate_exceptions(
+    checker: &Checker,
+    handlers: NodeList<'_, ruff_python_ast::kind::ExceptHandler>,
+) {
     let mut seen: FxHashSet<UnqualifiedName> = FxHashSet::default();
     let check_duplicates_across_handlers =
         checker.is_rule_enabled(Rule::DuplicateTryBlockException);
     for handler in handlers {
-        let Some(type_) = &handler.type_ else {
+        let Some(type_) = handler.type_() else {
             continue;
         };
-        let mut check_duplicate = |name, expr: &Expr| {
+        let mut check_duplicate = |name, expr: Expr<'_>| {
             if !check_duplicates_across_handlers {
                 return;
             }
@@ -209,7 +205,7 @@ pub(crate) fn duplicate_exceptions(checker: &Checker, handlers: &[ExceptHandler]
                 checker.report_diagnostic(
                     DuplicateTryBlockException {
                         name: name.segments().join("."),
-                        is_star: handler.is_star,
+                        is_star: handler.is_star(),
                     },
                     expr.range(),
                 );
@@ -217,13 +213,15 @@ pub(crate) fn duplicate_exceptions(checker: &Checker, handlers: &[ExceptHandler]
                 seen.insert(name);
             }
         };
-        match type_.as_ref() {
-            Expr::Attribute(_) | Expr::Name(_) => {
+        match type_.classify() {
+            ExprKind::Attribute(_) | ExprKind::Name(_) => {
                 if let Some(name) = UnqualifiedName::from_expr(type_) {
                     check_duplicate(name, type_);
                 }
             }
-            Expr::Tuple(ast::ExprTuple { elts, .. }) => {
+            ExprKind::Tuple(expr_tuple) => {
+                let elts = expr_tuple.elts();
+
                 #[expect(
                     clippy::iter_over_hash_type,
                     reason = "each distinct exception name is checked independently"

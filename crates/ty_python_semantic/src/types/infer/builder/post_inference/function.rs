@@ -40,7 +40,7 @@ pub(crate) struct CheckedFunction<'db> {
 pub(crate) fn check_function_definition<'db>(
     context: &InferContext<'db, '_>,
     definition: Definition<'db>,
-    file_expression_type: &impl Fn(&ast::Expr) -> Type<'db>,
+    file_expression_type: &impl Fn(ast::Expr<'_>) -> Type<'db>,
 ) -> Option<CheckedFunction<'db>> {
     let db = context.db();
 
@@ -238,8 +238,8 @@ fn check_method_typevar_variance<'db>(
             .and_then(|signature| {
                 let parameters = signature.parameters().iter().filter_map(|parameter| {
                     let annotation = node
-                        .parameters
-                        .items
+                        .parameters()
+                        .items()
                         .get(parameter.source_parameter_index()?)?
                         .annotation()?;
                     // `P.args` and `P.kwargs` both consume `P`, despite having distinct identities.
@@ -256,7 +256,7 @@ fn check_method_typevar_variance<'db>(
                             .variance_of(db, env, typevar.identity(db)),
                     ))
                 });
-                let returns = node.returns.iter().map(|annotation| {
+                let returns = node.returns().into_iter().map(|annotation| {
                     (
                         annotation.range(),
                         signature
@@ -268,12 +268,12 @@ fn check_method_typevar_variance<'db>(
                     incompatible_method_variance(db, equation, declared_variance).map(|_| range)
                 })
             })
-            .unwrap_or_else(|| node.name.range());
+            .unwrap_or_else(|| node.name().range());
         if let Some(builder) = context.report_enabled_lint(lint, range) {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Variance of type variable `{}` is incompatible with method `{}`",
                 typevar.name(db),
-                node.name,
+                node.name(),
             ));
             diagnostic.info(format_args!(
                 "Type variable `{}` is declared as {}, but this method requires it to be {}",
@@ -289,11 +289,11 @@ fn check_method_typevar_variance<'db>(
 fn check_pep695_function_legacy_typevars<'db>(
     context: &InferContext<'db, '_>,
     last_definition: OverloadLiteral<'db>,
-    file_expression_type: &impl Fn(&ast::Expr) -> Type<'db>,
+    file_expression_type: &impl Fn(ast::Expr<'_>) -> Type<'db>,
 ) {
     let db = context.db();
     let node = last_definition.node(db, context.file(), context.module());
-    let Some(type_params) = node.type_params.as_deref() else {
+    let Some(type_params) = node.type_params() else {
         return;
     };
     let env = context.program_environment();
@@ -368,19 +368,19 @@ fn check_legacy_positional_only_convention<'db>(
 ) {
     let db = context.db();
     let node = last_definition.node(db, context.file(), context.module());
-    let ast_parameters = &node.parameters;
+    let ast_parameters = node.parameters();
 
     // If the function has any PEP-570 positional-only parameters,
     // assume that `__`-prefixed parameters are not meant to be positional-only
     if ast_parameters.any_positional_only() {
         return;
     }
-    let mut previous_non_positional_only: Option<&ast::Parameter> = None;
+    let mut previous_non_positional_only: Option<ast::Parameter<'_>> = None;
 
     for param in signature.parameters() {
         let Some(param_node) = param
             .source_parameter_index()
-            .and_then(|i| ast_parameters.items.get(i))
+            .and_then(|i| ast_parameters.items().get(i))
         else {
             continue;
         };
@@ -430,7 +430,7 @@ fn check_legacy_typevar_defaults<'db>(
     context: &InferContext<'db, '_>,
     last_definition: OverloadLiteral<'db>,
     signature: &Signature<'db>,
-    file_expression_type: &impl Fn(&ast::Expr) -> Type<'db>,
+    file_expression_type: &impl Fn(ast::Expr<'_>) -> Type<'db>,
 ) {
     let db = context.db();
 
@@ -531,20 +531,20 @@ fn check_legacy_typevar_defaults<'db>(
 
 fn find_typevar_annotation_range<'db>(
     context: &InferContext<'db, '_>,
-    node: &ast::StmtFunctionDef,
+    node: ast::StmtFunctionDef<'_>,
     typevar: TypeVarInstance<'db>,
-    file_expression_type: impl Fn(&ast::Expr) -> Type<'db>,
+    file_expression_type: impl Fn(ast::Expr<'_>) -> Type<'db>,
 ) -> TextRange {
     let db = context.db();
     let env = context.program_environment();
     let typevar_id = typevar.identity(db);
 
-    node.parameters
+    node.parameters()
         .iter_annotations()
-        .chain(node.returns.as_deref())
-        .find(|ann| file_expression_type(ann).references_typevar(db, env, typevar_id))
-        .map(Ranged::range)
-        .unwrap_or_else(|| node.name.range())
+        .chain(node.returns())
+        .find(|ann| file_expression_type(*ann).references_typevar(db, env, typevar_id))
+        .map(|ann| ann.range())
+        .unwrap_or_else(|| node.name().range())
 }
 
 /// Check that legacy `TypeVar`s without defaults don't follow `TypeVar`s with defaults
@@ -556,7 +556,7 @@ fn check_legacy_typevar_ordering<'db>(
     context: &InferContext<'db, '_>,
     last_definition: OverloadLiteral<'db>,
     signature: &Signature<'db>,
-    file_expression_type: &impl Fn(&ast::Expr) -> Type<'db>,
+    file_expression_type: &impl Fn(ast::Expr<'_>) -> Type<'db>,
 ) {
     struct State<'db> {
         typevar_with_default: TypeVarInstance<'db>,

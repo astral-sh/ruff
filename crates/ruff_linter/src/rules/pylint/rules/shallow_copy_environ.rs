@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast};
+use ruff_python_ast::ExprCallFields;
 use ruff_python_semantic::Modules;
 use ruff_text_size::Ranged;
 
@@ -59,7 +59,7 @@ impl AlwaysFixableViolation for ShallowCopyEnviron {
 }
 
 /// PLW1507
-pub(crate) fn shallow_copy_environ(checker: &Checker, call: &ast::ExprCall) {
+pub(crate) fn shallow_copy_environ(checker: &Checker, call: &ExprCallFields<'_>) {
     if !(checker.semantic().seen_module(Modules::OS)
         && checker.semantic().seen_module(Modules::COPY))
     {
@@ -68,16 +68,12 @@ pub(crate) fn shallow_copy_environ(checker: &Checker, call: &ast::ExprCall) {
 
     if !checker
         .semantic()
-        .matches_qualified_name(&call.func, &["copy", "copy"])
+        .matches_qualified_name(call.func, &["copy", "copy"])
     {
         return;
     }
 
-    if !call.arguments.keywords.is_empty() {
-        return;
-    }
-
-    let [arg] = call.arguments.args.as_ref() else {
+    let Some(arg) = call.arguments.as_single_positional() else {
         return;
     };
 

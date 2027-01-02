@@ -2,43 +2,38 @@
 
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
-use ruff_python_ast::{
-    self as ast,
-    name::Name,
-    token::{TokenFlags, TokenKind},
-    visitor::source_order::{
-        SourceOrderVisitor, walk_expr as walk_source_order_expr,
-        walk_stmt as walk_source_order_stmt,
-    },
+use ruff_python_ast::name::Name;
+use ruff_python_ast::token::{TokenFlags, TokenKind};
+use ruff_python_ast::visitor::source_order::{
+    SourceOrderVisitor, walk_expr as walk_source_order_expr, walk_stmt,
 };
+use ruff_python_ast::{Expr, ExprKind, Identifier, NodeList, Stmt, StmtKind, Suite};
 use ruff_python_parser::{Mode, lexer::lex, parse_module};
 
 use crate::{Db, ProgramFile};
 
 /// Returns the elements of a list or tuple directly assigned to `__all__`.
-fn literal_dunder_all_assignment(stmt: &ast::Stmt) -> Option<&[ast::Expr]> {
-    let (target, value) = match stmt {
-        ast::Stmt::Assign(ast::StmtAssign { targets, value, .. }) => {
-            let [target] = targets.as_slice() else {
-                return None;
-            };
-            (target, value.as_ref())
+fn literal_dunder_all_assignment(
+    stmt: Stmt<'_>,
+) -> Option<NodeList<'_, ruff_python_ast::kind::Expr>> {
+    let (target, value) = match stmt.classify() {
+        StmtKind::Assign(stmt_assign) => {
+            let targets = stmt_assign.targets();
+            let value = stmt_assign.value();
+
+            let [target] = targets.as_array()?;
+            (target, value)
         }
-        ast::Stmt::AnnAssign(ast::StmtAnnAssign {
-            target,
-            value: Some(value),
-            ..
-        }) => (target.as_ref(), value.as_ref()),
+        StmtKind::AnnAssign(stmt_ann_assign) if let Some(value) = stmt_ann_assign.value() => {
+            let target = stmt_ann_assign.target();
+            (target, value)
+        }
         _ => return None,
     };
-    if !matches!(target, ast::Expr::Name(name) if name.id == "__all__") {
+    if !matches!(target.classify(), ExprKind::Name(name) if name.id() == "__all__") {
         return None;
     }
-    match value {
-        ast::Expr::List(ast::ExprList { elts, .. })
-        | ast::Expr::Tuple(ast::ExprTuple { elts, .. }) => Some(elts),
-        _ => None,
-    }
+    value.as_list_or_tuple_elements()
 }
 
 /// The exports of a module with a literal `__all__`.
@@ -158,13 +153,17 @@ fn isolated_dunder_all(source: &str) -> Option<StaticDunderAll> {
     })
 }
 
-fn literal_exports(suite: &[ast::Stmt]) -> Option<Box<[Name]>> {
+fn literal_exports(suite: Suite<'_>) -> Option<Box<[Name]>> {
     let (position, elements) = suite.iter().enumerate().find_map(|(position, stmt)| {
         literal_dunder_all_assignment(stmt).map(|elements| (position, elements))
     })?;
     let mut names = elements
         .iter()
-        .map(|element| Some(Name::new(element.as_string_literal_expr()?.value.to_str())))
+        .map(|element| {
+            Some(Name::new(
+                element.as_string_literal_expr()?.value().to_str(),
+            ))
+        })
         .collect::<Option<Vec<_>>>()?;
 
     for (index, stmt) in suite.iter().enumerate() {
@@ -173,8 +172,8 @@ fn literal_exports(suite: &[ast::Stmt]) -> Option<Box<[Name]>> {
             found: false,
         };
         if index == position {
-            if let ast::Stmt::AnnAssign(assignment) = stmt {
-                finder.visit_expr(&assignment.annotation);
+            if let StmtKind::AnnAssign(assignment) = stmt.classify() {
+                finder.visit_expr(assignment.annotation());
             }
         } else {
             finder.visit_stmt(stmt);
@@ -196,32 +195,37 @@ struct UnknownDunderAllUse {
 }
 
 impl<'a> SourceOrderVisitor<'a> for UnknownDunderAllUse {
-    fn visit_expr(&mut self, expr: &'a ast::Expr) {
-        if let ast::Expr::Name(name) = expr
-            && name.id == "__all__"
+    fn visit_expr(&mut self, expr: Expr<'a>) {
+        let kind = expr.classify();
+        if let ExprKind::Name(name) = kind
+            && name.id() == "__all__"
         {
             self.found = true;
         } else if !self.found {
-            walk_source_order_expr(self, expr);
+            walk_source_order_expr(self, kind);
         }
     }
 
-    fn visit_identifier(&mut self, identifier: &'a ast::Identifier) {
+    fn visit_identifier(&mut self, identifier: Identifier<'a>) {
         if identifier == "__all__" {
             self.found = true;
         }
     }
 
-    fn visit_stmt(&mut self, stmt: &'a ast::Stmt) {
+    fn visit_stmt(&mut self, stmt: Stmt<'a>) {
+        if self.found {
+            return;
+        }
+        let kind = stmt.classify();
         // A wildcard import can replace an existing `__all__`, but one before the literal
         // assignment is overwritten by that assignment.
         if self.initialized
-            && let ast::Stmt::ImportFrom(import) = stmt
-            && import.names.iter().any(|alias| &alias.name == "*")
+            && let StmtKind::ImportFrom(import) = kind
+            && import.names().iter().any(|alias| alias.name() == "*")
         {
             self.found = true;
-        } else if !self.found {
-            walk_source_order_stmt(self, stmt);
+        } else {
+            walk_stmt(self, kind);
         }
     }
 }

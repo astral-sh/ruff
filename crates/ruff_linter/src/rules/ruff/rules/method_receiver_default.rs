@@ -1,5 +1,4 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast};
 use ruff_python_semantic::analyze::function_type::is_class_method;
 use ruff_python_semantic::{Scope, ScopeKind};
 use ruff_text_size::Ranged;
@@ -70,14 +69,11 @@ impl Violation for MethodReceiverDefault {
 
 /// RUF077 — Method receiver parameter should not have a default value
 pub(crate) fn method_receiver_default(checker: &Checker, scope: &Scope) {
-    let ScopeKind::Function(ast::StmtFunctionDef {
-        parameters,
-        decorator_list,
-        ..
-    }) = &scope.kind
-    else {
+    let ScopeKind::Function(stmt_function_def) = &scope.kind else {
         return;
     };
+    let parameters = stmt_function_def.parameters();
+    let decorator_list = stmt_function_def.decorator_list();
 
     let semantic = checker.semantic();
 
@@ -95,9 +91,9 @@ pub(crate) fn method_receiver_default(checker: &Checker, scope: &Scope) {
     // makes it a `@classmethod`; any other single decorator (e.g. `@staticmethod`, `@override`,
     // a custom wrapper) or more than one decorator could change how the first parameter is
     // bound, so we bail out rather than risk a false positive.
-    let has_receiver = match decorator_list.as_slice() {
-        [] => true,
-        [decorator] => is_class_method(
+    let has_receiver = match decorator_list.as_array() {
+        None if decorator_list.is_empty() => true,
+        Some([decorator]) => is_class_method(
             decorator,
             semantic,
             &checker.settings().pep8_naming.classmethod_decorators,
@@ -115,7 +111,7 @@ pub(crate) fn method_receiver_default(checker: &Checker, scope: &Scope) {
     };
 
     // Check if the receiver parameter has a default value
-    let Some(default_expr) = &first_param.default else {
+    let Some(default_expr) = first_param.default() else {
         return;
     };
 

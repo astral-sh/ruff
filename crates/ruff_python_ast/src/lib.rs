@@ -1,7 +1,17 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-pub use expression::*;
+pub use arena::fields::*;
+pub use arena::{
+    AnyNode, ArgOrKeyword, ArgumentsSourceOrder, Ast, AstNode, AstNodeId, BuildId, Builder,
+    BytesValue, Checkpoint, Children, DebugText, Descendants, DictItem, DictItems, DictItemsId,
+    Emit, ExprKind, FStringPartId, FStringPartView, FStringValue, InterpolatedStringElementKind,
+    InterpolatedStringElements, List, ListId, ListItem, ListIter, LiteralExpression,
+    MappingPatternItemId, MappingPatternItems, MappingPatternItemsId, ModKind, NameId, NodeList,
+    NodeType, PatternArgumentId, PatternKind, Rewriter, SplitVariadic, StmtKind, StringLike,
+    StringLikeKind, StringLikePart, StringLikePartKind, StringValue, Suite, SyntaxNode,
+    TStringValue, Tree, build, find_node, statement_visitor, traversal, visitor,
+};
 pub use generated::*;
 pub use int::*;
 pub use node_index::*;
@@ -9,30 +19,24 @@ pub use nodes::*;
 pub use operator_precedence::*;
 pub use python_version::*;
 
+mod arena;
 pub mod comparable;
 pub mod docstrings;
-mod expression;
-pub mod find_node;
 mod generated;
 pub mod helpers;
 pub mod identifier;
 mod int;
 pub mod name;
-mod node;
 mod node_index;
 mod nodes;
 pub mod operator_precedence;
 mod python_version;
-pub mod relocate;
 pub mod script;
-pub mod statement_visitor;
 pub mod stmt_if;
 pub mod str;
 pub mod str_prefix;
 pub mod token;
-pub mod traversal;
 pub mod types;
-pub mod visitor;
 pub mod whitespace;
 
 /// The type of a source file.

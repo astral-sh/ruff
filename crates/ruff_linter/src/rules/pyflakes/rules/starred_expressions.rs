@@ -1,4 +1,4 @@
-use ruff_python_ast::Expr;
+use ruff_python_ast::{Expr, NodeList};
 use ruff_text_size::TextRange;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
@@ -57,7 +57,11 @@ impl Violation for MultipleStarredExpressions {
 }
 
 /// F621
-pub(crate) fn starred_expressions(checker: &Checker, elts: &[Expr], location: TextRange) {
+pub(crate) fn starred_expressions(
+    checker: &Checker,
+    elts: NodeList<'_, ruff_python_ast::kind::Expr>,
+    location: TextRange,
+) {
     const BEFORE_LIMIT: usize = 1 << 8;
 
     // Exceeding either limit requires at least 256 targets plus the starred target.

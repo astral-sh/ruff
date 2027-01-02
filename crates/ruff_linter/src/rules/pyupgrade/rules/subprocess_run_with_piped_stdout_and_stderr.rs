@@ -61,42 +61,45 @@ impl Violation for SubprocessRunWithPipedStdoutAndStderr {
 }
 
 /// UP022
-pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(checker: &Checker, call: &ast::ExprCall) {
+pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(
+    checker: &Checker,
+    call: &ast::ExprCallFields<'_>,
+) {
     if !checker.semantic().seen_module(Modules::SUBPROCESS) {
         return;
     }
 
     if checker
         .semantic()
-        .matches_qualified_name(&call.func, &["subprocess", "run"])
+        .matches_qualified_name(call.func, &["subprocess", "run"])
     {
         // Find `stdout` and `stderr` kwargs.
-        let Some(stdout) = call.arguments.find_keyword("stdout") else {
-            return;
-        };
-        let Some(stderr) = call.arguments.find_keyword("stderr") else {
+        let [Some(stdout), Some(stderr), capture_output] =
+            call.arguments
+                .find_keywords(["stdout", "stderr", "capture_output"])
+        else {
             return;
         };
 
         // Verify that they're both set to `subprocess.PIPE`.
         if !checker
             .semantic()
-            .matches_qualified_name(&stdout.value, &["subprocess", "PIPE"])
+            .matches_qualified_name(stdout.value(), &["subprocess", "PIPE"])
             || !checker
                 .semantic()
-                .matches_qualified_name(&stderr.value, &["subprocess", "PIPE"])
+                .matches_qualified_name(stderr.value(), &["subprocess", "PIPE"])
         {
             return;
         }
 
         let mut diagnostic =
             checker.report_diagnostic(SubprocessRunWithPipedStdoutAndStderr, call.range());
-        if call.arguments.find_keyword("capture_output").is_none() {
+        if capture_output.is_none() {
             diagnostic.try_set_fix(|| {
                 generate_fix(
                     stdout,
                     stderr,
-                    call,
+                    call.node,
                     checker.locator().contents(),
                     checker.tokens(),
                 )
@@ -107,9 +110,9 @@ pub(crate) fn subprocess_run_with_piped_stdout_and_stderr(checker: &Checker, cal
 
 /// Generate a [`Edit`] for a `stdout` and `stderr` [`Keyword`] pair.
 fn generate_fix(
-    stdout: &Keyword,
-    stderr: &Keyword,
-    call: &ast::ExprCall,
+    stdout: Keyword<'_>,
+    stderr: Keyword<'_>,
+    call: ast::ExprCall<'_>,
     source: &str,
     tokens: &Tokens,
 ) -> Result<Fix> {
@@ -122,8 +125,8 @@ fn generate_fix(
     Ok(Fix::unsafe_edits(
         Edit::range_replacement("capture_output=True".to_string(), first.range()),
         [remove_argument(
-            second,
-            &call.arguments,
+            &second,
+            call.arguments(),
             Parentheses::Preserve,
             source,
             tokens,

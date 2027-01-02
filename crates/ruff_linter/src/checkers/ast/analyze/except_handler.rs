@@ -7,40 +7,36 @@ use crate::rules::{
     flake8_bandit, flake8_blind_except, flake8_bugbear, flake8_builtins, pycodestyle, pylint,
 };
 
-/// Run lint rules over an [`ExceptHandler`] syntax node.
-pub(crate) fn except_handler(except_handler: &ExceptHandler, checker: &Checker) {
-    let ExceptHandler {
-        is_star,
-        type_,
-        name,
-        body,
-        range: _,
-        node_index: _,
-    } = except_handler;
+/// Run lint rules over an exception handler.
+pub(crate) fn except_handler(handler: ExceptHandler<'_>, checker: &Checker) {
+    let type_ = handler.type_();
+    let name = handler.name();
+    let body = handler.body();
+
     if checker.is_rule_enabled(Rule::BareExcept) {
-        pycodestyle::rules::bare_except(checker, type_.as_deref(), body, except_handler);
+        pycodestyle::rules::bare_except(checker, type_, body, handler);
     }
     if checker.is_rule_enabled(Rule::RaiseWithoutFromInsideExcept) {
         flake8_bugbear::rules::raise_without_from_inside_except(
             checker,
-            name.as_deref(),
+            name.map(ruff_python_ast::Identifier::as_str),
             body,
-            *is_star,
+            handler.is_star(),
         );
     }
     if checker.is_rule_enabled(Rule::CatchExceptionOrBaseException) {
         flake8_blind_except::rules::catch_exception_or_base_exception(
             checker,
-            type_.as_deref(),
-            name.as_deref(),
+            type_,
+            name.map(ruff_python_ast::Identifier::as_str),
             body,
         );
     }
     if checker.is_rule_enabled(Rule::TryExceptPass) {
         flake8_bandit::rules::try_except_pass(
             checker,
-            except_handler,
-            type_.as_deref(),
+            handler,
+            type_,
             body,
             checker.settings().flake8_bandit.check_typed_exception,
         );
@@ -48,27 +44,31 @@ pub(crate) fn except_handler(except_handler: &ExceptHandler, checker: &Checker) 
     if checker.is_rule_enabled(Rule::TryExceptContinue) {
         flake8_bandit::rules::try_except_continue(
             checker,
-            except_handler,
-            type_.as_deref(),
+            handler,
+            type_,
             body,
             checker.settings().flake8_bandit.check_typed_exception,
         );
     }
     if checker.is_rule_enabled(Rule::ExceptWithEmptyTuple) {
-        flake8_bugbear::rules::except_with_empty_tuple(checker, except_handler);
+        flake8_bugbear::rules::except_with_empty_tuple(checker, handler);
     }
     if checker.is_rule_enabled(Rule::ExceptWithNonExceptionClasses) {
-        flake8_bugbear::rules::except_with_non_exception_classes(checker, except_handler);
+        flake8_bugbear::rules::except_with_non_exception_classes(checker, handler);
     }
     if checker.is_rule_enabled(Rule::BinaryOpException) {
-        pylint::rules::binary_op_exception(checker, except_handler);
+        pylint::rules::binary_op_exception(checker, handler);
     }
     if let Some(name) = name {
         if checker.is_rule_enabled(Rule::AmbiguousVariableName) {
             pycodestyle::rules::ambiguous_variable_name(checker, name.as_str(), name.range());
         }
         if checker.is_rule_enabled(Rule::BuiltinVariableShadowing) {
-            flake8_builtins::rules::builtin_variable_shadowing(checker, name, name.range());
+            flake8_builtins::rules::builtin_variable_shadowing(
+                checker,
+                name.as_str(),
+                name.range(),
+            );
         }
     }
 }

@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::any_over_expr;
-use ruff_python_ast::{Expr, Keyword};
+use ruff_python_ast::{ArgOrKeyword, Arguments, Comprehension, Expr, ExprKind};
 use ruff_text_size::{Ranged, TextSize};
 
 use crate::checkers::ast::Checker;
@@ -84,17 +84,17 @@ impl Violation for UnnecessaryComprehensionInAnyOrAll {
 /// C419
 pub(crate) fn unnecessary_comprehension_in_any_or_all(
     checker: &Checker,
-    expr: &Expr,
-    func: &Expr,
-    args: &[Expr],
-    keywords: &[Keyword],
+    &expr: &Expr<'_>,
+    func: Expr<'_>,
+    arguments: Arguments<'_>,
 ) {
-    if !keywords.is_empty() {
-        return;
-    }
-    let Some((arg, rest)) = args.split_first() else {
+    let mut items = arguments.iter_source_order();
+    let Some(ArgOrKeyword::Arg(arg)) = items.next() else {
         return;
     };
+    if items.any(|item| matches!(item, ArgOrKeyword::Keyword(_))) {
+        return;
+    }
     let Some(comprehension_kind) = ComprehensionKind::from_expr(arg) else {
         return;
     };
@@ -110,7 +110,7 @@ pub(crate) fn unnecessary_comprehension_in_any_or_all(
             UnnecessaryComprehensionInAnyOrAll { comprehension_kind },
             arg.range(),
         )
-        .try_set_fix(|| fix_comprehension(checker, expr, arg, rest));
+        .try_set_fix(|| fix_comprehension(checker, expr, arg, arguments));
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -121,14 +121,13 @@ pub(super) enum ComprehensionKind {
 
 impl ComprehensionKind {
     /// Skips comprehensions that would produce asynchronous generators.
-    pub(super) fn from_expr(expr: &Expr) -> Option<Self> {
-        let (elt, generators, kind) = match expr {
-            Expr::ListComp(comp) => (&comp.elt, &comp.generators, Self::List),
-            Expr::SetComp(comp) => (&comp.elt, &comp.generators, Self::Set),
+    pub(super) fn from_expr(expr: Expr<'_>) -> Option<Self> {
+        let (elt, generators, kind) = match expr.classify() {
+            ExprKind::ListComp(comp) => (comp.elt(), comp.generators(), Self::List),
+            ExprKind::SetComp(comp) => (comp.elt(), comp.generators(), Self::Set),
             _ => return None,
         };
-        if generators.iter().any(|generator| generator.is_async)
-            || any_over_expr(elt, &Expr::is_await_expr)
+        if generators.iter().any(Comprehension::is_async) || any_over_expr(elt, Expr::is_await_expr)
         {
             return None;
         }
@@ -138,11 +137,11 @@ impl ComprehensionKind {
 
 pub(super) fn fix_comprehension(
     checker: &Checker,
-    expr: &Expr,
-    arg: &Expr,
-    rest: &[Expr],
+    expr: Expr<'_>,
+    arg: Expr<'_>,
+    arguments: Arguments<'_>,
 ) -> anyhow::Result<Fix> {
-    if rest.is_empty() {
+    if arguments.len() == 1 {
         // If there's only one argument, remove the list or set brackets.
         fixes::fix_unnecessary_comprehension_in_call(expr, checker.locator(), checker.stylist())
     } else {

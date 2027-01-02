@@ -13,8 +13,7 @@ use crate::{
         known_instance::DeprecatedInstance,
     },
 };
-use ruff_python_ast as ast;
-use ruff_python_ast::PythonVersion;
+use ruff_python_ast::{self as ast, PythonVersion};
 use rustc_hash::FxHashSet;
 use std::{
     borrow::Cow,
@@ -1719,7 +1718,7 @@ impl KnownClass {
         context: &InferContext<'db, '_>,
         index: &SemanticIndex<'db>,
         overload: &mut Binding<'db>,
-        call_expression: &ast::ExprCall,
+        call_expression: ast::ExprCall<'_>,
     ) {
         let db = context.db();
         let scope = context.scope();
@@ -1761,10 +1760,8 @@ impl KnownClass {
                         // The type of the first parameter if the given scope is function-like (i.e. function or lambda).
                         // `None` if the scope is not function-like, or has no parameters.
                         let parameters = match scope.node(db) {
-                            NodeWithScopeKind::Function(f) => {
-                                Some(f.node(module).parameters.as_ref())
-                            }
-                            NodeWithScopeKind::Lambda(l) => l.node(module).parameters.as_deref(),
+                            NodeWithScopeKind::Function(f) => Some(f.node(module).parameters()),
+                            NodeWithScopeKind::Lambda(l) => l.node(module).parameters(),
                             _ => None,
                         };
                         let Some(first_param) =

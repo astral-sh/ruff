@@ -1,4 +1,4 @@
-use ruff_python_ast as ast;
+use ruff_python_ast::{self as ast, AstNode, SyntaxNode};
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
     Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, resolve_module, search_paths,
@@ -45,7 +45,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// ```
     fn add_imported_binding(
         &mut self,
-        alias: &'ast ast::Alias,
+        alias: ast::Alias<'ast>,
         definition: Definition<'db>,
         ty: Type<'db>,
         qualifiers: TypeQualifiers,
@@ -62,13 +62,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    pub(super) fn infer_import_statement(&mut self, import: &ast::StmtImport) {
-        let ast::StmtImport {
-            names,
-            is_lazy: _,
-            range: _,
-            node_index: _,
-        } = import;
+    pub(super) fn infer_import_statement(&mut self, import: ast::StmtImport<'_>) {
+        let names = import.names();
 
         for alias in names {
             self.infer_definition(alias);
@@ -249,18 +244,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     pub(super) fn infer_import_definition(
         &mut self,
-        alias: &'ast ast::Alias,
+        alias: ast::Alias<'ast>,
         definition: Definition<'db>,
     ) {
-        let ast::Alias {
-            range: _,
-            node_index: _,
-            name,
-            asname,
-        } = alias;
+        let name = alias.name();
+        let asname = alias.asname();
 
         // The name of the module being imported
-        let Some(full_module_name) = ModuleName::new(name) else {
+        let Some(full_module_name) = ModuleName::new(name.as_str()) else {
             tracing::debug!("Failed to resolve import due to invalid syntax");
             self.add_binding(alias.into(), definition)
                 .insert(self, Type::unknown());
@@ -280,7 +271,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Resolve the module being imported.
         let Some(full_module_ty) = self.module_type_from_name(&full_module_name) else {
-            self.report_import_not_found(alias.range(), 0, Some(name), Some(&full_module_name));
+            self.report_import_not_found(
+                alias.range(),
+                0,
+                Some(name.as_str()),
+                Some(&full_module_name),
+            );
             self.add_binding(alias.into(), definition)
                 .insert(self, Type::unknown());
             return;
@@ -318,21 +314,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .insert(self, binding_ty);
     }
 
-    pub(super) fn infer_import_from_statement(&mut self, import: &ast::StmtImportFrom) {
-        let ast::StmtImportFrom {
-            module: _,
-            names,
-            level: _,
-            is_lazy: _,
-            range: _,
-            node_index: _,
-        } = import;
+    pub(super) fn infer_import_from_statement(&mut self, import: ast::StmtImportFrom<'_>) {
+        let names = import.names();
 
         let module = self.check_import_from_module_is_resolvable(import);
-        let import_range = import.module.as_ref().map_or(import.range(), Ranged::range);
+        let import_range = import.module().map_or(import.range(), |node| node.range());
 
         for alias in names {
-            if &alias.name == "*" {
+            if alias.name() == "*" {
                 if let Some(module) = module {
                     self.infer_star_import(alias, module);
                     // The dependency matters even when the module exports no names.
@@ -350,7 +339,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Check the bindings introduced by `from module import *`. When checking the scope,
     /// we only need to infer a binding if assigning to the name or calling the module's
     /// `__getattr__` could produce a diagnostic. Name lookups infer the rest on demand.
-    fn infer_star_import(&mut self, alias: &ast::Alias, module: Module<'db>) {
+    fn infer_star_import(&mut self, alias: ast::Alias<'_>, module: Module<'db>) {
         let db = self.db();
         let definitions = self.index.definitions(db, alias);
         if definitions.is_empty() {
@@ -401,23 +390,22 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// reported elsewhere.
     fn check_import_from_module_is_resolvable(
         &mut self,
-        import_from: &ast::StmtImportFrom,
+        import_from: ast::StmtImportFrom<'_>,
     ) -> Option<Module<'db>> {
-        let ast::StmtImportFrom { module, level, .. } = import_from;
+        let module = import_from.module();
+        let level = import_from.level();
 
         let db = self.db();
 
         // For diagnostics, we want to highlight the unresolvable
         // module and not the entire `from ... import ...` statement.
         let module_ref = module
-            .as_ref()
-            .map(ast::AnyNodeRef::from)
-            .unwrap_or_else(|| ast::AnyNodeRef::from(import_from));
-        let module = module.as_deref();
+            .map(SyntaxNode::from)
+            .unwrap_or_else(|| SyntaxNode::from(import_from));
 
         tracing::trace!(
             "Resolving import statement from module `{}` into file `{}`",
-            format_import_from_module(*level, module),
+            format_import_from_module(level, module.map(ast::Identifier::as_str)),
             self.file().path(db),
         );
         let importing_file = self.context.importing_file();
@@ -433,26 +421,41 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Err(ModuleNameResolutionError::TooManyDots) => {
                 tracing::debug!(
                     "Relative module resolution `{}` failed: too many leading dots",
-                    format_import_from_module(*level, module),
+                    format_import_from_module(level, module.map(ast::Identifier::as_str)),
                 );
-                self.report_import_not_found(module_ref.range(), *level, module, None);
+                self.report_import_not_found(
+                    module_ref.range(),
+                    level,
+                    module.map(ast::Identifier::as_str),
+                    None,
+                );
                 return None;
             }
             Err(ModuleNameResolutionError::UnknownCurrentModule) => {
                 tracing::debug!(
                     "Relative module resolution `{}` failed: could not resolve file `{}` to a module \
                     (try adjusting configured search paths?)",
-                    format_import_from_module(*level, module),
+                    format_import_from_module(level, module.map(ast::Identifier::as_str)),
                     self.file().path(db)
                 );
-                self.report_import_not_found(module_ref.range(), *level, module, None);
+                self.report_import_not_found(
+                    module_ref.range(),
+                    level,
+                    module.map(ast::Identifier::as_str),
+                    None,
+                );
                 return None;
             }
         };
 
         let resolved = resolve_module(db, importing_file, &module_name);
         if resolved.is_none() {
-            self.report_import_not_found(module_ref.range(), *level, module, Some(&module_name));
+            self.report_import_not_found(
+                module_ref.range(),
+                level,
+                module.map(ast::Identifier::as_str),
+                Some(&module_name),
+            );
         }
 
         resolved
@@ -460,8 +463,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
     pub(super) fn infer_import_from_definition(
         &mut self,
-        import_from: &ast::StmtImportFrom,
-        alias: &'ast ast::Alias,
+        import_from: ast::StmtImportFrom<'_>,
+        alias: ast::Alias<'ast>,
         definition: Definition<'db>,
     ) {
         let db = self.db();
@@ -494,7 +497,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .symbol(star_import.symbol_id())
                 .name()
         } else {
-            &alias.name.id
+            alias.name().id()
         };
 
         let member = self.resolve_import_from_member(module, alias, name);
@@ -531,9 +534,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 if !skip_dependency_check {
                     // A namespace's children can come from different distributions.
                     let range = import_from
-                        .module
-                        .as_ref()
-                        .map_or(import_from.range(), Ranged::range);
+                        .module()
+                        .map_or(import_from.range(), |name| name.range());
                     self.check_direct_dependency(lint, imported_module, range);
                 }
             }
@@ -544,7 +546,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 && place.definedness == Definedness::PossiblyUndefined
                 && let Some(builder) = self
                     .context
-                    .report_lint(&POSSIBLY_MISSING_IMPORT, ast::AnyNodeRef::Alias(alias))
+                    .report_lint(&POSSIBLY_MISSING_IMPORT, alias.syntax_node())
             {
                 builder.into_diagnostic(format_args!(
                     "Member `{name}` of module `{module_name}` may be missing",
@@ -560,7 +562,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn resolve_import_from_member(
         &self,
         module: Module<'db>,
-        alias: &ast::Alias,
+        alias: ast::Alias<'_>,
         name: &str,
     ) -> PlaceAndQualifiers<'db> {
         let db = self.db();
@@ -631,7 +633,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return member;
         }
 
-        if &alias.name == "*"
+        if alias.name() == "*"
             || self
                 .settings()
                 .allowed_unresolved_imports
@@ -643,7 +645,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let Some(builder) = self
             .context
-            .report_lint(&MISSING_MODULE_MEMBER, ast::AnyNodeRef::Alias(alias))
+            .report_lint(&MISSING_MODULE_MEMBER, alias.syntax_node())
         else {
             return PlaceAndQualifiers::unbound();
         };
@@ -694,7 +696,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// is all we need to be doing here).
     pub(super) fn infer_import_from_submodule_definition(
         &mut self,
-        import_from: &'ast ast::StmtImportFrom,
+        import_from: ast::StmtImportFrom<'ast>,
         definition: Definition<'db>,
     ) {
         let db = self.db();
@@ -720,8 +722,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let Some(final_part) = ModuleName::from_identifier_parts(
             db,
             importing_file,
-            import_from.module.as_deref(),
-            import_from.level,
+            import_from.module().map(ast::Identifier::as_str),
+            import_from.level(),
         )
         .ok()
         // `whatever.thispackage.x.y` => `x.y`
@@ -767,10 +769,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         }
 
-        let Some(builder) = self.context.report_lint(
-            &IMPORT_NOT_FOUND,
-            ast::AnyNodeRef::StmtImportFrom(import_from),
-        ) else {
+        let Some(builder) = self
+            .context
+            .report_lint(&IMPORT_NOT_FOUND, import_from.syntax_node())
+        else {
             return;
         };
 

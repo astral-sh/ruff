@@ -89,7 +89,7 @@ use crate::{Db, FxIndexMap, FxIndexSet};
 /// Returns the type pytest injects into `parameter`, or `None` if no fixture matches.
 pub(crate) fn fixture_parameter_type<'db>(
     db: &'db dyn Db,
-    function: &ast::StmtFunctionDef,
+    function: ast::StmtFunctionDef<'_>,
     parameter: Definition<'db>,
 ) -> Option<Type<'db>> {
     if !may_request_fixtures(function) {
@@ -115,8 +115,8 @@ pub(crate) fn fixture_parameter_type<'db>(
 /// Both tests and fixtures can request fixtures. A decorator can mark a function
 /// with any name as a fixture, so we keep all decorated functions as candidates
 /// without resolving their decorators.
-fn may_request_fixtures(function: &ast::StmtFunctionDef) -> bool {
-    function.name.starts_with("test") || !function.decorator_list.is_empty()
+fn may_request_fixtures(function: ast::StmtFunctionDef<'_>) -> bool {
+    function.name().starts_with("test") || !function.decorator_list().is_empty()
 }
 
 /// Infers the type pytest injects from the callable passed to `@pytest.fixture`.
@@ -181,8 +181,8 @@ fn fixture_callable<'db>(
     let module = parsed_module(db, fixture.python_file(db)).load(db);
     let node = function.node(db, fixture.file(db), &module);
 
-    for decorator in node.decorator_list.iter().rev().take(inner_decorators) {
-        let decorator_ty = inference.expression_type(&decorator.expression);
+    for decorator in node.decorator_list().iter().rev().take(inner_decorators) {
+        let decorator_ty = inference.expression_type(decorator.expression());
         let bindings = decorator_ty
             .try_call(db, env, &CallArguments::positional([callable]))
             .ok()?;
@@ -812,17 +812,17 @@ fn pytest_builtin_plugin_names<'db>(db: &'db dyn Db, program: Program<'db>) -> B
     let module = parsed_module(db, config_file.python_file(db)).load(db);
     if let Some(definition) = end_of_scope_definition(db, config_file, "builtin_plugins")
         && let DefinitionKind::Assignment(assignment) = definition.kind(db)
-        && let ast::Expr::Set(set) = assignment.value(&module)
+        && let Some(set) = assignment.value(&module).as_set_expr()
     {
-        for element in &set.elts {
-            match element {
-                ast::Expr::Starred(starred) => names.extend(
-                    static_string_sequence_from_expression(db, definition, &starred.value)
+        for element in set.elts() {
+            match element.classify() {
+                ast::ExprKind::Starred(starred) => names.extend(
+                    static_string_sequence_from_expression(db, definition, starred.value())
                         .into_iter()
                         .flatten(),
                 ),
-                ast::Expr::StringLiteral(string) => {
-                    names.insert(string.value.to_str().to_owned());
+                ast::ExprKind::StringLiteral(string) => {
+                    names.insert(string.value().to_str().to_owned());
                 }
                 _ => {}
             }
@@ -833,17 +833,19 @@ fn pytest_builtin_plugin_names<'db>(db: &'db dyn Db, program: Program<'db>) -> B
     for statement in module.suite() {
         if let Some(call) = statement
             .as_expr_stmt()
-            .and_then(|statement| statement.value.as_call_expr())
-            && let Some(attribute) = call.func.as_attribute_expr()
-            && attribute.attr.as_str() == "add"
+            .and_then(|statement| statement.value().as_call_expr())
+            && let Some(attribute) = call.func().as_attribute_expr()
+            && attribute.attr().as_str() == "add"
             && attribute
-                .value
+                .value()
                 .as_name_expr()
-                .is_some_and(|name| name.id == "builtin_plugins")
-            && let [ast::Expr::StringLiteral(string)] = call.arguments.args.as_ref()
-            && call.arguments.keywords.is_empty()
+                .is_some_and(|name| name.id() == "builtin_plugins")
+            && let Some(string) = call
+                .arguments()
+                .as_single_positional()
+                .and_then(ast::Expr::as_string_literal_expr)
         {
-            names.insert(string.value.to_str().to_owned());
+            names.insert(string.value().to_str().to_owned());
         }
     }
 
@@ -1017,7 +1019,7 @@ impl<'db> FixtureRequest<'db> {
 struct FixtureRequestContext<'db, 'ast> {
     function_definition: Definition<'db>,
     function_type: FunctionType<'db>,
-    function: &'ast ast::StmtFunctionDef,
+    function: ast::StmtFunctionDef<'ast>,
     module: &'ast ParsedModuleRef,
     index: &'db ty_python_core::SemanticIndex<'db>,
     class_scope: Option<FileScopeId>,
@@ -1030,7 +1032,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     /// through one or more parameters.
     fn new(
         db: &'db dyn Db,
-        function_ref: &'db AstNodeRef<ast::StmtFunctionDef>,
+        function_ref: &'db AstNodeRef<ast::kind::StmtFunctionDef>,
         class_scope: Option<FileScopeId>,
         module: &'ast ParsedModuleRef,
         index: &'db ty_python_core::SemanticIndex<'db>,
@@ -1047,7 +1049,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         // @pytest.fixture
         // def service(database): ...  # `database` is a fixture request.
         // ```
-        let is_fixture_dependency = !function.decorator_list.is_empty()
+        let is_fixture_dependency = !function.decorator_list().is_empty()
             && fixture_declaration(db, function_definition).is_some();
 
         // Pytest collects `unittest.TestCase` methods but does not inject fixtures into them.
@@ -1146,7 +1148,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         }
 
         let has_explicit_positional_only =
-            LazyCell::new(|| self.function.parameters.any_positional_only());
+            LazyCell::new(|| self.function.parameters().any_positional_only());
         let is_source_keyword_parameter = |parameter: &SignatureParameter<'db>| {
             parameter.keyword_name().is_some()
                 // ty applies PEP 484's legacy positional-only convention to leading `__name`
@@ -1172,13 +1174,13 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     /// For now, we only recognize parametrization expressed as a decorator
     /// call, excluding `pytestmark` and `pytest_generate_tests`.
     fn directly_parametrized(&self, db: &'db dyn Db, parameter_name: &str) -> bool {
-        if !self.function.decorator_list.is_empty() {
+        if !self.function.decorator_list().is_empty() {
             let decorators = function_known_decorators(db, self.function_definition);
-            if self.function.decorator_list.iter().any(|decorator| {
+            if self.function.decorator_list().iter().any(|decorator| {
                 mark_excludes_fixture(
                     db,
                     self.function_definition,
-                    &decorator.expression,
+                    decorator.expression(),
                     parameter_name,
                     |expression| decorators.expression_type(expression),
                 )
@@ -1196,13 +1198,13 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             let definition = self.index.expect_single_definition(db, class_ref);
             class_ref
                 .node(self.module)
-                .decorator_list
+                .decorator_list()
                 .iter()
                 .any(|decorator| {
                     mark_excludes_fixture(
                         db,
                         definition,
-                        &decorator.expression,
+                        decorator.expression(),
                         parameter_name,
                         |expression| Some(definition_expression_type(db, definition, expression)),
                     )
@@ -1245,34 +1247,34 @@ fn fixture_request_for_parameter<'db>(
 fn mock_patch_count<'db>(
     db: &'db dyn Db,
     function_definition: Definition<'db>,
-    function: &ast::StmtFunctionDef,
+    function: ast::StmtFunctionDef<'_>,
 ) -> usize {
-    if function.decorator_list.is_empty() {
+    if function.decorator_list().is_empty() {
         return 0;
     }
 
     let decorators = function_known_decorators(db, function_definition);
     function
-        .decorator_list
+        .decorator_list()
         .iter()
         .filter(|decorator| {
-            let Some(call) = decorator.expression.as_call_expr() else {
+            let Some(call) = decorator.expression().as_call_expr() else {
                 return false;
             };
             let new_position = if is_known_class_instance(
                 db,
                 function_definition,
-                decorators.expression_type(&call.func),
+                decorators.expression_type(call.func()),
                 "_patcher",
                 &[KnownModule::UnittestMock],
             ) {
                 1
-            } else if let Some(attribute) = call.func.as_attribute_expr()
-                && attribute.attr.as_str() == "object"
+            } else if let Some(attribute) = call.func().as_attribute_expr()
+                && attribute.attr().as_str() == "object"
                 && is_known_class_instance(
                     db,
                     function_definition,
-                    decorators.expression_type(&attribute.value),
+                    decorators.expression_type(attribute.value()),
                     "_patcher",
                     &[KnownModule::UnittestMock],
                 )
@@ -1282,7 +1284,7 @@ fn mock_patch_count<'db>(
                 return false;
             };
 
-            call.arguments
+            call.arguments()
                 .find_argument_value("new", new_position)
                 .is_none_or(|new| {
                     // Typeshed exposes `DEFAULT` as `Any`, so any dynamic value may enable
@@ -1697,11 +1699,11 @@ pub(super) fn fixture_declaration<'db>(
 
     let module = parsed_module(db, definition.python_file(db)).load(db);
     let function = function_ref.node(&module);
-    let (first, rest) = function.decorator_list.split_first()?;
+    let (first, rest) = function.decorator_list().split_first()?;
     let (fixture_decorator, inner) = if definition.scope(db).node(db).scope_kind()
         == ScopeKind::Class
         && matches!(
-            inference.expression_type(&first.expression),
+            inference.expression_type(first.expression()),
             Some(Type::ClassLiteral(class)) if class.is_known(db, KnownClass::Staticmethod)
         ) {
         // Pytest discovers fixtures on plugin classes through class attribute access. For
@@ -1720,9 +1722,11 @@ pub(super) fn fixture_declaration<'db>(
     } else {
         (first, rest)
     };
-    let (callee, arguments) = match &fixture_decorator.expression {
-        ast::Expr::Call(call) => (call.func.as_ref(), Some(&call.arguments)),
-        expression => (expression, None),
+    let expression = fixture_decorator.expression();
+    let (callee, arguments) = if let Some(call) = expression.as_call_expr() {
+        (call.func(), Some(call.arguments()))
+    } else {
+        (expression, None)
     };
 
     if !is_fixture_decorator(inference.expression_type(callee)?) {
@@ -1792,7 +1796,7 @@ fn exposures_contributed_by_definition<'db>(
                 db,
                 definition,
                 import.import(&parsed),
-                import.alias(&parsed).name.id(),
+                Name::new(import.alias(&parsed).name().id()),
                 symbol_name,
             )
         }
@@ -1802,7 +1806,7 @@ fn exposures_contributed_by_definition<'db>(
                 db,
                 definition,
                 import.import(&parsed),
-                symbol_name,
+                symbol_name.clone(),
                 symbol_name,
             )
         }
@@ -1924,8 +1928,8 @@ fn fixture_exposures_for_name_in_scope<'db>(
 fn fixture_exposures_from_import<'db>(
     db: &'db dyn Db,
     importing_definition: Definition<'db>,
-    import: &ast::StmtImportFrom,
-    imported_name: &Name,
+    import: ast::StmtImportFrom<'_>,
+    imported_name: Name,
     local_name: &Name,
 ) -> Vec<FixtureExposure<'db>> {
     let program_file = importing_definition.program_file(db);
@@ -1952,7 +1956,7 @@ fn fixture_exposures_from_import<'db>(
             db,
             ProgramFile::new(db, imported_file, program_file.program(db)),
         ),
-        imported_name.clone(),
+        imported_name,
     );
 
     source_exposures
@@ -1972,14 +1976,14 @@ fn fixture_exposures_from_import<'db>(
 /// Classifies the `name` argument to a fixture decorator.
 fn fixture_name_from_arguments<'db>(
     db: &'db dyn Db,
-    arguments: &ast::Arguments,
-    expression_type: &impl Fn(&ast::Expr) -> Option<Type<'db>>,
+    arguments: ast::Arguments<'_>,
+    expression_type: &impl Fn(ast::Expr<'_>) -> Option<Type<'db>>,
 ) -> FixtureName {
     let Some(name_keyword) = arguments.find_keyword("name") else {
         return FixtureName::Default;
     };
 
-    let Some(name_type) = expression_type(&name_keyword.value) else {
+    let Some(name_type) = expression_type(name_keyword.value()) else {
         return FixtureName::Unknown;
     };
     if name_type.is_none(db) {
@@ -1994,12 +1998,12 @@ fn fixture_name_from_arguments<'db>(
 
     FixtureName::Explicit {
         name: Name::new(name),
-        range: fixture_name_literal_range(&name_keyword.value, name),
+        range: fixture_name_literal_range(name_keyword.value(), name),
     }
 }
 
 /// Returns the content range when `expression` spells `name` as one string literal.
-fn fixture_name_literal_range(expression: &ast::Expr, name: &str) -> Option<TextRange> {
+fn fixture_name_literal_range(expression: ast::Expr<'_>, name: &str) -> Option<TextRange> {
     expression
         .as_string_literal_expr()?
         .as_single_part_string()
@@ -2024,21 +2028,21 @@ fn non_type_parameter_parent(
 fn mark_excludes_fixture<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    expression: &ast::Expr,
+    expression: ast::Expr<'_>,
     parameter_name: &str,
-    expression_type: impl Fn(&ast::Expr) -> Option<Type<'db>>,
+    expression_type: impl Fn(ast::Expr<'_>) -> Option<Type<'db>>,
 ) -> bool {
     let Some(call) = expression.as_call_expr() else {
         return false;
     };
-    if !expression_type(&call.func)
+    if !expression_type(call.func())
         .is_some_and(|ty| ty.is_instance_of(db, KnownClass::PytestParametrizeMarkDecorator))
     {
         return false;
     }
 
     let Some(names) = call
-        .arguments
+        .arguments()
         .find_argument_value("argnames", 0)
         .and_then(|argnames| {
             statically_known_parametrize_names(db, definition, argnames, &expression_type)
@@ -2053,7 +2057,7 @@ fn mark_excludes_fixture<'db>(
     is_indirect(
         db,
         definition,
-        &call.arguments,
+        call.arguments(),
         parameter_name,
         &expression_type,
     ) != Some(true)
@@ -2092,9 +2096,9 @@ fn is_known_class_instance(
 fn is_indirect<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    arguments: &ast::Arguments,
+    arguments: ast::Arguments<'_>,
     parameter_name: &str,
-    expression_type: &impl Fn(&ast::Expr) -> Option<Type<'db>>,
+    expression_type: &impl Fn(ast::Expr<'_>) -> Option<Type<'db>>,
 ) -> Option<bool> {
     let Some(expression) = arguments.find_argument_value("indirect", 2) else {
         return Some(false);
@@ -2114,8 +2118,8 @@ fn is_indirect<'db>(
 fn statically_known_parametrize_names<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    expression: &ast::Expr,
-    expression_type: &impl Fn(&ast::Expr) -> Option<Type<'db>>,
+    expression: ast::Expr<'_>,
+    expression_type: &impl Fn(ast::Expr<'_>) -> Option<Type<'db>>,
 ) -> Option<Vec<&'db str>> {
     let ty = expression_type(expression)?;
     if let Some(string) = ty.as_string_literal() {
@@ -2190,16 +2194,16 @@ fn static_string_sequence_for_definition(
 fn static_string_sequence_from_expression<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
-    expression: &ast::Expr,
+    expression: ast::Expr<'_>,
 ) -> Option<Vec<String>> {
-    if let ast::Expr::BinOp(binary) = expression
-        && binary.op == ast::Operator::Add
+    if let ast::ExprKind::BinOp(binary) = expression.classify()
+        && binary.op() == ast::Operator::Add
     {
-        let mut strings = static_string_sequence_from_expression(db, definition, &binary.left)?;
+        let mut strings = static_string_sequence_from_expression(db, definition, binary.left())?;
         strings.extend(static_string_sequence_from_expression(
             db,
             definition,
-            &binary.right,
+            binary.right(),
         )?);
         return Some(strings);
     }
@@ -4885,7 +4889,7 @@ resource = None
             let function = find_function(module.suite(), &self.name).expect("test function exists");
             let index = semantic_index(db, file);
             let parameter = function
-                .parameters
+                .parameters()
                 .find(parameter_name)
                 .expect("test parameter exists");
             index.expect_single_definition(db, parameter)
@@ -4912,14 +4916,14 @@ resource = None
     }
 
     fn find_function<'ast>(
-        statements: &'ast [ast::Stmt],
+        statements: ast::Suite<'ast>,
         selector: &str,
-    ) -> Option<&'ast ast::StmtFunctionDef> {
+    ) -> Option<ast::StmtFunctionDef<'ast>> {
         if let Some((class_name, nested)) = selector.split_once('.') {
             return statements.iter().find_map(|statement| {
                 let class = statement.as_class_def_stmt()?;
-                (class.name.as_str() == class_name)
-                    .then(|| find_function(&class.body, nested))
+                (class.name().as_str() == class_name)
+                    .then(|| find_function(class.body(), nested))
                     .flatten()
             });
         }
@@ -4927,7 +4931,7 @@ resource = None
         statements.iter().find_map(|statement| {
             statement
                 .as_function_def_stmt()
-                .filter(|function| function.name.as_str() == selector)
+                .filter(|function| function.name().as_str() == selector)
         })
     }
 

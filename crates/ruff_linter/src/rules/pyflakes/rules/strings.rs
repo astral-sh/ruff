@@ -1,3 +1,4 @@
+use ruff_text_size::Ranged;
 use std::string::ToString;
 
 use ruff_diagnostics::Applicability;
@@ -7,8 +8,8 @@ use rustc_hash::FxHashSet;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::Name;
-use ruff_python_ast::{self as ast, Expr, Keyword};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_python_ast::{self as ast, Expr, ExprKind};
+use ruff_text_size::TextRange;
 
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
@@ -561,32 +562,22 @@ impl Violation for StrFormatMixedPlaceholderNumbering {
     }
 }
 
-fn has_star_star_kwargs(keywords: &[Keyword]) -> bool {
-    keywords
-        .iter()
-        .any(|keyword| matches!(keyword, Keyword { arg: None, .. }))
-}
-
-fn has_star_args(args: &[Expr]) -> bool {
-    args.iter().any(Expr::is_starred_expr)
-}
-
 /// F502
 pub(crate) fn percent_format_expected_mapping(
     checker: &Checker,
     summary: &CFormatSummary,
-    right: &Expr,
+    right: Expr<'_>,
     location: TextRange,
 ) {
     if !summary.keywords.is_empty() {
         // Tuple, List, Set (+comprehensions)
-        match right {
-            Expr::List(_)
-            | Expr::Tuple(_)
-            | Expr::Set(_)
-            | Expr::ListComp(_)
-            | Expr::SetComp(_)
-            | Expr::Generator(_) => {
+        match right.classify() {
+            ExprKind::List(_)
+            | ExprKind::Tuple(_)
+            | ExprKind::Set(_)
+            | ExprKind::ListComp(_)
+            | ExprKind::SetComp(_)
+            | ExprKind::Generator(_) => {
                 checker.report_diagnostic(PercentFormatExpectedMapping, location);
             }
             _ => {}
@@ -598,10 +589,12 @@ pub(crate) fn percent_format_expected_mapping(
 pub(crate) fn percent_format_expected_sequence(
     checker: &Checker,
     summary: &CFormatSummary,
-    right: &Expr,
+    right: Expr<'_>,
     location: TextRange,
 ) {
-    if summary.num_positional > 1 && matches!(right, Expr::Dict(_) | Expr::DictComp(_)) {
+    if summary.num_positional > 1
+        && matches!(right.classify(), ExprKind::Dict(_) | ExprKind::DictComp(_))
+    {
         checker.report_diagnostic(PercentFormatExpectedSequence, location);
     }
 }
@@ -610,13 +603,13 @@ pub(crate) fn percent_format_expected_sequence(
 pub(crate) fn percent_format_unused_named_arguments(
     checker: &Checker,
     summary: &CFormatSummary,
-    right: &Expr,
+    right: Expr<'_>,
     location: TextRange,
 ) {
     if summary.num_positional > 0 {
         return;
     }
-    let Expr::Dict(dict) = &right else {
+    let ExprKind::Dict(dict) = right.classify() else {
         return;
     };
     // If any of the keys are spread, abort.
@@ -627,15 +620,9 @@ pub(crate) fn percent_format_unused_named_arguments(
     let missing: Vec<(usize, &str)> = dict
         .iter_keys()
         .enumerate()
-        .filter_map(|(index, key)| match key {
-            Some(Expr::StringLiteral(ast::ExprStringLiteral { value, .. })) => {
-                if summary.keywords.contains(value.to_str()) {
-                    None
-                } else {
-                    Some((index, value.to_str()))
-                }
-            }
-            _ => None,
+        .filter_map(|(index, key)| {
+            let name = key?.as_string_literal_expr()?.value().to_str();
+            (!summary.keywords.contains(name)).then_some((index, name))
         })
         .collect();
 
@@ -676,14 +663,14 @@ pub(crate) fn percent_format_unused_named_arguments(
 pub(crate) fn percent_format_missing_arguments(
     checker: &Checker,
     summary: &CFormatSummary,
-    right: &Expr,
+    right: Expr<'_>,
     location: TextRange,
 ) {
     if summary.num_positional > 0 {
         return;
     }
 
-    let Expr::Dict(dict) = &right else {
+    let ExprKind::Dict(dict) = right.classify() else {
         return;
     };
 
@@ -693,14 +680,10 @@ pub(crate) fn percent_format_missing_arguments(
 
     let mut keywords = FxHashSet::default();
     for key in dict.iter_keys().flatten() {
-        match key {
-            Expr::StringLiteral(ast::ExprStringLiteral { value, .. }) => {
-                keywords.insert(value.to_str());
-            }
-            _ => {
-                return; // Dynamic keys present
-            }
-        }
+        let Some(string) = key.as_string_literal_expr() else {
+            return; // Dynamic keys present
+        };
+        keywords.insert(string.value().to_str());
     }
 
     let missing: Vec<&String> = summary
@@ -734,14 +717,14 @@ pub(crate) fn percent_format_mixed_positional_and_named(
 pub(crate) fn percent_format_positional_count_mismatch(
     checker: &Checker,
     summary: &CFormatSummary,
-    right: &Expr,
+    right: Expr<'_>,
     location: TextRange,
 ) {
     if !summary.keywords.is_empty() {
         return;
     }
 
-    if let Expr::Tuple(tuple) = right {
+    if let ExprKind::Tuple(tuple) = right.classify() {
         let mut found = 0;
         for element in tuple {
             if element.is_starred_expr() {
@@ -788,12 +771,12 @@ pub(crate) fn percent_format_positional_count_mismatch(
 pub(crate) fn percent_format_star_requires_sequence(
     checker: &Checker,
     summary: &CFormatSummary,
-    right: &Expr,
+    right: Expr<'_>,
     location: TextRange,
 ) {
     if summary.starred {
-        match right {
-            Expr::Dict(_) | Expr::DictComp(_) => {
+        match right.classify() {
+            ExprKind::Dict(_) | ExprKind::DictComp(_) => {
                 checker.report_diagnostic(PercentFormatStarRequiresSequence, location);
             }
             _ => {}
@@ -804,44 +787,40 @@ pub(crate) fn percent_format_star_requires_sequence(
 /// F522
 pub(crate) fn str_format_unused_keyword_arguments(
     checker: &Checker,
-    call: &ast::ExprCall,
+    call_fields: &ast::ExprCallFields<'_>,
     summary: &FormatSummary,
-    keywords: &[Keyword],
 ) {
-    // If there are any **kwargs, abort.
-    if has_star_star_kwargs(keywords) {
-        return;
+    let keywords = call_fields.arguments.keywords();
+    let call = call_fields.node;
+    let mut missing = Vec::new();
+    for (index, keyword) in keywords.iter().enumerate() {
+        let Some(name) = keyword.arg() else {
+            // An unpacking may supply any of the format fields.
+            return;
+        };
+        let name = name.as_str();
+        if !summary.keywords.iter().any(|key| key == name) {
+            missing.push((index, name, keyword.value()));
+        }
     }
-
-    let keyword_names = keywords
-        .iter()
-        .filter_map(|Keyword { arg, value, .. }| Some((arg.as_ref()?, value)));
-
-    let mut side_effects = false;
-    let missing: Vec<(usize, &Name)> = keyword_names
-        .enumerate()
-        .filter_map(|(index, (keyword, value))| {
-            if summary.keywords.contains(keyword.id()) {
-                None
-            } else {
-                side_effects |=
-                    contains_effect(value, |id| checker.semantic().has_builtin_binding(id));
-                Some((index, &keyword.id))
-            }
-        })
-        .collect();
 
     if missing.is_empty() {
         return;
     }
 
-    let names: Vec<Name> = missing.iter().map(|(_, name)| (*name).clone()).collect();
+    let names: Vec<Name> = missing
+        .iter()
+        .map(|(_, name, _)| Name::new(*name))
+        .collect();
     let mut diagnostic = checker.report_diagnostic(
         StrFormatUnusedKeywordArguments { missing: names },
-        call.range(),
+        call_fields.range(),
     );
-    let indexes: Vec<usize> = missing.into_iter().map(|(index, _)| index).collect();
     diagnostic.try_set_fix(|| {
+        let side_effects = missing.iter().any(|(_, _, value)| {
+            contains_effect(*value, |id| checker.semantic().has_builtin_binding(id))
+        });
+        let indexes: Vec<usize> = missing.into_iter().map(|(index, _, _)| index).collect();
         let edit = remove_unused_keyword_arguments_from_format_call(
             &indexes,
             call,
@@ -864,47 +843,29 @@ pub(crate) fn str_format_unused_keyword_arguments(
 /// F523
 pub(crate) fn str_format_unused_positional_arguments(
     checker: &Checker,
-    call: &ast::ExprCall,
+    call: &ast::ExprCallFields<'_>,
     summary: &FormatSummary,
-    args: &[Expr],
 ) {
     // We can only fix if the positional arguments we're removing don't require re-indexing
     // the format string itself. For example, we can't fix `"{1}{2}".format(0, 1, 2)"`, since
     // this requires changing the format string to `"{0}{1}"`. But we can fix
     // `"{0}{1}".format(0, 1, 2)`, since this only requires modifying the call arguments.
-    fn is_contiguous_from_end<T>(indexes: &[usize], target: &[T]) -> bool {
-        if indexes.is_empty() {
-            return true;
-        }
-
-        let mut expected_index = target.len() - 1;
-        for &index in indexes.iter().rev() {
-            if index != expected_index {
-                return false;
-            }
-
-            if expected_index == 0 {
-                break;
-            }
-
-            expected_index -= 1;
-        }
-
-        true
-    }
-
+    let mut missing = Vec::new();
     let mut side_effects = false;
-    let missing: Vec<usize> = args
-        .iter()
-        .enumerate()
-        .filter(|(i, arg)| {
-            !(arg.is_starred_expr() || summary.autos.contains(i) || summary.indices.contains(i))
-        })
-        .map(|(i, arg)| {
+    let mut can_fix = true;
+    for (index, arg) in call.arguments.args().iter().enumerate() {
+        if arg.is_starred_expr()
+            || summary.autos.contains(&index)
+            || summary.indices.contains(&index)
+        {
+            if !missing.is_empty() {
+                can_fix = false;
+            }
+        } else {
             side_effects |= contains_effect(arg, |id| checker.semantic().has_builtin_binding(id));
-            i
-        })
-        .collect();
+            missing.push(index);
+        }
+    }
 
     if missing.is_empty() {
         return;
@@ -920,11 +881,11 @@ pub(crate) fn str_format_unused_positional_arguments(
         call.range(),
     );
 
-    if is_contiguous_from_end(&missing, args) {
+    if can_fix {
         diagnostic.try_set_fix(|| {
             let edit = remove_unused_positional_arguments_from_format_call(
                 &missing,
-                call,
+                call.node,
                 checker.locator(),
                 checker.stylist(),
             )?;
@@ -944,34 +905,32 @@ pub(crate) fn str_format_unused_positional_arguments(
 /// F524
 pub(crate) fn str_format_missing_arguments(
     checker: &Checker,
-    call: &ast::ExprCall,
+    call: &ast::ExprCallFields<'_>,
     summary: &FormatSummary,
-    args: &[Expr],
-    keywords: &[Keyword],
 ) {
-    if has_star_args(args) || has_star_star_kwargs(keywords) {
-        return;
+    let mut positional_count = 0;
+    let mut keywords = FxHashSet::default();
+    for argument in call.arguments.iter_source_order() {
+        match argument {
+            ast::ArgOrKeyword::Arg(arg) if !arg.is_starred_expr() => positional_count += 1,
+            ast::ArgOrKeyword::Keyword(keyword) if let Some(name) = keyword.arg() => {
+                keywords.insert(name.id());
+            }
+            _ => return,
+        }
     }
-
-    let keywords: FxHashSet<_> = keywords
-        .iter()
-        .filter_map(|k| {
-            let Keyword { arg, .. } = &k;
-            arg.as_ref().map(ruff_python_ast::Identifier::id)
-        })
-        .collect();
 
     let missing: Vec<String> = summary
         .autos
         .iter()
         .chain(&summary.indices)
-        .filter(|&&i| i >= args.len())
+        .filter(|&&i| i >= positional_count)
         .map(ToString::to_string)
         .chain(
             summary
                 .keywords
                 .iter()
-                .filter(|k| !keywords.contains(*k))
+                .filter(|k| !keywords.contains(k.as_str()))
                 .map(ToString::to_string),
         )
         .collect();
@@ -984,7 +943,7 @@ pub(crate) fn str_format_missing_arguments(
 /// F525
 pub(crate) fn str_format_mixed_placeholder_numbering(
     checker: &Checker,
-    call: &ast::ExprCall,
+    call: &ast::ExprCallFields<'_>,
     summary: &FormatSummary,
 ) {
     if !(summary.autos.is_empty() || summary.indices.is_empty()) {

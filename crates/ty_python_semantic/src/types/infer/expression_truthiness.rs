@@ -1,6 +1,6 @@
 //! Truthiness of already-inferred expressions, including paths that cannot produce a value.
 
-use ruff_python_ast as ast;
+use ruff_python_ast::{BoolOp, Expr, ExprKind, UnaryOp};
 use ty_python_core::{Truthiness, expression::ExpressionContext};
 
 use crate::{Db, ProgramEnvironment, types::Type};
@@ -44,8 +44,8 @@ pub(crate) struct TruthinessAnalyzer<'a, 'db, T, C> {
 
 impl<'a, 'db, T, C> TruthinessAnalyzer<'a, 'db, T, C>
 where
-    T: Fn(&ast::Expr) -> Type<'db>,
-    C: Fn(&ast::Expr) -> Option<Truthiness>,
+    T: Fn(Expr<'_>) -> Type<'db>,
+    C: Fn(Expr<'_>) -> Option<Truthiness>,
 {
     /// Read value types and comparison-chain outcomes from the same inference region.
     pub(crate) fn new(
@@ -65,7 +65,7 @@ where
     /// Return `Uninhabited` when evaluation cannot produce either boolean outcome.
     pub(crate) fn truthiness(
         &self,
-        expression: &ast::Expr,
+        expression: Expr<'_>,
         context: ExpressionContext,
     ) -> Truthiness {
         self.evaluate(expression, context)
@@ -75,7 +75,7 @@ where
     }
 
     /// Check completion without testing the result object's truthiness.
-    fn can_complete(&self, expression: &ast::Expr) -> bool {
+    fn can_complete(&self, expression: Expr<'_>) -> bool {
         self.evaluate(expression, ExpressionContext::Value)
             .is_some()
     }
@@ -86,7 +86,7 @@ where
     /// records that test and can be `Uninhabited` if the test itself cannot complete.
     fn evaluate(
         &self,
-        expression: &ast::Expr,
+        expression: Expr<'_>,
         context: ExpressionContext,
     ) -> Option<EvaluationOutcome<'db>> {
         let value = || {
@@ -95,22 +95,23 @@ where
                 .then_some(EvaluationOutcome::Value(ty))
         };
 
-        match expression {
-            ast::Expr::NumberLiteral(literal) if context == ExpressionContext::Condition => {
+        match expression.classify() {
+            ExprKind::NumberLiteral(literal) if context == ExpressionContext::Condition => {
                 // Literals with the same inferred type can differ in truthiness.
                 // For example, `0.0` and `0.5` both have type `float`.
-                let truthiness = Truthiness::from(!literal.value.is_equal_to_zero());
+                let truthiness = Truthiness::from(!literal.value().is_equal_to_zero());
                 Some(EvaluationOutcome::Condition(truthiness))
             }
-            ast::Expr::BoolOp(ast::ExprBoolOp { op, values, .. }) => {
+            ExprKind::BoolOp(expr_bool_op) => {
+                let op = expr_bool_op.op();
+                let values = expr_bool_op.values();
+
                 if context == ExpressionContext::Condition {
                     let truthiness = values.iter().fold(
                         Truthiness::from(op.is_and()),
                         |result, operand| match op {
-                            ast::BoolOp::And => {
-                                result.and_then(|| self.truthiness(operand, context))
-                            }
-                            ast::BoolOp::Or => result.or_else(|| self.truthiness(operand, context)),
+                            BoolOp::And => result.and_then(|| self.truthiness(operand, context)),
+                            BoolOp::Or => result.or_else(|| self.truthiness(operand, context)),
                         },
                     );
                     return Some(EvaluationOutcome::Condition(truthiness));
@@ -133,16 +134,20 @@ where
                 }
                 value()
             }
-            ast::Expr::UnaryOp(ast::ExprUnaryOp {
-                op: ast::UnaryOp::Not,
-                operand,
-                ..
-            }) if context == ExpressionContext::Condition => Some(EvaluationOutcome::Condition(
-                self.truthiness(operand, context).negate(),
-            )),
-            ast::Expr::If(ast::ExprIf {
-                test, body, orelse, ..
-            }) => {
+            ExprKind::UnaryOp(expr_unary_op)
+                if expr_unary_op.op() == UnaryOp::Not
+                    && context == ExpressionContext::Condition =>
+            {
+                let operand = expr_unary_op.operand();
+                Some(EvaluationOutcome::Condition(
+                    self.truthiness(operand, context).negate(),
+                ))
+            }
+            ExprKind::If(expr_if) => {
+                let test = expr_if.test();
+                let body = expr_if.body();
+                let orelse = expr_if.orelse();
+
                 let outcome = match self.truthiness(test, ExpressionContext::Condition) {
                     Truthiness::Uninhabited => None,
                     Truthiness::AlwaysTrue => self.evaluate(body, context),
@@ -168,31 +173,25 @@ where
                     ExpressionContext::Condition => Some(outcome),
                 }
             }
-            _ => {
-                let operands_complete = match expression {
-                    ast::Expr::UnaryOp(ast::ExprUnaryOp { operand, .. }) => {
-                        self.can_complete(operand)
-                    }
-                    ast::Expr::Named(ast::ExprNamed { value, .. })
-                    | ast::Expr::Starred(ast::ExprStarred { value, .. }) => {
-                        self.can_complete(value)
-                    }
-                    ast::Expr::Call(call) => {
-                        self.can_complete(&call.func)
+            kind => {
+                let operands_complete = match kind {
+                    ExprKind::UnaryOp(unary) => self.can_complete(unary.operand()),
+                    ExprKind::Named(named) => self.can_complete(named.value()),
+                    ExprKind::Starred(starred) => self.can_complete(starred.value()),
+                    ExprKind::Call(call) => {
+                        self.can_complete(call.func())
                             && call
-                                .arguments
-                                .args
-                                .iter()
-                                .chain(call.arguments.keywords.iter().map(|keyword| &keyword.value))
-                                .all(|argument| self.can_complete(argument))
+                                .arguments()
+                                .iter_source_order()
+                                .all(|argument| self.can_complete(argument.value()))
                     }
-                    ast::Expr::Compare(compare) => {
+                    ExprKind::Compare(compare) => {
                         // Later comparisons can be skipped by short-circuiting.
                         self.can_complete(compare.first_operand())
                             && compare
-                                .iter()
+                                .operators_and_comparators()
                                 .next()
-                                .is_none_or(|(_, _, right)| self.can_complete(right))
+                                .is_none_or(|(_, right)| self.can_complete(right))
                     }
                     _ => true,
                 };

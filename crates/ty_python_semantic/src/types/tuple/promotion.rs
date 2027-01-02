@@ -1,5 +1,6 @@
 use crate::Db;
 use crate::ProgramEnvironment;
+use ruff_python_ast::ExprKind;
 use rustc_hash::FxHashSet;
 use std::cell::Cell;
 
@@ -135,7 +136,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         typevar_identity: BoundTypeVarIdentity<'db>,
-        expression: &ast::Expr,
+        expression: ast::Expr<'_>,
         ty: Type<'db>,
     ) {
         if self.allow(typevar_identity) && !Self::allows_expression(db, env, Some(expression), ty) {
@@ -175,7 +176,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     pub(crate) fn allows_expression(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        expression: Option<&ast::Expr>,
+        expression: Option<ast::Expr<'_>>,
         ty: Type<'db>,
     ) -> bool {
         expression
@@ -188,7 +189,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     fn is_promotable_tuple_literal(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        expression: &ast::Expr,
+        expression: ast::Expr<'_>,
         ty: Type<'db>,
     ) -> bool {
         Self::is_plain_tuple(expression)
@@ -202,7 +203,7 @@ impl<'db> TupleSizePromotionConstraints<'db> {
     pub(crate) fn record_repeated_bound(
         &mut self,
         typevar_identity: BoundTypeVarIdentity<'db>,
-        expression: &ast::Expr,
+        expression: ast::Expr<'_>,
         ty: Type<'db>,
     ) {
         if matches!(ty, Type::NominalInstance(instance) if instance.is_exact_tuple())
@@ -213,8 +214,8 @@ impl<'db> TupleSizePromotionConstraints<'db> {
         }
     }
 
-    fn is_plain_tuple(expression: &ast::Expr) -> bool {
-        matches!(expression, ast::Expr::Tuple(tuple) if !tuple.iter().any(ast::Expr::is_starred_expr))
+    fn is_plain_tuple(expression: ast::Expr<'_>) -> bool {
+        matches!(expression.classify(), ExprKind::Tuple(tuple) if !tuple.iter().any(ast::Expr::is_starred_expr))
     }
 }
 

@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast};
+use ruff_python_ast::ExprCallFields;
 use ruff_python_semantic::Modules;
 use ruff_text_size::Ranged;
 
@@ -37,14 +37,14 @@ impl Violation for LoggingConfigInsecureListen {
 }
 
 /// S612
-pub(crate) fn logging_config_insecure_listen(checker: &Checker, call: &ast::ExprCall) {
+pub(crate) fn logging_config_insecure_listen(checker: &Checker, call: &ExprCallFields<'_>) {
     if !checker.semantic().seen_module(Modules::LOGGING) {
         return;
     }
 
     if checker
         .semantic()
-        .matches_qualified_name(&call.func, &["logging", "config", "listen"])
+        .matches_qualified_name(call.func, &["logging", "config", "listen"])
     {
         if call.arguments.find_keyword("verify").is_some() {
             return;

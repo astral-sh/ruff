@@ -6,16 +6,15 @@ use crate::prelude::*;
 #[derive(Default)]
 pub struct FormatTypeParam;
 
-impl FormatNodeRule<TypeParam> for FormatTypeParam {
-    fn fmt_fields(&self, item: &TypeParam, f: &mut PyFormatter) -> FormatResult<()> {
-        let TypeParam {
-            range: _,
-            node_index: _,
+impl FormatNodeRule<ruff_python_ast::kind::TypeParam> for FormatTypeParam {
+    fn fmt_fields(&self, item: TypeParam<'_>, f: &mut PyFormatter) -> FormatResult<()> {
+        let ruff_python_ast::TypeParamFields {
             kind,
             name,
             bound,
             default,
-        } = item;
+            node: _,
+        } = item.fields();
 
         match kind {
             TypeParamKind::TypeVar => {}

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use ruff_formatter::{FormatError, FormatOptions, SourceCode, format_args, write};
-use ruff_python_ast::{AnyNodeRef, NodeKind, PySourceType};
+use ruff_python_ast::{NodeKind, PySourceType, SyntaxNode};
 use ruff_python_trivia::{
     CommentLinePosition, find_trailing_pragma_offset, lines_after, lines_after_ignoring_trivia,
     lines_before,
@@ -47,7 +47,7 @@ pub(crate) fn leading_alternate_branch_comments<'a, T>(
     last_node: Option<T>,
 ) -> FormatLeadingAlternateBranchComments<'a>
 where
-    T: Into<AnyNodeRef<'a>>,
+    T: Into<SyntaxNode<'a>>,
 {
     FormatLeadingAlternateBranchComments {
         comments,
@@ -57,7 +57,7 @@ where
 
 pub(crate) struct FormatLeadingAlternateBranchComments<'a> {
     comments: &'a [SourceComment],
-    last_node: Option<AnyNodeRef<'a>>,
+    last_node: Option<SyntaxNode<'a>>,
 }
 
 impl Format<PyFormatContext<'_>> for FormatLeadingAlternateBranchComments<'_> {
@@ -171,7 +171,7 @@ impl Format<PyFormatContext<'_>> for FormatTrailingComments<'_> {
 /// Formats the dangling comments of `node`.
 pub(crate) fn dangling_node_comments<'a, T>(node: T) -> FormatDanglingComments<'a>
 where
-    T: Into<AnyNodeRef<'a>>,
+    T: Into<SyntaxNode<'a>>,
 {
     FormatDanglingComments::Node(node.into())
 }
@@ -181,7 +181,7 @@ pub(crate) fn dangling_comments(comments: &[SourceComment]) -> FormatDanglingCom
 }
 
 pub(crate) enum FormatDanglingComments<'a> {
-    Node(AnyNodeRef<'a>),
+    Node(SyntaxNode<'a>),
     Comments(&'a [SourceComment]),
 }
 
