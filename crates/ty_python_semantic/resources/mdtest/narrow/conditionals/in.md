@@ -1554,3 +1554,70 @@ def test(x: Literal["none", "auto", "required"] | tuple[list[str], Literal["auto
     else:
         reveal_type(x)  # revealed: Literal["none"] | tuple[list[str], Literal["auto", "required"]]
 ```
+
+## Tagged unions of `TypedDict`s
+
+Testing a tag against a collection of literals narrows the containing object. A variant with several
+possible tags survives in both branches if only some of its tags match.
+
+```py
+from typing import Literal, TypedDict
+
+class Leaf(TypedDict):
+    kind: Literal["leaf"]
+
+class Menu(TypedDict):
+    kind: Literal["menu"]
+    child_id: str
+
+class Flow(TypedDict):
+    kind: Literal["flow", "draft"]
+    child_id: str
+
+def _(node: Leaf | Menu | Flow):
+    if node["kind"] in ("menu", "flow"):
+        reveal_type(node)  # revealed: Menu | Flow
+        reveal_type(node["child_id"])  # revealed: str
+    else:
+        reveal_type(node)  # revealed: Leaf | Flow
+```
+
+## Tagged unions of nominal types
+
+An `int` subclass can override equality to compare equal to a string, so `C` remains possible in
+both branches. A list with unknown contents can be empty, so a failed membership test against it
+cannot rule out any variant.
+
+```py
+from typing import Literal
+
+class A:
+    tag: Literal["a"]
+
+class B:
+    tag: Literal["b"]
+
+class C:
+    tag: int
+
+def _(x: A | B | C, tags: list[Literal["a"]]):
+    if x.tag not in ["a", "c"]:
+        reveal_type(x)  # revealed: B | C
+    else:
+        reveal_type(x)  # revealed: A | C
+
+    if x.tag not in tags:
+        reveal_type(x)  # revealed: A | B | C
+```
+
+## Tagged unions of tuples
+
+```py
+from typing import Literal
+
+def _(pair: tuple[Literal[1], int] | tuple[Literal[2], str]):
+    if pair[0] in {1, 3}:
+        reveal_type(pair[1])  # revealed: int
+    else:
+        reveal_type(pair[1])  # revealed: str
+```
