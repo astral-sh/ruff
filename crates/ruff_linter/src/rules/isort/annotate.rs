@@ -1,5 +1,6 @@
 use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{self as ast, Stmt};
+use ruff_python_trivia::find_trailing_pragma_offset;
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 
@@ -76,6 +77,12 @@ pub(crate) fn annotate_imports<'a>(
                         atop.push(comment);
                     }
 
+                    let import_start_line_end = locator.line_end(import.start());
+                    let single_line = names.len() > 1
+                        && names
+                            .iter()
+                            .all(|alias| locator.line_end(alias.end()) == import_start_line_end);
+
                     // Find comments inline.
                     // We associate inline comments with the import statement unless there's a
                     // single member, and it's a single-line import (like `from foo
@@ -87,7 +94,6 @@ pub(crate) fn annotate_imports<'a>(
                                 .contains_line_break(TextRange::new(import.start(), alias.start()))
                         })
                     {
-                        let import_start_line_end = locator.line_end(import.start());
                         while let Some(comment) =
                             comments_iter.next_if(|comment| comment.end() <= import_start_line_end)
                         {
@@ -155,6 +161,45 @@ pub(crate) fn annotate_imports<'a>(
                         trailing.push(comment);
                     }
 
+                    // When multiple aliases share a line with a trailing pragma comment, e.g.:
+                    // ```python
+                    // from foo import (
+                    //     a, b,  # noqa: F401
+                    //     c, d,  # type: ignore
+                    // )
+                    // ```
+                    // the comment applies to every alias on that line, not just the first alias
+                    // that consumed it from `comments_iter`. Copy pragma comments to each
+                    // subsequent alias ending on the same line so splitting the import one alias
+                    // per line keeps pragmas scoped to those aliases and on lines where type
+                    // checkers respect them.
+                    let mut line_start = 0;
+                    while line_start < aliases.len() {
+                        let line_end = locator.line_end(names[line_start].end());
+                        let mut line_stop = line_start + 1;
+                        while line_stop < aliases.len()
+                            && locator.line_end(names[line_stop].end()) == line_end
+                        {
+                            line_stop += 1;
+                        }
+                        if line_stop > line_start + 1 {
+                            let pragmas: Vec<_> = aliases[line_start]
+                                .inline
+                                .iter()
+                                .filter(|comment| {
+                                    find_trailing_pragma_offset(&comment.value).is_some()
+                                })
+                                .cloned()
+                                .collect();
+                            if !pragmas.is_empty() {
+                                for alias in &mut aliases[line_start + 1..line_stop] {
+                                    alias.inline.extend(pragmas.iter().cloned());
+                                }
+                            }
+                        }
+                        line_start = line_stop;
+                    }
+
                     AnnotatedImport::ImportFrom {
                         module: module.as_ref().map(|module| locator.slice(module)),
                         names: aliases,
@@ -165,6 +210,7 @@ pub(crate) fn annotate_imports<'a>(
                         } else {
                             TrailingComma::default()
                         },
+                        single_line,
                         atop,
                         inline,
                         trailing,
