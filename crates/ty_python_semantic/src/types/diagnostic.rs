@@ -92,6 +92,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&DUPLICATE_BASE);
     registry.register_lint(&DUPLICATE_KW_ONLY);
     registry.register_lint(&NON_EXHAUSTIVE_MATCH);
+    registry.register_lint(&UNREACHABLE_CASE);
     registry.register_lint(&INVALID_DATACLASS_FIELD_ORDER);
     registry.register_alias(
         LintName::of("dataclass-field-order"),
@@ -1664,6 +1665,15 @@ declare_lint! {
         summary: "detects match statements that do not cover all possible values",
         status: LintStatus::stable("1.5.0"),
         default_level: Level::Ignore,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/unreachable-case.md")]
+    pub(crate) static UNREACHABLE_CASE = {
+        summary: "detects match cases whose patterns cannot match",
+        status: LintStatus::stable("1.6.0"),
+        default_level: Level::Warn,
     }
 }
 

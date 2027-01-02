@@ -747,7 +747,7 @@ def f(x: N):
             reveal_type(x)  # revealed: N & Literal[Foo.X]
         case Foo.Y:
             reveal_type(x)  # revealed: N & Literal[Foo.Y]
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(x)  # revealed: Never
 ```
 

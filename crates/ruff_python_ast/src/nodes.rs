@@ -3264,6 +3264,29 @@ impl Pattern {
         }
     }
 
+    /// Returns whether this pattern binds any names.
+    pub fn has_bindings(&self) -> bool {
+        match self {
+            Self::MatchValue(_) | Self::MatchSingleton(_) => false,
+            Self::MatchSequence(pattern) => pattern.patterns.iter().any(Self::has_bindings),
+            Self::MatchOr(pattern) => pattern.patterns.iter().any(Self::has_bindings),
+            Self::MatchMapping(pattern) => pattern.items.iter().rev().any(|item| match item {
+                MappingPatternItem::KeyPatternPair { pattern, .. } => pattern.has_bindings(),
+                // A trailing `**name` binds even if none of the nested patterns do.
+                MappingPatternItem::Rest(_) => true,
+            }),
+            Self::MatchClass(pattern) => pattern
+                .arguments
+                .items
+                .iter()
+                .any(|item| item.pattern().has_bindings()),
+            Self::MatchStar(pattern) => pattern.name.is_some(),
+            Self::MatchAs(pattern) => {
+                pattern.name.is_some() || pattern.pattern.as_deref().is_some_and(Self::has_bindings)
+            }
+        }
+    }
+
     /// Checks if the [`Pattern`] is an [irrefutable pattern].
     ///
     /// [irrefutable pattern]: https://peps.python.org/pep-0634/#irrefutable-case-blocks

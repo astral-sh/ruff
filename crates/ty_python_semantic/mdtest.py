@@ -258,7 +258,7 @@ class MDTestRunner:
                     case Change.deleted:
                         # No need to do anything when a Markdown test is deleted
                         pass
-                    case _ as unreachable:
+                    case _ as unreachable:  # ty: ignore[unreachable-case]
                         assert_never(unreachable)
 
             if rust_code_has_changed:

@@ -271,7 +271,7 @@ if sys.platform == "win32":
     windows_only = 1
 
 match sys.platform:
-    case "win32":
+    case "win32":  # error: [unreachable-case]
         platform = "windows"
     case _:
         platform = "other"

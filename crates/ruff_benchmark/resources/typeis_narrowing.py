@@ -289,7 +289,7 @@ def process(kind: Kind, action: Action | None, params: dict[str, Any]) -> str:
             case "act_twenty":
                 if not is_foxtrot(kind):
                     raise ValueError
-            case _ as never:
+            case _ as never:  # ty: ignore[unreachable-case]
                 assert_never(never)
         if is_charlie_wide(kind):
             pass

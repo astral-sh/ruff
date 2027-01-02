@@ -225,13 +225,14 @@ def match_singletons_success(obj: Literal[1, "a"] | None):
             pass
         case None:
             pass
-        case _ as obj:
+        case _ as obj:  # error: [unreachable-case]
             assert_never(obj)
 
 def match_singletons_error(obj: Literal[1, "a"] | None):
     match obj:
         case 1:
             pass
+        # error: [unreachable-case]
         case "A":  # "A" instead of "a"
             pass
         case None:

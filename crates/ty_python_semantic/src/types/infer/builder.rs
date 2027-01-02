@@ -78,9 +78,9 @@ use crate::types::diagnostic::{
     INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NON_EXHAUSTIVE_MATCH, NOT_CALLABLE,
-    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL,
-    UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind,
-    add_mismatched_name_fix, autofix_with_notimplementederror,
+    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNREACHABLE_CASE,
+    UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD,
+    UNSUPPORTED_OPERATOR, YieldKind, add_mismatched_name_fix, autofix_with_notimplementederror,
     hint_if_stdlib_attribute_exists_on_other_versions,
     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
@@ -164,7 +164,7 @@ use ty_python_core::expression::{Expression, ExpressionContext, ExpressionKind};
 use ty_python_core::narrowing_constraints::ConstraintKey;
 use ty_python_core::node_key::NodeKey;
 use ty_python_core::place::{PlaceExpr, PlaceExprRef};
-use ty_python_core::predicate::PatternPredicate;
+use ty_python_core::predicate::{PatternPredicate, PatternPredicateKind};
 use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, NodeWithScopeRef, ScopeId, ScopeKind};
 use ty_python_core::symbol::ScopedSymbolId;
 use ty_python_core::{
@@ -2934,6 +2934,45 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             self.infer_body(body);
+        }
+
+        if let Some(lint) = self.context.enabled_lint(&UNREACHABLE_CASE) {
+            if let Some(mut predicate) = self.index.last_match_pattern(subject) {
+                let mut predicates = Vec::with_capacity(cases.len());
+                loop {
+                    predicates.push(predicate);
+                    let Some(previous) = predicate.previous_predicate(db) else {
+                        break;
+                    };
+                    predicate = previous;
+                }
+
+                for (case, predicate) in cases.iter().zip(predicates.into_iter().rev()) {
+                    let unreachable_by_reachability = case
+                        .guard
+                        .as_deref()
+                        .map(Ranged::range)
+                        .or_else(|| case.body.first().map(Ranged::range))
+                        .is_some_and(|range| !self.context.is_range_reachable(range));
+                    let pattern_kind = predicate.kind(db);
+                    let needs_pattern_analysis = case.pattern.has_bindings()
+                        || matches!(
+                            pattern_kind,
+                            PatternPredicateKind::Class(class) if !class.is_empty()
+                        );
+                    let unreachable_by_pattern = !unreachable_by_reachability
+                        && needs_pattern_analysis
+                        && pattern_success_types(db, predicate).has_no_matches();
+                    if (unreachable_by_reachability || unreachable_by_pattern)
+                        && let Some(builder) = self.context.report_enabled_lint(lint, &case.pattern)
+                    {
+                        let mut diagnostic = builder.into_diagnostic("Case is unreachable");
+                        diagnostic.set_primary_annotation_message(
+                            "This pattern cannot match any remaining value",
+                        );
+                    }
+                }
+            }
         }
 
         // As a micro-optimization, skip the narrowing query when an unguarded

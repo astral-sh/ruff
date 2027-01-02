@@ -1388,7 +1388,7 @@ def _(meta: type[Meta]):
         match cls:
             case type():
                 pass
-            case _:
+            case _:  # error: [unreachable-case]
                 assert_never(cls)
 
     def as_int(cls: type[C]) -> int:

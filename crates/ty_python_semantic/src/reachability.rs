@@ -2738,13 +2738,15 @@ class TargetB:
             .stack_size(ruff_db::STACK_SIZE)
             .spawn(|| -> anyhow::Result<()> {
                 let mut db = setup_db();
-                // Repeating `None` keeps the type small. With no earlier captures,
-                // ty first needs the remaining type when it reaches `rest`.
+                // Repeating `None` keeps the type small. Suppress these intentionally
+                // unreachable cases so the test can focus on the late capture: with no
+                // earlier captures, ty first needs the remaining type when it reaches `rest`.
                 let cases = "        case None: pass\n".repeat(20_000);
                 db.write_file(
                     "/src/test.py",
                     format!(
-                        "from typing_extensions import assert_type
+                        "# ty: ignore[unreachable-case]
+from typing_extensions import assert_type
 def f(x: int | str | None):
     match x:
 {cases}        case str(): pass

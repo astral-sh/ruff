@@ -804,7 +804,7 @@ from typing import Never
 
 def uninhabited(value: Never) -> None:
     match value:  # ok
-        case 1:
+        case 1:  # error: [unreachable-case]
             pass
 
 def unreachable(value: int) -> None:
@@ -1270,7 +1270,7 @@ Color2 = Enum("Color2", names={"RED": 1, "BLUE": 2})
 
 def describe2(value: Color2) -> None:
     match value:  # snapshot: non-exhaustive-match
-        case Color.RED:
+        case Color.RED:  # error: [unreachable-case]
             pass
 ```
 

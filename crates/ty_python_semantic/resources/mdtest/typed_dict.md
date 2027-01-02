@@ -8454,7 +8454,7 @@ def match_single(u: Foo):
     match u["tag"]:
         case "foo":
             reveal_type(u)  # revealed: Foo
-        case _:
+        case _:  # error: [unreachable-case]
             reveal_type(u)  # revealed: Never
 ```
 

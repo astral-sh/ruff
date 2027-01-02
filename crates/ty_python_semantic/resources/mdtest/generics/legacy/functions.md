@@ -3751,7 +3751,7 @@ def match_exact_class(value: A, cls: type[T]) -> T:
         match value:
             case A():
                 return value
-            case _:
+            case _:  # error: [unreachable-case]
                 reveal_type(value)  # revealed: Never
     else:
         raise AssertionError

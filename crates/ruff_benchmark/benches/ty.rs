@@ -222,7 +222,10 @@ fn benchmark_micro_case(criterion: &mut Criterion, name: &str, code: &str) {
             |case| {
                 let Case { db } = case;
                 let result = db.check();
-                assert_eq!(result.len(), 0);
+                assert!(
+                    result.is_empty(),
+                    "Benchmark {name} produced unexpected diagnostics: {result:#?}"
+                );
             },
             BatchSize::SmallInput,
         );
@@ -1129,9 +1132,10 @@ fn benchmark_many_enum_members_2(criterion: &mut Criterion) {
         .ok();
     }
 
+    // Keep the exhaustive fallback to benchmark narrowing at `assert_never`.
     code.push_str(
         "
-                    case _:
+                    case _:  # ty: ignore[unreachable-case]
                         assert_never(self)",
     );
 

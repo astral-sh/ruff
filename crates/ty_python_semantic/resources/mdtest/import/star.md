@@ -318,21 +318,22 @@ for A in [1]:
     pass
 
 match 42:
-    case {"something": B}:
+    case {"something": B}:  # error: [unreachable-case]
         pass
-    case [*C]:
+    case [*C]:  # error: [unreachable-case]
         pass
-    case [D]:
+    case [D]:  # error: [unreachable-case]
         pass
     # error: [invalid-syntax] "name capture `E` makes remaining patterns unreachable"
     # error: [invalid-syntax] "alternative patterns bind different names"
     case E | F:
         pass
-    case object(foo=G):
+    case object(foo=G):  # error: [unreachable-case]
         pass
+    # error: [unreachable-case]
     case object(H):  # error: [invalid-match-pattern] "expected 0, got 1"
         pass
-    case I:
+    case I:  # error: [unreachable-case]
         pass
 
 def boolean_condition() -> bool:
@@ -388,21 +389,22 @@ for A in [1]:
     pass
 
 match 42:
-    case {"something": B}:
+    case {"something": B}:  # error: [unreachable-case]
         pass
-    case [*C]:
+    case [*C]:  # error: [unreachable-case]
         pass
-    case [D]:
+    case [D]:  # error: [unreachable-case]
         pass
     # error: [invalid-syntax] "name capture `E` makes remaining patterns unreachable"
     # error: [invalid-syntax] "alternative patterns bind different names"
     case E | F:
         pass
-    case object(foo=G):
+    case object(foo=G):  # error: [unreachable-case]
         pass
+    # error: [unreachable-case]
     case object(H):  # error: [invalid-match-pattern] "expected 0, got 1"
         pass
-    case I:
+    case I:  # error: [unreachable-case]
         pass
 
 def boolean_condition() -> bool:

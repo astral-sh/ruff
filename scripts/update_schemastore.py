@@ -62,7 +62,7 @@ class GitProtocol(enum.Enum):
                     fork="https://github.com/astral-sh/schemastore.git",
                     upstream="https://github.com/SchemaStore/schemastore.git",
                 )
-            case _:
+            case _:  # ty: ignore[unreachable-case]
                 assert_never(self)
 
 

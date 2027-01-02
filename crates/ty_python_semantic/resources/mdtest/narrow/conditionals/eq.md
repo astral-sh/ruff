@@ -2778,7 +2778,7 @@ def equivalent_tuple_pattern(value: tuple[Literal[1]]) -> int:
 
 def different_length_tuple_pattern(value: tuple[Literal[1]]) -> None:
     match value:
-        case TupleValues.LONGER:
+        case TupleValues.LONGER:  # error: [unreachable-case]
             reveal_type(value)  # revealed: Never
 
 class NeverEqualTupleElement(Enum):
