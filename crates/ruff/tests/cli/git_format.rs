@@ -169,3 +169,38 @@ fn fails_outside_git_repository() -> Result<()> {
     assert!(stderr.contains("Git"), "{stderr}");
     Ok(())
 }
+
+#[test]
+fn fails_if_git_binary_is_missing() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "untouched=[1,2]\nchanged = 1\n")?;
+    init_repo(test.root())?;
+    commit(test.root(), "initial")?;
+
+    test.write_file("test.py", "untouched=[1,2]\nchanged=2\n")?;
+
+    let binary = test
+        .root()
+        .join("missing-git")
+        .to_string_lossy()
+        .into_owned();
+    let output = git_format(&test, &["--binary", &binary])?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing-git"), "{stderr}");
+    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nchanged=2\n");
+    Ok(())
+}
+
+#[test]
+fn refuses_in_untrusted_workspace() -> Result<()> {
+    let test = CliTest::new()?;
+    test.write_file("test.py", "untouched=[1,2]\nchanged = 1\n")?;
+
+    let output = git_format(&test, &["--untrusted-workspace"])?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("untrusted workspace"), "{stderr}");
+    assert_eq!(test.read_file("test.py")?, "untouched=[1,2]\nchanged = 1\n");
+    Ok(())
+}

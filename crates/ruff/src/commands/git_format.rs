@@ -28,8 +28,12 @@ pub(crate) fn git_format(
     root_project: &RootProject,
 ) -> Result<ExitStatus> {
     let mode = FormatMode::from_flags(cli.check, cli.diff);
-    let root = git_toplevel()?;
-    let file_ranges = changed_line_ranges(&root, &cli.revision)?;
+    if cli.untrusted_workspace {
+        bail!("`ruff git-format` cannot run in an untrusted workspace because it invokes Git");
+    }
+
+    let root = git_toplevel(&cli.binary)?;
+    let file_ranges = changed_line_ranges(&root, &cli.binary, &cli.revision)?;
 
     if file_ranges.is_empty() {
         return Ok(ExitStatus::Success);
@@ -111,8 +115,8 @@ pub(crate) fn git_format(
     )
 }
 
-fn git_toplevel() -> Result<PathBuf> {
-    let mut command = git_command(None);
+fn git_toplevel(binary: &Path) -> Result<PathBuf> {
+    let mut command = git_command(binary, None);
     command.args(["rev-parse", "--show-toplevel"]);
     let stdout = run_git(&mut command).context("Failed to find the Git repository root")?;
     let stdout =
@@ -121,8 +125,12 @@ fn git_toplevel() -> Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
-fn changed_line_ranges(root: &Path, revision: &str) -> Result<FxHashMap<PathBuf, Vec<LineRange>>> {
-    let mut command = git_command(Some(root));
+fn changed_line_ranges(
+    root: &Path,
+    binary: &Path,
+    revision: &str,
+) -> Result<FxHashMap<PathBuf, Vec<LineRange>>> {
+    let mut command = git_command(binary, Some(root));
     command.args([
         "diff",
         "--name-only",
@@ -143,7 +151,7 @@ fn changed_line_ranges(root: &Path, revision: &str) -> Result<FxHashMap<PathBuf,
             std::str::from_utf8(relative).context("Git returned a non-UTF-8 file path")?;
         let relative_path = Path::new(relative);
 
-        let mut command = git_command(Some(root));
+        let mut command = git_command(binary, Some(root));
         command
             .args(["diff", "--no-color", "--no-ext-diff", "-U0", revision, "--"])
             .arg(relative_path);
@@ -158,8 +166,8 @@ fn changed_line_ranges(root: &Path, revision: &str) -> Result<FxHashMap<PathBuf,
     Ok(ranges)
 }
 
-fn git_command(root: Option<&Path>) -> Command {
-    let mut command = Command::new("git");
+fn git_command(binary: &Path, root: Option<&Path>) -> Command {
+    let mut command = Command::new(binary);
     if let Some(root) = root {
         command.arg("-C").arg(root);
     }
@@ -167,17 +175,18 @@ fn git_command(root: Option<&Path>) -> Command {
 }
 
 fn run_git(command: &mut Command) -> Result<Vec<u8>> {
-    let output = command.output().with_context(|| {
-        format!(
-            "Failed to run `{:?}`",
-            command.get_args().collect::<Vec<_>>()
-        )
-    })?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let args: Vec<_> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let output = command
+        .output()
+        .with_context(|| format!("Failed to run `{program}` with arguments {args:?}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         bail!(
-            "Git command `git {:?}` failed with {}: {}",
-            command.get_args().collect::<Vec<_>>(),
+            "Git command `{program}` with arguments {args:?} failed with {}: {}",
             output.status,
             stderr.trim()
         );

@@ -628,6 +628,15 @@ pub struct GitFormatCommand {
     /// difference between the current file and how the formatted file would look like.
     #[arg(long)]
     diff: bool,
+    /// The Git executable to use.
+    #[arg(long, value_name = "PATH", default_value = "git")]
+    binary: PathBuf,
+    /// Treat the workspace as untrusted and refuse to run.
+    ///
+    /// This command invokes an external Git executable, so it is disabled in untrusted
+    /// workspaces.
+    #[arg(long)]
+    untrusted_workspace: bool,
 }
 
 #[derive(Copy, Clone, Debug, clap::Parser)]
@@ -929,6 +938,8 @@ impl GitFormatCommand {
             revision: self.revision,
             check: self.check,
             diff: self.diff,
+            binary: self.binary,
+            untrusted_workspace: self.untrusted_workspace,
         };
 
         let config_args = ConfigArguments::from_cli_arguments(
@@ -1224,6 +1235,8 @@ pub struct GitFormatArguments {
     pub(crate) revision: String,
     pub(crate) check: bool,
     pub(crate) diff: bool,
+    pub(crate) binary: PathBuf,
+    pub(crate) untrusted_workspace: bool,
 }
 
 /// A text range specified by line and column numbers.
