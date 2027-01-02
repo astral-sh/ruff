@@ -1051,6 +1051,47 @@ impl SemanticSyntaxContext for Checker<'_> {
     }
 }
 
+impl<'a> Checker<'a> {
+    /// Iteratively visit a left-nested binary expression chain (e.g., `a + b + c + ...`)
+    /// without recursing once per operand.
+    ///
+    /// `visit_expr` has already run Step 0 (deferral checks), `semantic_checker`, `push_node`,
+    /// and cleared `BOOLEAN_TEST` for `root`, and will run Step 3/4, restore `flags_snapshot`,
+    /// `analyze::expression`, and `pop_node` for `root` after this returns.
+    fn visit_bin_op_chain(&mut self, root: &'a ast::ExprBinOp) {
+        let mut chain: Vec<(&'a Expr, &'a ast::ExprBinOp)> = Vec::new();
+        let mut current: &'a Expr = &root.left;
+
+        // Descend left-nested `BinOp` nodes in pre-order, mirroring `visit_expr` up to Step 2.
+        // None of the Step 0 deferral predicates change across `BinOp` nodes, and `BOOLEAN_TEST`
+        // was already cleared when entering `root`.
+        while let Expr::BinOp(bin_op) = current {
+            self.with_semantic_checker(|semantic, context| semantic.visit_expr(current, context));
+            self.semantic.push_node(current);
+            chain.push((current, bin_op));
+            current = &bin_op.left;
+        }
+
+        let flags_snapshot = self.semantic.flags;
+
+        // Visit the leftmost non-`BinOp` operand.
+        self.visit_expr(current);
+
+        // Unwind inner `BinOp` nodes in post-order: visit each right operand, analyze, and pop.
+        for (expr, bin_op) in chain.into_iter().rev() {
+            self.visit_operator(&bin_op.op);
+            self.visit_expr(&bin_op.right);
+            self.semantic.flags = flags_snapshot;
+            analyze::expression(expr, self);
+            self.semantic.pop_node();
+        }
+
+        // Finish `root`'s operator and right operand; `visit_expr` handles `root`'s analysis & pop.
+        self.visit_operator(&root.op);
+        self.visit_expr(&root.right);
+    }
+}
+
 impl<'a> Visitor<'a> for Checker<'a> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         // Step 0: Pre-processing
@@ -2378,6 +2419,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
 
                 self.semantic.flags |= SemanticModelFlags::NAMED_EXPRESSION_ASSIGNMENT;
                 self.visit_expr(target);
+            }
+            Expr::BinOp(bin_op) if bin_op.left.is_bin_op_expr() => {
+                self.visit_bin_op_chain(bin_op);
             }
             _ => visitor::walk_expr(self, expr),
         }
@@ -3948,5 +3992,23 @@ impl Drop for DiagnosticGuard<'_, '_> {
             }
             self.context.diagnostics.borrow_mut().push(diagnostic);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::settings::LinterSettings;
+    use crate::test::test_snippet;
+
+    #[test]
+    fn deeply_nested_binary_expression_does_not_overflow_stack() {
+        let src = format!("a = 1\nx = {}\n", vec!["a"; 4_400].join(" + "));
+        let diagnostics = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || test_snippet(&src, &LinterSettings::default()))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(diagnostics.is_empty());
     }
 }
