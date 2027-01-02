@@ -1,7 +1,7 @@
 use crate::db::{Db, ProjectDatabase};
 use crate::script::script_tag;
 use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
-use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
+use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult};
 use std::collections::BTreeSet;
 
 use crate::walk::{ProjectFilesWalker, create_walker_builder};
@@ -98,6 +98,8 @@ impl ProjectDatabase {
         let project = self.project();
         let project_root = project.root(self).to_path_buf();
         let metadata = project.metadata(self);
+        let discovery_path = metadata.discovery_path().to_path_buf();
+        let uv_workspace_for_reload = metadata.uv_workspace().clone();
         let configuration_paths = ConfigurationPaths::from_metadata(metadata);
         // The initial uv metadata request may have failed before a workspace could be discovered.
         let project_uses_uv = metadata.project_uses_uv();
@@ -378,14 +380,15 @@ impl ProjectDatabase {
 
         if reload_project {
             // The active project root may have been deleted. Start rediscovery from the closest
-            // existing ancestor so ty can fall back to an enclosing project.
-            let path = project_root
+            // existing ancestor of the workspace discovery path so ty can fall back to an
+            // enclosing project or pick up a closer `[tool.ty]` section.
+            let path = discovery_path
                 .ancestors()
                 .find(|path| self.system().is_directory(path))
-                .unwrap_or(&project_root);
+                .unwrap_or(discovery_path.as_path());
             match project
                 .metadata(self)
-                .rediscover(self.system(), path, UvWorkspace::default())
+                .rediscover(self.system(), path, uv_workspace_for_reload)
             {
                 Ok(metadata) if metadata.project_uses_uv() => {
                     result.project_sync_path = Some(path.to_path_buf());
@@ -513,10 +516,10 @@ impl ConfigurationPaths {
         }
 
         self.normal_discovery
-            && path
-                .parent()
-                .is_some_and(|parent| project_root.starts_with(parent))
             && matches!(path.file_name(), Some("ty.toml" | "pyproject.toml"))
+            && path.parent().is_some_and(|parent| {
+                project_root.starts_with(parent) || parent.starts_with(project_root)
+            })
     }
 
     fn may_contain_configuration(&self, directory: &SystemPath, project_root: &SystemPath) -> bool {
@@ -528,9 +531,11 @@ impl ConfigurationPaths {
             return true;
         }
 
-        // Deleting the project root or one of its ancestors can change rediscovery:
-        // ty may need to fall back to an enclosing configuration.
-        self.normal_discovery && project_root.starts_with(directory)
+        // Deleting the project root, one of its ancestors, or a descendant directory can change
+        // rediscovery: ty may need to fall back to an enclosing configuration or drop a nested
+        // one.
+        self.normal_discovery
+            && (project_root.starts_with(directory) || directory.starts_with(project_root))
     }
 }
 

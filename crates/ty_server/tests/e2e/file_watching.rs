@@ -526,6 +526,162 @@ fn stops_registering_after_workspace_watch_is_rejected() -> Result<()> {
     Ok(())
 }
 
+/// When discovery settled on a parent `[tool.ty]` section, adding configuration under the
+/// workspace folder must take effect without restarting the server (astral-sh/ty#5397).
+#[test]
+fn reloads_nested_configuration_added_under_workspace_folder() -> Result<()> {
+    let workspace = SystemPath::new("repo/pkg");
+    let source = "x: int = \"s\"\n";
+    let a_py = workspace.join("a.py");
+    let pkg_manifest = workspace.join("pyproject.toml");
+    let root_manifest = SystemPath::new("repo/pyproject.toml");
+    let pkg_manifest_initial = dedent(
+        r#"
+        [project]
+        name = "pkg"
+        version = "0"
+        "#,
+    );
+    let root_manifest_content = dedent(
+        r#"
+        [project]
+        name = "repo"
+        version = "0"
+
+        [tool.ty.rules]
+        invalid-assignment = "ignore"
+        "#,
+    );
+    let pkg_manifest_with_ty =
+        format!("{pkg_manifest_initial}[tool.ty.rules]\ninvalid-assignment = \"warn\"\n");
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace, None)?
+        .with_file(root_manifest, root_manifest_content)?
+        .with_file(&pkg_manifest, &pkg_manifest_initial)?
+        .with_file(&a_py, source)?
+        .with_watched_file_support(true)
+        .enable_pull_diagnostics(true)
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let (initial_watcher_id, _) = watcher_registrations(&mut server)?;
+    server.open_text_document(&a_py, source, 1);
+    assert_snapshot!(
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(&a_py, None)),
+        @""
+    );
+
+    server.write_file(&pkg_manifest, &pkg_manifest_with_ty)?;
+    server.did_change_watched_file(&pkg_manifest, FileChangeType::Changed);
+    server.await_diagnostic_refresh();
+    let (_, watches) = watcher_registrations(&mut server)?;
+    assert_json_snapshot!(watcher_snapshot(&watches), @r#"
+    [
+      "file://<temp_dir>/repo/pkg :: **"
+    ]
+    "#);
+    assert_eq!(server.acknowledge_unregistration()?, initial_watcher_id);
+    assert_snapshot!(
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(&a_py, None)),
+        @r#"0:9..0:12[WARNING]: Object of type `Literal["s"]` is not assignable to `int`"#
+    );
+
+    Ok(())
+}
+
+/// Recreating `ty.toml` under the workspace folder must apply its rules after deletion
+/// (astral-sh/ty#5397).
+#[test]
+fn reloads_nested_ty_toml_recreated_under_workspace_folder() -> Result<()> {
+    let workspace = SystemPath::new("repo/pkg");
+    let source = "x: int = \"s\"\n";
+    let a_py = workspace.join("a.py");
+    let pkg_ty = workspace.join("ty.toml");
+    let pkg_manifest = workspace.join("pyproject.toml");
+    let root_manifest = SystemPath::new("repo/pyproject.toml");
+    let pkg_ty_content = dedent(
+        r#"
+        [rules]
+        invalid-assignment = "warn"
+        "#,
+    );
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace, None)?
+        .with_file(
+            root_manifest,
+            dedent(
+                r#"
+                [project]
+                name = "repo"
+                version = "0"
+
+                [tool.ty.rules]
+                invalid-assignment = "ignore"
+                "#,
+            ),
+        )?
+        .with_file(
+            &pkg_manifest,
+            dedent(
+                r#"
+                [project]
+                name = "pkg"
+                version = "0"
+                "#,
+            ),
+        )?
+        .with_file(&pkg_ty, &pkg_ty_content)?
+        .with_file(&a_py, source)?
+        .with_watched_file_support(true)
+        .enable_pull_diagnostics(true)
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let (initial_watcher_id, _) = watcher_registrations(&mut server)?;
+    server.open_text_document(&a_py, source, 1);
+    assert_snapshot!(
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(&a_py, None)),
+        @r#"0:9..0:12[WARNING]: Object of type `Literal["s"]` is not assignable to `int`"#
+    );
+
+    std::fs::remove_file(server.file_path(&pkg_ty).as_std_path())?;
+    server.did_change_watched_file(&pkg_ty, FileChangeType::Deleted);
+    server.await_diagnostic_refresh();
+    let (repo_watcher_id, watches) = watcher_registrations(&mut server)?;
+    assert_json_snapshot!(watcher_snapshot(&watches), @r#"
+    [
+      "file://<temp_dir>/repo :: **"
+    ]
+    "#);
+    assert_eq!(server.acknowledge_unregistration()?, initial_watcher_id);
+    assert_snapshot!(
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(&a_py, None)),
+        @""
+    );
+
+    server.write_file(&pkg_ty, pkg_ty_content)?;
+    server.did_change_watched_file(&pkg_ty, FileChangeType::Created);
+    server.await_diagnostic_refresh();
+    let (_, watches) = watcher_registrations(&mut server)?;
+    assert_json_snapshot!(watcher_snapshot(&watches), @r#"
+    [
+      "file://<temp_dir>/repo/pkg :: **"
+    ]
+    "#);
+    assert_eq!(server.acknowledge_unregistration()?, repo_watcher_id);
+    server.await_diagnostic_refresh();
+    assert_snapshot!(
+        condensed_document_diagnostic_snapshot(server.document_diagnostic_request(&a_py, None)),
+        @r#"0:9..0:12[WARNING]: Object of type `Literal["s"]` is not assignable to `int`"#
+    );
+
+    Ok(())
+}
+
 /// A client can report a directory that is replaced by a file with the same path in one
 /// notification (astral-sh/ty#5365).
 #[test]
