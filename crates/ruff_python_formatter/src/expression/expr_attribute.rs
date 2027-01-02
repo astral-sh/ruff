@@ -236,7 +236,7 @@ impl NeedsParentheses for ExprAttribute {
 
 // Non Hex, octal or binary number literals need parentheses to disambiguate the attribute `.` from
 // a decimal point. Floating point numbers don't strictly need parentheses but it reads better (rather than 0.0.test()).
-fn is_base_ten_number_literal(expr: &Expr, source: &str) -> bool {
+pub(crate) fn is_base_ten_number_literal(expr: &Expr, source: &str) -> bool {
     if let Some(ExprNumberLiteral {
         value,
         range,

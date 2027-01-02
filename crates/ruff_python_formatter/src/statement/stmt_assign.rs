@@ -1,4 +1,4 @@
-use ruff_formatter::{FormatError, RemoveSoftLinesBuffer, format_args, write};
+use ruff_formatter::{FormatError, RemoveSoftLinesBuffer, SourceCode, format_args, write};
 use ruff_python_ast::{
     AnyNodeRef, Expr, ExprAttribute, ExprCall, FString, Operator, StmtAssign, StringLike, TString,
     TypeParams,
@@ -9,16 +9,18 @@ use crate::comments::{
     Comments, LeadingDanglingTrailingComments, SourceComment, trailing_comments,
 };
 use crate::context::{NodeLevel, WithNodeLevel};
+use crate::expression::expr_attribute::is_base_ten_number_literal;
 use crate::expression::expr_lambda::ExprLambdaLayout;
 use crate::expression::parentheses::{
     NeedsParentheses, OptionalParentheses, Parentheses, Parenthesize, optional_parentheses,
 };
 use crate::expression::{
-    can_omit_optional_parentheses, has_own_parentheses, has_parentheses,
+    can_omit_optional_parentheses, has_own_parentheses, has_parentheses, is_splittable_expression,
     maybe_parenthesize_expression,
 };
 use crate::other::interpolated_string::InterpolatedStringLayout;
 use crate::prelude::*;
+use crate::preview::is_assignment_value_parenthesizing_preferred;
 use crate::statement::trailing_semicolon;
 use crate::string::StringLikeExtensions;
 use crate::string::implicit::{
@@ -71,7 +73,7 @@ impl FormatNodeRule<StmtAssign> for FormatStmtAssign {
         // Avoid parenthesizing the value for single-target assignments where the
         // target can split on its own (list, dict, tuple, subscript, attribute on
         // a parenthesized value, ...) and the target expands.
-        else if !should_parenthesize_target(first, f.context())
+        else if should_split_target_before_value(first, f.context())
             && !f.context().is_expression_parenthesized(first.into())
         {
             FormatStatementsLastExpression::RightToLeft {
@@ -302,6 +304,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     &expression_comments,
                     *statement,
                     &comments,
+                    f.context(),
                 ) {
                     let group_id = f.group_id("optional_parentheses");
 
@@ -567,9 +570,13 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         &expression_comments,
                         *statement,
                         &comments,
+                        f.context(),
                     )
                 } else if expression_comments.has_leading()
                     || expression_comments.has_trailing_own_line()
+                    || (is_assignment_value_parenthesizing_preferred(f.context())
+                        && expression_comments.has_trailing()
+                        && has_statement_type_comment(*statement, &comments, f.context().source()))
                 {
                     None
                 } else {
@@ -603,6 +610,20 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                     && format_interpolated_string.is_none()
                     && last_target_breaks
                 {
+                    if !is_assignment_value_parenthesizing_preferred(f.context()) {
+                        return write!(
+                            f,
+                            [
+                                last_target,
+                                space(),
+                                operator,
+                                space(),
+                                value.format().with_options(Parentheses::Never),
+                                inline_comments
+                            ]
+                        );
+                    }
+
                     write!(f, [last_target, space(), operator, space()])?;
 
                     return if should_inline_comments {
@@ -708,6 +729,25 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                 // For subscripts, try breaking the subscript first
                 // For attribute chains that contain any parenthesized value: Try expanding the parenthesized value first.
                 if value.is_call_expr() || value.is_subscript_expr() || value.is_attribute_expr() {
+                    let split_target_fallback = format_with(|f| {
+                        if is_assignment_value_parenthesizing_preferred(f.context())
+                            && !is_splittable_expression(value, f.context())
+                        {
+                            write!(
+                                f,
+                                [
+                                    group(&last_target).should_expand(true),
+                                    space(),
+                                    operator,
+                                    space(),
+                                    maybe_parenthesize_value(value, *statement)
+                                ]
+                            )
+                        } else {
+                            split_target_flat_value.fmt(f)
+                        }
+                    });
+
                     best_fitting![
                         single_line,
                         // Avoid parenthesizing the call expression if the `(` fit on the line
@@ -719,7 +759,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                             group(&format_value).should_expand(true),
                         ],
                         flat_target_parenthesize_value,
-                        split_target_flat_value
+                        split_target_fallback
                     ]
                     .fmt(f)
                 } else if let Some(format_implicit_flat) = &format_implicit_flat {
@@ -740,7 +780,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         return write!(
                             f,
                             [
-                                before_operator,
+                                last_target,
                                 space(),
                                 operator,
                                 space(),
@@ -886,7 +926,7 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         return write!(
                             f,
                             [
-                                before_operator,
+                                last_target,
                                 space(),
                                 operator,
                                 space(),
@@ -1004,6 +1044,13 @@ impl Format<PyFormatContext<'_>> for FormatStatementsLastExpression<'_> {
                         .with_mode(BestFittingMode::AllLines)
                         .fmt(f)
                     }
+                } else if !is_assignment_value_parenthesizing_preferred(f.context()) {
+                    best_fitting![
+                        single_line,
+                        flat_target_parenthesize_value,
+                        split_target_flat_value
+                    ]
+                    .fmt(f)
                 } else {
                     let split_target_best_fit_value = format_with(|f| {
                         write!(
@@ -1148,6 +1195,7 @@ impl<'a> OptionalParenthesesInlinedComments<'a> {
         expression_comments: &LeadingDanglingTrailingComments<'a>,
         statement: AnyNodeRef<'a>,
         comments: &'a Comments<'a>,
+        context: &PyFormatContext,
     ) -> Option<Self> {
         if expression_comments.has_leading() || expression_comments.has_trailing_own_line() {
             return None;
@@ -1169,6 +1217,22 @@ impl<'a> OptionalParenthesesInlinedComments<'a> {
             trailing_own_line_comments.is_empty(),
             "The method should have returned early if the expression has trailing own line comments"
         );
+
+        let has_stmt_type_comment = is_assignment_value_parenthesizing_preferred(context)
+            && has_statement_type_comment(statement, comments, context.source());
+
+        // Keep existing parentheses when combining an expression comment with a
+        // `# type:` statement comment so `# type: ignore` stays first on its line.
+        if has_stmt_type_comment && !expression_inline_comments.is_empty() {
+            return None;
+        }
+
+        // Leave `# type:` comments on the statement line so they stay outside parentheses.
+        let stmt_inline_comments = if has_stmt_type_comment {
+            &[]
+        } else {
+            stmt_inline_comments
+        };
 
         Some(OptionalParenthesesInlinedComments {
             expression: expression_inline_comments,
@@ -1270,6 +1334,24 @@ impl Format<PyFormatContext<'_>> for AnyBeforeOperator<'_> {
     }
 }
 
+fn has_statement_type_comment(
+    statement: AnyNodeRef<'_>,
+    comments: &Comments<'_>,
+    source: &str,
+) -> bool {
+    comments
+        .trailing(statement)
+        .iter()
+        .take_while(|comment| comment.line_position().is_end_of_line())
+        .any(|comment| {
+            comment
+                .slice()
+                .text(SourceCode::new(source))
+                .strip_prefix('#')
+                .is_some_and(|rest| rest.trim_start().starts_with("type:"))
+        })
+}
+
 /// Returns `true` for unsplittable expressions for which comments should be inlined.
 fn should_inline_comments(
     expression: &Expr,
@@ -1320,7 +1402,13 @@ fn has_target_own_parentheses(target: &Expr, context: &PyFormatContext) -> bool 
     matches!(target, Expr::Tuple(_)) || has_own_parentheses(target, context).is_some()
 }
 
-pub(super) fn should_parenthesize_target(target: &Expr, context: &PyFormatContext) -> bool {
+pub(super) fn should_split_target_before_value(target: &Expr, context: &PyFormatContext) -> bool {
+    has_target_own_parentheses(target, context)
+        || (is_assignment_value_parenthesizing_preferred(context)
+            && is_attribute_with_parenthesized_value(target, context))
+}
+
+fn should_parenthesize_target(target: &Expr, context: &PyFormatContext) -> bool {
     !(has_target_own_parentheses(target, context)
         || is_attribute_with_parenthesized_value(target, context))
 }
@@ -1328,6 +1416,9 @@ pub(super) fn should_parenthesize_target(target: &Expr, context: &PyFormatContex
 fn is_attribute_with_parenthesized_value(target: &Expr, context: &PyFormatContext) -> bool {
     match target {
         Expr::Attribute(ExprAttribute { value, .. }) => {
+            if is_base_ten_number_literal(value.as_ref(), context.source()) {
+                return false;
+            }
             has_parentheses(value.as_ref(), context).is_some()
                 || is_attribute_with_parenthesized_value(value, context)
         }
