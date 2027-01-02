@@ -2637,6 +2637,43 @@ class MyAnswer(MyEnum):
 reveal_type(MyAnswer.YES.some_method())  # revealed: None
 ```
 
+## Calling enum members
+
+Calling an enum member binds `self` in `__call__` to that member, like an ordinary method call does:
+
+```py
+from __future__ import annotations
+
+from enum import Enum
+from typing import Literal, overload
+
+class Answer(Enum):
+    YES = 1
+    NO = 2
+
+    @overload
+    def __call__(self: Literal[Answer.YES]) -> int: ...
+    @overload
+    def __call__(self: Literal[Answer.NO]) -> str: ...
+    def __call__(self) -> int | str:
+        return 1 if self is Answer.YES else ""
+
+reveal_type(Answer.YES())  # revealed: int
+reveal_type(Answer.NO())  # revealed: str
+
+class OnlyYes(Enum):
+    YES = 1
+    NO = 2
+
+    def __call__(self: Literal[OnlyYes.YES]) -> None: ...
+
+OnlyYes.YES()
+OnlyYes.NO()  # error: [invalid-argument-type]
+
+def _(member: OnlyYes) -> None:
+    member()  # error: [invalid-argument-type]
+```
+
 ## Accessing enum members from enum members / instances
 
 ```py
