@@ -756,13 +756,17 @@ impl<'db> ImportAnalyzer<'db> {
             if builder.edit_is_omitted() {
                 break;
             }
-            builder.add(self.should_edit_arbitrary_definition(definition));
+            builder.add(self.should_edit_arbitrary_definition(definition, bound_name));
         }
 
         builder.finish()
     }
 
-    fn should_edit_arbitrary_definition(&mut self, definition: Definition<'db>) -> EditDecision {
+    fn should_edit_arbitrary_definition(
+        &mut self,
+        definition: Definition<'db>,
+        bound_name: &str,
+    ) -> EditDecision {
         let db = self.db;
         // An import in a non-indexed file keeps its bound name.
         if !db.project().files(db).contains(definition.file(db)) {
@@ -797,9 +801,21 @@ impl<'db> ImportAnalyzer<'db> {
                     )
                 })
             }
-            DefinitionKind::StarImport(_) | DefinitionKind::ImportFromSubmodule(_) => {
-                EditDecision::Omit
+            DefinitionKind::ImportFromSubmodule(_) => {
+                // In `pkg/__init__.py`, `from .old import C` also binds the submodule `pkg.old`
+                // to `old`. That name always matches the submodule's, so it changes with it.
+                let Some(submodule) = model.resolve_module(Some(bound_name), 1) else {
+                    return EditDecision::Omit;
+                };
+                let Some(new_module_name) =
+                    self.module_name_changes.new_module_name(&model, submodule)
+                else {
+                    return EditDecision::No;
+                };
+
+                EditDecision::replace_if_changed(bound_name, new_module_name.last_component())
             }
+            DefinitionKind::StarImport(_) => EditDecision::Omit,
             _ => EditDecision::No,
         }
     }
@@ -1858,6 +1874,133 @@ mod tests {
         3 | import bridge, stable
         4 | print(old, bridge.old, stable.old)
           |       --- new     --- new
+        ");
+    }
+
+    #[test]
+    fn rewrites_submodules_bound_by_from_imports_in_package_initializers() {
+        let sources = &[
+            (
+                "/pkg/__init__.py",
+                "
+                from .old import f as f
+                from .tools.helpers import g as g
+                ",
+            ),
+            ("/pkg/old.py", "def f(): ..."),
+            ("/pkg/tools/__init__.py", ""),
+            ("/pkg/tools/helpers.py", "def g(): ..."),
+            (
+                "/pkg/use.py",
+                "
+                from . import old, tools
+                old.f()
+                tools.helpers.g()
+                ",
+            ),
+            (
+                "/use.py",
+                "
+                import pkg
+                from pkg import old as stable
+                pkg.old.f()
+                stable.f()
+                ",
+            ),
+        ];
+
+        assert_snapshot!(rename_edits(&[
+            ("/pkg/old.py", "/pkg/new.py"),
+            ("/pkg/tools", "/pkg/utils"),
+        ], sources), @"
+        info[file-rename]: Rename edits (8)
+         --> pkg/__init__.py:2:7
+          |
+        2 | from .old import f as f
+          |       --- new
+        3 | from .tools.helpers import g as g
+          |       ------------- utils.helpers
+          |
+         ::: pkg/use.py:2:15
+          |
+        2 | from . import old, tools
+          |               ---  ----- utils
+          |               |
+          |               new
+        3 | old.f()
+          | --- new
+        4 | tools.helpers.g()
+          | ----- utils
+          |
+         ::: use.py:3:17
+          |
+        2 | import pkg
+        3 | from pkg import old as stable
+          |                 --- new
+        4 | pkg.old.f()
+          |     --- new
+        5 | stable.f()
+          |
+        ");
+    }
+
+    #[test]
+    fn preserves_package_members_that_replace_submodules() {
+        let sources = &[
+            ("/function/__init__.py", "from .old import old"),
+            ("/function/old.py", "def old(): ..."),
+            (
+                "/assignment/__init__.py",
+                "
+                from .old import f
+                old = 1
+                ",
+            ),
+            ("/assignment/old.py", "def f(): ..."),
+            (
+                "/conditional/__init__.py",
+                "
+                from .old import f
+                if f():
+                    old = 1
+                ",
+            ),
+            ("/conditional/old.py", "def f(): ..."),
+            (
+                "/use.py",
+                "
+                import function, assignment, conditional
+                from function import old as a
+                from assignment import old as b
+                from conditional import old as c
+                print(function.old, assignment.old, conditional.old)
+                ",
+            ),
+        ];
+
+        assert_snapshot!(rename_edits(&[
+            ("/function/old.py", "/function/new.py"),
+            ("/assignment/old.py", "/assignment/new.py"),
+            ("/conditional/old.py", "/conditional/new.py"),
+        ], sources), @"
+        info[file-rename]: Rename edits (3)
+         --> assignment/__init__.py:2:7
+          |
+        2 | from .old import f
+          |       --- new
+        3 | old = 1
+          |
+         ::: conditional/__init__.py:2:7
+          |
+        2 | from .old import f
+          |       --- new
+        3 | if f():
+        4 |     old = 1
+          |
+         ::: function/__init__.py:1:7
+          |
+        1 | from .old import old
+          |       --- new
         ");
     }
 
