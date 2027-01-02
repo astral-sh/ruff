@@ -32,17 +32,8 @@ use super::{InterpolatedStringElementsKind, Parenthesized, RecoveryContextKind};
 /// A token set consisting of a newline or end of file.
 const NEWLINE_EOF_SET: TokenSet = TokenSet::new([TokenKind::Newline, TokenKind::EndOfFile]);
 
-/// Tokens that represents a literal expression.
-const LITERAL_SET: TokenSet = TokenSet::new([
-    TokenKind::Int,
-    TokenKind::Float,
-    TokenKind::Complex,
-    TokenKind::String,
-    TokenKind::Ellipsis,
-    TokenKind::True,
-    TokenKind::False,
-    TokenKind::None,
-]);
+/// Tokens that represent a literal expression.
+const LITERAL_SET: TokenSet = TokenSet::new(TokenKind::LITERALS);
 
 /// Tokens that represents either an expression or the start of one.
 pub(super) const EXPR_SET: TokenSet = TokenSet::new([

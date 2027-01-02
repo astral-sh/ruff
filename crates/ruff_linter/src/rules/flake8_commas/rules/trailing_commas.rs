@@ -13,7 +13,7 @@ use crate::{Edit, Fix};
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum TokenType {
     Named,
-    String,
+    Literal,
     Newline,
     NonLogicalNewline,
     OpeningBracket,
@@ -60,7 +60,7 @@ impl From<(TokenKind, TextRange)> for SimpleToken {
     fn from((tok, range): (TokenKind, TextRange)) -> Self {
         let ty = match tok {
             TokenKind::Identifier => TokenType::Named,
-            TokenKind::String => TokenType::String,
+            kind if kind.is_literal() => TokenType::Literal,
             TokenKind::Newline => TokenType::Newline,
             TokenKind::NonLogicalNewline => TokenType::NonLogicalNewline,
             TokenKind::Lpar => TokenType::OpeningBracket,
@@ -262,7 +262,7 @@ pub(crate) fn trailing_commas(
         match token.kind() {
             // Completely ignore comments -- they just interfere with the logic.
             TokenKind::Comment => None,
-            // F-strings and t-strings are handled as `String` token type with the complete range
+            // F-strings and t-strings are handled as one `Literal` token with the complete range
             // of the outermost interpolated string. This means that the expression inside the
             // interpolated string is not checked for trailing commas.
             TokenKind::FStringStart | TokenKind::TStringStart => {
@@ -275,7 +275,7 @@ pub(crate) fn trailing_commas(
                     indexer
                         .interpolated_string_ranges()
                         .outermost(token.start())
-                        .map(|range| SimpleToken::new(TokenType::String, range))
+                        .map(|range| SimpleToken::new(TokenType::Literal, range))
                 } else {
                     None
                 }
@@ -434,10 +434,13 @@ fn update_context(
             (TokenType::Named, TokenType::Def | TokenType::Class | TokenType::Type) => {
                 Context::new(ContextType::TypeParameters)
             }
-            (TokenType::ClosingBracket | TokenType::Named | TokenType::String, _) => {
-                Context::new(ContextType::Subscript)
-            }
-            _ => Context::new(ContextType::List),
+            // Comments are filtered out and consecutive non-logical newlines are collapsed.
+            (TokenType::NonLogicalNewline, before) | (before, _) => match before {
+                TokenType::ClosingBracket | TokenType::Named | TokenType::Literal => {
+                    Context::new(ContextType::Subscript)
+                }
+                _ => Context::new(ContextType::List),
+            },
         },
         TokenType::OpeningCurlyBracket => Context::new(ContextType::Dict),
         TokenType::Lambda => Context::new(ContextType::LambdaParameters),
