@@ -54,6 +54,17 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 ///     print(value)
 /// ```
 ///
+/// ## Fix safety
+/// Ruff always marks both fixes as unsafe. Either fix can remove comments
+/// inside the `enumerate` call.
+///
+/// When only the index is used, `range(len(sequence))` uses the initial length
+/// of the sequence. If a list shrinks during iteration, the loop can visit
+/// indices that are no longer valid.
+///
+/// When only the value is used, removing `enumerate` skips evaluation of the
+/// `start` argument, which can have side effects.
+///
 /// ## References
 /// - [Python documentation: `enumerate`](https://docs.python.org/3/library/functions.html#enumerate)
 /// - [Python documentation: `range`](https://docs.python.org/3/library/stdtypes.html#range)
