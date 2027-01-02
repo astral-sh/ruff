@@ -1601,11 +1601,20 @@ fn add_search_path() -> anyhow::Result<()> {
 
     std::fs::write(site_packages.join("a.py").as_std_path(), "class A: ...")?;
 
-    let changes = case.stop_watch(event_for_file("a.py"));
+    let changes = case.take_watch_changes(event_for_file("a.py"));
 
     case.apply_changes(&changes);
 
     assert!(resolve_module_confident(case.db(), &ModuleName::new_static("a").unwrap()).is_some());
+
+    // Removing the nested watch must leave the project watch covering this file.
+    let file = case.system_file(site_packages.join("a.py"))?;
+    assert_eq!(source_text(case.db(), file).as_str(), "class A: ...");
+    case.update_options(Options::default())?;
+    update_file(site_packages.join("a.py"), "class B: ...")?;
+    let changes = case.stop_watch(event_for_file("a.py"));
+    case.apply_changes(&changes);
+    assert_eq!(source_text(case.db(), file).as_str(), "class B: ...");
 
     Ok(())
 }
@@ -2673,11 +2682,9 @@ mod unix {
             // directories, so initially only `project/patched/bar/baz.py` is indexed. Resolving
             // `bar.baz` creates a separate `File` for `project/bar/baz.py`, outside the index.
             //
-            // notify uses different watcher backends across operating systems. On Linux, it follows
-            // the symlink and registers both directory paths. Inotify returns the same watch
-            // descriptor for both, and notify retains the last registered path. The recursive walk
-            // doesn't sort directory entries, so filesystem iteration order determines which path
-            // wins. That order can differ between filesystems and runs, even on the same OS.
+            // Both paths share one inotify watch descriptor and belong to the same recursive
+            // project watch. notify reports one path per watch, so the order in which it walks
+            // the directory entries can still determine which path we receive.
             //
             // An event for the original path updates its `File` and leaves the index unchanged.
             // An event for the symlinked path updates that `File` and adds it to the index, leaving
@@ -2819,7 +2826,7 @@ mod unix {
         update_file(&baz_original, "def baz(): print('Version 2')")
             .context("Failed to update bar/baz.py")?;
 
-        let changes = case.stop_watch(event_for_file("baz.py"));
+        let changes = case.take_watch_changes(event_for_file("baz.py"));
 
         case.apply_changes(&changes);
 
@@ -2828,19 +2835,39 @@ mod unix {
             "def baz(): print('Version 2')"
         );
 
-        // It would be nice if this is supported but the underlying file system watchers
-        // only emit a single event. For reference
-        // * VS Code doesn't update the file content if a file gets changed through a symlink
-        // * PyCharm doesn't update diagnostics if a symlinked module is changed (same as ty).
-        // We could add support for it by keeping a reverse map from `real_path` to symlinked path but
-        // it doesn't seem worth doing considering that as prominent tools like PyCharm don't support it.
-        // Pyright does support it, thanks to chokidar.
-        assert_ne!(
-            source_text(case.db(), baz_site_packages).as_str(),
-            "def baz(): print('Version 2')"
-        );
-
+        if cfg!(target_os = "macos") {
+            // FSEvents doesn't follow the symlink outside the project. Only the explicit
+            // watch on the target reports the edit, leaving the symlinked file stale.
+            assert_eq!(
+                source_text(case.db(), baz_site_packages).as_str(),
+                "def baz(): ..."
+            );
+        } else {
+            // The project watch follows the symlink, so both paths receive the edit.
+            assert_eq!(
+                source_text(case.db(), baz_site_packages).as_str(),
+                "def baz(): print('Version 2')"
+            );
+        }
         case.assert_indexed_project_files([]);
+
+        if cfg!(target_os = "linux") {
+            // Dropping the explicit search path must leave the project's recursive
+            // watch on the symlink intact.
+            case.update_options(Options::default())?;
+            assert_eq!(
+                watch_paths(case.db(), case.db().project()).paths(),
+                [case.project_path("")]
+            );
+            update_file(&baz_original, "def baz(): print('Version 3')")?;
+            let changes = case.stop_watch(event_for_file("baz.py"));
+            case.apply_changes(&changes);
+            assert_eq!(
+                source_text(case.db(), baz_site_packages).as_str(),
+                "def baz(): print('Version 3')"
+            );
+            case.assert_indexed_project_files([]);
+        }
 
         Ok(())
     }
