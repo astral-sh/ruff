@@ -28,7 +28,7 @@ pub struct UnionType<'db> {
     #[returns(deref)]
     pub elements: Box<[Type<'db>]>,
     /// Whether the value pointed to by this type is recursively defined.
-    /// If `Yes`, union literal widening is performed early.
+    /// If `Yes`, growing literal groups can widen early during cycle recovery.
     #[returns(copy)]
     pub(crate) recursively_defined: RecursivelyDefined,
 }
@@ -424,11 +424,11 @@ impl<'db> UnionType<'db> {
         let mut elements = UnionBuilder::new(db, env)
             .cycle_recovery(true)
             .or_recursively_defined(RecursivelyDefined::Yes);
-        let mut result = UnionBuilder::new(db, env)
-            .cycle_recovery(true)
-            .or_recursively_defined(current.as_union().map_or(RecursivelyDefined::No, |union| {
+        let mut result = UnionBuilder::for_cycle_normalization(db, env).or_recursively_defined(
+            current.as_union().map_or(RecursivelyDefined::No, |union| {
                 union.recursively_defined(db)
-            }));
+            }),
+        );
         // During the first cycle iterations, the caller can discard previous alternatives.
         // Retain their tuple elements for widening without restoring unrelated alternatives.
         for ty in current_types {
@@ -757,10 +757,14 @@ impl<'db> UnionType<'db> {
         nested: bool,
     ) -> Option<Type<'db>> {
         let env = normalizer.env;
-        let mut builder = UnionBuilder::new(db, env)
-            .unpack_aliases(false)
-            .cycle_recovery(true)
-            .or_recursively_defined(self.recursively_defined(db));
+        // Without a comparison to the previous iteration, nested unions and recursive
+        // enum member values still need the size limit to guarantee convergence.
+        let mut builder = if !nested && normalizer.checked_literal_growth {
+            UnionBuilder::for_cycle_normalization(db, env)
+        } else {
+            UnionBuilder::new(db, env).cycle_recovery(true)
+        }
+        .or_recursively_defined(self.recursively_defined(db));
         let elements = self.elements(db);
         // During cycle recovery the builder only deduplicates nominal instances.
         // A structural substitution can leave duplicates, so check for those too.
