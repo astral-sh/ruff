@@ -28,6 +28,7 @@ pub(crate) fn check_tokens(
     stylist: &Stylist,
     source_type: PySourceType,
     cell_offsets: Option<&CellOffsets>,
+    has_valid_syntax: bool,
     context: &mut LintContext,
 ) {
     let comment_ranges = indexer.comment_ranges();
@@ -143,10 +144,16 @@ pub(crate) fn check_tokens(
         );
     }
 
-    if context.any_rule_enabled(&[
-        Rule::SingleLineImplicitStringConcatenation,
-        Rule::MultiLineImplicitStringConcatenation,
-    ]) {
+    // The indexer pairs quotes by counting them, while the parser recovers from a broken
+    // string differently, so the two can disagree about which token range an interpolation
+    // belongs to (see https://github.com/astral-sh/ruff/pull/31790). Only run the rule on
+    // source that parsed, which is the state the pairing is defined for.
+    if has_valid_syntax
+        && context.any_rule_enabled(&[
+            Rule::SingleLineImplicitStringConcatenation,
+            Rule::MultiLineImplicitStringConcatenation,
+        ])
+    {
         flake8_implicit_str_concat::rules::implicit(context, tokens, locator, indexer);
     }
 
