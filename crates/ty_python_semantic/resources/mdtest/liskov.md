@@ -446,6 +446,34 @@ class KeywordArguments(Base):
     def f(self, item: int = 0, **kwargs: str) -> int: ...  # error: [incompatible-method-override]
 ```
 
+## Dropping a keyword in some or all overloads
+
+Both overrides accept `int` and `str` by position. The first drops the keyword entirely:
+
+```pyi
+from typing import overload
+
+class Base:
+    def get(self, key: int | str) -> object: ...
+
+class PositionalOnly(Base):
+    @overload
+    def get(self, key: int, /) -> int: ...
+    @overload
+    def get(self, key: str, /) -> str: ...  # error: [lost-keyword-for-regular-parameter]
+```
+
+The second accepts `key=1` but not `key="a"`. Narrowing the keyword's type is an incompatible
+override, not a lost keyword.
+
+```pyi
+class Partial(Base):
+    @overload
+    def get(self, key: int) -> int: ...
+    @overload
+    def get(self, key: str, /) -> str: ...  # error: [incompatible-method-override]
+```
+
 ## Keyword and type conflicts against different bases
 
 A keyword mismatch with `Integers.f` does not hide the fact that the selected method cannot accept

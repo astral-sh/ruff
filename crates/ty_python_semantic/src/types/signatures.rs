@@ -1411,16 +1411,19 @@ impl<'db> Signature<'db> {
         &self.parameters
     }
 
-    fn single_required_positional_parameter_type(&self) -> Option<Type<'db>> {
+    fn single_required_positional_parameter(&self) -> Option<&Parameter<'db>> {
         match self.parameters.as_slice() {
-            [parameter] if parameter.is_positional() && !parameter.has_default() => {
-                Some(parameter.annotated_type())
-            }
+            [parameter] if parameter.is_positional() && !parameter.has_default() => Some(parameter),
             _ => None,
         }
     }
 
-    /// Aggregation checks only parameter and return types. A receiver check must hold
+    fn single_required_positional_parameter_type(&self) -> Option<Type<'db>> {
+        self.single_required_positional_parameter()
+            .map(Parameter::annotated_type)
+    }
+
+    /// Aggregation checks only the visible parameters and return types. A receiver check must hold
     /// unconditionally and contribute no inference bounds. A `ParamSpec` value has no
     /// meaningful return type.
     fn supports_overload_aggregation(&self, db: &'db dyn Db, inferable: TypeVarSet<'db>) -> bool {
@@ -2602,7 +2605,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return None;
         }
 
-        let other_parameter_type = target_signature.single_required_positional_parameter_type()?;
+        let other_parameter = target_signature.single_required_positional_parameter()?;
+        let other_parameter_type = other_parameter.annotated_type();
         // Keep this aggregate path narrowly scoped to unary target callables whose parameter
         // domain is an explicit union.
         //
@@ -2625,12 +2629,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return None;
         }
 
+        let mut missing_keyword = None;
         let mut parameter_type_union = UnionBuilder::new(db, env);
         let mut return_type_union = UnionBuilder::new(db, env);
-        let mut has_overlapping_domain = false;
 
         for self_signature in source_signatures {
-            let self_parameter_type = self_signature.single_required_positional_parameter_type()?;
+            let self_parameter = self_signature.single_required_positional_parameter()?;
+            let self_parameter_type = self_parameter.annotated_type();
             if !is_unary_overload_aggregate_candidate_type(self_parameter_type)
                 || !is_unary_overload_aggregate_candidate_type(self_signature.return_ty)
             {
@@ -2646,18 +2651,34 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 continue;
             }
 
-            has_overlapping_domain = true;
-            parameter_type_union = parameter_type_union.add(self_parameter_type);
+            // All candidates accept positional calls. If the target allows a keyword,
+            // the overloads that accept it must cover the entire union on their own.
+            if let Some(name) = other_parameter.keyword_name()
+                && !self_parameter.callable_by_name(name)
+            {
+                missing_keyword = Some(name);
+            } else {
+                parameter_type_union = parameter_type_union.add(self_parameter_type);
+            }
+            // A positional call can still select an overload that doesn't accept the keyword.
             return_type_union = return_type_union.add(self_signature.return_ty);
         }
 
-        if !has_overlapping_domain {
-            return None;
-        }
-
         // Function assignability here is parameter-contravariant and return-covariant.
-        let parameters_cover_target =
-            self.check_type_pair(db, other_parameter_type, parameter_type_union.build());
+        let accepted = parameter_type_union.try_build();
+        let parameters_cover_target = accepted.map_or_else(
+            || self.never(),
+            |ty| self.check_type_pair(db, other_parameter_type, ty),
+        );
+        if let Some(name) = missing_keyword
+            && let Some(context) = self.report_context()
+            && try_constraint!(self.try_is_never_satisfied(db, parameters_cover_target))
+        {
+            context.push(ErrorContext::OverloadKeywordMismatch {
+                name: name.clone(),
+                accepted,
+            });
+        }
         let returns_match_target =
             || self.check_type_pair(db, return_type_union.build(), target_signature.return_ty);
         let aggregate_relation =
