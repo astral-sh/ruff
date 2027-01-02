@@ -839,18 +839,14 @@ Options:
   -h, --help
           Print help (see more with '--help')
 
-Miscellaneous:
-  -n, --no-cache
-          Disable cache reads [env: RUFF_NO_CACHE=]
-      --cache-dir <CACHE_DIR>
-          Path to the cache directory [env: RUFF_CACHE_DIR=]
-      --stdin-filename <STDIN_FILENAME>
-          The name of the file when passing it through stdin
-      --exit-non-zero-on-format
-          Exit with a non-zero status code if any files were modified via
-          format, even if all files were formatted successfully
-
 File selection:
+      --changed [<REV>]
+          Only format lines changed relative to the given Git revision
+          (defaults to `HEAD`). This option invokes the Git executable. Like
+          running `git` directly, it should only be used in workspaces and on
+          code that you trust
+      --git-executable <PATH>
+          The Git executable to use with `--changed` (defaults to `git`)
       --respect-gitignore
           Respect file exclusions via `.gitignore` and other standard ignore
           files. Use `--no-respect-gitignore` to disable
@@ -862,6 +858,17 @@ File selection:
       --force-exclude
           Enforce exclusions, even for paths passed to Ruff directly on the
           command-line. Use `--no-force-exclude` to disable
+
+Miscellaneous:
+  -n, --no-cache
+          Disable cache reads [env: RUFF_NO_CACHE=]
+      --cache-dir <CACHE_DIR>
+          Path to the cache directory [env: RUFF_CACHE_DIR=]
+      --stdin-filename <STDIN_FILENAME>
+          The name of the file when passing it through stdin
+      --exit-non-zero-on-format
+          Exit with a non-zero status code if any files were modified via
+          format, even if all files were formatted successfully
 
 Format configuration:
       --line-length <LINE_LENGTH>  Set the line-length

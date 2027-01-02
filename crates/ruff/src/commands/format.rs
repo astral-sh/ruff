@@ -5,7 +5,7 @@ use std::io::{BufWriter, Write, stderr, stdout};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use colored::Colorize;
 use itertools::Itertools;
 use log::{error, warn};
@@ -34,17 +34,21 @@ use ruff_linter::source_kind::{SourceError, SourceKind};
 use ruff_linter::{warn_user_once, warn_user_once_by_message};
 use ruff_python_ast::script::ScriptTag;
 use ruff_python_ast::{PySourceType, SourceType};
-use ruff_python_formatter::{FormatModuleError, QuoteStyle, format_module_source, format_range};
+use ruff_python_formatter::{
+    FormatModuleError, PyFormatOptions, QuoteStyle, format_module_source, format_range,
+};
 use ruff_source_file::{LineIndex, LineRanges, OneIndexed, SourceFile, SourceFileBuilder};
 use ruff_text_size::{TextLen, TextRange, TextSize};
 use ruff_workspace::resolver::{
-    Project, ResolvedFile, RootProject, match_exclusion, project_files_in_path,
+    Project, ResolvedFile, RootProject, match_exclusion, project_changed_files_in_path,
+    project_files_in_path,
 };
 use ruff_workspace::script::{ScriptSettingsError, script};
 use ruff_workspace::{FormatterSettings, Settings};
 
 use crate::args::{ConfigArguments, FormatArguments, FormatRange};
 use crate::cache::{Cache, FileCacheKey, PackageCacheMap, PackageCaches, ScriptCacheMode};
+use crate::commands::git::{changed_line_ranges, git_toplevel};
 use crate::{ExitStatus, resolve_default_files};
 
 #[derive(Debug, Copy, Clone, is_macro::Is)]
@@ -59,12 +63,63 @@ pub(crate) enum FormatMode {
 
 impl FormatMode {
     pub(crate) fn from_cli(cli: &FormatArguments) -> Self {
-        if cli.diff {
+        Self::from_flags(cli.check, cli.diff)
+    }
+
+    fn from_flags(check: bool, diff: bool) -> Self {
+        if diff {
             FormatMode::Diff
-        } else if cli.check {
+        } else if check {
             FormatMode::Check
         } else {
             FormatMode::Write
+        }
+    }
+}
+
+/// A range of 1-based, inclusive line numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LineRange {
+    start: OneIndexed,
+    end: OneIndexed,
+}
+
+impl LineRange {
+    pub(crate) fn new(start: OneIndexed, end: OneIndexed) -> Self {
+        debug_assert!(start <= end);
+        Self { start, end }
+    }
+
+    fn to_text_range(self, source: &str, line_index: &LineIndex) -> TextRange {
+        let line_count = line_index.line_count();
+        let start = OneIndexed::new(self.start.get().min(line_count)).unwrap_or(OneIndexed::MIN);
+        let end = OneIndexed::new(self.end.get().min(line_count)).unwrap_or(OneIndexed::MIN);
+
+        TextRange::new(
+            line_index.line_range(start, source).start(),
+            line_index.line_range(end, source).end(),
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FormatRanges<'a> {
+    None,
+    Single(FormatRange),
+    Lines(&'a [LineRange]),
+}
+
+impl FormatRanges<'_> {
+    const fn is_none(self) -> bool {
+        matches!(self, Self::None)
+    }
+}
+
+impl From<Option<FormatRange>> for FormatRanges<'_> {
+    fn from(range: Option<FormatRange>) -> Self {
+        match range {
+            Some(range) => Self::Single(range),
+            None => Self::None,
         }
     }
 }
@@ -76,13 +131,42 @@ pub(crate) fn format(
     root_project: &RootProject,
 ) -> Result<ExitStatus> {
     let mode = FormatMode::from_cli(&cli);
-    let files = resolve_default_files(cli.files, false);
-    let (paths, resolver) = project_files_in_path(&files, root_project, config_arguments)?;
+
+    if cli.changed.is_some() && !cli.files.is_empty() {
+        bail!("The `--changed` option cannot be used with file paths.");
+    }
+
+    let (repository_root, changed_ranges) = if let Some(revision) = cli.changed.as_deref() {
+        let git_executable = cli
+            .git_executable
+            .as_deref()
+            .unwrap_or_else(|| Path::new("git"));
+        let root = git_toplevel(git_executable)?;
+        let ranges = changed_line_ranges(&root, git_executable, revision)?;
+        (Some(root), Some(ranges))
+    } else {
+        (None, None)
+    };
+
+    if changed_ranges.as_ref().is_some_and(FxHashMap::is_empty) {
+        return Ok(ExitStatus::Success);
+    }
+
+    let (paths, resolver) =
+        if let (Some(root), Some(ranges)) = (repository_root.as_deref(), changed_ranges.as_ref()) {
+            let files: Vec<PathBuf> = ranges.keys().cloned().collect();
+            project_changed_files_in_path(root, &files, root_project, config_arguments)?
+        } else {
+            let files = resolve_default_files(cli.files, false);
+            project_files_in_path(&files, root_project, config_arguments)?
+        };
 
     let output_format = root_project.project.settings.output_format;
 
     if paths.is_empty() {
-        warn_user_once!("No Python files found under the given path(s)");
+        if changed_ranges.is_none() {
+            warn_user_once!("No Python files found under the given path(s)");
+        }
         return Ok(ExitStatus::Success);
     }
 
@@ -104,7 +188,7 @@ pub(crate) fn format(
             .collect::<Vec<_>>(),
     );
 
-    let caches = if cli.no_cache {
+    let caches = if cli.no_cache || changed_ranges.is_some() {
         None
     } else {
         // `--no-cache` doesn't respect code changes, and so is often confusing during
@@ -116,7 +200,7 @@ pub(crate) fn format(
     };
 
     let start = Instant::now();
-    let (results, mut errors): (Vec<_>, Vec<_>) = paths
+    let (results, errors): (Vec<_>, Vec<_>) = paths
         .par_iter()
         .filter_map(|entry| {
             match entry {
@@ -126,7 +210,14 @@ pub(crate) fn format(
                     let settings = &project.settings;
 
                     let source_type = settings.formatter.extension.get_source_type(path);
-                    if source_type.is_toml() {
+                    if changed_ranges.is_some() {
+                        let SourceType::Python(py_source_type) = source_type else {
+                            return None;
+                        };
+                        if !py_source_type.is_py_file_or_stub() {
+                            return None;
+                        }
+                    } else if source_type.is_toml() {
                         // Ignore TOML files.
                         return None;
                     }
@@ -151,6 +242,14 @@ pub(crate) fn format(
                         .unwrap_or_else(|| path.parent().unwrap_or(path));
                     let cache = caches.get(cache_root);
 
+                    let ranges = match &changed_ranges {
+                        Some(changed) => match changed.get(&fs::normalize_path(path)) {
+                            Some(ranges) => FormatRanges::Lines(ranges),
+                            None => return None,
+                        },
+                        None => FormatRanges::from(cli.range),
+                    };
+
                     Some(
                         match catch_unwind(|| {
                             format_path(
@@ -159,7 +258,7 @@ pub(crate) fn format(
                                 config_arguments,
                                 source_type,
                                 mode,
-                                cli.range,
+                                ranges,
                                 cache,
                             )
                         }) {
@@ -192,6 +291,26 @@ pub(crate) fn format(
     // Store the caches.
     caches.persist()?;
 
+    finish_format(
+        &results,
+        errors,
+        mode,
+        output_format,
+        root_project.project.settings.formatter.preview.is_enabled(),
+        config_arguments.log_level,
+        cli.exit_non_zero_on_format,
+    )
+}
+
+fn finish_format(
+    results: &[FormatPathResult],
+    mut errors: Vec<FormatCommandError>,
+    mode: FormatMode,
+    output_format: OutputFormat,
+    preview: bool,
+    log_level: LogLevel,
+    exit_non_zero_on_format: bool,
+) -> Result<ExitStatus> {
     // Report on any errors.
     //
     // We only convert errors to `Diagnostic`s in `Check` mode, otherwise we fall back on printing
@@ -204,11 +323,10 @@ pub(crate) fn format(
         }
     }
 
-    let results = FormatResults::new(results.as_slice(), mode);
-    if config_arguments.log_level > LogLevel::Silent && !mode.is_write() {
+    let results = FormatResults::new(results, mode);
+    if log_level > LogLevel::Silent && !mode.is_write() {
         let mut writer = BufWriter::new(stdout().lock());
         if mode.is_check() {
-            let preview = root_project.project.settings.formatter.preview.is_enabled();
             results.write_changed(&mut writer, output_format, preview.into(), &errors)?;
         } else {
             results.write_diff(&mut writer)?;
@@ -217,7 +335,7 @@ pub(crate) fn format(
     }
 
     // Report on the formatting changes.
-    if config_arguments.log_level >= LogLevel::Default {
+    if log_level >= LogLevel::Default {
         if mode.is_diff() {
             // Allow piping the diff to e.g. a file by writing the summary to stderr
             results.write_summary(&mut stderr().lock())?;
@@ -229,7 +347,7 @@ pub(crate) fn format(
     match mode {
         FormatMode::Write => {
             if errors.is_empty() {
-                if cli.exit_non_zero_on_format && results.any_formatted() {
+                if exit_non_zero_on_format && results.any_formatted() {
                     Ok(ExitStatus::Failure)
                 } else {
                     Ok(ExitStatus::Success)
@@ -260,7 +378,7 @@ pub(crate) fn format_path(
     overrides: &ConfigArguments,
     source_type: SourceType,
     mode: FormatMode,
-    range: Option<FormatRange>,
+    ranges: FormatRanges<'_>,
     cache: Option<&Cache>,
 ) -> Result<FormatResult, FormatCommandError> {
     let script_mode = ScriptCacheMode::new(project.settings.preview, source_type, overrides);
@@ -304,10 +422,10 @@ pub(crate) fn format_path(
     };
 
     // Don't write back to the cache if formatting a range.
-    let cache = cache.filter(|_| range.is_none());
+    let cache = cache.filter(|_| ranges.is_none());
 
     // Format the source.
-    let format_result = match format_source(&unformatted, Some(path), settings, range)? {
+    let format_result = match format_source_impl(&unformatted, Some(path), settings, ranges)? {
         FormattedSource::Formatted(formatted) => match mode {
             FormatMode::Write => {
                 let mut writer = File::create(path).map_err(|err| {
@@ -382,6 +500,15 @@ pub(crate) fn format_source(
     settings: &FormatterSettings,
     range: Option<FormatRange>,
 ) -> Result<FormattedSource, FormatCommandError> {
+    format_source_impl(source_kind, path, settings, FormatRanges::from(range))
+}
+
+fn format_source_impl(
+    source_kind: &SourceKind,
+    path: Option<&Path>,
+    settings: &FormatterSettings,
+    ranges: FormatRanges<'_>,
+) -> Result<FormattedSource, FormatCommandError> {
     match &source_kind {
         SourceKind::Python {
             code: unformatted,
@@ -390,22 +517,31 @@ pub(crate) fn format_source(
             let py_source_type = source_kind.py_source_type();
             let options = settings.to_format_options(py_source_type, unformatted, path);
 
-            let formatted = if let Some(range) = range {
-                let line_index = LineIndex::from_source_text(unformatted);
-                let byte_range = range.to_text_range(unformatted, &line_index);
-                format_range(unformatted, byte_range, options).map(|formatted_range| {
-                    let mut formatted = unformatted.clone();
-                    formatted.replace_range(
-                        std::ops::Range::<usize>::from(formatted_range.source_range()),
-                        formatted_range.as_code(),
-                    );
-
-                    formatted
-                })
-            } else {
-                // Using `Printed::into_code` requires adding `ruff_formatter` as a direct dependency, and I suspect that Rust can optimize the closure away regardless.
-                #[expect(clippy::redundant_closure_for_method_calls)]
-                format_module_source(unformatted, options).map(|formatted| formatted.into_code())
+            let formatted = match ranges {
+                FormatRanges::None => {
+                    // Using `Printed::into_code` requires adding `ruff_formatter` as a direct dependency, and I suspect that Rust can optimize the closure away regardless.
+                    #[expect(clippy::redundant_closure_for_method_calls)]
+                    format_module_source(unformatted, options)
+                        .map(|formatted| formatted.into_code())
+                }
+                FormatRanges::Single(range) => {
+                    let line_index = LineIndex::from_source_text(unformatted);
+                    let byte_range = range.to_text_range(unformatted, &line_index);
+                    format_ranges(unformatted, &[byte_range], &options)
+                }
+                FormatRanges::Lines(line_ranges) => {
+                    let line_index = LineIndex::from_source_text(unformatted);
+                    let byte_ranges: Vec<TextRange> = line_ranges
+                        .iter()
+                        .map(|range| range.to_text_range(unformatted, &line_index))
+                        .filter(|range| !range.is_empty())
+                        .collect();
+                    if byte_ranges.is_empty() {
+                        Ok(unformatted.clone())
+                    } else {
+                        format_ranges(unformatted, &byte_ranges, &options)
+                    }
+                }
             };
 
             let formatted = formatted.map_err(|err| {
@@ -430,7 +566,7 @@ pub(crate) fn format_source(
                 return Ok(FormattedSource::Unchanged);
             }
 
-            if range.is_some() {
+            if !ranges.is_none() {
                 return Err(FormatCommandError::RangeFormatNotSupported(
                     path.map(Path::to_path_buf),
                 ));
@@ -512,7 +648,7 @@ pub(crate) fn format_source(
             )))
         }
         SourceKind::Markdown(unformatted_document) => {
-            if range.is_some() {
+            if !ranges.is_none() {
                 return Err(FormatCommandError::RangeFormatNotSupported(
                     path.map(Path::to_path_buf),
                 ));
@@ -526,6 +662,91 @@ pub(crate) fn format_source(
             }
         }
     }
+}
+
+/// Format one or more byte ranges in `source`, merging ranges whose formatting expands
+/// into overlapping regions.
+fn format_ranges(
+    source: &str,
+    byte_ranges: &[TextRange],
+    options: &PyFormatOptions,
+) -> Result<String, FormatModuleError> {
+    let mut requested: Vec<TextRange> = byte_ranges.to_vec();
+
+    let printed = loop {
+        requested.sort_unstable_by_key(|range| range.start());
+        let mut merged_requested: Vec<TextRange> = Vec::with_capacity(requested.len());
+        for range in requested {
+            if let Some(last) = merged_requested.last_mut() {
+                if range.start() <= last.end() {
+                    *last = TextRange::new(last.start(), last.end().max(range.end()));
+                    continue;
+                }
+            }
+            merged_requested.push(range);
+        }
+
+        let printed = merged_requested
+            .iter()
+            .map(|&range| format_range(source, range, options.clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        #[expect(clippy::redundant_closure_for_method_calls)]
+        let mut pairs: Vec<(TextRange, TextRange)> = merged_requested
+            .into_iter()
+            .zip(printed.iter().map(|printed| printed.source_range()))
+            .collect();
+        pairs.sort_unstable_by_key(|(_, source_range)| source_range.start());
+
+        let mut merged_any = false;
+        let mut next_requested: Vec<TextRange> = Vec::with_capacity(pairs.len());
+        let mut pending_requested = pairs[0].0;
+        let mut pending_source_end = pairs[0].1.end();
+        for (range, source_range) in pairs.into_iter().skip(1) {
+            if source_range.start() < pending_source_end {
+                pending_requested = TextRange::new(
+                    pending_requested.start().min(range.start()),
+                    pending_requested.end().max(range.end()),
+                );
+                pending_source_end = pending_source_end.max(source_range.end());
+                merged_any = true;
+            } else {
+                next_requested.push(pending_requested);
+                pending_requested = range;
+                pending_source_end = source_range.end();
+            }
+        }
+        next_requested.push(pending_requested);
+
+        if !merged_any {
+            break printed;
+        }
+        requested = next_requested;
+    };
+
+    let mut edits: Vec<(TextRange, String)> = printed
+        .into_iter()
+        .filter_map(|printed| {
+            let source_range = printed.source_range();
+            let code = printed.into_code();
+            if code == source[source_range] {
+                None
+            } else {
+                Some((source_range, code))
+            }
+        })
+        .collect();
+
+    if edits.is_empty() {
+        return Ok(source.to_string());
+    }
+
+    edits.sort_unstable_by_key(|(range, _)| range.start());
+    let mut formatted = source.to_owned();
+    for (range, code) in edits.into_iter().rev() {
+        formatted.replace_range(std::ops::Range::<usize>::from(range), &code);
+    }
+    Ok(formatted)
 }
 
 /// The result of an individual formatting operation.
@@ -549,7 +770,7 @@ pub(crate) enum FormatResult {
 
 /// The coupling of a [`FormatResult`] with the path of the file that was analyzed.
 #[derive(Debug)]
-struct FormatPathResult {
+pub(crate) struct FormatPathResult {
     path: PathBuf,
     result: FormatResult,
 }

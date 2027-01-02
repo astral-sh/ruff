@@ -523,6 +523,26 @@ pub struct FormatCommand {
     /// difference between the current file and how the formatted file would look like.
     #[arg(long)]
     diff: bool,
+    /// Only format lines changed relative to the given Git revision (defaults to `HEAD`).
+    /// This option invokes the Git executable. Like running `git` directly, it should only be used
+    /// in workspaces and on code that you trust.
+    #[arg(
+        long,
+        value_name = "REV",
+        num_args = 0..=1,
+        default_missing_value = "HEAD",
+        conflicts_with = "range",
+        help_heading = "File selection"
+    )]
+    changed: Option<String>,
+    /// The Git executable to use with `--changed` (defaults to `git`).
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "changed",
+        help_heading = "File selection"
+    )]
+    git_executable: Option<PathBuf>,
 
     /// Disable cache reads.
     #[arg(short, long, env = "RUFF_NO_CACHE", help_heading = "Miscellaneous")]
@@ -880,6 +900,8 @@ impl FormatCommand {
             stdin_filename: self.stdin_filename,
             range: self.range,
             exit_non_zero_on_format: self.exit_non_zero_on_format,
+            changed: self.changed,
+            git_executable: self.git_executable,
         };
 
         let cli_overrides = ExplicitConfigOverrides {
@@ -1179,6 +1201,8 @@ pub struct FormatArguments {
     pub stdin_filename: Option<PathBuf>,
     pub range: Option<FormatRange>,
     pub exit_non_zero_on_format: bool,
+    pub changed: Option<String>,
+    pub git_executable: Option<PathBuf>,
 }
 
 /// A text range specified by line and column numbers.

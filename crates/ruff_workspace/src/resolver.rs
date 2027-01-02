@@ -494,36 +494,8 @@ pub fn project_files_in_path<'a>(
 
     // Search for `pyproject.toml` files in all parent directories.
     let mut resolver = Resolver::new(root_project);
-    let mut seen = FxHashSet::default();
     let configuration_cache = ConfigurationCache::default();
-
-    // Insert the directory of the root configuration to avoid parsing the configuration a second time.
-    if let Some(config_path) = root_project.project.config_path() {
-        seen.insert(config_path.parent().unwrap());
-    }
-
-    if resolver.is_hierarchical() {
-        for path in &paths {
-            for ancestor in path.ancestors() {
-                if seen.insert(ancestor) {
-                    if let Some(pyproject) = settings_toml(ancestor)? {
-                        let settings = resolve_scoped_settings(
-                            &pyproject,
-                            transformer,
-                            ConfigurationOrigin::Ancestor,
-                            Some(&configuration_cache),
-                        )?;
-                        resolver.add(ancestor, settings);
-                        // We found the closest configuration.
-                        break;
-                    }
-                } else {
-                    // We already visited this ancestor, we can stop here.
-                    break;
-                }
-            }
-        }
-    }
+    resolve_hierarchical_settings(&mut resolver, &paths, transformer, &configuration_cache)?;
 
     // Check if the paths themselves are excluded.
     if resolver.force_exclude() {
@@ -559,6 +531,111 @@ pub fn project_files_in_path<'a>(
     walker.visit(&mut visitor);
 
     state.finish()
+}
+
+/// Find the changed files under `root` that should be formatted, following configured
+/// include/exclude and ignore rules.
+pub fn project_changed_files_in_path<'a>(
+    root: &Path,
+    changed_files: &[PathBuf],
+    root_project: &'a RootProject,
+    transformer: &(dyn ConfigurationTransformer + Sync),
+) -> Result<(Vec<Result<ResolvedFile, ignore::Error>>, Resolver<'a>)> {
+    let root = fs::normalize_path(root);
+    let mut changed_files: Vec<PathBuf> = changed_files
+        .iter()
+        .map(fs::normalize_path)
+        .unique()
+        .collect();
+    changed_files.sort();
+
+    if changed_files.is_empty() {
+        return Ok((Vec::new(), Resolver::new(root_project)));
+    }
+
+    let mut resolver = Resolver::new(root_project);
+    let configuration_cache = ConfigurationCache::default();
+    resolve_hierarchical_settings(
+        &mut resolver,
+        &changed_files,
+        transformer,
+        &configuration_cache,
+    )?;
+
+    let changed_files: FxHashSet<PathBuf> = changed_files.into_iter().collect();
+    let ancestor_dirs: FxHashSet<PathBuf> = changed_files
+        .iter()
+        .flat_map(|path| path.ancestors().map(Path::to_path_buf))
+        .collect();
+    let root_path = root.clone();
+
+    let mut builder = WalkBuilder::new(&root);
+    if let Ok(cwd) = std::env::current_dir() {
+        builder.current_dir(cwd);
+    }
+    builder.standard_filters(resolver.respect_gitignore());
+    builder.hidden(false);
+    builder.filter_entry(move |entry| {
+        let path = entry.path();
+        if path == root_path {
+            return true;
+        }
+        if entry
+            .file_type()
+            .is_some_and(|file_type| file_type.is_dir())
+        {
+            ancestor_dirs.contains(path)
+        } else {
+            changed_files.contains(path)
+        }
+    });
+
+    let walker = builder.build_parallel();
+    let state = WalkPythonFilesState::new(resolver, configuration_cache);
+    let mut visitor = PythonFilesVisitorBuilder::new(transformer, &state);
+    walker.visit(&mut visitor);
+    state.finish()
+}
+
+fn resolve_hierarchical_settings(
+    resolver: &mut Resolver<'_>,
+    paths: &[PathBuf],
+    transformer: &(dyn ConfigurationTransformer + Sync),
+    configuration_cache: &ConfigurationCache,
+) -> Result<()> {
+    if !resolver.is_hierarchical() {
+        return Ok(());
+    }
+
+    let mut seen = FxHashSet::default();
+
+    // Insert the directory of the root configuration to avoid parsing the configuration a second time.
+    if let Some(config_path) = resolver.root_project.project.config_path() {
+        seen.insert(config_path.parent().unwrap());
+    }
+
+    for path in paths {
+        for ancestor in path.ancestors() {
+            if seen.insert(ancestor) {
+                if let Some(pyproject) = settings_toml(ancestor)? {
+                    let settings = resolve_scoped_settings(
+                        &pyproject,
+                        transformer,
+                        ConfigurationOrigin::Ancestor,
+                        Some(configuration_cache),
+                    )?;
+                    resolver.add(ancestor, settings);
+                    // We found the closest configuration.
+                    break;
+                }
+            } else {
+                // We already visited this ancestor, we can stop here.
+                break;
+            }
+        }
+    }
+
+    Ok(())
 }
 
 type ResolvedFiles = Vec<Result<ResolvedFile, ignore::Error>>;
