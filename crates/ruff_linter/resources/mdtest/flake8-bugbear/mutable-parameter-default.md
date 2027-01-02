@@ -571,3 +571,575 @@ def mquantiles(
     limit: tuple[AnyReal, AnyReal] | tuple[()] = (),
 ) -> _MArrayND: ...
 ```
+
+## Moving multiline defaults in preview
+
+```toml
+preview = true
+target-version = "py315"
+lint.select = ["B006"]
+```
+
+### Multiline strings and bytes
+
+Moving the default into the function body preserves the contents of multiline literals, including
+empty lines (regression test for #27022).
+
+<!-- fmt:off -->
+
+```py
+# snapshot: mutable-parameter-default
+def f(value=["""first
+second"""]):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def blank_line(value=["""first
+
+second"""]):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def bytes_literal(value=[b"""first
+second"""]):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:2:13
+  |
+2 |   def f(value=["""first
+  |  _____________^
+3 | | second"""]):
+  | |__________^
+help: Replace with `None`; initialize within function
+  |
+1 | # snapshot: mutable-parameter-default
+  - def f(value=["""first
+  - second"""]):
+2 + def f(value=None):
+3 +     if value is None:
+4 +         value = ["""first
+5 + second"""]
+6 |     return value
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:8:22
+   |
+ 8 |   def blank_line(value=["""first
+   |  ______________________^
+ 9 | |
+10 | | second"""]):
+   | |__________^
+help: Replace with `None`; initialize within function
+   |
+7  | # snapshot: mutable-parameter-default
+   - def blank_line(value=["""first
+8  + def blank_line(value=None):
+9  +     if value is None:
+10 +         value = ["""first
+11 |
+   - second"""]):
+12 + second"""]
+13 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:15:25
+   |
+15 |   def bytes_literal(value=[b"""first
+   |  _________________________^
+16 | | second"""]):
+   | |__________^
+help: Replace with `None`; initialize within function
+   |
+14 | # snapshot: mutable-parameter-default
+   - def bytes_literal(value=[b"""first
+   - second"""]):
+15 + def bytes_literal(value=None):
+16 +     if value is None:
+17 +         value = [b"""first
+18 + second"""]
+19 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+### Formatted and template strings
+
+The fix also preserves the source of multiline f-strings and t-strings, including the expression
+text exposed by debug expressions and template interpolations.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: mutable-parameter-default
+def formatted(value=[f"""first
+second {1}"""]):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def debug(value=[f"{(
+1
+)=}"]):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def template(value=[t"""first
+second {1}"""]):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def interpolation(value=[t"{(
+1
+)}"]):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:2:21
+  |
+2 |   def formatted(value=[f"""first
+  |  _____________________^
+3 | | second {1}"""]):
+  | |______________^
+help: Replace with `None`; initialize within function
+  |
+1 | # snapshot: mutable-parameter-default
+  - def formatted(value=[f"""first
+  - second {1}"""]):
+2 + def formatted(value=None):
+3 +     if value is None:
+4 +         value = [f"""first
+5 + second {1}"""]
+6 |     return value
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:8:17
+   |
+ 8 |   def debug(value=[f"{(
+   |  _________________^
+ 9 | | 1
+10 | | )=}"]):
+   | |_____^
+help: Replace with `None`; initialize within function
+   |
+7  | # snapshot: mutable-parameter-default
+   - def debug(value=[f"{(
+8  + def debug(value=None):
+9  +     if value is None:
+10 +         value = [f"{(
+11 | 1
+   - )=}"]):
+12 + )=}"]
+13 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:15:20
+   |
+15 |   def template(value=[t"""first
+   |  ____________________^
+16 | | second {1}"""]):
+   | |______________^
+help: Replace with `None`; initialize within function
+   |
+14 | # snapshot: mutable-parameter-default
+   - def template(value=[t"""first
+   - second {1}"""]):
+15 + def template(value=None):
+16 +     if value is None:
+17 +         value = [t"""first
+18 + second {1}"""]
+19 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:21:25
+   |
+21 |   def interpolation(value=[t"{(
+   |  _________________________^
+22 | | 1
+23 | | )}"]):
+   | |____^
+help: Replace with `None`; initialize within function
+   |
+20 | # snapshot: mutable-parameter-default
+   - def interpolation(value=[t"{(
+21 + def interpolation(value=None):
+22 +     if value is None:
+23 +         value = [t"{(
+24 | 1
+   - )}"]):
+25 + )}"]
+26 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+### Line continuations and implicit concatenation
+
+A backslash-continued string and a multiline part of an implicitly concatenated string also retain
+their original contents.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: mutable-parameter-default
+def continued(value=["first\
+second"]):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def concatenated(value=[
+    "first"
+    """second
+third""",
+]):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:2:21
+  |
+2 |   def continued(value=["first\
+  |  _____________________^
+3 | | second"]):
+  | |________^
+help: Replace with `None`; initialize within function
+  |
+1 | # snapshot: mutable-parameter-default
+  - def continued(value=["first\
+  - second"]):
+2 + def continued(value=None):
+3 +     if value is None:
+4 +         value = ["first\
+5 + second"]
+6 |     return value
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:8:24
+   |
+ 8 |   def concatenated(value=[
+   |  ________________________^
+ 9 | |     "first"
+10 | |     """second
+11 | | third""",
+12 | | ]):
+   | |_^
+help: Replace with `None`; initialize within function
+   |
+7  | # snapshot: mutable-parameter-default
+   - def concatenated(value=[
+8  + def concatenated(value=None):
+9  +     if value is None:
+10 +         value = [
+11 |     "first"
+12 |     """second
+13 | third""",
+   - ]):
+14 + ]
+15 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+### Nested defaults
+
+The fix preserves multiline string contents at a deeper indentation level and when the literal is
+nested in a call or an assignment expression.
+
+<!-- fmt:off -->
+
+```py
+class C:
+    # snapshot: mutable-parameter-default
+    def method(self, value=["""first
+    second"""]):
+        return value
+
+
+# snapshot: mutable-parameter-default
+def dictionary(value=dict(text="""first
+second""")):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def assignment(value=(saved := ["""first
+second"""])):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:3:28
+  |
+3 |       def method(self, value=["""first
+  |  ____________________________^
+4 | |     second"""]):
+  | |______________^
+help: Replace with `None`; initialize within function
+  |
+2 |     # snapshot: mutable-parameter-default
+  -     def method(self, value=["""first
+  -     second"""]):
+3 +     def method(self, value=None):
+4 +         if value is None:
+5 +             value = ["""first
+6 +     second"""]
+7 |         return value
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:9:22
+   |
+ 9 |   def dictionary(value=dict(text="""first
+   |  ______________________^
+10 | | second""")):
+   | |__________^
+help: Replace with `None`; initialize within function
+   |
+8  | # snapshot: mutable-parameter-default
+   - def dictionary(value=dict(text="""first
+   - second""")):
+9  + def dictionary(value=None):
+10 +     if value is None:
+11 +         value = dict(text="""first
+12 + second""")
+13 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:15:23
+   |
+15 |   def assignment(value=(saved := ["""first
+   |  _______________________^
+16 | | second"""])):
+   | |__________^
+help: Replace with `None`; initialize within function
+   |
+14 | # snapshot: mutable-parameter-default
+   - def assignment(value=(saved := ["""first
+   - second"""])):
+15 + def assignment(value=None):
+16 +     if value is None:
+17 +         value = (saved := ["""first
+18 + second"""])
+19 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+### Multiline expressions with single-line string literals
+
+When each string literal occupies a single line, the fix indents the entire expression, even if
+implicit concatenation spans multiple lines.
+
+<!-- fmt:off -->
+
+```py
+def list_default(
+    # snapshot: mutable-parameter-default
+    value=[
+        "first",
+        "second",
+    ],
+):
+    return value
+
+
+def single_line_parts(
+    # snapshot: mutable-parameter-default
+    value=[
+        "first"
+        "second",
+    ],
+):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:3:11
+  |
+3 |       value=[
+  |  ___________^
+4 | |         "first",
+5 | |         "second",
+6 | |     ],
+  | |_____^
+help: Replace with `None`; initialize within function
+   |
+2  |     # snapshot: mutable-parameter-default
+   -     value=[
+   -         "first",
+   -         "second",
+   -     ],
+3  +     value=None,
+4  | ):
+5  +     if value is None:
+6  +         value = [
+7  +             "first",
+8  +             "second",
+9  +         ]
+10 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:13:11
+   |
+13 |       value=[
+   |  ___________^
+14 | |         "first"
+15 | |         "second",
+16 | |     ],
+   | |_____^
+help: Replace with `None`; initialize within function
+   |
+12 |     # snapshot: mutable-parameter-default
+   -     value=[
+   -         "first"
+   -         "second",
+   -     ],
+13 +     value=None,
+14 | ):
+15 +     if value is None:
+16 +         value = [
+17 +             "first"
+18 +             "second",
+19 +         ]
+20 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+### Cross-line calls relying on parameter parentheses
+
+When a call default has a line break before its argument list, moving it out of the parameter list
+requires parentheses so Python does not split the assignment into two statements.
+
+<!-- fmt:off -->
+
+```py
+import collections
+
+
+# snapshot: mutable-parameter-default
+def split_call(value=list
+        ("""first
+second""")):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def split_attr_call(value=collections
+        .UserList("""first
+second""")):
+    return value
+
+
+# snapshot: mutable-parameter-default
+def split_call_single_line(value=list
+    ([1, 2])):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:5:22
+  |
+5 |   def split_call(value=list
+  |  ______________________^
+6 | |         ("""first
+7 | | second""")):
+  | |__________^
+help: Replace with `None`; initialize within function
+   |
+4  | # snapshot: mutable-parameter-default
+   - def split_call(value=list
+5  + def split_call(value=None):
+6  +     if value is None:
+7  +         value = (list
+8  |         ("""first
+   - second""")):
+9  + second"""))
+10 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:12:27
+   |
+12 |   def split_attr_call(value=collections
+   |  ___________________________^
+13 | |         .UserList("""first
+14 | | second""")):
+   | |__________^
+help: Replace with `None`; initialize within function
+   |
+11 | # snapshot: mutable-parameter-default
+   - def split_attr_call(value=collections
+12 + def split_attr_call(value=None):
+13 +     if value is None:
+14 +         value = (collections
+15 |         .UserList("""first
+   - second""")):
+16 + second"""))
+17 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+error[B006]: Do not use mutable data structures for parameter defaults
+  --> src/mdtest_snippet.py:19:34
+   |
+19 |   def split_call_single_line(value=list
+   |  __________________________________^
+20 | |     ([1, 2])):
+   | |____________^
+help: Replace with `None`; initialize within function
+   |
+18 | # snapshot: mutable-parameter-default
+   - def split_call_single_line(value=list
+   -     ([1, 2])):
+19 + def split_call_single_line(value=None):
+20 +     if value is None:
+21 +         value = (list
+22 +         ([1, 2]))
+23 |     return value
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->

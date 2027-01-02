@@ -154,3 +154,53 @@ help: Replace with `None`; initialize within function
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Multiline string with whitespace-only interior line
+
+In preview mode, moving a mutable default into the function body leaves whitespace-only lines inside
+multiline string literals untouched.
+
+```toml
+preview = true
+target-version = "py315"
+lint.select = ["B006"]
+```
+
+<!-- fmt:off -->
+
+```py
+# snapshot: mutable-parameter-default
+def whitespace(value=["""first
+
+    
+second"""]):
+    return value
+```
+
+```snapshot
+error[B006]: Do not use mutable data structures for parameter defaults
+ --> src/mdtest_snippet.py:2:22
+  |
+2 |   def whitespace(value=["""first
+  |  ______________________^
+3 | |
+4 | |     
+5 | | second"""]):
+  | |__________^
+help: Replace with `None`; initialize within function
+  |
+1 | # snapshot: mutable-parameter-default
+  - def whitespace(value=["""first
+2 + def whitespace(value=None):
+3 +     if value is None:
+4 +         value = ["""first
+5 |
+6 |     
+  - second"""]):
+7 + second"""]
+8 |     return value
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
