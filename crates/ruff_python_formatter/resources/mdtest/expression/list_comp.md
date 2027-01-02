@@ -287,11 +287,18 @@ comprehension, joining `in` and `b` brings both trailing comments onto the same 
 ]
 ```
 
-A single name can keep its parentheses on either side of `in`.
+A single name can keep its parentheses on either side of `in` in stable mode. In preview we
+remove the parentheses around the iterable and keep those around the target.
 
 ```py
 [x for (x) in y]
 [x for x in (y)]
+```
+
+```py {data-mdtest="snapshot"}
+# --- preview
+[x for (x) in y]
+[x for x in y]
 ```
 
 Leading comments can force us to keep parentheses around the target, the iterable and the

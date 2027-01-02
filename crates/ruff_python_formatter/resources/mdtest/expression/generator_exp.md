@@ -20,6 +20,13 @@ f((1 for _ in a))
 f((1) for _ in (a))
 ```
 
+```py {data-mdtest="snapshot"}
+# --- preview
+f((1 for _ in a))
+
+f((1) for _ in a)
+```
+
 Both kinds can appear in the same call. In the call to `tuple`, only the conditional expression
 has its own parentheses.
 
@@ -33,7 +40,16 @@ bases = tuple(
 ```
 
 ```py {data-mdtest="snapshot"}
+# --- stable
 f(((1) for _ in (a)))
+
+bases = tuple(
+    (base._meta.label_lower if hasattr(base, "_meta") else base)
+    for base in flattened_bases
+)
+
+# --- preview
+f(((1) for _ in a))
 
 bases = tuple(
     (base._meta.label_lower if hasattr(base, "_meta") else base)
