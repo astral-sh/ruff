@@ -340,3 +340,21 @@ foo: int
 baz: str
 chr: int
 ```
+
+## Reassigning a custom builtin
+
+`CONFIG` is still available as a builtin even though `configure` reassigns it using `global`.
+
+`__builtins__.py`:
+
+```py
+def configure() -> None:
+    global CONFIG
+    CONFIG = 1
+
+CONFIG = 0
+```
+
+```py
+reveal_type(CONFIG)  # revealed: Literal[1, 0]
+```

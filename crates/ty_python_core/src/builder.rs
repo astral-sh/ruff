@@ -1601,9 +1601,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     ) -> Definition<'db> {
         let node = definition_node.into();
         let kind = node.into_owned(self.module);
-        let is_reexported = kind.is_reexported();
-        let definition =
-            Definition::new(self.db, self.current_scope_id(), place, kind, is_reexported);
+        let definition = Definition::new(self.db, self.current_scope_id(), place, kind);
 
         match node {
             // Loop headers are retrieved through the loop token.
@@ -2035,7 +2033,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     execution: NestedBindingExecution::Lazy,
                     nested_declarations: declarations,
                 })),
-                false,
             );
 
             // Adding a binding typically invalidates narrowing aliases like
@@ -2126,7 +2123,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     execution: NestedBindingExecution::Eager,
                     nested_declarations: declarations,
                 })),
-                false,
             );
             let previous = if binding_status == LiveBindingStatus::Bound {
                 PreviousDefinitions::AreShadowed
@@ -5704,10 +5700,9 @@ pub(super) fn stub_parameters<'db>(
             .symbol_id(parameter.name.id())
             .expect("stub parameter has an indexed symbol");
         let kind = DefinitionNodeRef::from(parameter).into_owned(&module);
-        let is_reexported = kind.is_reexported();
         StubParameter {
             symbol,
-            definition: Definition::new(db, scope, symbol.into(), kind, is_reexported),
+            definition: Definition::new(db, scope, symbol.into(), kind),
             annotated: parameter.has_annotation(),
         }
     }));
