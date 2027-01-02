@@ -19,7 +19,10 @@ use crate::expression::parentheses::{
     parenthesized,
 };
 use crate::prelude::*;
-use crate::preview::is_hug_parens_with_braces_and_square_brackets_enabled;
+use crate::preview::{
+    is_hug_parens_with_braces_and_square_brackets_enabled,
+    is_symmetric_collection_operations_enabled,
+};
 
 mod binary_like;
 pub(crate) mod expr_attribute;
@@ -397,6 +400,13 @@ impl Format<PyFormatContext<'_>> for MaybeParenthesizeExpression<'_> {
                 | Parenthesize::IfBreaks
                 | Parenthesize::IfBreaksParenthesized
                 | Parenthesize::IfBreaksParenthesizedNested => {
+                    if is_symmetric_collection_operations_enabled(f.context())
+                        && let Some(operation) =
+                            binary_like::CollectionOperation::new(expression, f.context())
+                    {
+                        return operation.fmt(f);
+                    }
+
                     if can_omit_optional_parentheses(expression, f.context()) {
                         optional_parentheses(&unparenthesized).fmt(f)
                     } else {
