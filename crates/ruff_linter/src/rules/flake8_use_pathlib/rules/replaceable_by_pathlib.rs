@@ -10,9 +10,11 @@ use crate::rules::flake8_use_pathlib::helpers::{
 };
 use crate::rules::flake8_use_pathlib::{
     rules::Glob,
-    violations::{Joiner, OsListdir, OsPathJoin, OsPathSplitext, PyPath},
+    violations::{Joiner, OsListdir, OsPathJoin, PyPath},
 };
 use crate::{Edit, Fix};
+
+use super::os_path_splitext::os_path_splitext;
 
 pub(crate) fn replaceable_by_pathlib(
     checker: &Checker,
@@ -37,7 +39,7 @@ pub(crate) fn replaceable_by_pathlib(
         }
         // PTH122
         ["os", "path", "splitext"] => {
-            checker.report_diagnostic_if_enabled(OsPathSplitext, range);
+            os_path_splitext(checker, call);
         }
         // PTH124
         ["py", "path", "local"] => {

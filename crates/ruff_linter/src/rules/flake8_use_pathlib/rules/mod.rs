@@ -52,6 +52,7 @@ mod os_path_isdir;
 mod os_path_isfile;
 mod os_path_islink;
 mod os_path_samefile;
+mod os_path_splitext;
 mod os_readlink;
 mod os_remove;
 mod os_rename;
