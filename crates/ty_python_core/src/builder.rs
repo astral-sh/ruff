@@ -1135,6 +1135,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self.use_def_maps[scope_id].reachability_constraints
     }
 
+    /// Returns whether every path to this point explicitly re-exports the package under its own name.
+    fn is_reexported_package(&self, symbol: ScopedSymbolId) -> bool {
+        let use_def = self.current_use_def_map();
+        let mut bindings = use_def.symbol_binding_definition_ids(symbol).peekable();
+        bindings.peek().is_some()
+            && bindings.all(|id| {
+                use_def.definition(id).is_defined_and(|definition| {
+                    definition.is_reexported(self.db)
+                        && matches!(definition.kind(self.db), DefinitionKind::Import(_))
+                })
+            })
+    }
+
     /// If the given expression is a use of an unannotated collection initializer, returns
     /// the definition of the initializer.
     fn unannotated_collection_initializer_binding(
@@ -4327,14 +4340,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         self.imported_modules.extend(module_name.ancestors());
                     }
 
-                    let (symbol_name, is_reexported) = if let Some(asname) = &alias.asname {
+                    let (symbol, is_reexported) = if let Some(asname) = &alias.asname {
                         self.ast_ids.record_expression(asname, self.current_scope());
-                        (asname.id.clone(), asname.id == alias.name.id)
+                        let symbol = self.add_symbol(asname.id.clone());
+                        (symbol, asname.id == alias.name.id)
+                    } else if let Some((package, _)) = alias.name.id.split_once('.') {
+                        // `import x.y` binds the same package as `import x as x`, so it
+                        // preserves any explicit re-export of `x`.
+                        let symbol = self.add_symbol(Name::new(package));
+                        (symbol, self.is_reexported_package(symbol))
                     } else {
-                        (Name::new(alias.name.id.split('.').next().unwrap()), false)
+                        (self.add_symbol(alias.name.id.clone()), false)
                     };
 
-                    let symbol = self.add_symbol(symbol_name);
                     self.add_definition(
                         symbol.into(),
                         ImportDefinitionNodeRef {
