@@ -34,6 +34,7 @@ use ty_python_semantic::{
     Db as SemanticDb, FixtureExposure, FixtureNameSource, ImportAliasResolution,
     ResolvedDefinition, SemanticModel, fixture_bindings_for_parameter,
     fixture_exposures_for_definition, pytest_global_plugin_files, pytest_registered_plugin_files,
+    rename_should_update_own_slots_entry,
 };
 
 /// Salsa snapshots coordinate clone and drop through shared state. For cached files that don't
@@ -1081,7 +1082,12 @@ impl<'a> LocalReferencesFinder<'a> {
                         })
                 );
             place.is_member() || is_class_attribute_declaration
-        })
+        }) || rename_should_update_own_slots_entry(
+            self.model,
+            class,
+            self.search.target_text,
+            self.search.target_definitions.iter().cloned(),
+        )
     }
 
     fn is_declaration(&self, covering_node: &CoveringNode<'_>) -> bool {

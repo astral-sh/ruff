@@ -3209,4 +3209,46 @@ class Outer:
           |                  ^^^^^
         "#);
     }
+
+    #[test]
+    fn rename_abstract_property_updates_implementing_slots() {
+        let test = cursor_test(
+            r#"
+from abc import ABC, abstractmethod
+from typing import final
+
+class Abstract(ABC):
+    @property
+    @abstractmethod
+    def value(self) -> int: ...
+    @va<CURSOR>lue.setter
+    @abstractmethod
+    def value(self, value: int) -> None: ...
+
+@final
+class Concrete(Abstract):
+    __slots__ = ("value",)
+
+Concrete()
+"#,
+        );
+
+        assert_snapshot!(test.rename("new_value"), @r#"
+info[rename]: Rename symbol (found 4 locations)
+  --> main.py:8:9
+   |
+ 8 |     def value(self) -> int: ...
+   |         ^^^^^
+ 9 |     @value.setter
+   |      -----
+10 |     @abstractmethod
+11 |     def value(self, value: int) -> None: ...
+   |         -----
+12 |
+13 | @final
+14 | class Concrete(Abstract):
+15 |     __slots__ = ("value",)
+   |                   -----
+        "#);
+    }
 }
